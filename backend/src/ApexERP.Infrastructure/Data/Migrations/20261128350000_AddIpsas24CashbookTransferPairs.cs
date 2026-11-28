@@ -125,8 +125,9 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
 
                 SELECT t.*, b."Status" AS batch_status, b."SourceSystemCode" AS source_system,
                        b."SourceLedgerIdentifier" AS ledger_id, b."SourceAccountCode" AS account_code,
-                       b."CreditsIncreaseBalance" AS credits_increase, b."UploadedBy" AS uploader_id,
-                       b."IndependentlyReviewedBy" AS authenticator_id,
+                       b."CreditsIncreaseBalance" AS credits_increase, b."Currency" AS batch_currency,
+                       b."PeriodStart" AS period_start, b."PeriodEnd" AS period_end,
+                       b."UploadedBy" AS uploader_id, b."IndependentlyReviewedBy" AS authenticator_id,
                        b."ReviewWorkflowId" AS source_workflow_id,
                        b."IndependentEvidenceReference" AS source_auth_evidence
                   INTO outgoing
@@ -169,6 +170,10 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                         RAISE EXCEPTION 'Transfer legs must be unmatched, non-reversal rows';
                     END IF;
                     IF outgoing."Currency" <> incoming."Currency" OR outgoing."Currency" <> NEW."Currency" OR
+                       outgoing."Currency" <> outgoing.batch_currency OR incoming."Currency" <> incoming.batch_currency OR
+                       outgoing."ExternalAccountCode" <> outgoing.account_code OR incoming."ExternalAccountCode" <> incoming.account_code OR
+                       outgoing."TransactionDate" < outgoing.period_start OR outgoing."TransactionDate" >= outgoing.period_end OR
+                       incoming."TransactionDate" < incoming.period_start OR incoming."TransactionDate" >= incoming.period_end OR
                        outgoing."SourceDocumentReference" <> NEW."TransferReference" OR
                        incoming."SourceDocumentReference" <> NEW."TransferReference" OR
                        outgoing."Debit" + outgoing."Credit" <> NEW."Amount" OR
