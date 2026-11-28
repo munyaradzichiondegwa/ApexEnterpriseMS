@@ -216,6 +216,52 @@ public sealed class BankStatementImportController : ApiControllerBase
     {
         try
         {
+            if (string.IsNullOrWhiteSpace(req.ProviderEvidenceReference))
+                throw new InvalidOperationException("A provider-side statement or verification reference is required.");
+            if (req.AuthenticationMethod is not BankStatementOriginAuthenticationMethod.TrustedBankApi and
+                not BankStatementOriginAuthenticationMethod.VerifiedDigitalSignature)
+                throw new InvalidOperationException("Only configured bank API or digital-signature providers can use this endpoint.");
+
+            // Read the immutable statement snapshot first. Do not hold a database transaction
+            // or advisory lock while making a network call to the bank/provider.
+            var snapshot = await _db.BankStatementImportBatches.AsNoTracking().SingleOrDefaultAsync(x =>
+                x.Id == id && x.CompanyId == CompanyId, ct)
+                ?? throw new InvalidOperationException("Bank statement import batch not found.");
+            if (snapshot.Status != BankStatementImportStatus.PendingAuthentication ||
+                !snapshot.AuthenticationWorkflowId.HasValue || snapshot.UploadedBy == UserId)
+                throw new InvalidOperationException("An independent approver must authenticate a submitted, unauthenticated batch.");
+            var workflow = await _db.WorkflowRequests.AsNoTracking().Include(x => x.Approvals).SingleOrDefaultAsync(x =>
+                x.Id == snapshot.AuthenticationWorkflowId.Value && x.CompanyId == CompanyId &&
+                x.RequestType == "BankStatementImportBatch" && x.ReferenceId == snapshot.Id &&
+                x.Status == WorkflowStatus.Approved &&
+                x.Approvals.Any(a => a.Approved && a.ApproverId == UserId), ct)
+                ?? throw new InvalidOperationException("An approved independent bank-confirmation workflow is required.");
+            if (workflow.SubmittedBy == UserId || snapshot.UploadedBy == UserId)
+                throw new InvalidOperationException("The uploader or workflow submitter cannot authenticate the statement.");
+            var bankAccount = await _db.BankAccounts.AsNoTracking().SingleAsync(x =>
+                x.Id == snapshot.BankAccountId && x.CompanyId == CompanyId, ct);
+            var providerRequest = new BankStatementOriginVerificationRequest(
+                CompanyId, snapshot.BankAccountId, snapshot.SourceInstitution, bankAccount.AccountNo,
+                snapshot.StatementReference, snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.Sha256,
+                snapshot.ByteLength, snapshot.OriginalBytes, req.ProviderEvidenceReference.Trim());
+            var providerResult = await _originVerifiers.VerifyAsync(
+                req.ProviderCode, req.AuthenticationMethod, providerRequest, ct);
+            var method = req.AuthenticationMethod switch
+            {
+                BankStatementOriginAuthenticationMethod.TrustedBankApi => BankStatementAuthenticationMethod.TrustedBankApi,
+                BankStatementOriginAuthenticationMethod.VerifiedDigitalSignature => BankStatementAuthenticationMethod.VerifiedDigitalSignature,
+                _ => throw new InvalidOperationException("Unsupported provider authentication method.")
+            };
+            var evidenceValidation = BankStatementEvidenceValidator.Validate(
+                new BankStatementEvidenceEnvelope(
+                    CompanyId, snapshot.Id, bankAccount.AccountNo, snapshot.StatementReference,
+                    snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.OriginalBytes, snapshot.ByteLength,
+                    snapshot.MediaType, snapshot.ParserVersion, snapshot.Sha256, method, true,
+                    providerResult.EvidenceReference),
+                new HashSet<Guid>(), new HashSet<string>());
+            if (!evidenceValidation.IsValid)
+                throw new InvalidOperationException(evidenceValidation.Reason);
+
             var batch = await _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync($"bank-statement-batch:{CompanyId:N}:{id:N}", token);
@@ -223,41 +269,18 @@ public sealed class BankStatementImportController : ApiControllerBase
                     x.Id == id && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("Bank statement import batch not found.");
                 if (item.Status != BankStatementImportStatus.PendingAuthentication ||
-                    !item.AuthenticationWorkflowId.HasValue || item.UploadedBy == UserId)
-                    throw new InvalidOperationException("An independent approver must authenticate a submitted, unauthenticated batch.");
-                if (string.IsNullOrWhiteSpace(req.ProviderEvidenceReference))
-                    throw new InvalidOperationException("A provider-side statement or verification reference is required.");
-                var workflow = await _db.WorkflowRequests.Include(x => x.Approvals).SingleOrDefaultAsync(x =>
+                    item.AuthenticationWorkflowId != snapshot.AuthenticationWorkflowId ||
+                    item.Sha256 != snapshot.Sha256 || item.ByteLength != snapshot.ByteLength ||
+                    item.BankAccountId != snapshot.BankAccountId)
+                    throw new InvalidOperationException("The statement changed while provider verification was in progress. Restart authentication against the current immutable batch.");
+                var approvedWorkflow = await _db.WorkflowRequests.Include(x => x.Approvals).SingleOrDefaultAsync(x =>
                     x.Id == item.AuthenticationWorkflowId.Value && x.CompanyId == CompanyId &&
                     x.RequestType == "BankStatementImportBatch" && x.ReferenceId == item.Id &&
                     x.Status == WorkflowStatus.Approved &&
                     x.Approvals.Any(a => a.Approved && a.ApproverId == UserId), token)
-                    ?? throw new InvalidOperationException("An approved independent bank-confirmation workflow is required.");
-                if (workflow.SubmittedBy == UserId || item.UploadedBy == UserId)
+                    ?? throw new InvalidOperationException("The independent approval is no longer valid.");
+                if (approvedWorkflow.SubmittedBy == UserId || item.UploadedBy == UserId)
                     throw new InvalidOperationException("The uploader or workflow submitter cannot authenticate the statement.");
-                var bankAccount = await _db.BankAccounts.SingleAsync(x =>
-                    x.Id == item.BankAccountId && x.CompanyId == CompanyId, token);
-                var providerRequest = new BankStatementOriginVerificationRequest(
-                    CompanyId, item.BankAccountId, item.SourceInstitution, bankAccount.AccountNo,
-                    item.StatementReference, item.PeriodStart, item.PeriodEnd, item.Sha256,
-                    item.ByteLength, item.OriginalBytes, req.ProviderEvidenceReference.Trim());
-                var providerResult = await _originVerifiers.VerifyAsync(
-                    req.ProviderCode, req.AuthenticationMethod, providerRequest, token);
-                var method = req.AuthenticationMethod switch
-                {
-                    BankStatementOriginAuthenticationMethod.TrustedBankApi => BankStatementAuthenticationMethod.TrustedBankApi,
-                    BankStatementOriginAuthenticationMethod.VerifiedDigitalSignature => BankStatementAuthenticationMethod.VerifiedDigitalSignature,
-                    _ => throw new InvalidOperationException("Only configured bank API or digital-signature providers can use this endpoint.")
-                };
-                var evidenceValidation = BankStatementEvidenceValidator.Validate(
-                    new BankStatementEvidenceEnvelope(
-                        CompanyId, item.Id, bankAccount.AccountNo, item.StatementReference,
-                        item.PeriodStart, item.PeriodEnd, item.OriginalBytes, item.ByteLength,
-                        item.MediaType, item.ParserVersion, item.Sha256, method, true,
-                        providerResult.EvidenceReference),
-                    new HashSet<Guid>(), new HashSet<string>());
-                if (!evidenceValidation.IsValid)
-                    throw new InvalidOperationException(evidenceValidation.Reason);
                 item.AuthenticationMethod = req.AuthenticationMethod;
                 item.AuthenticationEvidenceReference = providerResult.EvidenceReference;
                 item.AuthenticationProviderCode = providerResult.ProviderCode;
