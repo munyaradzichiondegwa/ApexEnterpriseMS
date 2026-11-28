@@ -106,6 +106,15 @@ public sealed class ExternalCashbookCsvParserTests
     }
 
     [Fact]
+    public void Rejects_multiple_reversal_rows_for_the_same_original_in_one_import()
+    {
+        Assert.Throws<InvalidOperationException>(() => Parse(Csv(
+            "TX-1,2026-01-02T00:00:00Z,,REV-1,First reversal,20,0,USD,CASH,true,ORIGINAL-1",
+            "TX-2,2026-01-03T00:00:00Z,,REV-2,Second reversal,20,0,USD,CASH,true,ORIGINAL-1"),
+            count: 2, debits: 40m, credits: 0m, opening: 100m, closing: 60m));
+    }
+
+    [Fact]
     public void Rejects_invalid_utf8_and_wrong_header()
     {
         Assert.Throws<InvalidOperationException>(() => Parse(new byte[] { 0xff, 0xfe, 0xfd }));
