@@ -107,8 +107,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     throw new InvalidOperationException("The source-owner authority evidence has not completed independent documentary review.");
                 if (!string.Equals(registration.ExternalSourceSystemCode, sourceCode, StringComparison.Ordinal) ||
                     !string.Equals(registration.ExternalAccountCode, accountCode, StringComparison.Ordinal) ||
-                    !string.Equals(registration.ExternalLedgerIdentifier, req.SourceLedgerIdentifier?.Trim(), StringComparison.Ordinal) ||
-                    !string.Equals(registration.SourceName, req.SourceSystemName.Trim(), StringComparison.Ordinal))
+                    !string.Equals(registration.ExternalLedgerIdentifier, req.SourceLedgerIdentifier?.Trim(), StringComparison.Ordinal))
                     throw new InvalidOperationException("The import source-system, ledger or account identity does not match the approved expected-source registration.");
                 if (!string.Equals(registration.ExternalCurrency, currency, StringComparison.Ordinal) ||
                     registration.ExternalCreditsIncreaseBalance != req.CreditsIncreaseBalance ||
