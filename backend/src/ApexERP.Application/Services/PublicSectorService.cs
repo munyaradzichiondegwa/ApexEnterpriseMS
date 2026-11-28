@@ -1042,6 +1042,12 @@ namespace ApexERP.Application.Services
                             throw new InvalidOperationException($"External cashbook source {expected.SourceCode} contains an invalid or out-of-period transaction.");
                         if (!HasValidExternalCashbookDisposition(row))
                             throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} has inconsistent match or exclusion disposition metadata.");
+                        // Reversal rows are not positive receipts/payments. Until the original
+                        // transaction and its reversal can be linked to a signed actual/reversal
+                        // chain across source periods, require independent exclusion so they can
+                        // never be recognised as ordinary cash actuals.
+                        if (row.IsReversal && row.Status != ExternalCashbookTransactionStatus.Excluded)
+                            throw new InvalidOperationException($"External cashbook reversal {row.ExternalTransactionId} must receive an independently reviewed disposition; it cannot be recognised as a positive cash actual.");
                         var duplicateEvidence = row.Status != ExternalCashbookTransactionStatus.Imported;
                         if (row.Status == ExternalCashbookTransactionStatus.Excluded &&
                             (row.ExcludedBy == batch.UploadedBy || row.ExcludedBy == batch.IndependentlyReviewedBy))
