@@ -13,7 +13,6 @@ namespace ApexERP.API.Controllers;
 public sealed record UploadExternalCashbookRequest(
     string SourceSystemCode,
     string SourceSystemName,
-    string SourceLedgerIdentifier,
     string SourceAccountCode,
     string StatementReference,
     string Currency,
@@ -26,7 +25,8 @@ public sealed record UploadExternalCashbookRequest(
     int TransactionCount,
     bool? CreditsIncreaseBalance,
     IFormFile File,
-    Guid? ExpectedCashSourceId = null);
+    Guid? ExpectedCashSourceId = null,
+    string SourceLedgerIdentifier = "");
 
 public sealed record ReviewExternalCashbookRequest(string EvidenceReference);
 public sealed record MatchExternalCashbookBankTransactionRequest(Guid BankTransactionId);
