@@ -517,7 +517,8 @@ namespace ApexERP.Infrastructure.Data
                     "char_length(\"PayloadSha256\") = 64 AND char_length(\"IdempotencyKey\") = 64");
             });
             modelBuilder.Entity<ZimbabweElectronicCommerceOperator>().HasIndex(x =>
-                new { x.CompanyId, x.OperatorLegalName, x.DomicileCountryCode }).IsUnique();
+                new { x.CompanyId, x.OperatorLegalName, x.DomicileCountryCode }).IsUnique()
+                .HasDatabaseName("UX_EcotOperator_CompanyNameCountry");
             modelBuilder.Entity<ZimbabweElectronicCommerceOperator>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_ZimbabweEcotOperators_Identity",
@@ -546,18 +547,24 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.OperatorId).OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_ZimbabweEcotRevenue_Operator");
             modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x => x.ReversalOfId)
-                .IsUnique().HasFilter("\"ReversalOfId\" IS NOT NULL");
+                .IsUnique().HasFilter("\"ReversalOfId\" IS NOT NULL")
+                .HasDatabaseName("UX_EcotRevenue_Reversal");
             modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>()
                 .HasOne<ZimbabweElectronicCommerceRevenueRecord>().WithMany()
                 .HasForeignKey(x => x.ReversalOfId).OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_ZimbabweEcotRevenue_Reversal");
             modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
-                new { x.CompanyId, x.OperatorId, x.TaxYear, x.TaxQuarter, x.ReturnVersion }).IsUnique();
+                new { x.CompanyId, x.OperatorId, x.TaxYear, x.TaxQuarter, x.ReturnVersion }).IsUnique()
+                .HasDatabaseName("UX_EcotFiling_OperatorPeriodVersion");
             modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
-                new { x.CompanyId, x.IdempotencyKey }).IsUnique();
+                new { x.CompanyId, x.IdempotencyKey }).IsUnique()
+                .HasDatabaseName("UX_EcotFiling_Idempotency");
             modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
                 new { x.CompanyId, x.SubmissionReference }).IsUnique()
-                .HasFilter("\"SubmissionReference\" IS NOT NULL");
+                .HasFilter("\"SubmissionReference\" IS NOT NULL")
+                .HasDatabaseName("UX_EcotFiling_SubmissionReference");
+            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x => x.OperatorId)
+                .HasDatabaseName("IX_EcotFiling_Operator");
             modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_ZimbabweEcotFilings_Period",
