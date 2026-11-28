@@ -521,7 +521,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ZimbabweElectronicCommerceOperator>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_ZimbabweEcotOperators_Identity",
-                    "length(trim(\"OperatorLegalName\")) > 0 AND length(\"DomicileCountryCode\") = 2 AND \"DomicileCountryCode\" <> 'ZW' AND \"OperatorKind\" IN (0, 1)");
+                    "length(trim(\"OperatorLegalName\")) > 0 AND length(\"DomicileCountryCode\") = 2 AND \"DomicileCountryCode\" <> 'ZW' AND length(trim(\"OperatorIdentityEvidenceReference\")) > 0 AND \"OperatorKind\" IN (0, 1)");
                 t.HasCheckConstraint("CK_ZimbabweEcotOperators_Representative",
                     "\"RepresentativeCountryCode\" IS NULL OR length(\"RepresentativeCountryCode\") = 2");
             });
