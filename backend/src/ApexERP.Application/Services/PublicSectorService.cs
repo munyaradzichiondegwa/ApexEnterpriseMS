@@ -905,6 +905,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"External cashbook source {expected.SourceCode} has no complete, independently reviewed registration.");
                 var batches = await _db.ExternalCashbookImportBatches.Where(x =>
                     x.CompanyId == companyId && x.ExpectedCashSourceId == expected.Id &&
+                    x.Status != ExternalCashbookImportStatus.Rejected &&
                     x.PeriodStart >= periodStart && x.PeriodEnd <= periodEnd)
                     .OrderBy(x => x.PeriodStart).ThenBy(x => x.PeriodEnd).ToListAsync(ct);
                 if (batches.Count == 0)
