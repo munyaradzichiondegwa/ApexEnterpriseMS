@@ -75,7 +75,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "TaxYear", "TaxPeriod", "ReturnVersion").IsUnique();
-                    b.HasIndex("CompanyId", "IdempotencyKey").IsUnique();
+                    b.HasIndex("CompanyId", "IdempotencyKey").IsUnique()
+                        .HasDatabaseName("UX_EcotFiling_Idempotency");
                     b.HasIndex("CompanyId", "SubmissionReference").IsUnique()
                         .HasFilter("\"SubmissionReference\" IS NOT NULL");
                     b.ToTable("ZimbabweDswtFilings", t =>
@@ -158,7 +159,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("CompanyId", "OperatorLegalName", "DomicileCountryCode").IsUnique();
+                    b.HasIndex("CompanyId", "OperatorLegalName", "DomicileCountryCode").IsUnique()
+                        .HasDatabaseName("UX_EcotOperator_CompanyNameCountry");
                     b.ToTable("ZimbabweElectronicCommerceOperators", t =>
                         {
                             t.HasCheckConstraint("CK_ZimbabweEcotOperators_Identity", "length(trim(\"OperatorLegalName\")) > 0 AND length(\"DomicileCountryCode\") = 2 AND \"DomicileCountryCode\" <> 'ZW' AND length(trim(\"OperatorIdentityEvidenceReference\")) > 0 AND \"OperatorKind\" IN (0, 1)");
@@ -196,11 +198,13 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("CompanyId", "OperatorId", "SourceReference").IsUnique();
+                    b.HasIndex("CompanyId", "OperatorId", "SourceReference").IsUnique()
+                        .HasDatabaseName("UX_EcotRevenue_OperatorSource");
                     b.HasIndex("CompanyId", "OperatorId", "TaxYear", "TaxQuarter", "Status")
-                        .HasDatabaseName("IX_EcotRevenue_Company_Operator_Period_Status");
-                    b.HasIndex("OperatorId");
-                    b.HasIndex("ReversalOfId").IsUnique().HasFilter("\"ReversalOfId\" IS NOT NULL");
+                        .HasDatabaseName("IX_EcotRevenue_OperatorPeriodStatus");
+                    b.HasIndex("OperatorId").HasDatabaseName("IX_EcotRevenue_Operator");
+                    b.HasIndex("ReversalOfId").IsUnique().HasFilter("\"ReversalOfId\" IS NOT NULL")
+                        .HasDatabaseName("UX_EcotRevenue_Reversal");
                     b.ToTable("ZimbabweElectronicCommerceRevenueRecords", t =>
                         {
                             t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Amounts", "\"GrossRevenue\" > 0 AND \"TaxableGrossRevenue\" >= 0 AND \"TaxableGrossRevenue\" <= \"GrossRevenue\" AND \"TaxRate\" IN (0, 0.05) AND \"TaxLiability\" >= 0");
@@ -258,10 +262,12 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("CompanyId", "OperatorId", "TaxYear", "TaxQuarter", "ReturnVersion").IsUnique();
+                    b.HasIndex("CompanyId", "OperatorId", "TaxYear", "TaxQuarter", "ReturnVersion").IsUnique()
+                        .HasDatabaseName("UX_EcotFiling_OperatorPeriodVersion");
                     b.HasIndex("CompanyId", "IdempotencyKey").IsUnique();
-                    b.HasIndex("CompanyId", "SubmissionReference").IsUnique().HasFilter("\"SubmissionReference\" IS NOT NULL");
-                    b.HasIndex("OperatorId");
+                    b.HasIndex("CompanyId", "SubmissionReference").IsUnique().HasFilter("\"SubmissionReference\" IS NOT NULL")
+                        .HasDatabaseName("UX_EcotFiling_SubmissionReference");
+                    b.HasIndex("OperatorId").HasDatabaseName("IX_EcotFiling_Operator");
                     b.ToTable("ZimbabweElectronicCommerceFilings", t =>
                         {
                             t.HasCheckConstraint("CK_ZimbabweEcotFilings_Period", "\"TaxYear\" >= 2026 AND \"TaxQuarter\" BETWEEN 1 AND 4 AND \"ReturnVersion\" >= 1 AND \"Currency\" = 'USD'");
