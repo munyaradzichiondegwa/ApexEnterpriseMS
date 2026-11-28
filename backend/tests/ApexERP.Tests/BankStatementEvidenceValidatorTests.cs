@@ -96,7 +96,31 @@ public sealed class BankStatementEvidenceValidatorTests
     }
 
     [Fact]
-    public void Validate_AcceptsProviderMethodsOnlyAfterServerVerifierConfirmsOrigin()
+    public void ValidateProvider_AcceptsProviderMethodsOnlyWithTypedServerVerifierResult()
+    {
+        var digest = Convert.ToHexString(SHA256.HashData(Bytes)).ToLowerInvariant();
+        var apiEnvelope = Envelope(method: BankStatementAuthenticationMethod.TrustedBankApi,
+            verified: false);
+        var signatureEnvelope = Envelope(method: BankStatementAuthenticationMethod.VerifiedDigitalSignature,
+            verified: false);
+        var apiProof = new BankStatementOriginVerificationResult(
+            true, "TESTBANK", digest, "provider-proof:statement-2026-12", "Verified by server adapter.");
+        var signatureProof = new BankStatementOriginVerificationResult(
+            true, "TESTBANK", digest, "signature-proof:statement-2026-12", "Signature verified by server adapter.");
+        apiEnvelope = apiEnvelope with { AuthenticationEvidenceReference = apiProof.EvidenceReference };
+        signatureEnvelope = signatureEnvelope with { AuthenticationEvidenceReference = signatureProof.EvidenceReference };
+
+        var api = BankStatementEvidenceValidator.ValidateProvider(
+            apiEnvelope, new HashSet<Guid>(), new HashSet<string>(), apiProof);
+        var signature = BankStatementEvidenceValidator.ValidateProvider(
+            signatureEnvelope, new HashSet<Guid>(), new HashSet<string>(), signatureProof);
+
+        Assert.True(api.IsValid);
+        Assert.True(signature.IsValid);
+    }
+
+    [Fact]
+    public void Validate_RejectsCallerSuppliedProviderVerifiedFlagWithoutTypedProof()
     {
         var api = BankStatementEvidenceValidator.Validate(
             Envelope(method: BankStatementAuthenticationMethod.TrustedBankApi, verified: true),
@@ -105,8 +129,9 @@ public sealed class BankStatementEvidenceValidatorTests
             Envelope(method: BankStatementAuthenticationMethod.VerifiedDigitalSignature, verified: true),
             new HashSet<Guid>(), new HashSet<string>());
 
-        Assert.True(api.IsValid);
-        Assert.True(signature.IsValid);
+        Assert.False(api.IsValid);
+        Assert.False(signature.IsValid);
+        Assert.Contains("caller-supplied provider verification flag", api.Reason);
     }
 
     [Fact]
