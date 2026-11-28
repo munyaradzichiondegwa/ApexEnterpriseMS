@@ -1,6 +1,6 @@
 # IPSAS 24 external cashbook interchange contract
 
-**Status:** Engineering contract baseline; adapter and runtime integration are not implemented by this document.  
+**Status:** Contract baseline with a persisted CSV evidence adapter implemented; governed source registration, source-owner identity verification and certified IPSAS 24 integration remain open.  
 **Applies to:** External government cashbooks and subledgers that provide cashbook transaction populations for IPSAS 24 cash-budget actual reconciliation.
 
 ## 1. Purpose and non-goals
@@ -119,4 +119,10 @@ The entity/source owner must supply and approve the actual source export layout,
 
 ## 11. Current ApexERP boundary
 
-ApexERP already supports external bank-statement CSV evidence with independent bank confirmation, and its IPSAS 24 source register revalidates in-app bank, AR and AP populations. This cashbook contract is a design baseline only. It must not be represented as a deployed external cashbook integration or used to mark external source ingestion complete.
+ApexERP now has a persisted external cashbook CSV evidence adapter, independent batch-review workflow, retained original bytes and hashes, parser revalidation, immutable source rows, reversal controls, and one-to-one corroborating matches to posted bank transactions, AR receipts and AP payments. It is a functioning evidence-import capability, not a certified source-to-budget-actual integration.
+
+A separate IPSAS 24 expected-cash-source register already exists. It supports company/budget-scoped source definitions, preparer submission, independent approval, period submissions, record-level reconciliation, reason-coded exclusions and completeness certification. However, its current source kinds and source identity rules describe internal bank-account and AR/AP control-account populations. It does not yet bind an external cashbook import to a governed external-system/account registration or record and verify the external source owner's identity and authority.
+
+The next implementation must extend this existing register and its approval lifecycle rather than create a parallel registry. At minimum, the extension must bind an external system and ledger/account identity to the approved company, budget version, reporting-entity scope, currency, balance convention and effective period; retain source-owner identity/authority evidence and its verification status; prevent the uploader or preparer from approving the source; and require the approved registration when an import is uploaded. A free-text owner name or evidence reference alone is not identity verification. Until a verifiable source-owner process and source-system-specific export semantics are supplied, registration must remain pending and imports must not qualify for certified IPSAS 24 source completeness.
+
+Do not mark external cashbook ingestion complete, include its rows as budget actuals, or allow it to satisfy source completeness solely because a file parsed, a batch was authenticated or a bank/AR/AP match was recorded.
