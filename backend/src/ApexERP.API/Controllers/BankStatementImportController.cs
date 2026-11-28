@@ -255,13 +255,13 @@ public sealed class BankStatementImportController : ApiControllerBase
                 BankStatementOriginAuthenticationMethod.VerifiedDigitalSignature => BankStatementAuthenticationMethod.VerifiedDigitalSignature,
                 _ => throw new InvalidOperationException("Unsupported provider authentication method.")
             };
-            var evidenceValidation = BankStatementEvidenceValidator.Validate(
+            var evidenceValidation = BankStatementEvidenceValidator.ValidateProvider(
                 new BankStatementEvidenceEnvelope(
                     CompanyId, snapshot.Id, bankAccount.AccountNo, snapshot.StatementReference,
                     snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.OriginalBytes, snapshot.ByteLength,
-                    snapshot.MediaType, snapshot.ParserVersion, snapshot.Sha256, method, true,
+                    snapshot.MediaType, snapshot.ParserVersion, snapshot.Sha256, method, false,
                     providerResult.EvidenceReference),
-                new HashSet<Guid>(), new HashSet<string>());
+                new HashSet<Guid>(), new HashSet<string>(), providerResult);
             if (!evidenceValidation.IsValid)
                 throw new InvalidOperationException(evidenceValidation.Reason);
 
