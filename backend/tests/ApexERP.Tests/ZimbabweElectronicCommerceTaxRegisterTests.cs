@@ -30,7 +30,7 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterTests
         var operatorProfile = await register.CreateOperatorAsync(companyId,
             new ZimbabweEcotOperatorRequest(
                 "Foreign Digital Platform Ltd", "GB", "ECOT-OP-001",
-                ZimbabweDigitalOperatorKind.ElectronicCommerceOperator));
+                ZimbabweDigitalOperatorKind.ElectronicCommerceOperator, "Companies registry extract and domicile evidence"));
 
         var revenue = await register.RecordRevenueAsync(companyId, operatorProfile.Id,
             new ZimbabweEcotRevenueRequest(
@@ -101,7 +101,7 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterTests
         var operatorProfile = await register.CreateOperatorAsync(companyId,
             new ZimbabweEcotOperatorRequest(
                 "Foreign Media Platform Ltd", "ZA", "ECOT-OP-002",
-                ZimbabweDigitalOperatorKind.SatelliteBroadcastingService));
+                ZimbabweDigitalOperatorKind.SatelliteBroadcastingService, "Foreign operator registration evidence"));
         var record = await register.RecordRevenueAsync(companyId, operatorProfile.Id,
             new ZimbabweEcotRevenueRequest(
                 "INV-LEGACY-001", new DateTime(2025, 12, 15, 0, 0, 0, DateTimeKind.Utc),
