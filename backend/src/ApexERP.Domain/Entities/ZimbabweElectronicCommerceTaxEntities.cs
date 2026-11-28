@@ -41,6 +41,7 @@ public sealed class ZimbabweElectronicCommerceOperator : TenantEntity
     public string OperatorLegalName { get; set; } = string.Empty;
     public string DomicileCountryCode { get; set; } = string.Empty;
     public string? OperatorTin { get; set; }
+    public string OperatorIdentityEvidenceReference { get; set; } = string.Empty;
     public ZimbabweDigitalOperatorKind OperatorKind { get; set; }
     public string? ResidentRepresentativeName { get; set; }
     public string? ResidentRepresentativeTin { get; set; }
