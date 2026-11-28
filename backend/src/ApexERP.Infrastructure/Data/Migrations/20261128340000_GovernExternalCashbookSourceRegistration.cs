@@ -78,10 +78,35 @@ public sealed class GovernExternalCashbookSourceRegistration : Migration
             principalTable: "PublicSectorExpectedCashSources",
             principalColumn: "Id",
             onDelete: ReferentialAction.Restrict);
+
+        migrationBuilder.Sql("""
+            CREATE OR REPLACE FUNCTION prevent_approved_expected_cash_source_mutation()
+            RETURNS trigger AS $source_registry$
+            BEGIN
+                IF TG_OP = 'DELETE' THEN
+                    RAISE EXCEPTION 'Expected cash-source registrations are retained and cannot be deleted';
+                END IF;
+                IF OLD."Status" = 'Approved' AND
+                   (to_jsonb(NEW) - ARRAY['UpdatedAt','UpdatedBy']) IS DISTINCT FROM
+                   (to_jsonb(OLD) - ARRAY['UpdatedAt','UpdatedBy']) THEN
+                    RAISE EXCEPTION 'Approved expected cash-source registrations are immutable; create a new effective-dated registration';
+                END IF;
+                RETURN NEW;
+            END;
+            $source_registry$ LANGUAGE plpgsql;
+
+            CREATE TRIGGER TR_ExpectedCashSource_ApprovedImmutable
+            BEFORE UPDATE OR DELETE ON "PublicSectorExpectedCashSources"
+            FOR EACH ROW EXECUTE FUNCTION prevent_approved_expected_cash_source_mutation();
+            """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS TR_ExpectedCashSource_ApprovedImmutable ON "PublicSectorExpectedCashSources";
+            DROP FUNCTION IF EXISTS prevent_approved_expected_cash_source_mutation();
+            """);
         migrationBuilder.DropForeignKey(
             name: "FK_ExternalCashbookBatch_ExpectedCashSource",
             table: "ExternalCashbookImportBatches");
