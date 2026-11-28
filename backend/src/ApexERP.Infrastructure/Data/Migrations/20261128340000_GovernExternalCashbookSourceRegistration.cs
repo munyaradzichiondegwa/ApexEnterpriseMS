@@ -60,6 +60,13 @@ public sealed class GovernExternalCashbookSourceRegistration : Migration
             table: "ExternalCashbookImportBatches",
             type: "uuid",
             nullable: true);
+        migrationBuilder.AddColumn<string>(
+            name: "SourceLedgerIdentifier",
+            table: "ExternalCashbookImportBatches",
+            type: "character varying(160)",
+            maxLength: 160,
+            nullable: false,
+            defaultValue: "");
         migrationBuilder.CreateIndex(
             name: "IX_ExternalCashbookBatch_ExpectedCashSource",
             table: "ExternalCashbookImportBatches",
@@ -83,6 +90,9 @@ public sealed class GovernExternalCashbookSourceRegistration : Migration
             table: "ExternalCashbookImportBatches");
         migrationBuilder.DropColumn(
             name: "ExpectedCashSourceId",
+            table: "ExternalCashbookImportBatches");
+        migrationBuilder.DropColumn(
+            name: "SourceLedgerIdentifier",
             table: "ExternalCashbookImportBatches");
         migrationBuilder.DropCheckConstraint(
             name: "CK_ExpectedCashSource_ExternalRegistration",
