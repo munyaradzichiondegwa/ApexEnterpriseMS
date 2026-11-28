@@ -377,6 +377,11 @@ namespace ApexERP.Infrastructure.Data
 
             // ---- Unique/business indexes ----
             modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique().HasDatabaseName("UX_ExternalCashbookBatch_StatementIdentity");
+            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.ExpectedCashSourceId })
+                .HasDatabaseName("IX_ExternalCashbookBatch_ExpectedCashSource");
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .HasOne<PublicSectorExpectedCashSource>().WithMany().HasForeignKey(x => x.ExpectedCashSourceId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookBatch_ExpectedCashSource");
             modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.PeriodStart, x.PeriodEnd })
                 .HasDatabaseName("IX_ExternalCashbookBatch_SourcePeriod");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.ExternalTransactionId }).IsUnique()
@@ -403,6 +408,17 @@ namespace ApexERP.Infrastructure.Data
                 .Property(x => x.Sha256).HasMaxLength(64);
             modelBuilder.Entity<ExternalCashbookImportBatch>()
                 .Property(x => x.IndependentEvidenceReference).HasMaxLength(1000);
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.ExternalSourceSystemCode).HasMaxLength(80);
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.ExternalLedgerIdentifier).HasMaxLength(160);
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.ExternalAccountCode).HasMaxLength(100);
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.ExternalCurrency).HasMaxLength(3);
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerName).HasMaxLength(160);
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerRole).HasMaxLength(120);
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerWorkContact).HasMaxLength(200);
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerAuthorityEvidenceReference).HasMaxLength(1000);
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerAuthorityReviewStatus).HasMaxLength(40);
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().HasCheckConstraint("CK_ExpectedCashSource_ExternalRegistration",
+                "(\"SourceKind\" <> 'ExternalCashbook') OR (length(trim(\"ExternalSourceSystemCode\")) > 0 AND length(trim(\"ExternalLedgerIdentifier\")) > 0 AND length(trim(\"ExternalAccountCode\")) > 0 AND char_length(\"ExternalCurrency\") = 3 AND \"ExternalCreditsIncreaseBalance\" IS NOT NULL AND length(trim(\"SourceOwnerName\")) > 0 AND length(trim(\"SourceOwnerRole\")) > 0 AND length(trim(\"SourceOwnerWorkContact\")) > 0 AND length(trim(\"SourceOwnerAuthorityEvidenceReference\")) > 0)");
             modelBuilder.Entity<ExternalCashbookImportBatch>()
                 .HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique();
             modelBuilder.Entity<ExternalCashbookImportBatch>()
@@ -1293,6 +1309,16 @@ namespace ApexERP.Infrastructure.Data
                     if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
                         throw new InvalidOperationException("Imported bank statement transaction source data is immutable.");
                 }
+            }
+
+            foreach (var entry in ChangeTracker.Entries<PublicSectorExpectedCashSource>())
+            {
+                if (entry.State == EntityState.Deleted)
+                    throw new InvalidOperationException("Expected cash-source registrations are retained as audit evidence and cannot be deleted.");
+                if (entry.State == EntityState.Modified &&
+                    entry.Property(x => x.Status).OriginalValue == "Approved" &&
+                    entry.Properties.Any(p => p.IsModified && p.Metadata.Name is not (nameof(BaseEntity.UpdatedAt) or nameof(BaseEntity.UpdatedBy))))
+                    throw new InvalidOperationException("Approved expected cash-source registrations are immutable. Create a new effective-dated registration revision.");
             }
 
             foreach (var entry in ChangeTracker.Entries<ExternalCashbookImportBatch>())
