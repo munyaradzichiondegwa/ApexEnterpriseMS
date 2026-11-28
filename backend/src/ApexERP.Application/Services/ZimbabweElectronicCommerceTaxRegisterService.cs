@@ -61,6 +61,8 @@ public sealed record ZimbabweEcotQuarterlySummary(
     IReadOnlyList<string> PreparationBlockers,
     IReadOnlyList<ZimbabweElectronicCommerceRevenueRecord> Records);
 
+public sealed record ZimbabweEcotRevenueReversalRequest(
+    string ReversalSourceReference, string Reason, string EvidenceReference);
 public sealed record ZimbabweEcotFilingPreparationRequest(int TaxYear, int Quarter, int ReturnVersion);
 public sealed record ZimbabweEcotFilingSubmissionRequest(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference);
 public sealed record ZimbabweEcotFilingAcknowledgementRequest(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference);
@@ -264,15 +266,66 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
         return record;
     }
 
+    public async Task<ZimbabweElectronicCommerceRevenueRecord> ReverseRevenueAsync(
+        Guid companyId, Guid operatorId, Guid revenueRecordId,
+        ZimbabweEcotRevenueReversalRequest request, CancellationToken ct = default)
+    {
+        _ = await FindOperatorAsync(companyId, operatorId, ct);
+        var original = await _db.ZimbabweElectronicCommerceRevenueRecords.FirstOrDefaultAsync(x =>
+            x.Id == revenueRecordId && x.CompanyId == companyId && x.OperatorId == operatorId &&
+            x.Status == ZimbabweEcotRevenueStatus.Recorded, ct)
+            ?? throw new InvalidOperationException("Only an active revenue record belonging to this operator can be reversed.");
+        var reversalReference = Required(request.ReversalSourceReference, "A unique reversal source reference is required.");
+        var reason = Required(request.Reason, "A reason is required for the revenue reversal.");
+        var evidence = Required(request.EvidenceReference, "Evidence supporting the reversal is required.");
+        if (await _db.ZimbabweElectronicCommerceRevenueRecords.AnyAsync(x =>
+            x.CompanyId == companyId && x.ReversalOfId == original.Id, ct))
+            throw new InvalidOperationException("This ECOT revenue record already has a reversal.");
+        if (await _db.ZimbabweElectronicCommerceRevenueRecords.AnyAsync(x =>
+            x.CompanyId == companyId && x.OperatorId == operatorId &&
+            x.SourceReference == reversalReference, ct))
+            throw new InvalidOperationException("The reversal source reference has already been recorded.");
+
+        var reversal = new ZimbabweElectronicCommerceRevenueRecord
+        {
+            CompanyId = companyId, OperatorId = operatorId,
+            SourceReference = reversalReference, RevenueDate = original.RevenueDate,
+            CustomerName = original.CustomerName, CustomerCountryCode = original.CustomerCountryCode,
+            Currency = original.Currency, GrossRevenue = original.GrossRevenue,
+            TaxableGrossRevenue = original.TaxableGrossRevenue, TaxRate = original.TaxRate,
+            TaxLiability = original.TaxLiability,
+            CustomerResidentInZimbabwe = original.CustomerResidentInZimbabwe,
+            ExcludedByIncomeTaxActSection12 = original.ExcludedByIncomeTaxActSection12,
+            ExclusionLegalReference = original.ExclusionLegalReference,
+            RequiresLegacyThresholdReview = original.RequiresLegacyThresholdReview,
+            TaxTreatmentReason = $"Reversal of {original.SourceReference}: {reason}",
+            EvidenceReference = evidence, TaxYear = original.TaxYear, TaxQuarter = original.TaxQuarter,
+            Status = ZimbabweEcotRevenueStatus.Reversed, ReversalOfId = original.Id,
+            ReversalReason = reason, CreatedBy = _db.CurrentUserId
+        };
+        _db.ZimbabweElectronicCommerceRevenueRecords.Add(reversal);
+        _audit.Record(companyId, _db.CurrentUserId, "ZimbabweEcot.RevenueReversed", "Tax",
+            nameof(ZimbabweElectronicCommerceRevenueRecord), reversal.Id, null,
+            new { OriginalRevenueRecordId = original.Id, OriginalSourceReference = original.SourceReference,
+                ReversalSourceReference = reversal.SourceReference, reversal.ReversalReason,
+                reversal.EvidenceReference, original.TaxYear, original.TaxQuarter });
+        await _db.SaveChangesAsync(ct);
+        return reversal;
+    }
+
     public async Task<ZimbabweEcotQuarterlySummary> GenerateQuarterlySummaryAsync(
         Guid companyId, Guid operatorId, int taxYear, int quarter, CancellationToken ct = default)
     {
         var item = await FindOperatorAsync(companyId, operatorId, ct);
         var period = ZimbabweElectronicCommerceTaxCalendar.GetPeriod(taxYear, quarter);
+        var reversedOriginalIds = await _db.ZimbabweElectronicCommerceRevenueRecords.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && x.OperatorId == operatorId &&
+                x.Status == ZimbabweEcotRevenueStatus.Reversed && x.ReversalOfId.HasValue)
+            .Select(x => x.ReversalOfId!.Value).ToListAsync(ct);
         var records = await _db.ZimbabweElectronicCommerceRevenueRecords.AsNoTracking()
             .Where(x => x.CompanyId == companyId && x.OperatorId == operatorId &&
                 x.TaxYear == taxYear && x.TaxQuarter == quarter &&
-                x.Status == ZimbabweEcotRevenueStatus.Recorded)
+                x.Status == ZimbabweEcotRevenueStatus.Recorded && !reversedOriginalIds.Contains(x.Id))
             .OrderBy(x => x.RevenueDate).ThenBy(x => x.SourceReference).ToListAsync(ct);
         var legacy = records.Where(x => x.RequiresLegacyThresholdReview).ToList();
         var taxable = records.Where(x => !x.RequiresLegacyThresholdReview && x.TaxLiability > 0m).ToList();
