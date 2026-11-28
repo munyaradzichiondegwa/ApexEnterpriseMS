@@ -497,18 +497,18 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ExternalCashbookTransferPair>().Property(x => x.EvidenceReference).HasMaxLength(1000);
             modelBuilder.Entity<ExternalCashbookTransferPair>()
                 .HasIndex(x => new { x.CompanyId, x.FromTransactionId }).IsUnique()
-                .HasFilter("\\"Status\\" <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_From_Active");
+                .HasFilter("\\u0022Status\\u0022 <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_From_Active");
             modelBuilder.Entity<ExternalCashbookTransferPair>()
                 .HasIndex(x => new { x.CompanyId, x.ToTransactionId }).IsUnique()
-                .HasFilter("\\"Status\\" <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_To_Active");
+                .HasFilter("\\u0022Status\\u0022 <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_To_Active");
             modelBuilder.Entity<ExternalCashbookTransferPair>()
                 .HasIndex(x => new { x.CompanyId, x.WorkflowRequestId }).IsUnique()
                 .HasDatabaseName("UX_ExternalCashbookTransferPair_Workflow");
             modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", "\\"FromTransactionId\\" <> \\"ToTransactionId\\"")
-                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Amount", "\\"Amount\\" > 0")
-                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Identity", "length(trim(\\"TransferReference\\")) > 0 AND length(\\"Currency\\") = 3 AND length(trim(\\"EvidenceReference\\")) > 0")
-                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Decision", "(\\"Status\\" = 0 AND \\"ApprovedBy\\" IS NULL AND \\"ApprovedAt\\" IS NULL AND \\"RejectedBy\\" IS NULL AND \\"RejectedAt\\" IS NULL) OR (\\"Status\\" = 1 AND \\"ApprovedBy\\" IS NOT NULL AND \\"ApprovedAt\\" IS NOT NULL AND \\"RejectedBy\\" IS NULL AND \\"RejectedAt\\" IS NULL) OR (\\"Status\\" = 2 AND \\"ApprovedBy\\" IS NULL AND \\"ApprovedAt\\" IS NULL AND \\"RejectedBy\\" IS NOT NULL AND \\"RejectedAt\\" IS NOT NULL)");
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", "\\u0022FromTransactionId\\u0022 <> \\u0022ToTransactionId\\u0022")
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Amount", "\\u0022Amount\\u0022 > 0")
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Identity", "length(trim(\\u0022TransferReference\\u0022)) > 0 AND length(\\u0022Currency\\u0022) = 3 AND length(trim(\\u0022EvidenceReference\\u0022)) > 0")
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Decision", "(\\u0022Status\\u0022 = 0 AND \\u0022ApprovedBy\\u0022 IS NULL AND \\u0022ApprovedAt\\u0022 IS NULL AND \\u0022RejectedBy\\u0022 IS NULL AND \\u0022RejectedAt\\u0022 IS NULL) OR (\\u0022Status\\u0022 = 1 AND \\u0022ApprovedBy\\u0022 IS NOT NULL AND \\u0022ApprovedAt\\u0022 IS NOT NULL AND \\u0022RejectedBy\\u0022 IS NULL AND \\u0022RejectedAt\\u0022 IS NULL) OR (\\u0022Status\\u0022 = 2 AND \\u0022ApprovedBy\\u0022 IS NULL AND \\u0022ApprovedAt\\u0022 IS NULL AND \\u0022RejectedBy\\u0022 IS NOT NULL AND \\u0022RejectedAt\\u0022 IS NOT NULL)");
             modelBuilder.Entity<ExternalCashbookTransferPair>()
                 .HasOne<ExternalCashbookImportedTransaction>().WithMany().HasForeignKey(x => x.FromTransactionId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransferPair_FromTransaction");
