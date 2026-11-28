@@ -4226,11 +4226,14 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("CompanyId", "ImportBatchId", "Status");
                     b.HasIndex("CompanyId", "ImportBatchId", "ExternalTransactionId").IsUnique();
                     b.HasIndex("CompanyId", "ImportBatchId", "TransactionFingerprint").IsUnique();
+                    b.HasIndex("MatchedBankTransactionId").IsUnique()
+                        .HasFilter("\"MatchedBankTransactionId\" IS NOT NULL");
                     b.ToTable("ExternalCashbookImportedTransactions", t =>
                         {
                             t.HasCheckConstraint("CK_ExternalCashbookTransaction_Amounts", "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)");
                             t.HasCheckConstraint("CK_ExternalCashbookTransaction_SourceLine", "\"SourceLineNumber\" > 1");
                             t.HasCheckConstraint("CK_ExternalCashbookTransaction_Identity", "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64");
+                            t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
                         });
                 });
 
