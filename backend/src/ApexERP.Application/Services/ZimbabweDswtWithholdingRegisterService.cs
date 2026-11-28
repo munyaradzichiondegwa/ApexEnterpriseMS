@@ -314,15 +314,32 @@ public sealed class ZimbabweDswtWithholdingRegisterService
     {
         if (remittedAt == default || string.IsNullOrWhiteSpace(evidenceReference))
             throw new ArgumentException("A remittance date and bank/ZIMRA evidence reference are required.");
-        var record = await _db.ZimbabweDswtWithholdingRecords.FirstOrDefaultAsync(
-            x => x.CompanyId == companyId && x.Id == recordId, ct)
-            ?? throw new InvalidOperationException("DSWT record not found in this company.");
-        if (record.Status != ZimbabweDswtRecordStatus.CertificateIssued)
-            throw new InvalidOperationException("Only certificate-issued withholding can be marked as remitted.");
-        if (remittedAt < record.WithheldAt || (record.CertificateIssuedAt.HasValue && remittedAt < record.CertificateIssuedAt.Value))
-            throw new InvalidOperationException("The ZIMRA remittance date cannot precede the withholding or certificate issue date.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"dswt-remittance:{companyId:N}:{recordId:N}", token);
+            var record = await _db.ZimbabweDswtWithholdingRecords.FirstOrDefaultAsync(
+                x => x.CompanyId == companyId && x.Id == recordId, token)
+                ?? throw new InvalidOperationException("DSWT record not found in this company.");
+            if (record.Status != ZimbabweDswtRecordStatus.CertificateIssued)
+                throw new InvalidOperationException("Only certificate-issued withholding can be marked as remitted.");
+            if (remittedAt < record.WithheldAt || (record.CertificateIssuedAt.HasValue && remittedAt < record.CertificateIssuedAt.Value))
+                throw new InvalidOperationException("The ZIMRA remittance date cannot precede the withholding or certificate issue date.");
 
-        record.RemittedToZimraAt = remittedAt;
+            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                ?? throw new InvalidOperationException("Company not found.");
+            if (string.IsNullOrWhiteSpace(company.ZimbabweTaxpayerTin))
+                throw new InvalidOperationException("The company's ZIMRA TIN must be configured before recording a statutory remittance.");
+            var currentSummary = await GenerateMonthlyReturnSummaryAsync(
+                companyId, record.TaxPeriodYear, record.TaxPeriodMonth, company.ZimbabweTaxpayerTin, token);
+            var confirmedFiling = await _db.ZimbabweDswtFilings
+                .Where(x => x.CompanyId == companyId && x.TaxYear == record.TaxPeriodYear &&
+                    x.TaxPeriod == record.TaxPeriodMonth && x.Status == ZimbabweDswtFilingStatus.PaymentConfirmed)
+                .OrderByDescending(x => x.ReturnVersion)
+                .FirstOrDefaultAsync(token);
+            ZimbabweDswtRemittanceValidator.EnsureValid(
+                confirmedFiling, currentSummary, remittedAt, evidenceReference);
+
+            record.RemittedToZimraAt = remittedAt;
         record.EvidenceReference = string.IsNullOrWhiteSpace(record.EvidenceReference)
             ? evidenceReference.Trim()
             : $"{record.EvidenceReference}; ZIMRA remittance: {evidenceReference.Trim()}";
@@ -330,8 +347,9 @@ public sealed class ZimbabweDswtWithholdingRegisterService
         _audit.Record(companyId, _db.CurrentUserId, "Dswt.RemittedToZimra", "Tax",
             nameof(ZimbabweDswtWithholdingRecord), record.Id, null,
             new { record.RemittedToZimraAt, EvidenceReference = evidenceReference.Trim() });
-        await _db.SaveChangesAsync(ct);
-        return record;
+            await _db.SaveChangesAsync(token);
+            return record;
+        }, ct);
     }
 
 
