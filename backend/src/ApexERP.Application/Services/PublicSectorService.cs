@@ -865,10 +865,19 @@ namespace ApexERP.Application.Services
             Guid companyId, ExternalCashbookImportBatch batch, CancellationToken ct)
         {
             if (batch.CompanyId != companyId || batch.Status != ExternalCashbookImportStatus.Authenticated ||
+                !batch.ReviewWorkflowId.HasValue ||
                 !batch.IndependentlyReviewedBy.HasValue || !batch.IndependentlyReviewedAt.HasValue ||
                 string.IsNullOrWhiteSpace(batch.IndependentEvidenceReference) ||
                 batch.UploadedBy == batch.IndependentlyReviewedBy)
                 throw new InvalidOperationException("An independently authenticated external cashbook batch is required.");
+            var approvedReview = await _db.WorkflowRequests.AnyAsync(x =>
+                x.Id == batch.ReviewWorkflowId.Value && x.CompanyId == companyId &&
+                x.RequestType == "ExternalCashbookImportBatch" && x.ReferenceId == batch.Id &&
+                x.SubmittedBy == batch.UploadedBy && x.Status == WorkflowStatus.Approved &&
+                x.Approvals.Any(a => a.CompanyId == companyId && a.Approved &&
+                    a.ApproverId == batch.IndependentlyReviewedBy.Value), ct);
+            if (!approvedReview)
+                throw new InvalidOperationException("The external cashbook batch lacks its approved, independent workflow decision.");
             var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(batch.OriginalBytes)).ToLowerInvariant();
             if (batch.ByteLength != batch.OriginalBytes.LongLength || !string.Equals(digest, batch.Sha256, StringComparison.Ordinal))
                 throw new InvalidOperationException("The external cashbook source bytes failed their retained length or SHA-256 integrity check.");
