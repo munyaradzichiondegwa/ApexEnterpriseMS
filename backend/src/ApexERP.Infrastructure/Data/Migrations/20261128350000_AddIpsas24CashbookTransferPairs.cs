@@ -200,6 +200,8 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                         RAISE EXCEPTION 'Transfer legs must have opposite cash-flow directions under each account balance convention';
                     END IF;
                     IF outgoing.source_workflow_id IS NULL OR incoming.source_workflow_id IS NULL OR
+                       outgoing.authenticator_id IS NULL OR incoming.authenticator_id IS NULL OR
+                       outgoing.authenticator_id = outgoing.uploader_id OR incoming.authenticator_id = incoming.uploader_id OR
                        length(trim(outgoing.source_auth_evidence)) = 0 OR length(trim(incoming.source_auth_evidence)) = 0 OR
                        NOT EXISTS (
                            SELECT 1 FROM "WorkflowRequests" w
@@ -208,6 +210,8 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                              AND w."RequestType" = 'ExternalCashbookImportBatch' AND w."ReferenceId" = outgoing."ImportBatchId"
                              AND w."SubmittedBy" = outgoing.uploader_id AND w."Status" = 1
                              AND a."ApproverId" = outgoing.authenticator_id AND a."Approved" = true
+                             AND EXISTS (SELECT 1 FROM "Users" u WHERE u."Id" = outgoing.authenticator_id
+                                           AND u."CompanyId" = NEW."CompanyId" AND u."IsActive" = true)
                        ) OR NOT EXISTS (
                            SELECT 1 FROM "WorkflowRequests" w
                            JOIN "WorkflowApprovals" a ON a."WorkflowRequestId" = w."Id" AND a."CompanyId" = w."CompanyId"
@@ -215,6 +219,8 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                              AND w."RequestType" = 'ExternalCashbookImportBatch' AND w."ReferenceId" = incoming."ImportBatchId"
                              AND w."SubmittedBy" = incoming.uploader_id AND w."Status" = 1
                              AND a."ApproverId" = incoming.authenticator_id AND a."Approved" = true
+                             AND EXISTS (SELECT 1 FROM "Users" u WHERE u."Id" = incoming.authenticator_id
+                                           AND u."CompanyId" = NEW."CompanyId" AND u."IsActive" = true)
                        ) THEN
                         RAISE EXCEPTION 'Both cashbook source batches require independent authenticated workflow evidence';
                     END IF;
