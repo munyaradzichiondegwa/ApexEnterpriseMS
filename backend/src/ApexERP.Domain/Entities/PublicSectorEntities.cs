@@ -104,6 +104,20 @@ namespace ApexERP.Domain.Entities
         public string SourceCode { get; set; } = string.Empty;
         public string SourceName { get; set; } = string.Empty;
         public string? SourceIdentifier { get; set; }
+        // External cashbook identity is retained in this same governed register entry.
+        // Documentary review is not represented as cryptographic or government-ID verification.
+        public string? ExternalSourceSystemCode { get; set; }
+        public string? ExternalLedgerIdentifier { get; set; }
+        public string? ExternalAccountCode { get; set; }
+        public string? ExternalCurrency { get; set; }
+        public bool? ExternalCreditsIncreaseBalance { get; set; }
+        public string? SourceOwnerName { get; set; }
+        public string? SourceOwnerRole { get; set; }
+        public string? SourceOwnerWorkContact { get; set; }
+        public string? SourceOwnerAuthorityEvidenceReference { get; set; }
+        public string SourceOwnerAuthorityReviewStatus { get; set; } = "NotRequired";
+        public Guid? SourceOwnerAuthorityReviewedBy { get; set; }
+        public DateTime? SourceOwnerAuthorityReviewedAt { get; set; }
         public bool IsRequired { get; set; } = true;
         public DateTime EffectiveFrom { get; set; }
         public DateTime EffectiveTo { get; set; }
