@@ -2422,9 +2422,10 @@ namespace ApexERP.Tests
             const string header = "ExternalTransactionId,TransactionDate,PostingDate,SourceDocumentReference,Description,Debit,Credit,Currency,ExternalAccountCode,ReversalIndicator,OriginalTransactionId";
             var originalBytes = Encoding.UTF8.GetBytes(header + "\n" +
                 "TX-1,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,RCPT-1,Receipt,0,50,USD,IFMIS-CASH-01,false," + "\n" +
-                "TX-2,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,PAY-1,Payment,20,0,USD,IFMIS-CASH-01,false,");
+                "TX-2,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,PAY-1,Payment,20,0,USD,IFMIS-CASH-01,false,\n" +
+                "TX-3,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,REV-TX-1,Reversal,20,0,USD,IFMIS-CASH-01,true,TX-1");
             var parsed = ExternalCashbookCsvParser.Parse(originalBytes, "USD", periodStart, periodEnd,
-                20m, 50m, 100m, 130m, 2, true);
+                40m, 50m, 100m, 110m, 3, true);
             var batchId = Guid.NewGuid();
             var reviewWorkflowId = Guid.NewGuid();
             var externalReceiptId = Guid.NewGuid();
@@ -2452,8 +2453,8 @@ namespace ApexERP.Tests
                     SourceLedgerIdentifier = "LEDGER-01", SourceAccountCode = "IFMIS-CASH-01",
                     StatementReference = "IFMIS-2026-01", Currency = "USD",
                     CreditsIncreaseBalance = true, PeriodStart = periodStart, PeriodEnd = periodEnd,
-                    OpeningBalance = 100m, ClosingBalance = 130m, TotalDebits = 20m, TotalCredits = 50m,
-                    TransactionCount = 2, OriginalFileName = "ifmis-2026.csv", MediaType = "text/csv",
+                    OpeningBalance = 100m, ClosingBalance = 130m, TotalDebits = 40m, TotalCredits = 50m,
+                    TransactionCount = 3, OriginalFileName = "ifmis-2026.csv", MediaType = "text/csv",
                     ParserVersion = "apex-ipsas24-cashbook-v1",
                     Sha256 = Convert.ToHexString(SHA256.HashData(originalBytes)).ToLowerInvariant(),
                     ByteLength = originalBytes.LongLength, OriginalBytes = originalBytes,
@@ -2474,7 +2475,15 @@ namespace ApexERP.Tests
                         ExternalAccountCode = row.ExternalAccountCode, IsReversal = row.IsReversal,
                         OriginalTransactionId = row.OriginalTransactionId, SourceLineNumber = row.SourceLineNumber,
                         TransactionFingerprint = row.TransactionFingerprint,
-                        Status = ExternalCashbookTransactionStatus.Imported, CreatedBy = preparerId
+                        Status = row.ExternalTransactionId == "TX-3"
+                            ? ExternalCashbookTransactionStatus.Excluded
+                            : ExternalCashbookTransactionStatus.Imported,
+                        ExcludedBy = row.ExternalTransactionId == "TX-3" ? actualCertifierId : null,
+                        ExcludedAt = row.ExternalTransactionId == "TX-3" ? DateTime.UtcNow : null,
+                        ExclusionReason = row.ExternalTransactionId == "TX-3"
+                            ? "Reversal requires a signed reversal chain not yet supported by IPSAS 24 actuals"
+                            : null,
+                        CreatedBy = preparerId
                     }));
                 await import.SaveChangesAsync();
             }
@@ -2490,12 +2499,21 @@ namespace ApexERP.Tests
             var certified = await service.CertifyBudgetExecutionActualAsync(companyId, actual.Id, actualCertifierId);
             Assert.Equal(PublicSectorBudgetActualStatus.Certified, certified.Status);
 
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId, budgetLineId,
+                    PublicSectorBudgetActualEventKind.CashPayment,
+                    PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction,
+                    await db.NewContext(companyId).ExternalCashbookImportedTransactions
+                        .Where(x => x.ExternalTransactionId == "TX-3").Select(x => x.Id).SingleAsync(),
+                    new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc),
+                    CashFlowCategory.Operating, preparerId));
+
             var submission = await service.CreateCashSourceSubmissionAsync(companyId, registration.Id,
-                2, 70m, 100m, 130m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
-            Assert.Equal(2, submission.RecordCount);
-            Assert.Equal(70m, submission.ControlTotal);
+                3, 90m, 100m, 110m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
+            Assert.Equal(3, submission.RecordCount);
+            Assert.Equal(90m, submission.ControlTotal);
             Assert.Equal(100m, submission.OpeningBalance);
-            Assert.Equal(130m, submission.ClosingBalance);
+            Assert.Equal(110m, submission.ClosingBalance);
         }
 
         [PostgresFact]
