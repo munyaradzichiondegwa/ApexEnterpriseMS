@@ -446,7 +446,7 @@ public sealed class ZimbabweElectronicCommerceFilingWorkflowService
             if (await _db.ZimbabweElectronicCommerceFilings.AnyAsync(x =>
                 x.CompanyId == companyId && x.Id != filingId && x.SubmissionReference == reference, token))
                 throw new InvalidOperationException("The TaRMS submission reference is already recorded for this company.");
-            filing.SubmittedAt = request.SubmittedAt;
+            filing.SubmittedAt = DateTime.SpecifyKind(request.SubmittedAt, DateTimeKind.Utc);
             filing.SubmittedBy = _db.CurrentUserId;
             filing.SubmissionReference = reference;
             filing.SubmissionEvidenceReference = request.EvidenceReference.Trim();
@@ -469,7 +469,7 @@ public sealed class ZimbabweElectronicCommerceFilingWorkflowService
                 throw new InvalidOperationException("Only a manually submitted ECOT filing can receive a TaRMS acknowledgement.");
             if (filing.SubmittedAt.HasValue && request.AcknowledgedAt < filing.SubmittedAt.Value)
                 throw new InvalidOperationException("The acknowledgement cannot precede submission.");
-            filing.AcknowledgedAt = request.AcknowledgedAt;
+            filing.AcknowledgedAt = DateTime.SpecifyKind(request.AcknowledgedAt, DateTimeKind.Utc);
             filing.AcknowledgementReference = request.AcknowledgementReference.Trim();
             filing.AcknowledgementEvidenceReference = request.EvidenceReference.Trim();
             filing.Status = request.Accepted ? ZimbabweEcotFilingStatus.Acknowledged : ZimbabweEcotFilingStatus.Rejected;
@@ -490,20 +490,24 @@ public sealed class ZimbabweElectronicCommerceFilingWorkflowService
             throw new ArgumentException("A payment date, ZIMRA payment reference and evidence reference are required.");
         return TransitionAsync(companyId, filingId, (filing, token) =>
         {
-            if (filing.Status != ZimbabweEcotFilingStatus.Acknowledged)
-                throw new InvalidOperationException("Payment can only be confirmed for an acknowledged ECOT return.");
+            if (filing.Status == ZimbabweEcotFilingStatus.Rejected || filing.PaymentConfirmedAt.HasValue)
+                throw new InvalidOperationException("Payment cannot be recorded for a rejected return or confirmed twice.");
             if (filing.TaxAmount <= 0m || request.Amount <= 0m || request.Amount != filing.TaxAmount)
                 throw new InvalidOperationException("The evidenced payment amount must exactly equal the ECOT return tax amount.");
             if (!string.Equals(request.Currency?.Trim(), filing.Currency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The payment currency must match the ECOT return currency.");
-            if (filing.AcknowledgedAt.HasValue && request.PaidAt < filing.AcknowledgedAt.Value)
-                throw new InvalidOperationException("The payment date cannot precede the TaRMS acknowledgement.");
-            filing.PaymentConfirmedAt = request.PaidAt;
+            var paidAt = DateTime.SpecifyKind(request.PaidAt, DateTimeKind.Utc);
+            if (paidAt.Date < filing.PeriodEndExclusive.Date)
+                throw new InvalidOperationException("ECOT payment cannot be confirmed before the quarterly revenue period has closed. Payment may precede the return's later statutory filing deadline.");
+            if (filing.AcknowledgedAt.HasValue && paidAt < filing.AcknowledgedAt.Value)
+                throw new InvalidOperationException("The payment date cannot precede the TaRMS acknowledgement when acknowledgement has already occurred.");
+            filing.PaymentConfirmedAt = paidAt;
             filing.PaymentReference = request.PaymentReference.Trim();
             filing.PaymentAmount = request.Amount;
             filing.PaymentCurrency = request.Currency.Trim().ToUpperInvariant();
             filing.PaymentEvidenceReference = request.EvidenceReference.Trim();
-            filing.Status = ZimbabweEcotFilingStatus.PaymentConfirmed;
+            // Section 12A payment dates precede the statutory return due dates. Payment is
+            // therefore an independently evidenced event and does not advance filing status.
             _audit.Record(companyId, _db.CurrentUserId, "ZimbabweEcot.FilingPaymentConfirmed", "Tax",
                 nameof(ZimbabweElectronicCommerceFiling), filing.Id, null,
                 new { filing.PaymentConfirmedAt, filing.PaymentReference, filing.PaymentAmount,
