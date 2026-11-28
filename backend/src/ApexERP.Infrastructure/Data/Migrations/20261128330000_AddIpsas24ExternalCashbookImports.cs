@@ -141,6 +141,11 @@ table.CheckConstraint("CK_ExternalCashbookTransaction_Review",
                    (to_jsonb(OLD) - ARRAY['ReviewWorkflowId','IndependentEvidenceReference','IndependentlyReviewedBy','IndependentlyReviewedAt','Status','UpdatedAt','UpdatedBy']) THEN
                     RAISE EXCEPTION 'External cashbook source envelope is immutable';
                 END IF;
+                IF OLD."Status" <> 0 AND
+                   (to_jsonb(NEW) - ARRAY['UpdatedAt','UpdatedBy']) IS DISTINCT FROM
+                   (to_jsonb(OLD) - ARRAY['UpdatedAt','UpdatedBy']) THEN
+                    RAISE EXCEPTION 'Authenticated or rejected external cashbook batches are terminal';
+                END IF;
                 RETURN NEW;
             END;
             $ LANGUAGE plpgsql;
@@ -159,6 +164,11 @@ table.CheckConstraint("CK_ExternalCashbookTransaction_Review",
                    IS DISTINCT FROM
                    (to_jsonb(OLD) - ARRAY['Status','MatchedBankTransactionId','MatchedArReceiptId','MatchedApPaymentId','MatchedBy','MatchedAt','ExclusionReason','ExcludedBy','ExcludedAt','UpdatedAt','UpdatedBy']) THEN
                     RAISE EXCEPTION 'External cashbook transaction source data is immutable';
+                END IF;
+                IF OLD."Status" <> 0 AND
+                   (to_jsonb(NEW) - ARRAY['UpdatedAt','UpdatedBy']) IS DISTINCT FROM
+                   (to_jsonb(OLD) - ARRAY['UpdatedAt','UpdatedBy']) THEN
+                    RAISE EXCEPTION 'Matched or excluded external cashbook rows are terminal';
                 END IF;
                 RETURN NEW;
             END;
