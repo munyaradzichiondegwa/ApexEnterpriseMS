@@ -377,6 +377,7 @@ namespace ApexERP.Infrastructure.Data
 
             // ---- Unique/business indexes ----
             modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique().HasDatabaseName("UX_ExternalCashbookBatch_StatementIdentity");
+            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => x.ExpectedCashSourceId);
             modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.ExpectedCashSourceId })
                 .HasDatabaseName("IX_ExternalCashbookBatch_ExpectedCashSource");
             modelBuilder.Entity<ExternalCashbookImportBatch>()
