@@ -65,8 +65,15 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
                 var incoming = await _db.ExternalCashbookImportedTransactions.FirstOrDefaultAsync(x =>
                     x.Id == req.ToTransactionId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("The incoming source row was not found in this company.");
-                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{outgoing.ImportBatchId:N}", token);
-                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{incoming.ImportBatchId:N}", token);
+                var firstBatchId = outgoing.ImportBatchId.CompareTo(incoming.ImportBatchId) < 0
+                    ? outgoing.ImportBatchId : incoming.ImportBatchId;
+                var secondBatchId = firstBatchId == outgoing.ImportBatchId
+                    ? incoming.ImportBatchId : outgoing.ImportBatchId;
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{firstBatchId:N}", token);
+                if (secondBatchId != firstBatchId)
+                    await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{secondBatchId:N}", token);
+                await _db.Entry(outgoing).ReloadAsync(token);
+                await _db.Entry(incoming).ReloadAsync(token);
                 var outgoingBatch = await _db.ExternalCashbookImportBatches.FirstOrDefaultAsync(x =>
                     x.Id == outgoing.ImportBatchId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("The outgoing source batch is missing.");
@@ -173,8 +180,15 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
                 var incoming = await _db.ExternalCashbookImportedTransactions.FirstOrDefaultAsync(x =>
                     x.Id == pair.ToTransactionId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("The incoming source row is no longer available.");
-                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{outgoing.ImportBatchId:N}", token);
-                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{incoming.ImportBatchId:N}", token);
+                var firstBatchId = outgoing.ImportBatchId.CompareTo(incoming.ImportBatchId) < 0
+                    ? outgoing.ImportBatchId : incoming.ImportBatchId;
+                var secondBatchId = firstBatchId == outgoing.ImportBatchId
+                    ? incoming.ImportBatchId : outgoing.ImportBatchId;
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{firstBatchId:N}", token);
+                if (secondBatchId != firstBatchId)
+                    await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{secondBatchId:N}", token);
+                await _db.Entry(outgoing).ReloadAsync(token);
+                await _db.Entry(incoming).ReloadAsync(token);
                 var outgoingBatch = await _db.ExternalCashbookImportBatches.FirstOrDefaultAsync(x =>
                     x.Id == outgoing.ImportBatchId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("The outgoing source batch is no longer available.");
