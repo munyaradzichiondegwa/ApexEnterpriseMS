@@ -155,6 +155,8 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
     [HasPermission(Permissions.WorkflowDecide)]
     public async Task<IActionResult> Decide(Guid id, DecideExternalCashbookTransferPairRequest req, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(req.Comments) || req.Comments.Trim().Length < 5 || req.Comments.Length > 2000)
+            return BadRequest(new { error = "A decision comment of 5 to 2,000 characters is required for the audit record." });
         try
         {
             var result = await _db.InTransactionAsync(async token =>
@@ -195,10 +197,22 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
                 var incomingBatch = await _db.ExternalCashbookImportBatches.FirstOrDefaultAsync(x =>
                     x.Id == incoming.ImportBatchId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("The incoming source batch is no longer available.");
-                ValidateEvidence(outgoing, incoming, outgoingBatch, incomingBatch,
-                    pair.TransferReference, pair.Amount, pair.Currency, pair.ProposedBy);
-                if (IsSourceActor(UserId, outgoingBatch, incomingBatch))
-                    throw new InvalidOperationException("A source uploader or authenticator cannot approve or reject this transfer pair.");
+                if (req.Approved)
+                {
+                    ValidateEvidence(outgoing, incoming, outgoingBatch, incomingBatch,
+                        pair.TransferReference, pair.Amount, pair.Currency, pair.ProposedBy);
+                }
+                else if (outgoingBatch.Status != ExternalCashbookImportStatus.Authenticated ||
+                         incomingBatch.Status != ExternalCashbookImportStatus.Authenticated)
+                {
+                    throw new InvalidOperationException("The source batches must remain authenticated before the proposal can be rejected.");
+                }
+                if (IsSourceActor(UserId, outgoingBatch, incomingBatch) ||
+                    UserId == pair.ProposedBy || UserId == outgoing.MatchedBy || UserId == incoming.MatchedBy ||
+                    UserId == outgoing.ExcludedBy || UserId == incoming.ExcludedBy)
+                    throw new InvalidOperationException("A proposer, source uploader, authenticator, matcher or excluder cannot decide this transfer pair.");
+                if (!await _db.Users.AnyAsync(x => x.Id == UserId && x.CompanyId == CompanyId && x.IsActive, token))
+                    throw new InvalidOperationException("The assigned approver must remain an active user in this company.");
 
                 _db.WorkflowApprovals.Add(new WorkflowApproval
                 {
@@ -214,6 +228,7 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
                 // workflow status transition and the terminal pair decision.
                 await _db.SaveChangesAsync(token);
                 workflow.Status = req.Approved ? WorkflowStatus.Approved : WorkflowStatus.Rejected;
+                await _db.SaveChangesAsync(token);
                 if (req.Approved)
                 {
                     pair.Status = ExternalCashbookTransferPairStatus.Approved;
