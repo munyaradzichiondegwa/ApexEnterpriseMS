@@ -2419,12 +2419,17 @@ namespace ApexERP.Application.Services
                     if (!valid)
                         invalidModifiedCashEvents++;
                     else if (captured.Policy.Treatment == ModifiedCashBudgetTreatment.DiscloseSeparately)
+                    {
+                        var budgetLineDescription = await _db.PublicSectorBudgetVersionLines.Where(x =>
+                            x.Id == captured.Mapping.BudgetVersionLineId && x.CompanyId == companyId)
+                            .Select(x => x.Description).SingleOrDefaultAsync(ct) ?? string.Empty;
                         modifiedCashDisclosures.Add(new ModifiedCashDisclosureLine(
                             captured.Policy.Id, captured.Policy.PolicyReference, ledger.EventKind.ToString(),
                             ledger.EventDate,
                             ledger.EventKind == ModifiedCashLedgerEventKind.Recognition ? ledger.Amount : -ledger.Amount,
-                            ledger.Currency, captured.Mapping.BudgetVersionLineId,
-                            captured.Mapping.BudgetLineDescription, ledger.EvidenceReference));
+                            actualVersion.Currency, captured.Mapping.BudgetVersionLineId,
+                            budgetLineDescription, ledger.EvidenceReference));
+                    }
                 }
                 if (invalidModifiedCashEvents > 0)
                     comparabilityIssues.Add($"Modified-cash recognition evidence is stale or invalid for {invalidModifiedCashEvents} certified ledger events.");
