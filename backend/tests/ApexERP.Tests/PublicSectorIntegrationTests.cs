@@ -10,6 +10,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Xunit;
+using Npgsql;
 
 namespace ApexERP.Tests
 {
@@ -2501,14 +2502,20 @@ namespace ApexERP.Tests
             Assert.Equal("Certified", registerCertified.Status);
             Assert.NotNull(registerCertified.CertifiedAt);
 
-            // Database triggers protect both approved register history and independently reviewed controls.
+            // EF guards reject mutations in the application unit of work; direct SQL must also
+            // be rejected by the PostgreSQL trigger.
             reviewed.ControlTotal = 999999m;
             await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
 
             await using var immutableContext = db.NewContext(companyId);
             var immutableSource = await immutableContext.PublicSectorExpectedCashSources.SingleAsync(x => x.Id == approved.Id);
             immutableSource.SourceName = "Silently altered account";
-            await Assert.ThrowsAsync<DbUpdateException>(() => immutableContext.SaveChangesAsync());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => immutableContext.SaveChangesAsync());
+
+            await using var directSqlContext = db.NewContext(companyId);
+            await Assert.ThrowsAsync<PostgresException>(() => directSqlContext.Database.ExecuteSqlRawAsync(
+                "UPDATE \"PublicSectorExpectedCashSources\" SET \"SourceName\" = 'Direct SQL tampering' WHERE \"Id\" = {0}",
+                approved.Id));
 
             await using var frozenContext = db.NewContext(companyId);
             // Bypass application validation to exercise the database trigger itself:
