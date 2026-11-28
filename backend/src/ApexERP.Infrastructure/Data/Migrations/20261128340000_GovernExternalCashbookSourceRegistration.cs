@@ -50,6 +50,55 @@ public sealed class GovernExternalCashbookSourceRegistration : Migration
             name: "SourceOwnerAuthorityReviewedAt", table: "PublicSectorExpectedCashSources",
             type: "timestamp with time zone", nullable: true);
 
+        // Extend the existing source-register trigger narrowly: source-owner authority review
+        // fields may change only as part of the independent PendingApproval -> Approved transition.
+        migrationBuilder.Sql("""
+            CREATE OR REPLACE FUNCTION apex_guard_expected_cash_source() RETURNS trigger AS $ipsas_source$
+            BEGIN
+                IF TG_OP = 'DELETE' THEN
+                    RAISE EXCEPTION 'Expected cash source register entries cannot be deleted; retire through a controlled successor register.' USING ERRCODE = 'restrict_violation';
+                END IF;
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW."Status" <> 'Draft' OR NEW."SubmittedBy" IS NOT NULL OR NEW."SubmittedAt" IS NOT NULL
+                       OR NEW."ApprovedBy" IS NOT NULL OR NEW."ApprovedAt" IS NOT NULL THEN
+                        RAISE EXCEPTION 'Expected cash sources must begin as unsubmitted drafts.' USING ERRCODE = 'restrict_violation';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+                IF OLD."Status" IN ('Approved', 'Rejected') THEN
+                    RAISE EXCEPTION 'Final expected cash source register entries are immutable.' USING ERRCODE = 'restrict_violation';
+                END IF;
+                IF (NEW."SourceOwnerAuthorityReviewStatus" IS DISTINCT FROM OLD."SourceOwnerAuthorityReviewStatus"
+                    OR NEW."SourceOwnerAuthorityReviewedBy" IS DISTINCT FROM OLD."SourceOwnerAuthorityReviewedBy"
+                    OR NEW."SourceOwnerAuthorityReviewedAt" IS DISTINCT FROM OLD."SourceOwnerAuthorityReviewedAt")
+                   AND NOT (
+                    OLD."Status" = 'PendingApproval' AND NEW."Status" = 'Approved'
+                    AND OLD."SourceKind" = 'ExternalCashbook'
+                    AND NEW."SourceOwnerAuthorityReviewStatus" = 'DocumentaryEvidenceReviewed'
+                    AND NEW."SourceOwnerAuthorityReviewedBy" IS NOT NULL
+                    AND NEW."SourceOwnerAuthorityReviewedBy" = NEW."ApprovedBy"
+                    AND NEW."SourceOwnerAuthorityReviewedAt" IS NOT NULL
+                   ) THEN
+                    RAISE EXCEPTION 'External source-owner authority review may only be recorded by the independent approver during approval.' USING ERRCODE = 'restrict_violation';
+                END IF;
+                IF (to_jsonb(NEW) - 'Status' - 'SubmittedBy' - 'SubmittedAt' - 'ApprovedBy' - 'ApprovedAt'
+                    - 'SourceOwnerAuthorityReviewStatus' - 'SourceOwnerAuthorityReviewedBy' - 'SourceOwnerAuthorityReviewedAt'
+                    - 'UpdatedAt' - 'UpdatedBy')
+                   IS DISTINCT FROM
+                   (to_jsonb(OLD) - 'Status' - 'SubmittedBy' - 'SubmittedAt' - 'ApprovedBy' - 'ApprovedAt'
+                    - 'SourceOwnerAuthorityReviewStatus' - 'SourceOwnerAuthorityReviewedBy' - 'SourceOwnerAuthorityReviewedAt'
+                    - 'UpdatedAt' - 'UpdatedBy') THEN
+                    RAISE EXCEPTION 'Expected cash source identity and scope are immutable after creation.' USING ERRCODE = 'restrict_violation';
+                END IF;
+                IF NOT ((OLD."Status" = 'Draft' AND NEW."Status" = 'PendingApproval') OR
+                        (OLD."Status" = 'PendingApproval' AND NEW."Status" IN ('Approved', 'Rejected'))) THEN
+                    RAISE EXCEPTION 'Invalid expected cash source transition from % to %.', OLD."Status", NEW."Status" USING ERRCODE = 'restrict_violation';
+                END IF;
+                RETURN NEW;
+            END;
+            $ipsas_source$ LANGUAGE plpgsql;
+            """);
+
         migrationBuilder.AddCheckConstraint(
             name: "CK_ExpectedCashSource_ExternalRegistration",
             table: "PublicSectorExpectedCashSources",
@@ -107,6 +156,35 @@ public sealed class GovernExternalCashbookSourceRegistration : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            CREATE OR REPLACE FUNCTION apex_guard_expected_cash_source() RETURNS trigger AS $ipsas_source$
+            BEGIN
+                IF TG_OP = 'DELETE' THEN
+                    RAISE EXCEPTION 'Expected cash source register entries cannot be deleted; retire through a controlled successor register.' USING ERRCODE = 'restrict_violation';
+                END IF;
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW."Status" <> 'Draft' OR NEW."SubmittedBy" IS NOT NULL OR NEW."SubmittedAt" IS NOT NULL
+                       OR NEW."ApprovedBy" IS NOT NULL OR NEW."ApprovedAt" IS NOT NULL THEN
+                        RAISE EXCEPTION 'Expected cash sources must begin as unsubmitted drafts.' USING ERRCODE = 'restrict_violation';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+                IF OLD."Status" IN ('Approved', 'Rejected') THEN
+                    RAISE EXCEPTION 'Final expected cash source register entries are immutable.' USING ERRCODE = 'restrict_violation';
+                END IF;
+                IF (to_jsonb(NEW) - 'Status' - 'SubmittedBy' - 'SubmittedAt' - 'ApprovedBy' - 'ApprovedAt' - 'UpdatedAt' - 'UpdatedBy')
+                   IS DISTINCT FROM
+                   (to_jsonb(OLD) - 'Status' - 'SubmittedBy' - 'SubmittedAt' - 'ApprovedBy' - 'ApprovedAt' - 'UpdatedAt' - 'UpdatedBy') THEN
+                    RAISE EXCEPTION 'Expected cash source identity and scope are immutable after creation.' USING ERRCODE = 'restrict_violation';
+                END IF;
+                IF NOT ((OLD."Status" = 'Draft' AND NEW."Status" = 'PendingApproval') OR
+                        (OLD."Status" = 'PendingApproval' AND NEW."Status" IN ('Approved', 'Rejected'))) THEN
+                    RAISE EXCEPTION 'Invalid expected cash source transition from % to %.', OLD."Status", NEW."Status" USING ERRCODE = 'restrict_violation';
+                END IF;
+                RETURN NEW;
+            END;
+            $ipsas_source$ LANGUAGE plpgsql;
+            """);
         migrationBuilder.Sql("""
             DROP TRIGGER IF EXISTS TR_ExpectedCashSource_ApprovedImmutable ON "PublicSectorExpectedCashSources";
             DROP FUNCTION IF EXISTS prevent_approved_expected_cash_source_mutation();
