@@ -278,6 +278,10 @@ public sealed class BankStatementImportController : ApiControllerBase
                     ?? throw new InvalidOperationException("Bank transaction not found for the statement bank account.");
                 if (bankTransaction.MatchedStatementLineHash.HasValue || !bankTransaction.JournalEntryId.HasValue)
                     throw new InvalidOperationException("The bank transaction is already linked to another statement row or lacks a posted journal.");
+                if (await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
+                    x.CompanyId == CompanyId && x.MatchedBankTransactionId == bankTransaction.Id &&
+                    x.Status == ExternalCashbookTransactionStatus.MatchedToBank, token))
+                    throw new InvalidOperationException("The bank transaction is already linked to an external cashbook source row.");
                 var journalPosted = await _db.JournalEntries.AnyAsync(x =>
                     x.Id == bankTransaction.JournalEntryId.Value && x.CompanyId == CompanyId &&
                     x.Status == JournalStatus.Posted, token);
