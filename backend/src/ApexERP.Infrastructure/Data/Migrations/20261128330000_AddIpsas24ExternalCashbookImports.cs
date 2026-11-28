@@ -24,6 +24,7 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
                 SourceAccountCode = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
                 StatementReference = table.Column<string>(type: "character varying(160)", maxLength: 160, nullable: false),
                 Currency = table.Column<string>(type: "character varying(3)", maxLength: 3, nullable: false),
+                CreditsIncreaseBalance = table.Column<bool>(type: "boolean", nullable: false),
                 PeriodStart = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                 PeriodEnd = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                 OpeningBalance = table.Column<decimal>(type: "numeric(20,6)", nullable: false),
@@ -55,7 +56,7 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
                 table.CheckConstraint("CK_ExternalCashbookBatch_Period", "\"PeriodEnd\" > \"PeriodStart\"");
                 table.CheckConstraint("CK_ExternalCashbookBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\"");
                 table.CheckConstraint("CK_ExternalCashbookBatch_Totals", "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0");
-                table.CheckConstraint("CK_ExternalCashbookBatch_Balance", "\"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" = \"ClosingBalance\"");
+                table.CheckConstraint("CK_ExternalCashbookBatch_Balance", "CASE WHEN \"CreditsIncreaseBalance\" THEN \"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" ELSE \"OpeningBalance\" + \"TotalDebits\" - \"TotalCredits\" END = \"ClosingBalance\"");
                 table.CheckConstraint("CK_ExternalCashbookBatch_Review", "(\"Status\" = 0 AND \"IndependentEvidenceReference\" IS NULL AND \"IndependentlyReviewedBy\" IS NULL AND \"IndependentlyReviewedAt\" IS NULL) OR (\"Status\" = 1 AND \"ReviewWorkflowId\" IS NOT NULL AND length(trim(\"IndependentEvidenceReference\")) > 0 AND \"IndependentlyReviewedBy\" IS NOT NULL AND \"IndependentlyReviewedAt\" IS NOT NULL) OR \"Status\" = 2");
             });
         migrationBuilder.CreateTable(
