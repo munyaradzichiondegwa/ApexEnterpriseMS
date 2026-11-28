@@ -99,6 +99,7 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                 existing_pair boolean;
                 workflow_status integer;
                 workflow_submitter uuid;
+                workflow_approver uuid;
             BEGIN
                 IF TG_OP = 'DELETE' THEN
                     RAISE EXCEPTION 'Cashbook transfer-pair decisions are retained and cannot be deleted';
@@ -176,6 +177,18 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                        NEW."RejectedBy" IS NOT NULL OR NEW."RejectedAt" IS NOT NULL THEN
                         RAISE EXCEPTION 'A transfer pair must begin pending independent approval';
                     END IF;
+                    SELECT w."Status", w."SubmittedBy", w."CurrentApproverId"
+                      INTO workflow_status, workflow_submitter, workflow_approver
+                      FROM "WorkflowRequests" w
+                     WHERE w."Id" = NEW."WorkflowRequestId" AND w."CompanyId" = NEW."CompanyId"
+                       AND w."ReferenceId" = NEW."Id" AND w."RequestType" = 'ExternalCashbookTransferPair';
+                    IF workflow_status <> 0 OR workflow_submitter IS DISTINCT FROM NEW."ProposedBy" OR
+                       workflow_approver IS NULL OR NOT EXISTS (
+                           SELECT 1 FROM "Users" u WHERE u."Id" = workflow_approver
+                             AND u."CompanyId" = NEW."CompanyId" AND u."IsActive" = true
+                       ) THEN
+                        RAISE EXCEPTION 'A transfer pair requires a pending workflow assigned to an active company approver';
+                    END IF;
                     RETURN NEW;
                 END IF;
 
@@ -186,13 +199,14 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                     RAISE EXCEPTION 'Only a pending transfer pair may receive one terminal decision; proposal evidence is immutable';
                 END IF;
 
-                SELECT w."Status", w."SubmittedBy" INTO workflow_status, workflow_submitter
+                SELECT w."Status", w."SubmittedBy", w."CurrentApproverId"
+                  INTO workflow_status, workflow_submitter, workflow_approver
                   FROM "WorkflowRequests" w
                  WHERE w."Id" = NEW."WorkflowRequestId" AND w."CompanyId" = NEW."CompanyId"
                    AND w."ReferenceId" = NEW."Id" AND w."RequestType" = 'ExternalCashbookTransferPair';
                 IF workflow_submitter IS NULL OR workflow_submitter <> NEW."ProposedBy" OR
-                   (NEW."Status" = 1 AND workflow_status <> 1) OR
-                   (NEW."Status" = 2 AND workflow_status <> 2) THEN
+                   (NEW."Status" = 1 AND (workflow_status <> 1 OR workflow_approver <> NEW."ApprovedBy")) OR
+                   (NEW."Status" = 2 AND (workflow_status <> 2 OR workflow_approver <> NEW."RejectedBy")) THEN
                     RAISE EXCEPTION 'Transfer-pair decision must agree with its linked approval workflow';
                 END IF;
                 IF NEW."Status" = 1 THEN
