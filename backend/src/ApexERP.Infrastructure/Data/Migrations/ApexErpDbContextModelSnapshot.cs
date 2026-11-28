@@ -8647,6 +8647,11 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("FK_ExternalCashbookTransaction_Batch")
                         .IsRequired();
+
+                    b.HasOne("ApexERP.Domain.Entities.BankTransaction", null)
+                        .WithMany().HasForeignKey("MatchedBankTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ExternalCashbookTransaction_MatchedBankTransaction");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.PublicSectorBudgetExecutionActual", b =>
