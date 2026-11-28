@@ -72,8 +72,11 @@ public sealed class ZimbabweDswtWithholdingRegisterService
             throw new ArgumentException("The intermediary payment reference is required.", nameof(request));
         if (string.IsNullOrWhiteSpace(request.IntermediaryName) || string.IsNullOrWhiteSpace(request.SupplierName))
             throw new ArgumentException("Intermediary and supplier names are required.", nameof(request));
-        if (string.IsNullOrWhiteSpace(request.SupplierCountryCode) || request.SupplierCountryCode.Length != 2 || request.SupplierCountryCode.Any(c => !char.IsAsciiLetter(c)))
+        if (string.IsNullOrWhiteSpace(request.SupplierCountryCode) || request.SupplierCountryCode.Trim().Length != 2 || request.SupplierCountryCode.Trim().Any(c => !char.IsAsciiLetter(c)))
             throw new ArgumentException("Supplier country must be a two-letter ISO country code.", nameof(request));
+        var supplierCountryCode = request.SupplierCountryCode.Trim().ToUpperInvariant();
+        if (supplierCountryCode == "ZW")
+            throw new InvalidOperationException("DSWT applies to qualifying digital services supplied by non-resident suppliers; local Zimbabwe suppliers do not attract this withholding.");
         if (string.IsNullOrWhiteSpace(request.Currency) || request.Currency.Length != 3 || request.Currency.Any(c => !char.IsAsciiLetter(c)))
             throw new ArgumentException("Currency must be a three-letter ISO currency code.", nameof(request));
         if (request.WithheldAt == default || request.WithheldAt.Date < new DateTime(2026, 1, 1))
