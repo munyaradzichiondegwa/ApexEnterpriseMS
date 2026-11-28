@@ -207,6 +207,13 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
         var legacyReview = revenueDate.Date < EffectiveFrom &&
             customerResident && !request.ExcludedByIncomeTaxActSection12 &&
             item.OperatorKind != ZimbabweDigitalOperatorKind.Other;
+        var treatmentReason = legacyReview
+            ? "Pre-2026 qualifying revenue requires a separately reviewed 2025 annual threshold assessment; no 2026 no-threshold calculation has been applied."
+            : !customerResident
+                ? "The customer is not resident in Zimbabwe; this revenue is outside the customer-residency scope."
+                : request.ExcludedByIncomeTaxActSection12
+                    ? "The revenue is excluded under the cited Income Tax Act section 12 basis."
+                    : evaluated.Reason;
         var record = new ZimbabweElectronicCommerceRevenueRecord
         {
             CompanyId = companyId,
@@ -224,7 +231,7 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
             ExcludedByIncomeTaxActSection12 = request.ExcludedByIncomeTaxActSection12,
             ExclusionLegalReference = request.ExcludedByIncomeTaxActSection12 ? request.ExclusionLegalReference!.Trim() : null,
             RequiresLegacyThresholdReview = legacyReview,
-            TaxTreatmentReason = evaluated.Reason,
+            TaxTreatmentReason = treatmentReason,
             EvidenceReference = evidence,
             TaxYear = taxYear,
             TaxQuarter = quarter,
