@@ -103,15 +103,40 @@ namespace ApexERP.Application.Services
         {
             var integrity = ValidateIntegrity(envelope, existingImportBatchIds, existingStatementKeys);
             if (!integrity.IsValid) return integrity;
-            if (envelope.AuthenticationMethod is not BankStatementAuthenticationMethod.IndependentBankConfirmation and
-                not BankStatementAuthenticationMethod.TrustedBankApi and
-                not BankStatementAuthenticationMethod.VerifiedDigitalSignature ||
+            if (envelope.AuthenticationMethod != BankStatementAuthenticationMethod.IndependentBankConfirmation ||
                 !envelope.AuthenticationVerified ||
                 string.IsNullOrWhiteSpace(envelope.AuthenticationEvidenceReference))
-                return Reject("Bank origin must be verified by an independent human approval or a configured server-side bank API/digital-signature verifier.");
+                return Reject("Bank origin must be verified by an independently evidenced bank confirmation or a configured server-side bank API/digital-signature verifier. A caller-supplied provider verification flag is not proof.");
             return integrity with
             {
-                Reason = "Statement bytes and verified source-authentication metadata passed validation."
+                Reason = "Statement bytes and independently evidenced bank confirmation passed validation."
+            };
+        }
+
+        /// <summary>
+        /// Provider authentication requires the typed result returned by the server-side verifier
+        /// registry. The envelope's boolean flag alone is deliberately insufficient.
+        /// </summary>
+        public static BankStatementEvidenceValidation ValidateProvider(
+            BankStatementEvidenceEnvelope envelope,
+            IReadOnlySet<Guid> existingImportBatchIds,
+            IReadOnlySet<string> existingStatementKeys,
+            BankStatementOriginVerificationResult providerResult)
+        {
+            var integrity = ValidateIntegrity(envelope, existingImportBatchIds, existingStatementKeys);
+            if (!integrity.IsValid) return integrity;
+            if (envelope.AuthenticationMethod is not BankStatementAuthenticationMethod.TrustedBankApi and
+                not BankStatementAuthenticationMethod.VerifiedDigitalSignature)
+                return Reject("A server-verified bank API or digital-signature authentication method is required.");
+            if (!providerResult.IsVerified ||
+                string.IsNullOrWhiteSpace(providerResult.ProviderCode) ||
+                string.IsNullOrWhiteSpace(providerResult.EvidenceReference) ||
+                !string.Equals(providerResult.VerifiedSha256, integrity.Sha256, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(providerResult.EvidenceReference, envelope.AuthenticationEvidenceReference, StringComparison.Ordinal))
+                return Reject("The server-side provider verification result does not attest to the exact retained statement digest and evidence reference.");
+            return integrity with
+            {
+                Reason = "Statement bytes and server-verified provider origin passed validation."
             };
         }
 
