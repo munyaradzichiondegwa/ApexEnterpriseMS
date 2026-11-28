@@ -80,6 +80,11 @@ public sealed class BankStatementOriginVerifierRegistry
             !string.Equals(result.VerifiedSha256, request.Sha256, StringComparison.OrdinalIgnoreCase) ||
             string.IsNullOrWhiteSpace(result.EvidenceReference))
             throw new InvalidOperationException("The provider verification result does not attest to the exact imported statement digest and evidence reference.");
-        return result;
+        return result with
+        {
+            ProviderCode = verifier.ProviderCode.Trim(),
+            VerifiedSha256 = result.VerifiedSha256.ToLowerInvariant(),
+            EvidenceReference = result.EvidenceReference.Trim()
+        };
     }
 }
