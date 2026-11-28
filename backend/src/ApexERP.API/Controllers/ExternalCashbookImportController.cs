@@ -24,6 +24,7 @@ public sealed record UploadExternalCashbookRequest(
     IFormFile File);
 
 public sealed record ReviewExternalCashbookRequest(string EvidenceReference);
+public sealed record MatchExternalCashbookBankTransactionRequest(Guid BankTransactionId);
 
 /// <summary>
 /// Imports a separately maintained cashbook or subledger as evidence only. Authenticated
@@ -243,6 +244,65 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 NextRequiredStep = "Reconcile to the bank, AR and AP source populations; then approve mappings and source-register completeness." });
         }
         catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    [HttpPost("imports/{id:guid}/transactions/{transactionId:guid}/match-bank-transaction")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> MatchBankTransaction(Guid id, Guid transactionId,
+        MatchExternalCashbookBankTransactionRequest req, CancellationToken ct)
+    {
+        try
+        {
+            var matched = await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
+                await _db.AcquireTransactionLockAsync($"bank-transaction:{CompanyId:N}:{req.BankTransactionId:N}", token);
+                var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == CompanyId &&
+                    x.Status == ExternalCashbookImportStatus.Authenticated, token)
+                    ?? throw new InvalidOperationException("An independently authenticated cashbook batch is required before bank matching.");
+                if (batch.UploadedBy == UserId || batch.IndependentlyReviewedBy == UserId)
+                    throw new InvalidOperationException("The uploader and independent source reviewer cannot perform bank matching.");
+                var line = await _db.ExternalCashbookImportedTransactions.SingleOrDefaultAsync(x =>
+                    x.Id == transactionId && x.CompanyId == CompanyId && x.ImportBatchId == batch.Id &&
+                    x.Status == ExternalCashbookTransactionStatus.Imported, token)
+                    ?? throw new InvalidOperationException("An unmatched imported cashbook row was not found.");
+                var bankTransaction = await _db.BankTransactions.SingleOrDefaultAsync(x =>
+                    x.Id == req.BankTransactionId && x.CompanyId == CompanyId, token)
+                    ?? throw new InvalidOperationException("Bank transaction not found in this company.");
+                var bankAccount = await _db.BankAccounts.SingleOrDefaultAsync(x =>
+                    x.Id == bankTransaction.BankAccountId && x.CompanyId == CompanyId, token)
+                    ?? throw new InvalidOperationException("Bank account for the selected transaction was not found.");
+                if (bankTransaction.IsReconciled || bankTransaction.MatchedStatementLineHash.HasValue)
+                    throw new InvalidOperationException("The bank transaction is already reconciled to a bank statement.");
+                if (!string.Equals(bankAccount.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    bankTransaction.TransactionDate.Date != line.TransactionDate.Date ||
+                    bankTransaction.Debit != line.Debit || bankTransaction.Credit != line.Credit)
+                    throw new InvalidOperationException("The bank transaction must match the cashbook row's currency, transaction date, debit and credit exactly.");
+                if (await _db.BankStatementImportedTransactions.AnyAsync(x =>
+                    x.CompanyId == CompanyId && x.MatchedBankTransactionId == bankTransaction.Id, token))
+                    throw new InvalidOperationException("The bank transaction is already matched to an imported bank statement line.");
+                if (await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
+                    x.CompanyId == CompanyId && x.MatchedBankTransactionId == bankTransaction.Id &&
+                    x.Status == ExternalCashbookTransactionStatus.MatchedToBank, token))
+                    throw new InvalidOperationException("The bank transaction is already matched to another external cashbook row.");
+
+                line.Status = ExternalCashbookTransactionStatus.MatchedToBank;
+                line.MatchedBankTransactionId = bankTransaction.Id;
+                line.MatchedBy = UserId;
+                line.MatchedAt = DateTime.UtcNow;
+                _audit.Record(CompanyId, UserId, "ExternalCashbookTransaction.MatchedToBank", "PublicSector",
+                    nameof(ExternalCashbookImportedTransaction), line.Id, null,
+                    new { line.MatchedBankTransactionId, line.MatchedBy, line.MatchedAt,
+                        line.TransactionDate, line.Debit, line.Credit, line.Currency });
+                await _db.SaveChangesAsync(token);
+                return line;
+            }, ct);
+            return Ok(new { matched.Id, matched.Status, matched.MatchedBankTransactionId,
+                matched.MatchedBy, matched.MatchedAt, IncludedInBudgetActuals = false });
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "The bank transaction or cashbook row was concurrently matched. Refresh and review the current state." }); }
     }
 
     [HttpGet("imports/{id:guid}")]
