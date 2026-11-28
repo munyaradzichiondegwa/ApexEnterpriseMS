@@ -389,7 +389,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.TransactionFingerprint }).IsUnique()
                 .HasDatabaseName("UX_ExternalCashbookTransaction_Fingerprint");
             modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .Property(x => x.SourceLedgerIdentifier).HasMaxLength(160);
+                .Property(x => x.SourceLedgerIdentifier).HasMaxLength(160).HasDefaultValue("");
             modelBuilder.Entity<ExternalCashbookImportBatch>()
                 .Property(x => x.SourceSystemCode).HasMaxLength(80);
             modelBuilder.Entity<ExternalCashbookImportBatch>()
