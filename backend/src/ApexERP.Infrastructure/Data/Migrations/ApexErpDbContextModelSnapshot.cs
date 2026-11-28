@@ -4452,6 +4452,51 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         });
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.ExternalCashbookTransferPair", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("FromTransactionId").HasColumnType("uuid");
+                    b.Property<Guid>("ToTransactionId").HasColumnType("uuid");
+                    b.Property<string>("TransferReference").IsRequired().HasMaxLength(160).HasColumnType("character varying(160)");
+                    b.Property<decimal>("Amount").HasColumnType("numeric(20,6)");
+                    b.Property<string>("Currency").IsRequired().HasMaxLength(3).HasColumnType("character varying(3)");
+                    b.Property<string>("EvidenceReference").IsRequired().HasMaxLength(1000).HasColumnType("character varying(1000)");
+                    b.Property<Guid>("ProposedBy").HasColumnType("uuid");
+                    b.Property<DateTime>("ProposedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("WorkflowRequestId").HasColumnType("uuid");
+                    b.Property<int>("Status").HasColumnType("integer");
+                    b.Property<Guid?>("ApprovedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("ApprovedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("RejectedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("RejectedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId");
+                    b.HasIndex("FromTransactionId")
+                        .HasDatabaseName("IX_ExternalCashbookTransferPair_FromTransaction");
+                    b.HasIndex("ToTransactionId")
+                        .HasDatabaseName("IX_ExternalCashbookTransferPair_ToTransaction");
+                    b.HasIndex("CompanyId", "FromTransactionId").IsUnique()
+                        .HasFilter("\\"Status\\" <> 2")
+                        .HasDatabaseName("UX_ExternalCashbookTransferPair_From_Active");
+                    b.HasIndex("CompanyId", "ToTransactionId").IsUnique()
+                        .HasFilter("\\"Status\\" <> 2")
+                        .HasDatabaseName("UX_ExternalCashbookTransferPair_To_Active");
+                    b.HasIndex("CompanyId", "WorkflowRequestId").IsUnique()
+                        .HasDatabaseName("UX_ExternalCashbookTransferPair_Workflow");
+                    b.ToTable("ExternalCashbookTransferPairs", t =>
+                        {
+                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", "\\"FromTransactionId\\" <> \\"ToTransactionId\\"");
+                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Amount", "\\"Amount\\" > 0");
+                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Identity", "length(trim(\\"TransferReference\\")) > 0 AND length(\\"Currency\\") = 3 AND length(trim(\\"EvidenceReference\\")) > 0");
+                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Decision", "(\\"Status\\" = 0 AND \\"ApprovedBy\\" IS NULL AND \\"ApprovedAt\\" IS NULL AND \\"RejectedBy\\" IS NULL AND \\"RejectedAt\\" IS NULL) OR (\\"Status\\" = 1 AND \\"ApprovedBy\\" IS NOT NULL AND \\"ApprovedAt\\" IS NOT NULL AND \\"RejectedBy\\" IS NULL AND \\"RejectedAt\\" IS NULL) OR (\\"Status\\" = 2 AND \\"ApprovedBy\\" IS NULL AND \\"ApprovedAt\\" IS NULL AND \\"RejectedBy\\" IS NOT NULL AND \\"RejectedAt\\" IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.PublicSectorBudgetExecutionActual", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -8898,6 +8943,25 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .WithMany().HasForeignKey("MatchedApPaymentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("FK_ExternalCashbookTransaction_MatchedApPayment");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ExternalCashbookTransferPair", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.ExternalCashbookImportedTransaction", null)
+                        .WithMany().HasForeignKey("FromTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ExternalCashbookTransferPair_FromTransaction")
+                        .IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.ExternalCashbookImportedTransaction", null)
+                        .WithMany().HasForeignKey("ToTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ExternalCashbookTransferPair_ToTransaction")
+                        .IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.WorkflowRequest", null)
+                        .WithMany().HasForeignKey("WorkflowRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ExternalCashbookTransferPair_Workflow")
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.PublicSectorBudgetExecutionActual", b =>

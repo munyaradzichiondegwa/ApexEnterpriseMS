@@ -200,6 +200,7 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<BankStatementImportedTransaction> BankStatementImportedTransactions => Set<BankStatementImportedTransaction>();
         public DbSet<ExternalCashbookImportBatch> ExternalCashbookImportBatches => Set<ExternalCashbookImportBatch>();
         public DbSet<ExternalCashbookImportedTransaction> ExternalCashbookImportedTransactions => Set<ExternalCashbookImportedTransaction>();
+        public DbSet<ExternalCashbookTransferPair> ExternalCashbookTransferPairs => Set<ExternalCashbookTransferPair>();
         public DbSet<TenderNotice> TenderNotices => Set<TenderNotice>();
         public DbSet<TenderBid> TenderBids => Set<TenderBid>();
         public DbSet<AssetVerificationBatch> AssetVerificationBatches => Set<AssetVerificationBatch>();
@@ -490,6 +491,33 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasOne<ApPayment>().WithMany().HasForeignKey(x => x.MatchedApPaymentId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_MatchedApPayment");
+
+            modelBuilder.Entity<ExternalCashbookTransferPair>().Property(x => x.TransferReference).HasMaxLength(160);
+            modelBuilder.Entity<ExternalCashbookTransferPair>().Property(x => x.Currency).HasMaxLength(3);
+            modelBuilder.Entity<ExternalCashbookTransferPair>().Property(x => x.EvidenceReference).HasMaxLength(1000);
+            modelBuilder.Entity<ExternalCashbookTransferPair>()
+                .HasIndex(x => new { x.CompanyId, x.FromTransactionId }).IsUnique()
+                .HasFilter("\\"Status\\" <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_From_Active");
+            modelBuilder.Entity<ExternalCashbookTransferPair>()
+                .HasIndex(x => new { x.CompanyId, x.ToTransactionId }).IsUnique()
+                .HasFilter("\\"Status\\" <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_To_Active");
+            modelBuilder.Entity<ExternalCashbookTransferPair>()
+                .HasIndex(x => new { x.CompanyId, x.WorkflowRequestId }).IsUnique()
+                .HasDatabaseName("UX_ExternalCashbookTransferPair_Workflow");
+            modelBuilder.Entity<ExternalCashbookTransferPair>()
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", "\\"FromTransactionId\\" <> \\"ToTransactionId\\"")
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Amount", "\\"Amount\\" > 0")
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Identity", "length(trim(\\"TransferReference\\")) > 0 AND length(\\"Currency\\") = 3 AND length(trim(\\"EvidenceReference\\")) > 0")
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Decision", "(\\"Status\\" = 0 AND \\"ApprovedBy\\" IS NULL AND \\"ApprovedAt\\" IS NULL AND \\"RejectedBy\\" IS NULL AND \\"RejectedAt\\" IS NULL) OR (\\"Status\\" = 1 AND \\"ApprovedBy\\" IS NOT NULL AND \\"ApprovedAt\\" IS NOT NULL AND \\"RejectedBy\\" IS NULL AND \\"RejectedAt\\" IS NULL) OR (\\"Status\\" = 2 AND \\"ApprovedBy\\" IS NULL AND \\"ApprovedAt\\" IS NULL AND \\"RejectedBy\\" IS NOT NULL AND \\"RejectedAt\\" IS NOT NULL)");
+            modelBuilder.Entity<ExternalCashbookTransferPair>()
+                .HasOne<ExternalCashbookImportedTransaction>().WithMany().HasForeignKey(x => x.FromTransactionId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransferPair_FromTransaction");
+            modelBuilder.Entity<ExternalCashbookTransferPair>()
+                .HasOne<ExternalCashbookImportedTransaction>().WithMany().HasForeignKey(x => x.ToTransactionId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransferPair_ToTransaction");
+            modelBuilder.Entity<ExternalCashbookTransferPair>()
+                .HasOne<WorkflowRequest>().WithMany().HasForeignKey(x => x.WorkflowRequestId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransferPair_Workflow");
 
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.PaymentReference }).IsUnique();
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.ApPaymentId })
@@ -853,6 +881,7 @@ namespace ApexERP.Infrastructure.Data
             ApplyTenantFilter<BankStatementImportedTransaction>(modelBuilder);
             ApplyTenantFilter<ExternalCashbookImportBatch>(modelBuilder);
             ApplyTenantFilter<ExternalCashbookImportedTransaction>(modelBuilder);
+            ApplyTenantFilter<ExternalCashbookTransferPair>(modelBuilder);
             ApplyTenantFilter<TenderNotice>(modelBuilder);
             ApplyTenantFilter<AssetVerificationBatch>(modelBuilder);
             ApplyTenantFilter<AssetRevaluation>(modelBuilder);
@@ -1461,6 +1490,31 @@ namespace ApexERP.Infrastructure.Data
                         throw new InvalidOperationException("A matched or excluded external cashbook transaction is terminal and cannot be changed.");
                     if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
                         throw new InvalidOperationException("Imported external cashbook transaction source data is immutable.");
+                }
+            }
+
+            foreach (var entry in ChangeTracker.Entries<ExternalCashbookTransferPair>())
+            {
+                if (entry.State == EntityState.Deleted)
+                    throw new InvalidOperationException("Cashbook transfer-pair decisions are retained as audit evidence and cannot be deleted.");
+                if (entry.State == EntityState.Modified)
+                {
+                    var allowed = new HashSet<string>
+                    {
+                        nameof(ExternalCashbookTransferPair.Status),
+                        nameof(ExternalCashbookTransferPair.ApprovedBy),
+                        nameof(ExternalCashbookTransferPair.ApprovedAt),
+                        nameof(ExternalCashbookTransferPair.RejectedBy),
+                        nameof(ExternalCashbookTransferPair.RejectedAt),
+                        nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
+                    };
+                    if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
+                        throw new InvalidOperationException("Cashbook transfer-pair source links, transfer identity and proposal evidence are immutable.");
+                    var original = entry.Property(x => x.Status).OriginalValue;
+                    var current = entry.Property(x => x.Status).CurrentValue;
+                    if (original != ExternalCashbookTransferPairStatus.PendingApproval ||
+                        current is not (ExternalCashbookTransferPairStatus.Approved or ExternalCashbookTransferPairStatus.Rejected))
+                        throw new InvalidOperationException("A cashbook transfer pair permits only one terminal decision from PendingApproval.");
                 }
             }
 

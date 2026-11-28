@@ -69,3 +69,28 @@ public sealed class ExternalCashbookImportedTransaction : TenantEntity
     public Guid? ExcludedBy { get; set; }
     public DateTime? ExcludedAt { get; set; }
 }
+
+public enum ExternalCashbookTransferPairStatus { PendingApproval, Approved, Rejected }
+
+/// <summary>
+/// Links two independently authenticated cashbook rows representing opposite legs of one
+/// inter-account transfer. The two cash movements remain in their source populations; an
+/// approved pair is excluded only from IPSAS 24 budget revenue/expense actuals.
+/// </summary>
+public sealed class ExternalCashbookTransferPair : TenantEntity
+{
+    public Guid FromTransactionId { get; set; }
+    public Guid ToTransactionId { get; set; }
+    public string TransferReference { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public string Currency { get; set; } = string.Empty;
+    public string EvidenceReference { get; set; } = string.Empty;
+    public Guid ProposedBy { get; set; }
+    public DateTime ProposedAt { get; set; }
+    public Guid WorkflowRequestId { get; set; }
+    public ExternalCashbookTransferPairStatus Status { get; set; } = ExternalCashbookTransferPairStatus.PendingApproval;
+    public Guid? ApprovedBy { get; set; }
+    public DateTime? ApprovedAt { get; set; }
+    public Guid? RejectedBy { get; set; }
+    public DateTime? RejectedAt { get; set; }
+}
