@@ -17,6 +17,7 @@ public sealed class ExternalCashbookImportBatch : TenantEntity
     public string SourceAccountCode { get; set; } = string.Empty;
     public string StatementReference { get; set; } = string.Empty;
     public string Currency { get; set; } = string.Empty;
+    public bool CreditsIncreaseBalance { get; set; }
     public DateTime PeriodStart { get; set; }
     public DateTime PeriodEnd { get; set; }
     public decimal OpeningBalance { get; set; }
