@@ -263,8 +263,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "OperatorId", "TaxYear", "TaxQuarter", "ReturnVersion").IsUnique()
                         .HasDatabaseName("UX_EcotFiling_OperatorPeriodVersion");
-                    b.HasIndex("CompanyId", "IdempotencyKey").IsUnique()
-                        .HasDatabaseName("UX_EcotFiling_Idempotency");
+                    b.HasIndex("CompanyId", "IdempotencyKey").IsUnique();
                     b.HasIndex("CompanyId", "SubmissionReference").IsUnique().HasFilter("\"SubmissionReference\" IS NOT NULL")
                         .HasDatabaseName("UX_EcotFiling_SubmissionReference");
                     b.HasIndex("OperatorId").HasDatabaseName("IX_EcotFiling_Operator");
