@@ -1,0 +1,103 @@
+using System;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace ApexERP.Infrastructure.Data.Migrations;
+
+[DbContext(typeof(ApexErpDbContext))]
+[Migration("20261128340000_GovernExternalCashbookSourceRegistration")]
+public sealed class GovernExternalCashbookSourceRegistration : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.AddColumn<string>(
+            name: "ExternalSourceSystemCode", table: "PublicSectorExpectedCashSources",
+            type: "character varying(80)", maxLength: 80, nullable: true);
+        migrationBuilder.AddColumn<string>(
+            name: "ExternalLedgerIdentifier", table: "PublicSectorExpectedCashSources",
+            type: "character varying(160)", maxLength: 160, nullable: true);
+        migrationBuilder.AddColumn<string>(
+            name: "ExternalAccountCode", table: "PublicSectorExpectedCashSources",
+            type: "character varying(100)", maxLength: 100, nullable: true);
+        migrationBuilder.AddColumn<string>(
+            name: "ExternalCurrency", table: "PublicSectorExpectedCashSources",
+            type: "character varying(3)", maxLength: 3, nullable: true);
+        migrationBuilder.AddColumn<bool>(
+            name: "ExternalCreditsIncreaseBalance", table: "PublicSectorExpectedCashSources",
+            type: "boolean", nullable: true);
+        migrationBuilder.AddColumn<string>(
+            name: "SourceOwnerName", table: "PublicSectorExpectedCashSources",
+            type: "character varying(160)", maxLength: 160, nullable: true);
+        migrationBuilder.AddColumn<string>(
+            name: "SourceOwnerRole", table: "PublicSectorExpectedCashSources",
+            type: "character varying(120)", maxLength: 120, nullable: true);
+        migrationBuilder.AddColumn<string>(
+            name: "SourceOwnerWorkContact", table: "PublicSectorExpectedCashSources",
+            type: "character varying(200)", maxLength: 200, nullable: true);
+        migrationBuilder.AddColumn<string>(
+            name: "SourceOwnerAuthorityEvidenceReference", table: "PublicSectorExpectedCashSources",
+            type: "character varying(1000)", maxLength: 1000, nullable: true);
+        migrationBuilder.AddColumn<string>(
+            name: "SourceOwnerAuthorityReviewStatus", table: "PublicSectorExpectedCashSources",
+            type: "character varying(40)", maxLength: 40, nullable: false, defaultValue: "NotRequired");
+        migrationBuilder.AddColumn<Guid>(
+            name: "SourceOwnerAuthorityReviewedBy", table: "PublicSectorExpectedCashSources",
+            type: "uuid", nullable: true);
+        migrationBuilder.AddColumn<DateTime>(
+            name: "SourceOwnerAuthorityReviewedAt", table: "PublicSectorExpectedCashSources",
+            type: "timestamp with time zone", nullable: true);
+
+        migrationBuilder.AddCheckConstraint(
+            name: "CK_ExpectedCashSource_ExternalRegistration",
+            table: "PublicSectorExpectedCashSources",
+            sql: "(\"SourceKind\" <> 'ExternalCashbook') OR (length(trim(\"ExternalSourceSystemCode\")) > 0 AND length(trim(\"ExternalLedgerIdentifier\")) > 0 AND length(trim(\"ExternalAccountCode\")) > 0 AND char_length(\"ExternalCurrency\") = 3 AND \"ExternalCreditsIncreaseBalance\" IS NOT NULL AND length(trim(\"SourceOwnerName\")) > 0 AND length(trim(\"SourceOwnerRole\")) > 0 AND length(trim(\"SourceOwnerWorkContact\")) > 0 AND length(trim(\"SourceOwnerAuthorityEvidenceReference\")) > 0)");
+
+        migrationBuilder.AddColumn<Guid>(
+            name: "ExpectedCashSourceId",
+            table: "ExternalCashbookImportBatches",
+            type: "uuid",
+            nullable: true);
+        migrationBuilder.CreateIndex(
+            name: "IX_ExternalCashbookBatch_ExpectedCashSource",
+            table: "ExternalCashbookImportBatches",
+            columns: new[] { "CompanyId", "ExpectedCashSourceId" });
+        migrationBuilder.AddForeignKey(
+            name: "FK_ExternalCashbookBatch_ExpectedCashSource",
+            table: "ExternalCashbookImportBatches",
+            column: "ExpectedCashSourceId",
+            principalTable: "PublicSectorExpectedCashSources",
+            principalColumn: "Id",
+            onDelete: ReferentialAction.Restrict);
+    }
+
+    protected override void Down(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropForeignKey(
+            name: "FK_ExternalCashbookBatch_ExpectedCashSource",
+            table: "ExternalCashbookImportBatches");
+        migrationBuilder.DropIndex(
+            name: "IX_ExternalCashbookBatch_ExpectedCashSource",
+            table: "ExternalCashbookImportBatches");
+        migrationBuilder.DropColumn(
+            name: "ExpectedCashSourceId",
+            table: "ExternalCashbookImportBatches");
+        migrationBuilder.DropCheckConstraint(
+            name: "CK_ExpectedCashSource_ExternalRegistration",
+            table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "ExternalSourceSystemCode", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "ExternalLedgerIdentifier", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "ExternalAccountCode", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "ExternalCurrency", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "ExternalCreditsIncreaseBalance", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "SourceOwnerName", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "SourceOwnerRole", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "SourceOwnerWorkContact", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "SourceOwnerAuthorityEvidenceReference", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "SourceOwnerAuthorityReviewStatus", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "SourceOwnerAuthorityReviewedBy", table: "PublicSectorExpectedCashSources");
+        migrationBuilder.DropColumn(name: "SourceOwnerAuthorityReviewedAt", table: "PublicSectorExpectedCashSources");
+    }
+}
