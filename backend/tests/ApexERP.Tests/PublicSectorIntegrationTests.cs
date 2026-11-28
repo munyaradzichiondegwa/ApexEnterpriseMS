@@ -2330,6 +2330,10 @@ namespace ApexERP.Tests
             var budgetVersionId = Guid.NewGuid();
             var preparerId = Guid.NewGuid();
             var approverId = Guid.NewGuid();
+            var actualCertifierId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var glAccountId = Guid.NewGuid();
+            var budgetLineId = Guid.NewGuid();
             var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
@@ -2340,7 +2344,20 @@ namespace ApexERP.Tests
                     Id = companyId, Name = "External Cashbook MDA",
                     BaseCurrency = "USD", FunctionalCurrency = "USD"
                 });
-                seed.PublicSectorBudgetVersions.Add(new PublicSectorBudgetVersion
+                seed.GlAccounts.Add(new GlAccount
+                {
+                    Id = glAccountId, CompanyId = companyId, Code = "IFMIS-CASH-01",
+                    Name = "IFMIS cashbook mapped income", Type = GlAccountType.Income,
+                    SubType = "REVENUE", Currency = "USD", CashFlowCategory = CashFlowCategory.Operating,
+                    IsActive = true
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "VOTE-IFMIS",
+                    Name = "IFMIS Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                var budget = new PublicSectorBudgetVersion
                 {
                     Id = budgetVersionId, CompanyId = companyId, FinancialYear = 2026,
                     VersionNumber = 1, Kind = PublicSectorBudgetVersionKind.Original,
@@ -2349,7 +2366,15 @@ namespace ApexERP.Tests
                     EntityScope = "External Cashbook MDA", PeriodStart = periodStart, PeriodEnd = periodEnd,
                     AuthorityReference = "Appropriation Act 2026", ApprovedBy = approverId,
                     ApprovedAt = DateTime.UtcNow, CreatedBy = preparerId
+                };
+                budget.Lines.Add(new PublicSectorBudgetVersionLine
+                {
+                    Id = budgetLineId, CompanyId = companyId, BudgetVersionId = budgetVersionId,
+                    FundCentreId = fundCentreId, GlAccountId = glAccountId, LineNumber = 1,
+                    Description = "IFMIS cash receipts", ClassificationCode = "REV-IFMIS",
+                    Amount = 1000m, CreatedBy = preparerId
                 });
+                seed.PublicSectorBudgetVersions.Add(budget);
                 await seed.SaveChangesAsync();
             }
 
@@ -2401,6 +2426,7 @@ namespace ApexERP.Tests
             var parsed = ExternalCashbookCsvParser.Parse(originalBytes, "USD", periodStart, periodEnd,
                 20m, 50m, 100m, 130m, 2, true);
             var batchId = Guid.NewGuid();
+            var externalReceiptId = Guid.NewGuid();
             await using (var import = db.NewContext(companyId))
             {
                 import.ExternalCashbookImportBatches.Add(new ExternalCashbookImportBatch
@@ -2423,6 +2449,7 @@ namespace ApexERP.Tests
                 import.ExternalCashbookImportedTransactions.AddRange(parsed.Transactions.Select(row =>
                     new ExternalCashbookImportedTransaction
                     {
+                        Id = row.ExternalTransactionId == "TX-1" ? externalReceiptId : Guid.NewGuid(),
                         CompanyId = companyId, ImportBatchId = batchId,
                         ExternalTransactionId = row.ExternalTransactionId,
                         TransactionDate = row.TransactionDate, PostingDate = row.PostingDate,
@@ -2435,6 +2462,17 @@ namespace ApexERP.Tests
                     }));
                 await import.SaveChangesAsync();
             }
+
+            var actual = await service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId,
+                budgetLineId, PublicSectorBudgetActualEventKind.CashReceipt,
+                PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction, externalReceiptId,
+                new DateTime(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc),
+                CashFlowCategory.Operating, preparerId);
+            Assert.Equal(50m, actual.SourceAmount);
+            Assert.Equal("RCPT-1", actual.SourceReference);
+            await service.SubmitBudgetExecutionActualAsync(companyId, actual.Id, preparerId);
+            var certified = await service.CertifyBudgetExecutionActualAsync(companyId, actual.Id, actualCertifierId);
+            Assert.Equal(PublicSectorBudgetActualStatus.Certified, certified.Status);
 
             var submission = await service.CreateCashSourceSubmissionAsync(companyId, registration.Id,
                 2, 70m, 100m, 130m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
