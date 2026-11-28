@@ -122,6 +122,13 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                         RAISE EXCEPTION 'A cashbook source row already used by an active IPSAS 24 budget actual cannot be paired';
                     END IF;
                 END IF;
+                IF (TG_OP = 'INSERT' OR NEW."Status" = 1) AND EXISTS (
+                    SELECT 1 FROM "PublicSectorCashSourceReconciliationLines" l
+                     WHERE l."CompanyId" = NEW."CompanyId"
+                       AND l."SourceRecordId" IN (NEW."FromTransactionId", NEW."ToTransactionId")
+                ) THEN
+                    RAISE EXCEPTION 'A source row already included in record-level cash reconciliation cannot be paired';
+                END IF;
 
                 SELECT t.*, b."Status" AS batch_status, b."SourceSystemCode" AS source_system,
                        b."SourceLedgerIdentifier" AS ledger_id, b."SourceAccountCode" AS account_code,
@@ -334,12 +341,39 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
             CREATE TRIGGER TR_ExternalCashbookActual_TransferPairGuard
             BEFORE INSERT OR UPDATE ON "PublicSectorBudgetExecutionActuals"
             FOR EACH ROW EXECUTE FUNCTION apex_guard_external_cashbook_actual_transfer_pair();
+
+            CREATE OR REPLACE FUNCTION apex_guard_cash_source_line_transfer_pair()
+            RETURNS trigger AS $cash_source_line_transfer$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM "ExternalCashbookImportedTransactions" t
+                     WHERE t."Id" = NEW."SourceRecordId" AND t."CompanyId" = NEW."CompanyId"
+                ) THEN
+                    PERFORM pg_advisory_xact_lock(hashtextextended(NEW."SourceRecordId"::text, 0));
+                    IF EXISTS (
+                        SELECT 1 FROM "ExternalCashbookTransferPairs" p
+                         WHERE p."CompanyId" = NEW."CompanyId"
+                           AND (p."FromTransactionId" = NEW."SourceRecordId" OR p."ToTransactionId" = NEW."SourceRecordId")
+                           AND (p."Status" = 0 OR (p."Status" = 1 AND NEW."IsExcluded" = false))
+                    ) THEN
+                        RAISE EXCEPTION 'A pending transfer row cannot be reconciled; an approved transfer row must be recorded only as an exclusion';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END;
+            $cash_source_line_transfer$ LANGUAGE plpgsql;
+
+            CREATE TRIGGER TR_CashSourceLine_TransferPairGuard
+            BEFORE INSERT OR UPDATE ON "PublicSectorCashSourceReconciliationLines"
+            FOR EACH ROW EXECUTE FUNCTION apex_guard_cash_source_line_transfer_pair();
             """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS TR_CashSourceLine_TransferPairGuard ON "PublicSectorCashSourceReconciliationLines";
+            DROP FUNCTION IF EXISTS apex_guard_cash_source_line_transfer_pair();
             DROP TRIGGER IF EXISTS TR_ExternalCashbookActual_TransferPairGuard ON "PublicSectorBudgetExecutionActuals";
             DROP FUNCTION IF EXISTS apex_guard_external_cashbook_actual_transfer_pair();
             DROP TRIGGER IF EXISTS TR_ExternalCashbookTransferPair_SourceGuard ON "ExternalCashbookImportedTransactions";
