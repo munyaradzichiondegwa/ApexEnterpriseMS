@@ -27,6 +27,7 @@ public sealed record UploadExternalCashbookRequest(
 
 public sealed record ReviewExternalCashbookRequest(string EvidenceReference);
 public sealed record MatchExternalCashbookBankTransactionRequest(Guid BankTransactionId);
+public sealed record MatchExternalCashbookSourceRequest(Guid SourceRecordId);
 
 /// <summary>
 /// Imports a separately maintained cashbook or subledger as evidence only. Authenticated
@@ -316,6 +317,112 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
         catch (DbUpdateException) { return Conflict(new { error = "The bank transaction or cashbook row was concurrently matched. Refresh and review the current state." }); }
     }
 
+    [HttpPost("imports/{id:guid}/transactions/{transactionId:guid}/match-ar-receipt")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> MatchArReceipt(Guid id, Guid transactionId,
+        MatchExternalCashbookSourceRequest req, CancellationToken ct)
+    {
+        try
+        {
+            var matched = await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
+                await _db.AcquireTransactionLockAsync($"ipsas24-ar-receipt:{CompanyId:N}:{req.SourceRecordId:N}", token);
+                var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == CompanyId && x.Status == ExternalCashbookImportStatus.Authenticated, token)
+                    ?? throw new InvalidOperationException("An independently authenticated cashbook batch is required before AR matching.");
+                if (batch.UploadedBy == UserId || batch.IndependentlyReviewedBy == UserId)
+                    throw new InvalidOperationException("The uploader and independent source reviewer cannot perform AR matching.");
+                var line = await _db.ExternalCashbookImportedTransactions.SingleOrDefaultAsync(x =>
+                    x.Id == transactionId && x.CompanyId == CompanyId && x.ImportBatchId == batch.Id &&
+                    x.Status == ExternalCashbookTransactionStatus.Imported, token)
+                    ?? throw new InvalidOperationException("An unmatched imported cashbook row was not found.");
+                var receipt = await _db.ArReceipts.SingleOrDefaultAsync(x =>
+                    x.Id == req.SourceRecordId && x.CompanyId == CompanyId, token)
+                    ?? throw new InvalidOperationException("AR receipt not found in this company.");
+                var isReceiptDirection = batch.CreditsIncreaseBalance ? line.Credit > 0m : line.Debit > 0m;
+                if (!isReceiptDirection || !receipt.JournalEntryId.HasValue ||
+                    !await _db.JournalEntries.AnyAsync(x => x.Id == receipt.JournalEntryId.Value &&
+                        x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token) ||
+                    receipt.ReceiptDate != line.TransactionDate ||
+                    receipt.Amount != (line.Debit + line.Credit) ||
+                    !string.Equals(receipt.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    string.IsNullOrWhiteSpace(receipt.Reference) ||
+                    !string.Equals(receipt.Reference.Trim(), line.SourceDocumentReference.Trim(), StringComparison.Ordinal))
+                    throw new InvalidOperationException("The AR receipt must be a posted receipt with matching inflow direction, date, amount, currency and exact source reference.");
+                if (await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
+                    x.CompanyId == CompanyId && x.MatchedArReceiptId == receipt.Id, token))
+                    throw new InvalidOperationException("The AR receipt is already linked to another external cashbook row.");
+                line.Status = ExternalCashbookTransactionStatus.MatchedToArReceipt;
+                line.MatchedArReceiptId = receipt.Id;
+                line.MatchedBy = UserId;
+                line.MatchedAt = DateTime.UtcNow;
+                _audit.Record(CompanyId, UserId, "ExternalCashbookTransaction.MatchedToArReceipt", "PublicSector",
+                    nameof(ExternalCashbookImportedTransaction), line.Id, null,
+                    new { line.MatchedArReceiptId, line.MatchedBy, line.MatchedAt });
+                await _db.SaveChangesAsync(token);
+                return line;
+            }, ct);
+            return Ok(new { matched.Id, matched.Status, matched.MatchedArReceiptId,
+                matched.MatchedBy, matched.MatchedAt, IncludedInBudgetActuals = false });
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "The AR receipt or cashbook row was concurrently matched. Refresh and review the current state." }); }
+    }
+
+    [HttpPost("imports/{id:guid}/transactions/{transactionId:guid}/match-ap-payment")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> MatchApPayment(Guid id, Guid transactionId,
+        MatchExternalCashbookSourceRequest req, CancellationToken ct)
+    {
+        try
+        {
+            var matched = await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
+                await _db.AcquireTransactionLockAsync($"ipsas24-ap-payment:{CompanyId:N}:{req.SourceRecordId:N}", token);
+                var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == CompanyId && x.Status == ExternalCashbookImportStatus.Authenticated, token)
+                    ?? throw new InvalidOperationException("An independently authenticated cashbook batch is required before AP matching.");
+                if (batch.UploadedBy == UserId || batch.IndependentlyReviewedBy == UserId)
+                    throw new InvalidOperationException("The uploader and independent source reviewer cannot perform AP matching.");
+                var line = await _db.ExternalCashbookImportedTransactions.SingleOrDefaultAsync(x =>
+                    x.Id == transactionId && x.CompanyId == CompanyId && x.ImportBatchId == batch.Id &&
+                    x.Status == ExternalCashbookTransactionStatus.Imported, token)
+                    ?? throw new InvalidOperationException("An unmatched imported cashbook row was not found.");
+                var payment = await _db.ApPayments.SingleOrDefaultAsync(x =>
+                    x.Id == req.SourceRecordId && x.CompanyId == CompanyId, token)
+                    ?? throw new InvalidOperationException("AP payment not found in this company.");
+                var isPaymentDirection = batch.CreditsIncreaseBalance ? line.Debit > 0m : line.Credit > 0m;
+                if (!isPaymentDirection || !payment.JournalEntryId.HasValue ||
+                    !await _db.JournalEntries.AnyAsync(x => x.Id == payment.JournalEntryId.Value &&
+                        x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token) ||
+                    payment.PaymentDate != line.TransactionDate ||
+                    payment.Amount != (line.Debit + line.Credit) ||
+                    !string.Equals(payment.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
+                    string.IsNullOrWhiteSpace(payment.BankReference) ||
+                    !string.Equals(payment.BankReference.Trim(), line.SourceDocumentReference.Trim(), StringComparison.Ordinal))
+                    throw new InvalidOperationException("The AP payment must be a posted payment with matching outflow direction, date, amount, currency and exact bank reference.");
+                if (await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
+                    x.CompanyId == CompanyId && x.MatchedApPaymentId == payment.Id, token))
+                    throw new InvalidOperationException("The AP payment is already linked to another external cashbook row.");
+                line.Status = ExternalCashbookTransactionStatus.MatchedToApPayment;
+                line.MatchedApPaymentId = payment.Id;
+                line.MatchedBy = UserId;
+                line.MatchedAt = DateTime.UtcNow;
+                _audit.Record(CompanyId, UserId, "ExternalCashbookTransaction.MatchedToApPayment", "PublicSector",
+                    nameof(ExternalCashbookImportedTransaction), line.Id, null,
+                    new { line.MatchedApPaymentId, line.MatchedBy, line.MatchedAt });
+                await _db.SaveChangesAsync(token);
+                return line;
+            }, ct);
+            return Ok(new { matched.Id, matched.Status, matched.MatchedApPaymentId,
+                matched.MatchedBy, matched.MatchedAt, IncludedInBudgetActuals = false });
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "The AP payment or cashbook row was concurrently matched. Refresh and review the current state." }); }
+    }
+
     [HttpGet("imports/{id:guid}")]
     [HasPermission(Permissions.PublicSectorBudgetOverride)]
     public async Task<IActionResult> Get(Guid id, CancellationToken ct)
@@ -329,7 +436,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             .Select(x => new { x.Id, x.ExternalTransactionId, x.TransactionDate, x.PostingDate,
                 x.SourceDocumentReference, x.Description, x.Debit, x.Credit, x.Currency,
                 x.ExternalAccountCode, x.IsReversal, x.OriginalTransactionId,
-                x.SourceLineNumber, x.Status })
+                x.SourceLineNumber, x.Status, x.MatchedBankTransactionId,
+                x.MatchedArReceiptId, x.MatchedApPaymentId, x.MatchedBy, x.MatchedAt })
             .ToListAsync(ct);
         return Ok(new { batch.Id, batch.SourceSystemCode, batch.SourceSystemName,
             batch.SourceAccountCode, batch.StatementReference, batch.Currency,
