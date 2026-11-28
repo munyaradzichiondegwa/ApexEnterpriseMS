@@ -3606,6 +3606,16 @@ namespace ApexERP.Application.Services
                 var receiptInSourceLedger = batch.CreditsIncreaseBalance ? row.Credit > 0m : row.Debit > 0m;
                 if (isReceipt != receiptInSourceLedger)
                     throw new InvalidOperationException("The cash receipt/payment event does not agree with the approved external cashbook debit/credit balance convention.");
+                var mappedGlCode = await _db.GlAccounts.Where(x =>
+                    x.Id == line.GlAccountId && x.CompanyId == companyId && x.IsActive)
+                    .Select(x => x.Code).SingleOrDefaultAsync(ct);
+                var matchingBudgetLines = await _db.PublicSectorBudgetVersionLines.Where(x =>
+                    x.CompanyId == companyId && x.BudgetVersionId == version.Id &&
+                    x.GlAccountId == line.GlAccountId).Select(x => x.Id).ToListAsync(ct);
+                if (string.IsNullOrWhiteSpace(mappedGlCode) ||
+                    !string.Equals(row.ExternalAccountCode, mappedGlCode, StringComparison.Ordinal) ||
+                    matchingBudgetLines.Count != 1 || matchingBudgetLines[0] != line.Id)
+                    throw new InvalidOperationException("An external cashbook account must match the budget line GL account code exactly, and that GL account must resolve to one unambiguous line in the approved budget version. Ambiguous or inferred account mappings are blocked.");
                 amount = Math.Max(row.Debit, row.Credit);
                 currency = row.Currency;
                 sourceDate = row.TransactionDate;
@@ -4394,10 +4404,18 @@ namespace ApexERP.Application.Services
                     var batch = evidence.Batch;
                     var receiptDirection = batch.CreditsIncreaseBalance ? row.Credit > 0m : row.Debit > 0m;
                     var reference = string.IsNullOrWhiteSpace(row.SourceDocumentReference) ? row.ExternalTransactionId : row.SourceDocumentReference;
+                    var mappedGlCode = await _db.GlAccounts.Where(x =>
+                        x.Id == actual.GlAccountId && x.CompanyId == companyId && x.IsActive)
+                        .Select(x => x.Code).SingleOrDefaultAsync(ct);
+                    var matchingBudgetLines = await _db.PublicSectorBudgetVersionLines.Where(x =>
+                        x.CompanyId == companyId && x.BudgetVersionId == actual.BudgetVersionId &&
+                        x.GlAccountId == actual.GlAccountId).Select(x => x.Id).ToListAsync(ct);
                     return Math.Max(row.Debit, row.Credit) == actual.SourceAmount && receiptDirection == isReceipt &&
                         string.Equals(row.Currency, actual.Currency, StringComparison.OrdinalIgnoreCase) &&
                         row.TransactionDate.Date == actual.SourceDate.Date && actual.EffectiveDate.Date == row.TransactionDate.Date &&
-                        string.Equals(actual.SourceReference, reference, StringComparison.Ordinal);
+                        string.Equals(actual.SourceReference, reference, StringComparison.Ordinal) &&
+                        string.Equals(row.ExternalAccountCode, mappedGlCode, StringComparison.Ordinal) &&
+                        matchingBudgetLines.Count == 1 && matchingBudgetLines[0] == actual.BudgetVersionLineId;
                 }
                 catch (InvalidOperationException) { return false; }
             }
