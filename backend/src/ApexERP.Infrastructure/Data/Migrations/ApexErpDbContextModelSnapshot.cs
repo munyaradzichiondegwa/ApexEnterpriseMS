@@ -206,6 +206,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                             t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Amounts", "\"GrossRevenue\" > 0 AND \"TaxableGrossRevenue\" >= 0 AND \"TaxableGrossRevenue\" <= \"GrossRevenue\" AND \"TaxRate\" IN (0, 0.05) AND \"TaxLiability\" >= 0");
                             t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Period", "\"TaxYear\" >= 2026 AND \"TaxQuarter\" BETWEEN 1 AND 4 AND \"Currency\" = 'USD'");
                             t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Legacy", "NOT \"RequiresLegacyThresholdReview\" OR (\"TaxableGrossRevenue\" = 0 AND \"TaxRate\" = 0 AND \"TaxLiability\" = 0)");
+                            t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Reversal", "\"ReversalOfId\" IS NULL OR (\"Status\" = 1 AND length(trim(\"ReversalReason\")) > 0 AND \"ReversalOfId\" <> \"Id\")");
                         });
                 });
 
