@@ -4183,6 +4183,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
+                    b.HasIndex("ExpectedCashSourceId");
                     b.HasIndex("CompanyId", "ExpectedCashSourceId")
                         .HasDatabaseName("IX_ExternalCashbookBatch_ExpectedCashSource");
                     b.HasIndex("CompanyId", "SourceSystemCode", "SourceAccountCode", "PeriodStart", "PeriodEnd")
