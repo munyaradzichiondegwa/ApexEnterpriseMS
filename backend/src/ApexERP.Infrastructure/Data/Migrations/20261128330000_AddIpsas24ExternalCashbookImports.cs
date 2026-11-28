@@ -56,7 +56,7 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
                 table.CheckConstraint("CK_ExternalCashbookBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\"");
                 table.CheckConstraint("CK_ExternalCashbookBatch_Totals", "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0");
                 table.CheckConstraint("CK_ExternalCashbookBatch_Balance", "\"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" = \"ClosingBalance\"");
-                table.CheckConstraint("CK_ExternalCashbookBatch_Review", "(\"Status\" = 0 AND \"ReviewWorkflowId\" IS NULL AND \"IndependentEvidenceReference\" IS NULL AND \"IndependentlyReviewedBy\" IS NULL AND \"IndependentlyReviewedAt\" IS NULL) OR (\"Status\" = 1 AND \"ReviewWorkflowId\" IS NOT NULL AND length(trim(\"IndependentEvidenceReference\")) > 0 AND \"IndependentlyReviewedBy\" IS NOT NULL AND \"IndependentlyReviewedAt\" IS NOT NULL) OR \"Status\" = 2");
+                table.CheckConstraint("CK_ExternalCashbookBatch_Review", "(\"Status\" = 0 AND \"IndependentEvidenceReference\" IS NULL AND \"IndependentlyReviewedBy\" IS NULL AND \"IndependentlyReviewedAt\" IS NULL) OR (\"Status\" = 1 AND \"ReviewWorkflowId\" IS NOT NULL AND length(trim(\"IndependentEvidenceReference\")) > 0 AND \"IndependentlyReviewedBy\" IS NOT NULL AND \"IndependentlyReviewedAt\" IS NOT NULL) OR \"Status\" = 2");
             });
         migrationBuilder.CreateTable(
             name: "ExternalCashbookImportedTransactions",
