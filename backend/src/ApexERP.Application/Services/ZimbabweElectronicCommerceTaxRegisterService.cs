@@ -247,7 +247,7 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
             item.FirstQualifyingRevenueDate = revenueDate.Date;
         else if (evaluated.Taxable && (!item.FirstQualifyingRevenueDate.HasValue ||
             revenueDate.Date < item.FirstQualifyingRevenueDate.Value.Date))
-            item.FirstQualifyingRevenueDate = request.RevenueDate.Date;
+            item.FirstQualifyingRevenueDate = revenueDate.Date;
         await _db.SaveChangesAsync(ct);
         return record;
     }
