@@ -3,7 +3,7 @@ using ApexERP.Domain.Common;
 namespace ApexERP.Domain.Entities;
 
 public enum ExternalCashbookImportStatus { PendingIndependentReview, Authenticated, Rejected }
-public enum ExternalCashbookTransactionStatus { Imported, MatchedToBank, Excluded }
+public enum ExternalCashbookTransactionStatus { Imported, MatchedToBank, Excluded, MatchedToArReceipt, MatchedToApPayment }
 
 /// <summary>
 /// Immutable import envelope for a separately maintained cashbook/subledger. A successful CSV
@@ -59,6 +59,8 @@ public sealed class ExternalCashbookImportedTransaction : TenantEntity
     public string TransactionFingerprint { get; set; } = string.Empty;
     public ExternalCashbookTransactionStatus Status { get; set; } = ExternalCashbookTransactionStatus.Imported;
     public Guid? MatchedBankTransactionId { get; set; }
+    public Guid? MatchedArReceiptId { get; set; }
+    public Guid? MatchedApPaymentId { get; set; }
     public Guid? MatchedBy { get; set; }
     public DateTime? MatchedAt { get; set; }
     public string? ExclusionReason { get; set; }
