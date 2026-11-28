@@ -2423,9 +2423,10 @@ namespace ApexERP.Tests
             var originalBytes = Encoding.UTF8.GetBytes(header + "\n" +
                 "TX-1,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,RCPT-1,Receipt,0,50,USD,IFMIS-CASH-01,false," + "\n" +
                 "TX-2,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,PAY-1,Payment,20,0,USD,IFMIS-CASH-01,false,\n" +
-                "TX-3,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,REV-TX-1,Reversal,20,0,USD,IFMIS-CASH-01,true,TX-1");
+                "TX-3,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,REV-TX-1,Reversal,20,0,USD,IFMIS-CASH-01,true,TX-1\n" +
+                "TX-4,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,REV-TX-2,Reversal,0,20,USD,IFMIS-CASH-01,true,TX-2");
             var parsed = ExternalCashbookCsvParser.Parse(originalBytes, "USD", periodStart, periodEnd,
-                40m, 50m, 100m, 110m, 3, true);
+                40m, 70m, 100m, 130m, 4, true);
             var batchId = Guid.NewGuid();
             var reviewWorkflowId = Guid.NewGuid();
             var externalReceiptId = Guid.NewGuid();
@@ -2453,8 +2454,8 @@ namespace ApexERP.Tests
                     SourceLedgerIdentifier = "LEDGER-01", SourceAccountCode = "IFMIS-CASH-01",
                     StatementReference = "IFMIS-2026-01", Currency = "USD",
                     CreditsIncreaseBalance = true, PeriodStart = periodStart, PeriodEnd = periodEnd,
-                    OpeningBalance = 100m, ClosingBalance = 110m, TotalDebits = 40m, TotalCredits = 50m,
-                    TransactionCount = 3, OriginalFileName = "ifmis-2026.csv", MediaType = "text/csv",
+                    OpeningBalance = 100m, ClosingBalance = 110m, TotalDebits = 40m, TotalCredits = 70m,
+                    TransactionCount = 4, OriginalFileName = "ifmis-2026.csv", MediaType = "text/csv",
                     ParserVersion = "apex-ipsas24-cashbook-v1",
                     Sha256 = Convert.ToHexString(SHA256.HashData(originalBytes)).ToLowerInvariant(),
                     ByteLength = originalBytes.LongLength, OriginalBytes = originalBytes,
@@ -2512,12 +2513,28 @@ namespace ApexERP.Tests
                     new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc),
                     CashFlowCategory.Operating, preparerId));
 
+            // A separate reversal remains Imported so the positive-actual guard is exercised
+            // before the row is independently excluded. This avoids reopening a terminal row.
+            var importedReversal = await ctx.ExternalCashbookImportedTransactions
+                .SingleAsync(x => x.CompanyId == companyId && x.ExternalTransactionId == "TX-4");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId, budgetLineId,
+                    PublicSectorBudgetActualEventKind.CashReceipt,
+                    PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction, importedReversal.Id,
+                    new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc),
+                    CashFlowCategory.Operating, preparerId));
+            importedReversal.Status = ExternalCashbookTransactionStatus.Excluded;
+            importedReversal.ExcludedBy = actualCertifierId;
+            importedReversal.ExcludedAt = DateTime.UtcNow;
+            importedReversal.ExclusionReason = "Reversal requires a signed reversal chain not yet supported by IPSAS 24 actuals";
+            await ctx.SaveChangesAsync();
+
             var submission = await service.CreateCashSourceSubmissionAsync(companyId, registration.Id,
-                3, 90m, 100m, 110m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
-            Assert.Equal(3, submission.RecordCount);
-            Assert.Equal(90m, submission.ControlTotal);
+                4, 110m, 100m, 130m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
+            Assert.Equal(4, submission.RecordCount);
+            Assert.Equal(110m, submission.ControlTotal);
             Assert.Equal(100m, submission.OpeningBalance);
-            Assert.Equal(110m, submission.ClosingBalance);
+            Assert.Equal(130m, submission.ClosingBalance);
         }
 
         [PostgresFact]
