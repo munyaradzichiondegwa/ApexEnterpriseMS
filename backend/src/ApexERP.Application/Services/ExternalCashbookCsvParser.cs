@@ -152,10 +152,13 @@ public static class ExternalCashbookCsvParser
         if (calculatedClosingBalance != closingBalance)
             throw new InvalidOperationException("Opening balance plus credits less debits does not reconcile to the declared closing balance.");
 
+        var reversedOriginalIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var reversal in parsed.Where(x => x.IsReversal))
         {
             if (string.Equals(reversal.ExternalTransactionId, reversal.OriginalTransactionId, StringComparison.Ordinal))
                 throw new InvalidOperationException($"CSV line {reversal.SourceLineNumber} cannot reverse itself.");
+            if (!reversedOriginalIds.Add(reversal.OriginalTransactionId!))
+                throw new InvalidOperationException($"CSV line {reversal.SourceLineNumber} repeats a reversal of the same original transaction within this import.");
         }
 
         return new ParsedExternalCashbook(parsed, debits, credits);
