@@ -380,6 +380,66 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.PeriodStart, x.PeriodEnd });
             modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.ExternalTransactionId }).IsUnique();
             modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.TransactionFingerprint }).IsUnique();
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .Property(x => x.SourceSystemCode).HasMaxLength(80);
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .Property(x => x.SourceSystemName).HasMaxLength(160);
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .Property(x => x.SourceAccountCode).HasMaxLength(100);
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .Property(x => x.StatementReference).HasMaxLength(160);
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .Property(x => x.Currency).HasMaxLength(3);
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .Property(x => x.OriginalFileName).HasMaxLength(255);
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .Property(x => x.MediaType).HasMaxLength(128);
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .Property(x => x.ParserVersion).HasMaxLength(64);
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .Property(x => x.Sha256).HasMaxLength(64);
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .Property(x => x.IndependentEvidenceReference).HasMaxLength(1000);
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique();
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.PeriodStart, x.PeriodEnd });
+            modelBuilder.Entity<ExternalCashbookImportBatch>()
+                .HasCheckConstraint("CK_ExternalCashbookBatch_Period", "\"PeriodEnd\" > \"PeriodStart\"")
+                .HasCheckConstraint("CK_ExternalCashbookBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\"")
+                .HasCheckConstraint("CK_ExternalCashbookBatch_Totals", "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0")
+                .HasCheckConstraint("CK_ExternalCashbookBatch_Balance", "\"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" = \"ClosingBalance\"")
+                .HasCheckConstraint("CK_ExternalCashbookBatch_Review", "(\"Status\" = 0 AND \"IndependentEvidenceReference\" IS NULL AND \"IndependentlyReviewedBy\" IS NULL AND \"IndependentlyReviewedAt\" IS NULL) OR (\"Status\" = 1 AND \"ReviewWorkflowId\" IS NOT NULL AND length(trim(\"IndependentEvidenceReference\")) > 0 AND \"IndependentlyReviewedBy\" IS NOT NULL AND \"IndependentlyReviewedAt\" IS NOT NULL) OR \"Status\" = 2");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .Property(x => x.ExternalTransactionId).HasMaxLength(160);
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .Property(x => x.SourceDocumentReference).HasMaxLength(160);
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .Property(x => x.Description).HasMaxLength(500);
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .Property(x => x.Currency).HasMaxLength(3);
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .Property(x => x.ExternalAccountCode).HasMaxLength(100);
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .Property(x => x.OriginalTransactionId).HasMaxLength(160);
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .Property(x => x.TransactionFingerprint).HasMaxLength(64);
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .Property(x => x.ExclusionReason).HasMaxLength(1000);
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.ExternalTransactionId }).IsUnique();
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.TransactionFingerprint }).IsUnique();
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.Status });
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasCheckConstraint("CK_ExternalCashbookTransaction_Amounts", "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)")
+                .HasCheckConstraint("CK_ExternalCashbookTransaction_SourceLine", "\"SourceLineNumber\" > 1")
+                .HasCheckConstraint("CK_ExternalCashbookTransaction_Identity", "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasOne<ExternalCashbookImportBatch>().WithMany().HasForeignKey(x => x.ImportBatchId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_Batch");
+
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.PaymentReference }).IsUnique();
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.ApPaymentId })
                 .IsUnique().HasFilter("\"ApPaymentId\" IS NOT NULL");
