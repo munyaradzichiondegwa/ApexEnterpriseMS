@@ -833,6 +833,8 @@ namespace ApexERP.Application.Services
             Guid companyId, PublicSectorExpectedCashSource expected, DateTime periodStart,
             DateTime periodEnd, string currency, CancellationToken ct)
         {
+            if (expected.SourceKind == "ExternalCashbook")
+                throw new InvalidOperationException("External cashbook registration and import binding are implemented, but the live source-population, budget-actual allocation and completeness adapter is not yet enabled. This source cannot be submitted or certified for IPSAS 24 yet.");
             if (!Guid.TryParse(expected.SourceIdentifier, out var sourceId))
                 throw new InvalidOperationException($"Expected source {expected.SourceCode} has no valid internal source identifier.");
 
