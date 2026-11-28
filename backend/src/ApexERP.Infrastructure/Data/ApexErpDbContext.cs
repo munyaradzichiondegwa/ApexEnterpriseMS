@@ -1295,6 +1295,49 @@ namespace ApexERP.Infrastructure.Data
                 }
             }
 
+            foreach (var entry in ChangeTracker.Entries<ExternalCashbookImportBatch>())
+            {
+                if (entry.State == EntityState.Deleted)
+                    throw new InvalidOperationException("Original external cashbook files and import batches are retained and cannot be deleted.");
+                if (entry.State == EntityState.Modified)
+                {
+                    var allowed = new HashSet<string>
+                    {
+                        nameof(ExternalCashbookImportBatch.ReviewWorkflowId),
+                        nameof(ExternalCashbookImportBatch.IndependentEvidenceReference),
+                        nameof(ExternalCashbookImportBatch.IndependentlyReviewedBy),
+                        nameof(ExternalCashbookImportBatch.IndependentlyReviewedAt),
+                        nameof(ExternalCashbookImportBatch.Status),
+                        nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
+                    };
+                    if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
+                        throw new InvalidOperationException("Original external cashbook bytes, digest, source identity, period and control totals are immutable.");
+                }
+            }
+            foreach (var entry in ChangeTracker.Entries<ExternalCashbookImportedTransaction>())
+            {
+                if (entry.State == EntityState.Deleted)
+                    throw new InvalidOperationException("Imported external cashbook transaction rows cannot be deleted.");
+                if (entry.State == EntityState.Modified)
+                {
+                    var allowed = new HashSet<string>
+                    {
+                        nameof(ExternalCashbookImportedTransaction.Status),
+                        nameof(ExternalCashbookImportedTransaction.MatchedBankTransactionId),
+                        nameof(ExternalCashbookImportedTransaction.MatchedArReceiptId),
+                        nameof(ExternalCashbookImportedTransaction.MatchedApPaymentId),
+                        nameof(ExternalCashbookImportedTransaction.MatchedBy),
+                        nameof(ExternalCashbookImportedTransaction.MatchedAt),
+                        nameof(ExternalCashbookImportedTransaction.ExclusionReason),
+                        nameof(ExternalCashbookImportedTransaction.ExcludedBy),
+                        nameof(ExternalCashbookImportedTransaction.ExcludedAt),
+                        nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
+                    };
+                    if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
+                        throw new InvalidOperationException("Imported external cashbook transaction source data is immutable.");
+                }
+            }
+
             foreach (var entry in ChangeTracker.Entries<JournalLine>())
             {
                 if (entry.State is EntityState.Modified or EntityState.Deleted)
