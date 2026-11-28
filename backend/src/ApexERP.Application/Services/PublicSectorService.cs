@@ -822,9 +822,70 @@ namespace ApexERP.Application.Services
             PublicSectorExpectedCashSource expected, decimal openingBalance, decimal closingBalance,
             ExpectedCashSourcePopulation population)
         {
+            if (expected.SourceKind == "ExternalCashbook")
+                return population.OpeningGlBalance.HasValue && population.ClosingGlBalance.HasValue &&
+                    openingBalance == population.OpeningGlBalance.Value &&
+                    closingBalance == population.ClosingGlBalance.Value;
             return population.OpeningGlBalance.HasValue && population.ClosingGlBalance.HasValue &&
                 CloseEnough(openingBalance, population.OpeningGlBalance.Value) &&
                 CloseEnough(closingBalance, population.ClosingGlBalance.Value);
+        }
+
+        private async Task<List<ExternalCashbookImportedTransaction>> GetValidatedExternalCashbookBatchRowsAsync(
+            Guid companyId, ExternalCashbookImportBatch batch, CancellationToken ct)
+        {
+            if (batch.CompanyId != companyId || batch.Status != ExternalCashbookImportStatus.Authenticated ||
+                !batch.IndependentlyReviewedBy.HasValue || !batch.IndependentlyReviewedAt.HasValue ||
+                batch.UploadedBy == batch.IndependentlyReviewedBy)
+                throw new InvalidOperationException("An independently authenticated external cashbook batch is required.");
+            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(batch.OriginalBytes)).ToLowerInvariant();
+            if (batch.ByteLength != batch.OriginalBytes.LongLength || !string.Equals(digest, batch.Sha256, StringComparison.Ordinal))
+                throw new InvalidOperationException("The external cashbook source bytes failed their retained length or SHA-256 integrity check.");
+            var parsed = ExternalCashbookCsvParser.Parse(batch.OriginalBytes, batch.Currency,
+                batch.PeriodStart, batch.PeriodEnd, batch.TotalDebits, batch.TotalCredits,
+                batch.OpeningBalance, batch.ClosingBalance, batch.TransactionCount, batch.CreditsIncreaseBalance);
+            var rows = await _db.ExternalCashbookImportedTransactions.Where(x =>
+                x.CompanyId == companyId && x.ImportBatchId == batch.Id).ToListAsync(ct);
+            var parsedById = parsed.Transactions.ToDictionary(x => x.ExternalTransactionId, StringComparer.Ordinal);
+            if (rows.Count != batch.TransactionCount || rows.Any(row =>
+                !parsedById.TryGetValue(row.ExternalTransactionId, out var p) ||
+                p.TransactionFingerprint != row.TransactionFingerprint || p.TransactionDate != row.TransactionDate ||
+                p.Debit != row.Debit || p.Credit != row.Credit ||
+                !string.Equals(p.Currency, row.Currency, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("The persisted external cashbook population no longer agrees with its authenticated original file.");
+            return rows;
+        }
+
+        private async Task<(ExternalCashbookImportedTransaction Transaction, ExternalCashbookImportBatch Batch)>
+            GetAuthenticatedExternalCashbookActualSourceAsync(Guid companyId, Guid budgetVersionId,
+                Guid sourceRecordId, CancellationToken ct)
+        {
+            var row = await _db.ExternalCashbookImportedTransactions.FirstOrDefaultAsync(x =>
+                x.Id == sourceRecordId && x.CompanyId == companyId &&
+                x.Status == ExternalCashbookTransactionStatus.Imported, ct)
+                ?? throw new InvalidOperationException("An unmatched, non-excluded external cashbook transaction is required.");
+            var batch = await _db.ExternalCashbookImportBatches.FirstOrDefaultAsync(x =>
+                x.Id == row.ImportBatchId && x.CompanyId == companyId &&
+                x.Status == ExternalCashbookImportStatus.Authenticated, ct)
+                ?? throw new InvalidOperationException("The external cashbook transaction has no authenticated source batch.");
+            var registration = await _db.PublicSectorExpectedCashSources.FirstOrDefaultAsync(x =>
+                x.Id == batch.ExpectedCashSourceId && x.CompanyId == companyId &&
+                x.BudgetVersionId == budgetVersionId && x.SourceKind == "ExternalCashbook" && x.Status == "Approved", ct)
+                ?? throw new InvalidOperationException("The external cashbook batch is not bound to an approved registration for this budget version.");
+            if (registration.SourceOwnerAuthorityReviewStatus != "DocumentaryEvidenceReviewed" ||
+                !registration.SourceOwnerAuthorityReviewedBy.HasValue || !registration.SourceOwnerAuthorityReviewedAt.HasValue ||
+                batch.SourceSystemCode != registration.ExternalSourceSystemCode ||
+                batch.SourceLedgerIdentifier != registration.ExternalLedgerIdentifier ||
+                batch.SourceAccountCode != registration.ExternalAccountCode ||
+                !string.Equals(batch.Currency, registration.ExternalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                batch.CreditsIncreaseBalance != registration.ExternalCreditsIncreaseBalance ||
+                batch.PeriodStart < registration.EffectiveFrom || batch.PeriodEnd > registration.EffectiveTo ||
+                row.TransactionDate < batch.PeriodStart || row.TransactionDate >= batch.PeriodEnd)
+                throw new InvalidOperationException("The external cashbook source identity, authority review or effective period no longer agrees with its approved registration.");
+            var rows = await GetValidatedExternalCashbookBatchRowsAsync(companyId, batch, ct);
+            if (!rows.Any(x => x.Id == row.Id))
+                throw new InvalidOperationException("The transaction is not present in the authenticated source population.");
+            return (row, batch);
         }
 
         // Re-read the live source population rather than trusting a previously submitted count.
@@ -834,7 +895,90 @@ namespace ApexERP.Application.Services
             DateTime periodEnd, string currency, CancellationToken ct)
         {
             if (expected.SourceKind == "ExternalCashbook")
-                throw new InvalidOperationException("External cashbook registration and import binding are implemented, but the live source-population, budget-actual allocation and completeness adapter is not yet enabled. This source cannot be submitted or certified for IPSAS 24 yet.");
+            {
+                if (expected.Status != "Approved" || expected.SourceOwnerAuthorityReviewStatus != "DocumentaryEvidenceReviewed" ||
+                    !expected.SourceOwnerAuthorityReviewedBy.HasValue || !expected.SourceOwnerAuthorityReviewedAt.HasValue ||
+                    string.IsNullOrWhiteSpace(expected.ExternalSourceSystemCode) ||
+                    string.IsNullOrWhiteSpace(expected.ExternalLedgerIdentifier) ||
+                    string.IsNullOrWhiteSpace(expected.ExternalAccountCode) ||
+                    string.IsNullOrWhiteSpace(expected.ExternalCurrency) || !expected.ExternalCreditsIncreaseBalance.HasValue)
+                    throw new InvalidOperationException($"External cashbook source {expected.SourceCode} has no complete, independently reviewed registration.");
+                var batches = await _db.ExternalCashbookImportBatches.Where(x =>
+                    x.CompanyId == companyId && x.ExpectedCashSourceId == expected.Id &&
+                    x.PeriodStart >= periodStart && x.PeriodEnd <= periodEnd)
+                    .OrderBy(x => x.PeriodStart).ThenBy(x => x.PeriodEnd).ToListAsync(ct);
+                if (batches.Count == 0)
+                    throw new InvalidOperationException($"External cashbook source {expected.SourceCode} has no authenticated imports covering the reporting period.");
+                var records = new Dictionary<Guid, ExpectedCashSourceRecord>();
+                var coveredUntil = periodStart;
+                decimal controlTotal = 0m, netMovement = 0m;
+                decimal? openingBalance = null, closingBalance = null;
+                foreach (var batch in batches)
+                {
+                    if (batch.PeriodStart != coveredUntil || batch.PeriodEnd <= batch.PeriodStart ||
+                        batch.SourceSystemCode != expected.ExternalSourceSystemCode ||
+                        batch.SourceLedgerIdentifier != expected.ExternalLedgerIdentifier ||
+                        batch.SourceAccountCode != expected.ExternalAccountCode ||
+                        !string.Equals(batch.Currency, expected.ExternalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(batch.Currency, currency, StringComparison.OrdinalIgnoreCase) ||
+                        batch.CreditsIncreaseBalance != expected.ExternalCreditsIncreaseBalance ||
+                        batch.PeriodStart < expected.EffectiveFrom || batch.PeriodEnd > expected.EffectiveTo)
+                        throw new InvalidOperationException($"External cashbook source {expected.SourceCode} has a source-identity, currency, sign-convention or period-continuity mismatch.");
+                    var rows = await GetValidatedExternalCashbookBatchRowsAsync(companyId, batch, ct);
+                    if (rows.Sum(x => x.Debit) != batch.TotalDebits || rows.Sum(x => x.Credit) != batch.TotalCredits)
+                        throw new InvalidOperationException($"External cashbook source {expected.SourceCode} row totals no longer agree with batch controls.");
+                    foreach (var row in rows)
+                    {
+                        var amount = Math.Max(row.Debit, row.Credit);
+                        if (amount <= 0m || row.Debit < 0m || row.Credit < 0m ||
+                            (row.Debit > 0m && row.Credit > 0m) ||
+                            row.TransactionDate < periodStart || row.TransactionDate >= periodEnd ||
+                            !string.Equals(row.Currency, currency, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException($"External cashbook source {expected.SourceCode} contains an invalid or out-of-period transaction.");
+                        var duplicateEvidence = row.Status switch
+                        {
+                            ExternalCashbookTransactionStatus.Imported => false,
+                            ExternalCashbookTransactionStatus.MatchedToBank =>
+                                row.MatchedBankTransactionId.HasValue && row.MatchedBy.HasValue && row.MatchedAt.HasValue &&
+                                row.MatchedBy != batch.UploadedBy && row.MatchedBy != batch.IndependentlyReviewedBy,
+                            ExternalCashbookTransactionStatus.MatchedToArReceipt =>
+                                row.MatchedArReceiptId.HasValue && row.MatchedBy.HasValue && row.MatchedAt.HasValue &&
+                                row.MatchedBy != batch.UploadedBy && row.MatchedBy != batch.IndependentlyReviewedBy,
+                            ExternalCashbookTransactionStatus.MatchedToApPayment =>
+                                row.MatchedApPaymentId.HasValue && row.MatchedBy.HasValue && row.MatchedAt.HasValue &&
+                                row.MatchedBy != batch.UploadedBy && row.MatchedBy != batch.IndependentlyReviewedBy,
+                            ExternalCashbookTransactionStatus.Excluded =>
+                                row.ExcludedBy.HasValue && row.ExcludedAt.HasValue &&
+                                !string.IsNullOrWhiteSpace(row.ExclusionReason) &&
+                                row.ExcludedBy != batch.UploadedBy && row.ExcludedBy != batch.IndependentlyReviewedBy,
+                            _ => false
+                        };
+                        if (row.Status != ExternalCashbookTransactionStatus.Imported && !duplicateEvidence)
+                            throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} has incomplete or non-independent duplicate/exclusion evidence.");
+                        var reference = string.IsNullOrWhiteSpace(row.SourceDocumentReference) ? row.ExternalTransactionId : row.SourceDocumentReference;
+                        if (!records.TryAdd(row.Id, new ExpectedCashSourceRecord(amount, reference,
+                            row.TransactionDate, row.Currency, null, true, duplicateEvidence)))
+                            throw new InvalidOperationException("An external cashbook transaction is duplicated in the live source population.");
+                        controlTotal += amount;
+                    }
+                    var movement = batch.CreditsIncreaseBalance
+                        ? batch.TotalCredits - batch.TotalDebits : batch.TotalDebits - batch.TotalCredits;
+                    if (batch.OpeningBalance + movement != batch.ClosingBalance)
+                        throw new InvalidOperationException($"External cashbook source {expected.SourceCode} batch balances do not reconcile.");
+                    openingBalance ??= batch.OpeningBalance;
+                    if (closingBalance.HasValue && closingBalance.Value != batch.OpeningBalance)
+                        throw new InvalidOperationException($"External cashbook source {expected.SourceCode} consecutive balances do not agree.");
+                    closingBalance = batch.ClosingBalance;
+                    netMovement += movement;
+                    coveredUntil = batch.PeriodEnd;
+                }
+                if (coveredUntil != periodEnd)
+                    throw new InvalidOperationException($"External cashbook source {expected.SourceCode} does not cover the complete reporting period without gaps.");
+                return new ExpectedCashSourcePopulation(records.Keys.ToHashSet(), records, controlTotal,
+                    records.Values.All(x => string.Equals(x.Currency, currency, StringComparison.OrdinalIgnoreCase)),
+                    netMovement, openingBalance, closingBalance);
+            }
+
             if (!Guid.TryParse(expected.SourceIdentifier, out var sourceId))
                 throw new InvalidOperationException($"Expected source {expected.SourceCode} has no valid internal source identifier.");
 
@@ -1041,6 +1185,7 @@ namespace ApexERP.Application.Services
                 "BankAccount" => PublicSectorBudgetActualSourceKind.BankTransaction,
                 "ReceivablesControl" => PublicSectorBudgetActualSourceKind.ArReceipt,
                 "PayablesControl" => PublicSectorBudgetActualSourceKind.ApPayment,
+                "ExternalCashbook" => PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction,
                 _ => (PublicSectorBudgetActualSourceKind?)null
             };
             if (!expectedActualSourceKind.HasValue) return false;
@@ -1066,10 +1211,11 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                if (!source.JournalEntryId.HasValue ||
-                    (expected.SourceKind == "BankAccount" && !source.IsReconciled) ||
-                    !await _db.JournalEntries.AnyAsync(j => j.Id == source.JournalEntryId.Value &&
-                        j.CompanyId == companyId && j.Status == JournalStatus.Posted, ct))
+                if (expected.SourceKind != "ExternalCashbook" &&
+                    (!source.JournalEntryId.HasValue ||
+                     (expected.SourceKind == "BankAccount" && !source.IsReconciled) ||
+                     !await _db.JournalEntries.AnyAsync(j => j.Id == source.JournalEntryId.Value &&
+                         j.CompanyId == companyId && j.Status == JournalStatus.Posted, ct)))
                     return false;
 
                 if (group.Any(line => line.IsExcluded))
@@ -1483,6 +1629,7 @@ namespace ApexERP.Application.Services
                 "BankAccount" => PublicSectorBudgetActualSourceKind.BankTransaction,
                 "ReceivablesControl" => PublicSectorBudgetActualSourceKind.ArReceipt,
                 "PayablesControl" => PublicSectorBudgetActualSourceKind.ApPayment,
+                "ExternalCashbook" => PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction,
                 _ => throw new InvalidOperationException("Cashbook sources require a separately configured adapter and cannot yet be reconciled to these source types.")
             };
 
@@ -1491,7 +1638,35 @@ namespace ApexERP.Application.Services
             string sourceCurrency;
             string expectedSourceReference;
             Guid? sourceJournalEntryId;
-            if (sourceKind == PublicSectorBudgetActualSourceKind.BankTransaction)
+            if (sourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction)
+            {
+                var row = await _db.ExternalCashbookImportedTransactions.FirstOrDefaultAsync(x =>
+                    x.Id == sourceRecordId && x.CompanyId == companyId, ct)
+                    ?? throw new InvalidOperationException("The external cashbook transaction does not exist in this company.");
+                var batch = await _db.ExternalCashbookImportBatches.FirstOrDefaultAsync(x =>
+                    x.Id == row.ImportBatchId && x.CompanyId == companyId &&
+                    x.ExpectedCashSourceId == expected.Id && x.Status == ExternalCashbookImportStatus.Authenticated, ct)
+                    ?? throw new InvalidOperationException("The transaction is not part of an authenticated batch for this registered source.");
+                var duplicateOrExcluded = row.Status != ExternalCashbookTransactionStatus.Imported;
+                if (duplicateOrExcluded != isExcluded)
+                    throw new InvalidOperationException("Rows matched to bank/AR/AP or independently excluded must be recorded as exclusions; only unmatched rows can be allocated to budget actuals.");
+                if (row.Status == ExternalCashbookTransactionStatus.Excluded &&
+                    (!row.ExcludedBy.HasValue || !row.ExcludedAt.HasValue || string.IsNullOrWhiteSpace(row.ExclusionReason) ||
+                     row.ExcludedBy == batch.UploadedBy || row.ExcludedBy == batch.IndependentlyReviewedBy))
+                    throw new InvalidOperationException("The cashbook exclusion is missing independent evidence or segregation-of-duties controls.");
+                if (row.Status is ExternalCashbookTransactionStatus.MatchedToBank or ExternalCashbookTransactionStatus.MatchedToArReceipt or ExternalCashbookTransactionStatus.MatchedToApPayment)
+                {
+                    if (!row.MatchedBy.HasValue || !row.MatchedAt.HasValue ||
+                        row.MatchedBy == batch.UploadedBy || row.MatchedBy == batch.IndependentlyReviewedBy)
+                        throw new InvalidOperationException("The corroborating match lacks independent matching evidence.");
+                }
+                sourceAmount = Math.Max(row.Debit, row.Credit);
+                sourceDate = row.TransactionDate;
+                expectedSourceReference = string.IsNullOrWhiteSpace(row.SourceDocumentReference) ? row.ExternalTransactionId : row.SourceDocumentReference;
+                sourceJournalEntryId = null;
+                sourceCurrency = row.Currency;
+            }
+            else if (sourceKind == PublicSectorBudgetActualSourceKind.BankTransaction)
             {
                 var source = await _db.BankTransactions.FirstOrDefaultAsync(x =>
                     x.Id == sourceRecordId && x.CompanyId == companyId, ct)
@@ -1546,9 +1721,10 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The supplied source reference does not match the company-owned source record.");
             if (sourceDate < submission.PeriodStart || sourceDate >= submission.PeriodEnd)
                 throw new InvalidOperationException("The source record falls outside the submitted reporting period.");
-            if (!sourceJournalEntryId.HasValue || !await _db.JournalEntries.AnyAsync(j =>
-                j.Id == sourceJournalEntryId.Value && j.CompanyId == companyId &&
-                j.Status == JournalStatus.Posted, ct))
+            if (sourceKind != PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
+                (!sourceJournalEntryId.HasValue || !await _db.JournalEntries.AnyAsync(j =>
+                    j.Id == sourceJournalEntryId.Value && j.CompanyId == companyId &&
+                    j.Status == JournalStatus.Posted, ct)))
                 throw new InvalidOperationException("Only source records linked to a posted settlement journal can be allocated or excluded from the cash-basis budget population.");
             if (!string.Equals(sourceCurrency, submission.Currency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The source record currency must match the reviewed source submission currency; no implicit FX conversion is permitted.");
@@ -3421,7 +3597,20 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A supported cash receipt or cash payment event type is required.");
             var isReceipt = eventKind == PublicSectorBudgetActualEventKind.CashReceipt;
 
-            if (sourceKind == PublicSectorBudgetActualSourceKind.BankTransaction)
+            if (sourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction)
+            {
+                var evidence = await GetAuthenticatedExternalCashbookActualSourceAsync(companyId, version.Id, sourceRecordId, ct);
+                var row = evidence.Transaction;
+                var batch = evidence.Batch;
+                var receiptInSourceLedger = batch.CreditsIncreaseBalance ? row.Credit > 0m : row.Debit > 0m;
+                if (isReceipt != receiptInSourceLedger)
+                    throw new InvalidOperationException("The cash receipt/payment event does not agree with the approved external cashbook debit/credit balance convention.");
+                amount = Math.Max(row.Debit, row.Credit);
+                currency = row.Currency;
+                sourceDate = row.TransactionDate;
+                sourceReference = string.IsNullOrWhiteSpace(row.SourceDocumentReference) ? row.ExternalTransactionId : row.SourceDocumentReference;
+            }
+            else if (sourceKind == PublicSectorBudgetActualSourceKind.BankTransaction)
             {
                 var source = await _db.BankTransactions.FirstOrDefaultAsync(x =>
                     x.Id == sourceRecordId && x.CompanyId == companyId && x.IsReconciled, ct)
@@ -4194,6 +4383,23 @@ namespace ApexERP.Application.Services
                 x.Id == actual.GlAccountId && x.CompanyId == companyId && x.IsActive &&
                 x.CashFlowCategory == actual.CashFlowSection, ct);
             if (!accountValid) return false;
+
+            if (actual.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction)
+            {
+                try
+                {
+                    var evidence = await GetAuthenticatedExternalCashbookActualSourceAsync(companyId, actual.BudgetVersionId, actual.SourceRecordId, ct);
+                    var row = evidence.Transaction;
+                    var batch = evidence.Batch;
+                    var receiptDirection = batch.CreditsIncreaseBalance ? row.Credit > 0m : row.Debit > 0m;
+                    var reference = string.IsNullOrWhiteSpace(row.SourceDocumentReference) ? row.ExternalTransactionId : row.SourceDocumentReference;
+                    return Math.Max(row.Debit, row.Credit) == actual.SourceAmount && receiptDirection == isReceipt &&
+                        string.Equals(row.Currency, actual.Currency, StringComparison.OrdinalIgnoreCase) &&
+                        row.TransactionDate.Date == actual.SourceDate.Date && actual.EffectiveDate.Date == row.TransactionDate.Date &&
+                        string.Equals(actual.SourceReference, reference, StringComparison.Ordinal);
+                }
+                catch (InvalidOperationException) { return false; }
+            }
 
             if (actual.SourceKind == PublicSectorBudgetActualSourceKind.BankTransaction)
             {
