@@ -527,7 +527,8 @@ namespace ApexERP.Infrastructure.Data
                     "\"RepresentativeCountryCode\" IS NULL OR length(\"RepresentativeCountryCode\") = 2");
             });
             modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x =>
-                new { x.CompanyId, x.OperatorId, x.SourceReference }).IsUnique();
+                new { x.CompanyId, x.OperatorId, x.SourceReference }).IsUnique()
+                .HasDatabaseName("UX_EcotRevenue_Operator_Source");
             modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x =>
                 new { x.CompanyId, x.OperatorId, x.TaxYear, x.TaxQuarter, x.Status })
                 .HasDatabaseName("IX_EcotRevenue_Company_Operator_Period_Status");
@@ -546,6 +547,8 @@ namespace ApexERP.Infrastructure.Data
                 .HasOne<ZimbabweElectronicCommerceOperator>().WithMany()
                 .HasForeignKey(x => x.OperatorId).OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_ZimbabweEcotRevenue_Operator");
+            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x => x.OperatorId)
+                .HasDatabaseName("IX_EcotRevenue_Operator");
             modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x => x.ReversalOfId)
                 .IsUnique().HasFilter("\"ReversalOfId\" IS NOT NULL")
                 .HasDatabaseName("UX_EcotRevenue_Reversal");
