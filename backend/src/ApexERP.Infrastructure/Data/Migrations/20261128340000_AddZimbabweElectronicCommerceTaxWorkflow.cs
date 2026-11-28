@@ -96,6 +96,8 @@ public sealed class AddZimbabweElectronicCommerceTaxWorkflow : Migration
                     "\"TaxYear\" >= 2026 AND \"TaxQuarter\" BETWEEN 1 AND 4 AND \"Currency\" = 'USD'");
                 table.CheckConstraint("CK_ZimbabweEcotRevenue_Legacy",
                     "NOT \"RequiresLegacyThresholdReview\" OR (\"TaxableGrossRevenue\" = 0 AND \"TaxRate\" = 0 AND \"TaxLiability\" = 0)");
+                table.CheckConstraint("CK_ZimbabweEcotRevenue_Reversal",
+                    "\"ReversalOfId\" IS NULL OR (\"Status\" = 1 AND length(trim(\"ReversalReason\")) > 0 AND \"ReversalOfId\" <> \"Id\")");
             });
 
         migrationBuilder.CreateTable(
