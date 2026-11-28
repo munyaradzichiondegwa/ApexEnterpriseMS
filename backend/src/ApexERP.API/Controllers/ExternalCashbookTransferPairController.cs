@@ -287,8 +287,14 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
         string transferReference, decimal amount, string currency, Guid proposerId)
     {
         if (outgoingBatch.Status != ExternalCashbookImportStatus.Authenticated ||
-            incomingBatch.Status != ExternalCashbookImportStatus.Authenticated)
-            throw new InvalidOperationException("Both transfer legs must belong to independently authenticated cashbook batches.");
+            incomingBatch.Status != ExternalCashbookImportStatus.Authenticated ||
+            string.IsNullOrWhiteSpace(outgoingBatch.IndependentEvidenceReference) ||
+            string.IsNullOrWhiteSpace(incomingBatch.IndependentEvidenceReference) ||
+            !outgoingBatch.ReviewWorkflowId.HasValue || !incomingBatch.ReviewWorkflowId.HasValue ||
+            !outgoingBatch.IndependentlyReviewedBy.HasValue || !incomingBatch.IndependentlyReviewedBy.HasValue ||
+            outgoingBatch.IndependentlyReviewedBy == outgoingBatch.UploadedBy ||
+            incomingBatch.IndependentlyReviewedBy == incomingBatch.UploadedBy)
+            throw new InvalidOperationException("Both transfer legs must belong to independently authenticated cashbook batches with complete, segregated source evidence.");
         if (outgoing.Status != ExternalCashbookTransactionStatus.Imported ||
             incoming.Status != ExternalCashbookTransactionStatus.Imported ||
             outgoing.IsReversal || incoming.IsReversal)
@@ -298,8 +304,12 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
             amount <= 0m || !string.Equals(outgoing.Currency, currency, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(incoming.Currency, currency, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(outgoingBatch.Currency, currency, StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(incomingBatch.Currency, currency, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Both source rows and batches must agree exactly on the positive transfer amount and currency.");
+            !string.Equals(incomingBatch.Currency, currency, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(outgoing.ExternalAccountCode, outgoingBatch.SourceAccountCode, StringComparison.Ordinal) ||
+            !string.Equals(incoming.ExternalAccountCode, incomingBatch.SourceAccountCode, StringComparison.Ordinal) ||
+            outgoing.TransactionDate < outgoingBatch.PeriodStart || outgoing.TransactionDate >= outgoingBatch.PeriodEnd ||
+            incoming.TransactionDate < incomingBatch.PeriodStart || incoming.TransactionDate >= incomingBatch.PeriodEnd)
+            throw new InvalidOperationException("Both source rows and batches must agree exactly on amount, currency, registered account identity and authenticated period.");
         if (!string.Equals(outgoing.SourceDocumentReference, transferReference, StringComparison.Ordinal) ||
             !string.Equals(incoming.SourceDocumentReference, transferReference, StringComparison.Ordinal))
             throw new InvalidOperationException("The exact transfer reference must be present on both authenticated source rows.");
