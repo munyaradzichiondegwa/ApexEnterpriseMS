@@ -11,7 +11,8 @@ public sealed record ZimbabweEcotOperatorRequest(
     string OperatorLegalName,
     string DomicileCountryCode,
     string? OperatorTin,
-    ZimbabweDigitalOperatorKind OperatorKind);
+    ZimbabweDigitalOperatorKind OperatorKind,
+    string OperatorIdentityEvidenceReference);
 
 public sealed record ZimbabweEcotRepresentativeAppointmentRequest(
     string RepresentativeName,
@@ -92,6 +93,8 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
         if (request.OperatorKind == ZimbabweDigitalOperatorKind.Other)
             throw new InvalidOperationException("Only foreign electronic-commerce operators and satellite broadcasting services fall within this ECOT register.");
         var operatorTin = Required(request.OperatorTin, "The foreign operator's ZIMRA TIN is required.");
+        var operatorEvidence = Required(request.OperatorIdentityEvidenceReference,
+            "Documentary evidence of the foreign operator's legal identity and domicile is required.");
         if (operatorTin.Length > 40)
             throw new ArgumentException("The operator TIN cannot exceed 40 characters.", nameof(request));
 
@@ -107,6 +110,7 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
             OperatorLegalName = name,
             DomicileCountryCode = country,
             OperatorTin = operatorTin,
+            OperatorIdentityEvidenceReference = operatorEvidence,
             OperatorKind = request.OperatorKind,
             Status = ZimbabweEcotOperatorStatus.Draft,
             CreatedBy = _db.CurrentUserId
@@ -115,7 +119,8 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
         _audit.Record(companyId, _db.CurrentUserId, "ZimbabweEcot.OperatorCreated", "Tax",
             nameof(ZimbabweElectronicCommerceOperator), operatorProfile.Id, null,
             new { operatorProfile.OperatorLegalName, operatorProfile.DomicileCountryCode,
-                operatorProfile.OperatorKind, operatorProfile.OperatorTin, StatutoryTaxpayer = "Foreign operator" });
+                operatorProfile.OperatorKind, operatorProfile.OperatorTin,
+                operatorProfile.OperatorIdentityEvidenceReference, StatutoryTaxpayer = "Foreign operator" });
         await _db.SaveChangesAsync(ct);
         return operatorProfile;
     }
