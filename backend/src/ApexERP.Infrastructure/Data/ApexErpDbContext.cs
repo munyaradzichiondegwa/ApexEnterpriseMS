@@ -502,6 +502,9 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => new { x.CompanyId, x.ToTransactionId }).IsUnique()
                 .HasFilter(@"""Status"" <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_To_Active");
             modelBuilder.Entity<ExternalCashbookTransferPair>()
+                .HasIndex(x => new { x.CompanyId, x.TransferReference }).IsUnique()
+                .HasFilter(@"""Status"" <> 2").HasDatabaseName("UX_ExternalCashbookTransferPair_TransferReference");
+            modelBuilder.Entity<ExternalCashbookTransferPair>()
                 .HasIndex(x => new { x.CompanyId, x.WorkflowRequestId }).IsUnique()
                 .HasDatabaseName("UX_ExternalCashbookTransferPair_Workflow");
             modelBuilder.Entity<ExternalCashbookTransferPair>()
