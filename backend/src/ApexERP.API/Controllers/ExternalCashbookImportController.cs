@@ -104,10 +104,32 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
 
                 var externalIds = parsed.Transactions.Select(x => x.ExternalTransactionId).ToArray();
                 var fingerprints = parsed.Transactions.Select(x => x.TransactionFingerprint).ToArray();
-                var previousBatches = await _db.ExternalCashbookImportBatches
+                var previousBatchEnvelopes = await _db.ExternalCashbookImportBatches
                     .Where(x => x.CompanyId == CompanyId && x.SourceSystemCode == sourceCode &&
                         x.SourceAccountCode == accountCode && x.Status != ExternalCashbookImportStatus.Rejected)
-                    .Select(x => x.Id).ToArrayAsync(token);
+                    .OrderByDescending(x => x.PeriodEnd)
+                    .ToListAsync(token);
+
+                // Once a source account has an accepted import, subsequent periods must be
+                // contiguous and carry forward the exact closing balance. This prevents a
+                // technically valid CSV from silently leaving an unreported gap or resetting
+                // the opening balance between imports. The first period still needs its opening
+                // balance corroborated by the independently reviewed source-owner evidence.
+                if (previousBatchEnvelopes.Count > 0)
+                {
+                    var latest = previousBatchEnvelopes[0];
+                    if (req.PeriodStart < latest.PeriodEnd)
+                        throw new InvalidOperationException("Cashbook periods must be imported in chronological order; an earlier period cannot be added after a later period has been accepted.");
+                    if (req.PeriodStart != latest.PeriodEnd)
+                        throw new InvalidOperationException($"Cashbook period continuity gap: the next period must start exactly at {latest.PeriodEnd:O}.");
+                    if (req.OpeningBalance != latest.ClosingBalance)
+                        throw new InvalidOperationException("The next cashbook opening balance must exactly equal the preceding accepted period's closing balance.");
+                    if (!string.Equals(currency, latest.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        req.CreditsIncreaseBalance.Value != latest.CreditsIncreaseBalance)
+                        throw new InvalidOperationException("Currency and debit/credit balance convention cannot change between consecutive cashbook periods without a separately approved source-registration revision.");
+                }
+
+                var previousBatches = previousBatchEnvelopes.Select(x => x.Id).ToArray();
                 if (previousBatches.Length > 0 && await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
                     x.CompanyId == CompanyId && previousBatches.Contains(x.ImportBatchId) &&
                     (externalIds.Contains(x.ExternalTransactionId) || fingerprints.Contains(x.TransactionFingerprint)), token))
