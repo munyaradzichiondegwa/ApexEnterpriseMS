@@ -4232,6 +4232,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<DateTime>("UploadedAt").HasColumnType("timestamp with time zone");
                     b.Property<int>("AuthenticationMethod").HasColumnType("integer");
                     b.Property<string>("AuthenticationEvidenceReference").HasMaxLength(1000).HasColumnType("character varying(1000)");
+                    b.Property<string>("AuthenticationProviderCode").HasMaxLength(80).HasColumnType("character varying(80)");
+                    b.Property<string>("ProviderVerifiedSha256").HasMaxLength(64).HasColumnType("character varying(64)");
                     b.Property<Guid?>("AuthenticationWorkflowId").HasColumnType("uuid");
                     b.Property<Guid?>("AuthenticatedBy").HasColumnType("uuid");
                     b.Property<DateTime?>("AuthenticatedAt").HasColumnType("timestamp with time zone");
@@ -4254,7 +4256,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                             t.HasCheckConstraint("CK_BankStatementBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\"");
                             t.HasCheckConstraint("CK_BankStatementBatch_Totals", "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0");
                             t.HasCheckConstraint("CK_BankStatementBatch_Balance", "\"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" = \"ClosingBalance\"");
-                            t.HasCheckConstraint("CK_BankStatementBatch_Authentication", "(\"Status\" = 0 AND \"AuthenticationMethod\" = 0 AND \"AuthenticatedBy\" IS NULL AND \"AuthenticatedAt\" IS NULL AND \"AuthenticationEvidenceReference\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" = 1 AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL) OR \"Status\" = 3");
+                            t.HasCheckConstraint("CK_BankStatementBatch_Authentication", "(\"Status\" = 0 AND \"AuthenticationMethod\" = 0 AND \"AuthenticatedBy\" IS NULL AND \"AuthenticatedAt\" IS NULL AND \"AuthenticationEvidenceReference\" IS NULL AND \"AuthenticationProviderCode\" IS NULL AND \"ProviderVerifiedSha256\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" = 1 AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL AND \"AuthenticationProviderCode\" IS NULL AND \"ProviderVerifiedSha256\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" IN (2,3) AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL AND length(trim(\"AuthenticationProviderCode\")) > 0 AND \"ProviderVerifiedSha256\" = \"Sha256\") OR \"Status\" = 3");
                             t.HasCheckConstraint("CK_BankStatementBatch_Completeness", "(\"Status\" = 2 AND \"CompletenessCertifiedBy\" IS NOT NULL AND \"CompletenessCertifiedAt\" IS NOT NULL) OR (\"Status\" <> 2 AND \"CompletenessCertifiedBy\" IS NULL AND \"CompletenessCertifiedAt\" IS NULL)");
                         });
                 });
