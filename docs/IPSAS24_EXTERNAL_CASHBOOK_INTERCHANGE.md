@@ -38,9 +38,11 @@ A later API adapter may implement the same logical contract. The transport must 
 
 ## 3A. Current parser implementation boundary
 
-A strict parser implementation now exists as `ExternalCashbookCsvParser` (`apex-ipsas24-cashbook-v1`). It validates UTF-8, a fixed header, row identity, transaction/posting dates, currency consistency, debit/credit exclusivity, reversal references, duplicate IDs/fingerprints, declared row count, debit/credit totals and opening/closing balance. Its upload limit is 20 MB.
+A strict parser implementation now exists as `ExternalCashbookCsvParser` (`apex-ipsas24-cashbook-v1`). It validates UTF-8, a fixed header, row identity, transaction/posting dates, currency consistency, debit/credit exclusivity, reversal references, duplicate IDs/fingerprints, declared row count, debit/credit totals and opening/closing balance. Its upload limit is 20 MB. The request must explicitly state whether credits increase the source balance; bank-style statements and cash-ledger accounts can use opposite debit/credit balance conventions.
 
-The parser is a pure validation component. It does **not** persist the original file or parsed rows, authenticate the source owner, register source systems/accounts, enforce cross-import idempotency, map source records to budget actuals, detect cross-source bank/AR/AP duplicates, or certify completeness. Those require the remaining persisted adapter and review workflow. Parser success alone is not evidence of an authenticated or complete source population.
+A persisted import API now retains the original bytes, SHA-256 digest, parsed transaction rows and source/control-total envelope in company-scoped tables. It rejects overlapping periods, repeated statement references and repeated transaction identities within the same source account. The batch remains pending until a separate approval workflow and independent evidence reference are recorded. Authenticated rows can be matched to a posted ApexERP bank transaction only on exact date, debit, credit, currency and source-document reference; bank-statement and external-cashbook matching are mutually exclusive under a shared transaction lock.
+
+This is still not a fully registered external-source adapter. Source system/account registration and source-owner identity verification are not yet backed by a governed source registry; independent reviewer evidence is manually referenced. The adapter does not yet reconcile AR receipts/AP payments, perform cross-source cash-transfer elimination, map source records to approved budget actuals, certify period completeness, or issue IPSAS 24 actuals. Import and matching success do not make the records budget actuals.
 
 ## 4. Required transaction columns
 
@@ -67,7 +69,7 @@ At receipt, retain original bytes, byte length, filename, media type, schema/par
 Before reconciliation, validate:
 - parsed row count equals the declared transaction count;
 - sum of debits and credits equals the declared totals;
-- opening balance + credits − debits = closing balance, using the source's explicitly declared sign convention;
+- opening and closing balances reconcile using the source's explicitly declared debit/credit sign convention;
 - currency is consistent across the batch;
 - reporting-period coverage has no gaps or overlapping duplicate batches;
 - consecutive batch closing/opening balances agree;
