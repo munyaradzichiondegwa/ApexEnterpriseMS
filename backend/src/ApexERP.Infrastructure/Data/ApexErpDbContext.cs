@@ -505,6 +505,9 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => new { x.CompanyId, x.WorkflowRequestId }).IsUnique()
                 .HasDatabaseName("UX_ExternalCashbookTransferPair_Workflow");
             modelBuilder.Entity<ExternalCashbookTransferPair>()
+                .HasIndex(x => x.WorkflowRequestId)
+                .HasDatabaseName("IX_ExternalCashbookTransferPair_WorkflowRequestId");
+            modelBuilder.Entity<ExternalCashbookTransferPair>()
                 .HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", @"""FromTransactionId"" <> ""ToTransactionId""")
                 .HasCheckConstraint("CK_ExternalCashbookTransferPair_Amount", @"""Amount"" > 0")
                 .HasCheckConstraint("CK_ExternalCashbookTransferPair_Identity", @"length(trim(""TransferReference"")) > 0 AND length(""Currency"") = 3 AND length(trim(""EvidenceReference"")) > 0")
