@@ -4216,6 +4216,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<string>("TransactionFingerprint").IsRequired().HasMaxLength(64).HasColumnType("character varying(64)");
                     b.Property<int>("Status").HasColumnType("integer");
                     b.Property<Guid?>("MatchedBankTransactionId").HasColumnType("uuid");
+                    b.Property<Guid?>("MatchedArReceiptId").HasColumnType("uuid");
+                    b.Property<Guid?>("MatchedApPaymentId").HasColumnType("uuid");
                     b.Property<Guid?>("MatchedBy").HasColumnType("uuid");
                     b.Property<DateTime?>("MatchedAt").HasColumnType("timestamp with time zone");
                     b.Property<string>("ExclusionReason").HasMaxLength(1000).HasColumnType("character varying(1000)");
@@ -4236,12 +4238,18 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.HasIndex("MatchedBankTransactionId").IsUnique()
                         .HasFilter("\"MatchedBankTransactionId\" IS NOT NULL")
                         .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedBankTransaction");
+                    b.HasIndex("MatchedArReceiptId").IsUnique()
+                        .HasFilter("\"MatchedArReceiptId\" IS NOT NULL")
+                        .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedArReceipt");
+                    b.HasIndex("MatchedApPaymentId").IsUnique()
+                        .HasFilter("\"MatchedApPaymentId\" IS NOT NULL")
+                        .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedApPayment");
                     b.ToTable("ExternalCashbookImportedTransactions", t =>
                         {
                             t.HasCheckConstraint("CK_ExternalCashbookTransaction_Amounts", "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)");
                             t.HasCheckConstraint("CK_ExternalCashbookTransaction_SourceLine", "\"SourceLineNumber\" > 1");
                             t.HasCheckConstraint("CK_ExternalCashbookTransaction_Identity", "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64");
-                            t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
+                            t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR ((\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 3 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NOT NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 4 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NOT NULL)) AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
                         });
                 });
 
@@ -8659,6 +8667,16 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .WithMany().HasForeignKey("MatchedBankTransactionId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("FK_ExternalCashbookTransaction_MatchedBankTransaction");
+                    
+                    b.HasOne("ApexERP.Domain.Entities.ArReceipt", null)
+                        .WithMany().HasForeignKey("MatchedArReceiptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ExternalCashbookTransaction_MatchedArReceipt");
+
+                    b.HasOne("ApexERP.Domain.Entities.ApPayment", null)
+                        .WithMany().HasForeignKey("MatchedApPaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ExternalCashbookTransaction_MatchedApPayment");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.PublicSectorBudgetExecutionActual", b =>
