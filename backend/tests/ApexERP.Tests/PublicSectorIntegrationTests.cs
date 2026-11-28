@@ -3140,5 +3140,86 @@ namespace ApexERP.Tests
             Assert.Equal(draft.SnapshotSha256, issued.SnapshotSha256);
         }
 
+        [PostgresFact]
+        public async Task External_cashbook_source_registration_requires_independent_owner_authority_review()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var preparerId = Guid.NewGuid();
+            var reviewerId = Guid.NewGuid();
+            var budgetVersionId = Guid.NewGuid();
+            var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "External Cashbook Source Owner Test",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.PublicSectorBudgetVersions.Add(new PublicSectorBudgetVersion
+                {
+                    Id = budgetVersionId, CompanyId = companyId, FinancialYear = 2026,
+                    VersionNumber = 1, Kind = PublicSectorBudgetVersionKind.Original,
+                    Status = PublicSectorBudgetVersionStatus.Approved, Currency = "USD",
+                    AccountingBasis = AccountingBasis.Cash, ClassificationBasis = "Cash economic classification",
+                    EntityScope = "External Cashbook Test Entity", PeriodStart = periodStart, PeriodEnd = periodEnd,
+                    AuthorityReference = "Appropriation Act 2026", ApprovedBy = reviewerId,
+                    ApprovedAt = DateTime.UtcNow, CreatedBy = preparerId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId);
+            var service = new PublicSectorService(ctx, new AuditService(ctx));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateExpectedCashSourceAsync(companyId, budgetVersionId,
+                    "ExternalCashbook", "CASH-01", "General Ledger Cashbook", null,
+                    true, periodStart, periodEnd, preparerId,
+                    externalSourceSystemCode: "ERP-GL",
+                    externalLedgerIdentifier: "LEDGER-01",
+                    externalAccountCode: "CASH-01",
+                    externalCurrency: "USD",
+                    externalCreditsIncreaseBalance: true,
+                    sourceOwnerName: "Finance Director",
+                    sourceOwnerRole: "Delegated source owner",
+                    sourceOwnerWorkContact: "finance.director@example.invalid",
+                    sourceOwnerAuthorityEvidenceReference: null));
+
+            var source = await service.CreateExpectedCashSourceAsync(companyId, budgetVersionId,
+                "ExternalCashbook", "CASH-01", "General Ledger Cashbook", null,
+                true, periodStart, periodEnd, preparerId,
+                externalSourceSystemCode: "ERP-GL",
+                externalLedgerIdentifier: "LEDGER-01",
+                externalAccountCode: "CASH-01",
+                externalCurrency: "USD",
+                externalCreditsIncreaseBalance: true,
+                sourceOwnerName: "Finance Director",
+                sourceOwnerRole: "Delegated source owner",
+                sourceOwnerWorkContact: "finance.director@example.invalid",
+                sourceOwnerAuthorityEvidenceReference: "Signed delegation instrument REF-001");
+
+            Assert.Equal("Draft", source.Status);
+            Assert.Equal("PendingDocumentaryReview", source.SourceOwnerAuthorityReviewStatus);
+            Assert.Null(source.SourceOwnerAuthorityReviewedBy);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ApproveExpectedCashSourceAsync(companyId, source.Id, reviewerId));
+
+            await service.SubmitExpectedCashSourceAsync(companyId, source.Id, preparerId);
+            var approved = await service.ApproveExpectedCashSourceAsync(companyId, source.Id, reviewerId);
+
+            Assert.Equal("Approved", approved.Status);
+            Assert.Equal("DocumentaryEvidenceReviewed", approved.SourceOwnerAuthorityReviewStatus);
+            Assert.Equal(reviewerId, approved.SourceOwnerAuthorityReviewedBy);
+            Assert.NotNull(approved.SourceOwnerAuthorityReviewedAt);
+            Assert.Equal("ERP-GL", approved.ExternalSourceSystemCode);
+            Assert.Equal("LEDGER-01", approved.ExternalLedgerIdentifier);
+            Assert.Equal("CASH-01", approved.ExternalAccountCode);
+            Assert.Equal("USD", approved.ExternalCurrency);
+            Assert.True(approved.ExternalCreditsIncreaseBalance);
+        }
+
     }
 }
