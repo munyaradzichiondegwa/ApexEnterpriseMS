@@ -4481,7 +4481,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("ToTransactionId")
                         .HasDatabaseName("IX_ExternalCashbookTransferPair_ToTransaction");
                     b.HasIndex("CompanyId", "FromTransactionId").IsUnique()
-                        .HasFilter("\\"Status\\" <> 2")
+                        .HasFilter(@"""Status"" <> 2")
                         .HasDatabaseName("UX_ExternalCashbookTransferPair_From_Active");
                     b.HasIndex("CompanyId", "ToTransactionId").IsUnique()
                         .HasFilter("\\"Status\\" <> 2")
@@ -4490,10 +4490,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasDatabaseName("UX_ExternalCashbookTransferPair_Workflow");
                     b.ToTable("ExternalCashbookTransferPairs", t =>
                         {
-                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", "\\"FromTransactionId\\" <> \\"ToTransactionId\\"");
-                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Amount", "\\"Amount\\" > 0");
-                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Identity", "length(trim(\\"TransferReference\\")) > 0 AND length(\\"Currency\\") = 3 AND length(trim(\\"EvidenceReference\\")) > 0");
-                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Decision", "(\\"Status\\" = 0 AND \\"ApprovedBy\\" IS NULL AND \\"ApprovedAt\\" IS NULL AND \\"RejectedBy\\" IS NULL AND \\"RejectedAt\\" IS NULL) OR (\\"Status\\" = 1 AND \\"ApprovedBy\\" IS NOT NULL AND \\"ApprovedAt\\" IS NOT NULL AND \\"RejectedBy\\" IS NULL AND \\"RejectedAt\\" IS NULL) OR (\\"Status\\" = 2 AND \\"ApprovedBy\\" IS NULL AND \\"ApprovedAt\\" IS NULL AND \\"RejectedBy\\" IS NOT NULL AND \\"RejectedAt\\" IS NOT NULL)");
+                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", @"""FromTransactionId"" <> ""ToTransactionId""");
+                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Amount", @"""Amount"" > 0");
+                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Identity", @"length(trim(""TransferReference"")) > 0 AND length(""Currency"") = 3 AND length(trim(""EvidenceReference"")) > 0");
+                            t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Decision", @"(""Status"" = 0 AND ""ApprovedBy"" IS NULL AND ""ApprovedAt"" IS NULL AND ""RejectedBy"" IS NULL AND ""RejectedAt"" IS NULL) OR (""Status"" = 1 AND ""ApprovedBy"" IS NOT NULL AND ""ApprovedAt"" IS NOT NULL AND ""RejectedBy"" IS NULL AND ""RejectedAt"" IS NULL) OR (""Status"" = 2 AND ""ApprovedBy"" IS NULL AND ""ApprovedAt"" IS NULL AND ""RejectedBy"" IS NOT NULL AND ""RejectedAt"" IS NOT NULL)");
                         });
                 });
 
