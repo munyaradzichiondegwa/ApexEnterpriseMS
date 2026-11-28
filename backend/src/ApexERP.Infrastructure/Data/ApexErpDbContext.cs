@@ -194,6 +194,8 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<ModifiedCashRecognitionLedgerEvent> ModifiedCashRecognitionLedgerEvents => Set<ModifiedCashRecognitionLedgerEvent>();
         public DbSet<BankStatementImportBatch> BankStatementImportBatches => Set<BankStatementImportBatch>();
         public DbSet<BankStatementImportedTransaction> BankStatementImportedTransactions => Set<BankStatementImportedTransaction>();
+        public DbSet<ExternalCashbookImportBatch> ExternalCashbookImportBatches => Set<ExternalCashbookImportBatch>();
+        public DbSet<ExternalCashbookImportedTransaction> ExternalCashbookImportedTransactions => Set<ExternalCashbookImportedTransaction>();
         public DbSet<TenderNotice> TenderNotices => Set<TenderNotice>();
         public DbSet<TenderBid> TenderBids => Set<TenderBid>();
         public DbSet<AssetVerificationBatch> AssetVerificationBatches => Set<AssetVerificationBatch>();
@@ -374,6 +376,10 @@ namespace ApexERP.Infrastructure.Data
             }
 
             // ---- Unique/business indexes ----
+            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique();
+            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.PeriodStart, x.PeriodEnd });
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.ExternalTransactionId }).IsUnique();
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.ExternalTransactionId });
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.PaymentReference }).IsUnique();
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.ApPaymentId })
                 .IsUnique().HasFilter("\"ApPaymentId\" IS NOT NULL");
@@ -669,6 +675,8 @@ namespace ApexERP.Infrastructure.Data
             ApplyTenantFilter<ModifiedCashRecognitionLedgerEvent>(modelBuilder);
             ApplyTenantFilter<BankStatementImportBatch>(modelBuilder);
             ApplyTenantFilter<BankStatementImportedTransaction>(modelBuilder);
+            ApplyTenantFilter<ExternalCashbookImportBatch>(modelBuilder);
+            ApplyTenantFilter<ExternalCashbookImportedTransaction>(modelBuilder);
             ApplyTenantFilter<TenderNotice>(modelBuilder);
             ApplyTenantFilter<AssetVerificationBatch>(modelBuilder);
             ApplyTenantFilter<AssetRevaluation>(modelBuilder);
