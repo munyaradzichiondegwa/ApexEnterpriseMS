@@ -4127,8 +4127,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("BankAccountId");
-                    b.HasIndex("ImportBatchId")
-                        .HasDatabaseName("IX_ExternalCashbookImportedTransactions_ImportBatchId");
+                    b.HasIndex("ImportBatchId");
                     b.HasIndex("CompanyId", "ImportBatchId", "Status")
                         .HasDatabaseName("IX_BankStatementTransaction_BatchStatus");
                     b.HasIndex("CompanyId", "BankAccountId", "ExternalTransactionId").IsUnique()
@@ -4228,7 +4227,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("ImportBatchId");
+                    b.HasIndex("ImportBatchId")
+                        .HasDatabaseName("IX_ExternalCashbookImportedTransactions_ImportBatchId");
                     b.HasIndex("CompanyId", "ImportBatchId", "Status")
                         .HasDatabaseName("IX_ExternalCashbookTransaction_BatchStatus");
                     b.HasIndex("CompanyId", "ImportBatchId", "ExternalTransactionId").IsUnique()
