@@ -280,8 +280,6 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var bankAccount = await _db.BankAccounts.SingleOrDefaultAsync(x =>
                     x.Id == bankTransaction.BankAccountId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("Bank account for the selected transaction was not found.");
-                if (bankTransaction.IsReconciled || bankTransaction.MatchedStatementLineHash.HasValue)
-                    throw new InvalidOperationException("The bank transaction is already reconciled to a bank statement.");
                 if (!bankTransaction.JournalEntryId.HasValue ||
                     !await _db.JournalEntries.AnyAsync(x => x.Id == bankTransaction.JournalEntryId.Value &&
                         x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token))
@@ -292,9 +290,6 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     !string.Equals((bankTransaction.Reference ?? string.Empty).Trim(),
                         line.SourceDocumentReference.Trim(), StringComparison.Ordinal))
                     throw new InvalidOperationException("The bank transaction must exactly match the cashbook row's posted date, debit, credit, currency and source document reference.");
-                if (await _db.BankStatementImportedTransactions.AnyAsync(x =>
-                    x.CompanyId == CompanyId && x.MatchedBankTransactionId == bankTransaction.Id, token))
-                    throw new InvalidOperationException("The bank transaction is already matched to an imported bank statement line.");
                 if (await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
                     x.CompanyId == CompanyId && x.MatchedBankTransactionId == bankTransaction.Id &&
                     x.Status == ExternalCashbookTransactionStatus.MatchedToBank, token))
