@@ -29,6 +29,7 @@ public sealed record UploadExternalCashbookRequest(
 public sealed record ReviewExternalCashbookRequest(string EvidenceReference);
 public sealed record MatchExternalCashbookBankTransactionRequest(Guid BankTransactionId);
 public sealed record MatchExternalCashbookSourceRequest(Guid SourceRecordId);
+public sealed record ExcludeExternalCashbookTransactionRequest(string Reason, string EvidenceReference);
 
 /// <summary>
 /// Imports a separately maintained cashbook or subledger as evidence only. Authenticated
@@ -319,6 +320,52 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 NextRequiredStep = "Reconcile to the bank, AR and AP source populations; then approve mappings and source-register completeness." });
         }
         catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    [HttpPost("imports/{id:guid}/transactions/{transactionId:guid}/exclude")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> ExcludeTransaction(Guid id, Guid transactionId,
+        ExcludeExternalCashbookTransactionRequest req, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(req.Reason) || req.Reason.Trim().Length > 500 ||
+            string.IsNullOrWhiteSpace(req.EvidenceReference) || req.EvidenceReference.Trim().Length > 1000)
+            return BadRequest(new { error = "A reason-coded exclusion and supporting evidence reference are required." });
+
+        try
+        {
+            var excluded = await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
+                var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == CompanyId &&
+                    x.Status == ExternalCashbookImportStatus.Authenticated, token)
+                    ?? throw new InvalidOperationException("An independently authenticated cashbook batch is required before excluding a row.");
+                if (batch.UploadedBy == UserId || batch.IndependentlyReviewedBy == UserId)
+                    throw new InvalidOperationException("The uploader and source authenticator cannot approve a cashbook-row exclusion.");
+
+                var line = await _db.ExternalCashbookImportedTransactions.SingleOrDefaultAsync(x =>
+                    x.Id == transactionId && x.CompanyId == CompanyId && x.ImportBatchId == batch.Id &&
+                    x.Status == ExternalCashbookTransactionStatus.Imported, token)
+                    ?? throw new InvalidOperationException("Only an unmatched, non-excluded cashbook row can be excluded.");
+
+                line.Status = ExternalCashbookTransactionStatus.Excluded;
+                line.ExclusionReason = $"{req.Reason.Trim()} | Evidence: {req.EvidenceReference.Trim()}";
+                line.ExcludedBy = UserId;
+                line.ExcludedAt = DateTime.UtcNow;
+                _audit.Record(CompanyId, UserId, "ExternalCashbookTransaction.Excluded", "PublicSector",
+                    nameof(ExternalCashbookImportedTransaction), line.Id,
+                    new { Status = ExternalCashbookTransactionStatus.Imported },
+                    new { line.Status, line.ExclusionReason, line.ExcludedBy, line.ExcludedAt });
+                await _db.SaveChangesAsync(token);
+                return line;
+            }, ct);
+
+            return Ok(new { excluded.Id, excluded.Status, excluded.ExclusionReason,
+                excluded.ExcludedBy, excluded.ExcludedAt, IncludedInBudgetActuals = false,
+                ExclusionIndependentlyRecorded = true });
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "The cashbook row was concurrently matched or excluded. Refresh and review its current state." }); }
     }
 
     [HttpPost("imports/{id:guid}/transactions/{transactionId:guid}/match-bank-transaction")]
