@@ -2426,12 +2426,28 @@ namespace ApexERP.Tests
             var parsed = ExternalCashbookCsvParser.Parse(originalBytes, "USD", periodStart, periodEnd,
                 20m, 50m, 100m, 130m, 2, true);
             var batchId = Guid.NewGuid();
+            var reviewWorkflowId = Guid.NewGuid();
             var externalReceiptId = Guid.NewGuid();
             await using (var import = db.NewContext(companyId))
             {
+                import.WorkflowRequests.Add(new WorkflowRequest
+                {
+                    Id = reviewWorkflowId, CompanyId = companyId,
+                    RequestType = "ExternalCashbookImportBatch", ReferenceId = batchId,
+                    ReferenceTable = nameof(ExternalCashbookImportBatch), SubmittedBy = preparerId,
+                    Amount = 70m, Status = WorkflowStatus.Approved, CreatedBy = preparerId
+                });
+                import.WorkflowApprovals.Add(new WorkflowApproval
+                {
+                    CompanyId = companyId, WorkflowRequestId = reviewWorkflowId, Tier = 1,
+                    ApproverId = approverId, Approved = true,
+                    Comments = "Independent source authentication", DecidedAt = DateTime.UtcNow,
+                    CreatedBy = approverId
+                });
                 import.ExternalCashbookImportBatches.Add(new ExternalCashbookImportBatch
                 {
                     Id = batchId, CompanyId = companyId, ExpectedCashSourceId = registration.Id,
+                    ReviewWorkflowId = reviewWorkflowId,
                     SourceSystemCode = "IFMIS", SourceSystemName = "IFMIS",
                     SourceLedgerIdentifier = "LEDGER-01", SourceAccountCode = "IFMIS-CASH-01",
                     StatementReference = "IFMIS-2026-01", Currency = "USD",
