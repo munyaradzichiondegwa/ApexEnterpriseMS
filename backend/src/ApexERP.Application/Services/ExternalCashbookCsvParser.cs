@@ -48,7 +48,8 @@ public static class ExternalCashbookCsvParser
         decimal declaredCredits,
         decimal openingBalance,
         decimal closingBalance,
-        int declaredTransactionCount)
+        int declaredTransactionCount,
+        bool creditsIncreaseBalance)
     {
         if (originalBytes.IsEmpty || originalBytes.Length > 20 * 1024 * 1024)
             throw new InvalidOperationException("Cashbook CSV must be between 1 byte and 20 MB.");
@@ -145,7 +146,10 @@ public static class ExternalCashbookCsvParser
         if (parsed.Count != declaredTransactionCount ||
             debits != declaredDebits || credits != declaredCredits)
             throw new InvalidOperationException("Parsed transaction count and debit/credit totals do not match the declared cashbook control totals.");
-        if (openingBalance + credits - debits != closingBalance)
+        var calculatedClosingBalance = creditsIncreaseBalance
+            ? openingBalance + credits - debits
+            : openingBalance + debits - credits;
+        if (calculatedClosingBalance != closingBalance)
             throw new InvalidOperationException("Opening balance plus credits less debits does not reconcile to the declared closing balance.");
 
         foreach (var reversal in parsed.Where(x => x.IsReversal))
