@@ -42,7 +42,7 @@ public sealed class BankStatementOriginVerifierRegistryTests
 
         Assert.True(result.IsVerified);
         Assert.Equal("TESTBANK", result.ProviderCode);
-        Assert.Equal(digest, result.VerifiedSha256);
+        Assert.Equal(request.Sha256, result.VerifiedSha256);
         Assert.Equal("verified:STMT-001", result.EvidenceReference);
     }
 
