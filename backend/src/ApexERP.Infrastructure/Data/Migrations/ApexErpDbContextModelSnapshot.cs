@@ -75,8 +75,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "TaxYear", "TaxPeriod", "ReturnVersion").IsUnique();
-                    b.HasIndex("CompanyId", "IdempotencyKey").IsUnique()
-                        .HasDatabaseName("UX_EcotFiling_Idempotency");
+                    b.HasIndex("CompanyId", "IdempotencyKey").IsUnique();
                     b.HasIndex("CompanyId", "SubmissionReference").IsUnique()
                         .HasFilter("\"SubmissionReference\" IS NOT NULL");
                     b.ToTable("ZimbabweDswtFilings", t =>
