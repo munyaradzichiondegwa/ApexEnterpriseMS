@@ -16,6 +16,7 @@ public sealed record CreateModifiedCashPolicyRequest(
     DateTime ReportingPeriodStart, DateTime ReportingPeriodEnd, int PostPeriodRecognitionWindowDays,
     ModifiedCashBudgetTreatment Treatment, IReadOnlyCollection<ModifiedCashMappingInput> Mappings);
 public sealed record CreateModifiedCashRecognitionRequest(Guid CommitmentId, Guid GoodsReceiptLineId, string EvidenceReference);
+public sealed record AcceptGoodsReceiptLineRequest(decimal AcceptedQuantity, decimal RejectedQuantity, string EvidenceReference);
 public sealed record CreateModifiedCashReversalRequest(string EvidenceReference);
 public sealed record CreateModifiedCashLiquidationRequest(Guid ApPaymentAllocationId, string EvidenceReference);
 
@@ -25,12 +26,15 @@ public sealed class ModifiedCashRecognitionController : ApiControllerBase
     private readonly ApexErpDbContext _db;
     private readonly ApprovalChainService _approvals;
     private readonly AuditService _audit;
+    private readonly ModifiedCashGoodsReceiptAcceptanceService _goodsReceiptAcceptance;
 
-    public ModifiedCashRecognitionController(ApexErpDbContext db, ApprovalChainService approvals, AuditService audit)
+    public ModifiedCashRecognitionController(ApexErpDbContext db, ApprovalChainService approvals,
+        AuditService audit, ModifiedCashGoodsReceiptAcceptanceService goodsReceiptAcceptance)
     {
         _db = db;
         _approvals = approvals;
         _audit = audit;
+        _goodsReceiptAcceptance = goodsReceiptAcceptance;
     }
 
     [HttpPost("policies")]
@@ -171,6 +175,21 @@ public sealed class ModifiedCashRecognitionController : ApiControllerBase
             return Ok(policy);
         }
         catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    [HttpPost("goods-receipt-lines/{id:guid}/acceptance")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> AcceptGoodsReceiptLine(
+        Guid id, AcceptGoodsReceiptLineRequest req, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _goodsReceiptAcceptance.AcceptAsync(
+                CompanyId, id, req.AcceptedQuantity, req.RejectedQuantity,
+                req.EvidenceReference, UserId, ct));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        { return BadRequest(new { error = ex.Message }); }
     }
 
     [HttpPost("policies/{id:guid}/recognitions")]
