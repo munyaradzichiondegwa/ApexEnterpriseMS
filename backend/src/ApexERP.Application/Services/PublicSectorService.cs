@@ -968,6 +968,10 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("An unmatched, non-excluded external cashbook transaction is required.");
             if (!HasValidExternalCashbookDisposition(row))
                 throw new InvalidOperationException("The external cashbook transaction has inconsistent match or exclusion disposition metadata.");
+            if (await _db.ExternalCashbookTransferPairs.AnyAsync(x =>
+                x.CompanyId == companyId && x.Status == ExternalCashbookTransferPairStatus.Approved &&
+                (x.FromTransactionId == row.Id || x.ToTransactionId == row.Id), ct))
+                throw new InvalidOperationException("A source row in an approved inter-account transfer pair cannot be recognised as budget revenue or expenditure.");
             var batch = await _db.ExternalCashbookImportBatches.FirstOrDefaultAsync(x =>
                 x.Id == row.ImportBatchId && x.CompanyId == companyId &&
                 x.Status == ExternalCashbookImportStatus.Authenticated, ct)
@@ -1032,6 +1036,13 @@ namespace ApexERP.Application.Services
                     var rows = await GetValidatedExternalCashbookBatchRowsAsync(companyId, batch, ct);
                     if (rows.Sum(x => x.Debit) != batch.TotalDebits || rows.Sum(x => x.Credit) != batch.TotalCredits)
                         throw new InvalidOperationException($"External cashbook source {expected.SourceCode} row totals no longer agree with batch controls.");
+                    var batchRowIds = rows.Select(x => x.Id).ToArray();
+                    var approvedTransferPairs = await _db.ExternalCashbookTransferPairs.Where(x =>
+                        x.CompanyId == companyId && x.Status == ExternalCashbookTransferPairStatus.Approved &&
+                        (batchRowIds.Contains(x.FromTransactionId) || batchRowIds.Contains(x.ToTransactionId)))
+                        .ToListAsync(ct);
+                    var approvedTransferRowIds = approvedTransferPairs
+                        .SelectMany(x => new[] { x.FromTransactionId, x.ToTransactionId }).ToHashSet();
                     foreach (var row in rows)
                     {
                         var amount = Math.Max(row.Debit, row.Credit);
@@ -1048,7 +1059,7 @@ namespace ApexERP.Application.Services
                         // never be recognised as ordinary cash actuals.
                         if (row.IsReversal && row.Status != ExternalCashbookTransactionStatus.Excluded)
                             throw new InvalidOperationException($"External cashbook reversal {row.ExternalTransactionId} must receive an independently reviewed disposition; it cannot be recognised as a positive cash actual.");
-                        var duplicateEvidence = row.Status != ExternalCashbookTransactionStatus.Imported;
+                        var duplicateEvidence = row.Status != ExternalCashbookTransactionStatus.Imported || approvedTransferRowIds.Contains(row.Id);
                         if (row.Status == ExternalCashbookTransactionStatus.Excluded &&
                             (row.ExcludedBy == batch.UploadedBy || row.ExcludedBy == batch.IndependentlyReviewedBy))
                             throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} was excluded by the uploader or source authenticator.");
@@ -1754,7 +1765,10 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The transaction is not part of an authenticated batch for this registered source.");
                 if (row.IsReversal)
                     throw new InvalidOperationException("A reversal row cannot be mapped as a positive cash receipt or payment. Signed reversal-chain accounting is not yet supported; independently review and exclude the reversal until that workflow is available.");
-                var duplicateOrExcluded = row.Status != ExternalCashbookTransactionStatus.Imported;
+                var transferPaired = await _db.ExternalCashbookTransferPairs.AnyAsync(x =>
+                    x.CompanyId == companyId && x.Status == ExternalCashbookTransferPairStatus.Approved &&
+                    (x.FromTransactionId == row.Id || x.ToTransactionId == row.Id), ct);
+                var duplicateOrExcluded = row.Status != ExternalCashbookTransactionStatus.Imported || transferPaired;
                 if (duplicateOrExcluded != isExcluded)
                     throw new InvalidOperationException("Rows matched to bank/AR/AP or independently excluded must be recorded as exclusions; only unmatched rows can be allocated to budget actuals.");
                 if (row.Status == ExternalCashbookTransactionStatus.Excluded &&
