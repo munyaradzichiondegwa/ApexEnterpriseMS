@@ -131,7 +131,7 @@ table.CheckConstraint("CK_ExternalCashbookTransaction_Review",
         migrationBuilder.CreateIndex("IX_ExternalCashbookImportedTransactions_ImportBatchId", "ExternalCashbookImportedTransactions", "ImportBatchId");
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION prevent_external_cashbook_batch_source_mutation()
-            RETURNS trigger AS $
+            RETURNS trigger AS $cashbook$
             BEGIN
                 IF TG_OP = 'DELETE' THEN
                     RAISE EXCEPTION 'External cashbook import batches are retained and cannot be deleted';
@@ -148,14 +148,14 @@ table.CheckConstraint("CK_ExternalCashbookTransaction_Review",
                 END IF;
                 RETURN NEW;
             END;
-            $ LANGUAGE plpgsql;
+            $cashbook$ LANGUAGE plpgsql;
 
             CREATE TRIGGER TR_ExternalCashbookBatch_Immutable
             BEFORE UPDATE OR DELETE ON "ExternalCashbookImportBatches"
             FOR EACH ROW EXECUTE FUNCTION prevent_external_cashbook_batch_source_mutation();
 
             CREATE OR REPLACE FUNCTION prevent_external_cashbook_transaction_source_mutation()
-            RETURNS trigger AS $
+            RETURNS trigger AS $cashbook$
             BEGIN
                 IF TG_OP = 'DELETE' THEN
                     RAISE EXCEPTION 'External cashbook imported transaction rows cannot be deleted';
@@ -172,7 +172,7 @@ table.CheckConstraint("CK_ExternalCashbookTransaction_Review",
                 END IF;
                 RETURN NEW;
             END;
-            $ LANGUAGE plpgsql;
+            $cashbook$ LANGUAGE plpgsql;
 
             CREATE TRIGGER TR_ExternalCashbookTransaction_Immutable
             BEFORE UPDATE OR DELETE ON "ExternalCashbookImportedTransactions"
