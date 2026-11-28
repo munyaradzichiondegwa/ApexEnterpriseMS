@@ -161,6 +161,12 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var reversalRows = parsed.Transactions.Where(x => x.IsReversal).ToArray();
                 if (reversalRows.Length > 0)
                 {
+                    // A single original transaction may have at most one full reversal across
+                    // the complete source-account history, including this incoming batch.
+                    if (reversalRows.GroupBy(x => x.OriginalTransactionId, StringComparer.Ordinal)
+                        .Any(group => group.Count() > 1))
+                        throw new InvalidOperationException("A source transaction cannot be reversed more than once in the same cashbook import.");
+
                     var originalIds = reversalRows.Select(x => x.OriginalTransactionId!).Distinct().ToArray();
                     var priorOriginals = previousBatches.Length == 0
                         ? new List<ExternalCashbookImportedTransaction>()
