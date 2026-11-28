@@ -4470,7 +4470,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<string>("SourceOwnerRole").HasMaxLength(120).HasColumnType("character varying(120)");
                     b.Property<string>("SourceOwnerWorkContact").HasMaxLength(200).HasColumnType("character varying(200)");
                     b.Property<string>("SourceOwnerAuthorityEvidenceReference").HasMaxLength(1000).HasColumnType("character varying(1000)");
-                    b.Property<string>("SourceOwnerAuthorityReviewStatus").IsRequired().HasMaxLength(40).HasColumnType("character varying(40)");
+                    b.Property<string>("SourceOwnerAuthorityReviewStatus").IsRequired().HasMaxLength(40).HasDefaultValue("NotRequired").HasColumnType("character varying(40)");
                     b.Property<Guid?>("SourceOwnerAuthorityReviewedBy").HasColumnType("uuid");
                     b.Property<DateTime?>("SourceOwnerAuthorityReviewedAt").HasColumnType("timestamp with time zone");
                     b.Property<bool>("IsRequired").HasColumnType("boolean");
