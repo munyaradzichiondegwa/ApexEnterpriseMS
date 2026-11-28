@@ -81,6 +81,8 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
                 TransactionFingerprint = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
                 Status = table.Column<int>(type: "integer", nullable: false),
                 MatchedBankTransactionId = table.Column<Guid>(type: "uuid", nullable: true),
+                MatchedArReceiptId = table.Column<Guid>(type: "uuid", nullable: true),
+                MatchedApPaymentId = table.Column<Guid>(type: "uuid", nullable: true),
                 MatchedBy = table.Column<Guid>(type: "uuid", nullable: true),
                 MatchedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                 ExclusionReason = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
@@ -98,13 +100,17 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
                     "ExternalCashbookImportBatches", "Id", onDelete: ReferentialAction.Restrict);
                 table.ForeignKey("FK_ExternalCashbookTransaction_MatchedBankTransaction", x => x.MatchedBankTransactionId,
                     "BankTransactions", "Id", onDelete: ReferentialAction.Restrict);
+                table.ForeignKey("FK_ExternalCashbookTransaction_MatchedArReceipt", x => x.MatchedArReceiptId,
+                    "ArReceipts", "Id", onDelete: ReferentialAction.Restrict);
+                table.ForeignKey("FK_ExternalCashbookTransaction_MatchedApPayment", x => x.MatchedApPaymentId,
+                    "ApPayments", "Id", onDelete: ReferentialAction.Restrict);
                 table.CheckConstraint("CK_ExternalCashbookTransaction_Amounts",
                     "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)");
                 table.CheckConstraint("CK_ExternalCashbookTransaction_SourceLine", "\"SourceLineNumber\" > 1");
                 table.CheckConstraint("CK_ExternalCashbookTransaction_Identity",
                     "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64");
                 table.CheckConstraint("CK_ExternalCashbookTransaction_Review",
-                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
+                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR ((\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 3 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NOT NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 4 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NOT NULL)) AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
             });
         migrationBuilder.CreateIndex("UX_ExternalCashbookBatch_StatementIdentity", "ExternalCashbookImportBatches",
             new[] { "CompanyId", "SourceSystemCode", "SourceAccountCode", "StatementReference" }, unique: true);
@@ -118,6 +124,10 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
             new[] { "CompanyId", "ImportBatchId", "TransactionFingerprint" }, unique: true);
         migrationBuilder.CreateIndex("UX_ExternalCashbookTransaction_MatchedBankTransaction", "ExternalCashbookImportedTransactions",
             "MatchedBankTransactionId", unique: true, filter: "\"MatchedBankTransactionId\" IS NOT NULL");
+        migrationBuilder.CreateIndex("UX_ExternalCashbookTransaction_MatchedArReceipt", "ExternalCashbookImportedTransactions",
+            "MatchedArReceiptId", unique: true, filter: "\"MatchedArReceiptId\" IS NOT NULL");
+        migrationBuilder.CreateIndex("UX_ExternalCashbookTransaction_MatchedApPayment", "ExternalCashbookImportedTransactions",
+            "MatchedApPaymentId", unique: true, filter: "\"MatchedApPaymentId\" IS NOT NULL");
         migrationBuilder.CreateIndex("IX_ExternalCashbookImportedTransactions_ImportBatchId", "ExternalCashbookImportedTransactions", "ImportBatchId");
     }
 
