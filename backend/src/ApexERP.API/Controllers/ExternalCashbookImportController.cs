@@ -107,7 +107,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     throw new InvalidOperationException("The source-owner authority evidence has not completed independent documentary review.");
                 if (!string.Equals(registration.ExternalSourceSystemCode, sourceCode, StringComparison.Ordinal) ||
                     !string.Equals(registration.ExternalAccountCode, accountCode, StringComparison.Ordinal) ||
-                    !string.Equals(registration.ExternalLedgerIdentifier, req.SourceLedgerIdentifier?.Trim(), StringComparison.Ordinal))
+                    !string.Equals(registration.ExternalLedgerIdentifier, req.SourceLedgerIdentifier?.Trim(), StringComparison.Ordinal) ||
+                    !string.Equals(registration.SourceName, req.SourceSystemName.Trim(), StringComparison.Ordinal))
                     throw new InvalidOperationException("The import source-system, ledger or account identity does not match the approved expected-source registration.");
                 if (!string.Equals(registration.ExternalCurrency, currency, StringComparison.Ordinal) ||
                     registration.ExternalCreditsIncreaseBalance != req.CreditsIncreaseBalance ||
@@ -194,6 +195,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 {
                     CompanyId = CompanyId,
                     ExpectedCashSourceId = registration.Id,
+                    SourceLedgerIdentifier = req.SourceLedgerIdentifier.Trim(),
                     SourceSystemCode = sourceCode,
                     SourceSystemName = req.SourceSystemName.Trim(),
                     SourceAccountCode = accountCode,
@@ -242,8 +244,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     });
                 _audit.Record(CompanyId, UserId, "ExternalCashbookImportBatch.Uploaded", "PublicSector",
                     nameof(ExternalCashbookImportBatch), item.Id, null,
-                    new { item.ExpectedCashSourceId, item.SourceSystemCode, item.SourceSystemName,
-                        SourceLedgerIdentifier = req.SourceLedgerIdentifier, item.SourceAccountCode, item.StatementReference,
+                    new { item.ExpectedCashSourceId, item.SourceLedgerIdentifier, item.SourceSystemCode, item.SourceSystemName,
+                        item.SourceAccountCode, item.StatementReference,
                         item.PeriodStart, item.PeriodEnd, item.TransactionCount, item.TotalDebits,
                         item.TotalCredits, item.Sha256, item.ByteLength, item.ParserVersion,
                         Status = "PendingIndependentReview" });
