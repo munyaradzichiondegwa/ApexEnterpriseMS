@@ -73,6 +73,12 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
             unique: true,
             filter: "\"Status\" <> 2");
         migrationBuilder.CreateIndex(
+            name: "UX_ExternalCashbookTransferPair_TransferReference",
+            table: "ExternalCashbookTransferPairs",
+            columns: new[] { "CompanyId", "TransferReference" },
+            unique: true,
+            filter: "\"Status\" <> 2");
+        migrationBuilder.CreateIndex(
             name: "UX_ExternalCashbookTransferPair_Workflow",
             table: "ExternalCashbookTransferPairs",
             columns: new[] { "CompanyId", "WorkflowRequestId" },
