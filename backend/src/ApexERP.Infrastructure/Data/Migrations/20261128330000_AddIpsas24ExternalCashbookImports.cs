@@ -96,6 +96,8 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
                 table.PrimaryKey("PK_ExternalCashbookImportedTransactions", x => x.Id);
                 table.ForeignKey("FK_ExternalCashbookTransaction_Batch", x => x.ImportBatchId,
                     "ExternalCashbookImportBatches", "Id", onDelete: ReferentialAction.Restrict);
+                table.ForeignKey("FK_ExternalCashbookTransaction_MatchedBankTransaction", x => x.MatchedBankTransactionId,
+                    "BankTransactions", "Id", onDelete: ReferentialAction.Restrict);
                 table.CheckConstraint("CK_ExternalCashbookTransaction_Amounts",
                     "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)");
                 table.CheckConstraint("CK_ExternalCashbookTransaction_SourceLine", "\"SourceLineNumber\" > 1");
@@ -116,6 +118,8 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
             new[] { "CompanyId", "ImportBatchId", "TransactionFingerprint" }, unique: true);
         migrationBuilder.CreateIndex("UX_ExternalCashbookTransaction_MatchedBankTransaction", "ExternalCashbookImportedTransactions",
             "MatchedBankTransactionId", unique: true, filter: "\"MatchedBankTransactionId\" IS NOT NULL");
+        migrationBuilder.CreateIndex("IX_ExternalCashbookTransaction_MatchedBankTransactionId",
+            "ExternalCashbookImportedTransactions", "MatchedBankTransactionId");
         migrationBuilder.CreateIndex("IX_ExternalCashbookImportBatch_ImportBatchId", "ExternalCashbookImportedTransactions", "ImportBatchId");
     }
 
