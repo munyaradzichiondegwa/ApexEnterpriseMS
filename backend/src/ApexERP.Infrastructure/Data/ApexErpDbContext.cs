@@ -1076,6 +1076,10 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<BankStatementImportBatch>()
                 .Property(x => x.AuthenticationEvidenceReference).HasMaxLength(1000);
             modelBuilder.Entity<BankStatementImportBatch>()
+                .Property(x => x.AuthenticationProviderCode).HasMaxLength(80);
+            modelBuilder.Entity<BankStatementImportBatch>()
+                .Property(x => x.ProviderVerifiedSha256).HasMaxLength(64);
+            modelBuilder.Entity<BankStatementImportBatch>()
                 .HasIndex(x => new { x.CompanyId, x.BankAccountId, x.StatementReference }).IsUnique()
                 .HasDatabaseName("UX_BankStatementBatch_StatementIdentity");
             modelBuilder.Entity<BankStatementImportBatch>()
@@ -1089,7 +1093,7 @@ namespace ApexERP.Infrastructure.Data
                 .HasCheckConstraint("CK_BankStatementBatch_Balance",
                     "\"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" = \"ClosingBalance\"")
                 .HasCheckConstraint("CK_BankStatementBatch_Authentication",
-                    "(\"Status\" = 0 AND \"AuthenticationMethod\" = 0 AND \"AuthenticatedBy\" IS NULL AND \"AuthenticatedAt\" IS NULL AND \"AuthenticationEvidenceReference\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" = 1 AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL) OR \"Status\" = 3")
+                    "(\"Status\" = 0 AND \"AuthenticationMethod\" = 0 AND \"AuthenticatedBy\" IS NULL AND \"AuthenticatedAt\" IS NULL AND \"AuthenticationEvidenceReference\" IS NULL AND \"AuthenticationProviderCode\" IS NULL AND \"ProviderVerifiedSha256\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" = 1 AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL AND \"AuthenticationProviderCode\" IS NULL AND \"ProviderVerifiedSha256\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" IN (2,3) AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL AND length(trim(\"AuthenticationProviderCode\")) > 0 AND \"ProviderVerifiedSha256\" = \"Sha256\") OR \"Status\" = 3")
                 .HasCheckConstraint("CK_BankStatementBatch_Completeness",
                     "(\"Status\" = 2 AND \"CompletenessCertifiedBy\" IS NOT NULL AND \"CompletenessCertifiedAt\" IS NOT NULL) OR (\"Status\" <> 2 AND \"CompletenessCertifiedBy\" IS NULL AND \"CompletenessCertifiedAt\" IS NULL)");
             modelBuilder.Entity<BankStatementImportBatch>()
@@ -1348,6 +1352,8 @@ namespace ApexERP.Infrastructure.Data
                     {
                         nameof(BankStatementImportBatch.AuthenticationMethod),
                         nameof(BankStatementImportBatch.AuthenticationEvidenceReference),
+                        nameof(BankStatementImportBatch.AuthenticationProviderCode),
+                        nameof(BankStatementImportBatch.ProviderVerifiedSha256),
                         nameof(BankStatementImportBatch.AuthenticationWorkflowId),
                         nameof(BankStatementImportBatch.AuthenticatedBy),
                         nameof(BankStatementImportBatch.AuthenticatedAt),
