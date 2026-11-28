@@ -41,6 +41,13 @@ public static class ZimbabweDigitalServicesTaxEvaluator
 
         if (request.GrossPaymentAmount == 0m)
             return Excluded(request, "Zero-value payment; no withholding arises.");
+        if (request.SupplierVatStatus is not ZimbabweSupplierVatStatus.Registered and
+            not ZimbabweSupplierVatStatus.NotRegistered)
+            throw new ArgumentOutOfRangeException(nameof(request.SupplierVatStatus), "A verified supplier VAT-registration status is required.");
+        if (request.PaymentRoute is not ZimbabweDigitalPaymentRoute.ZimbabweIntermediary and
+            not ZimbabweDigitalPaymentRoute.PaidOutsideZimbabwe and
+            not ZimbabweDigitalPaymentRoute.LocalPayment)
+            return Excluded(request, "The payment route is not recognised for DSWT.");
 
         if (request.ServiceKind != ZimbabweDigitalServiceKind.ElectronicService)
             return Excluded(request, request.ServiceKind switch
