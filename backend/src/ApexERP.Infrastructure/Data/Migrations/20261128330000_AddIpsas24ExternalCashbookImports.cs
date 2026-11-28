@@ -129,10 +129,56 @@ table.CheckConstraint("CK_ExternalCashbookTransaction_Review",
         migrationBuilder.CreateIndex("UX_ExternalCashbookTransaction_MatchedApPayment", "ExternalCashbookImportedTransactions",
             "MatchedApPaymentId", unique: true, filter: "\"MatchedApPaymentId\" IS NOT NULL");
         migrationBuilder.CreateIndex("IX_ExternalCashbookImportedTransactions_ImportBatchId", "ExternalCashbookImportedTransactions", "ImportBatchId");
+        migrationBuilder.Sql("""
+            CREATE OR REPLACE FUNCTION prevent_external_cashbook_batch_source_mutation()
+            RETURNS trigger AS $
+            BEGIN
+                IF TG_OP = 'DELETE' THEN
+                    RAISE EXCEPTION 'External cashbook import batches are retained and cannot be deleted';
+                END IF;
+                IF (to_jsonb(NEW) - ARRAY['ReviewWorkflowId','IndependentEvidenceReference','IndependentlyReviewedBy','IndependentlyReviewedAt','Status','UpdatedAt','UpdatedBy'])
+                   IS DISTINCT FROM
+                   (to_jsonb(OLD) - ARRAY['ReviewWorkflowId','IndependentEvidenceReference','IndependentlyReviewedBy','IndependentlyReviewedAt','Status','UpdatedAt','UpdatedBy']) THEN
+                    RAISE EXCEPTION 'External cashbook source envelope is immutable';
+                END IF;
+                RETURN NEW;
+            END;
+            $ LANGUAGE plpgsql;
+
+            CREATE TRIGGER TR_ExternalCashbookBatch_Immutable
+            BEFORE UPDATE OR DELETE ON "ExternalCashbookImportBatches"
+            FOR EACH ROW EXECUTE FUNCTION prevent_external_cashbook_batch_source_mutation();
+
+            CREATE OR REPLACE FUNCTION prevent_external_cashbook_transaction_source_mutation()
+            RETURNS trigger AS $
+            BEGIN
+                IF TG_OP = 'DELETE' THEN
+                    RAISE EXCEPTION 'External cashbook imported transaction rows cannot be deleted';
+                END IF;
+                IF (to_jsonb(NEW) - ARRAY['Status','MatchedBankTransactionId','MatchedArReceiptId','MatchedApPaymentId','MatchedBy','MatchedAt','ExclusionReason','ExcludedBy','ExcludedAt','UpdatedAt','UpdatedBy'])
+                   IS DISTINCT FROM
+                   (to_jsonb(OLD) - ARRAY['Status','MatchedBankTransactionId','MatchedArReceiptId','MatchedApPaymentId','MatchedBy','MatchedAt','ExclusionReason','ExcludedBy','ExcludedAt','UpdatedAt','UpdatedBy']) THEN
+                    RAISE EXCEPTION 'External cashbook transaction source data is immutable';
+                END IF;
+                RETURN NEW;
+            END;
+            $ LANGUAGE plpgsql;
+
+            CREATE TRIGGER TR_ExternalCashbookTransaction_Immutable
+            BEFORE UPDATE OR DELETE ON "ExternalCashbookImportedTransactions"
+            FOR EACH ROW EXECUTE FUNCTION prevent_external_cashbook_transaction_source_mutation();
+            """);
+
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS TR_ExternalCashbookTransaction_Immutable ON "ExternalCashbookImportedTransactions";
+            DROP TRIGGER IF EXISTS TR_ExternalCashbookBatch_Immutable ON "ExternalCashbookImportBatches";
+            DROP FUNCTION IF EXISTS prevent_external_cashbook_transaction_source_mutation();
+            DROP FUNCTION IF EXISTS prevent_external_cashbook_batch_source_mutation();
+            """);
         migrationBuilder.DropTable(name: "ExternalCashbookImportedTransactions");
         migrationBuilder.DropTable(name: "ExternalCashbookImportBatches");
     }
