@@ -118,7 +118,7 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
             new[] { "CompanyId", "ImportBatchId", "TransactionFingerprint" }, unique: true);
         migrationBuilder.CreateIndex("UX_ExternalCashbookTransaction_MatchedBankTransaction", "ExternalCashbookImportedTransactions",
             "MatchedBankTransactionId", unique: true, filter: "\"MatchedBankTransactionId\" IS NOT NULL");
-        migrationBuilder.CreateIndex("IX_ExternalCashbookImportBatch_ImportBatchId", "ExternalCashbookImportedTransactions", "ImportBatchId");
+        migrationBuilder.CreateIndex("IX_ExternalCashbookImportedTransactions_ImportBatchId", "ExternalCashbookImportedTransactions", "ImportBatchId");
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
