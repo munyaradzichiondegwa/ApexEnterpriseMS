@@ -13,11 +13,11 @@ public sealed class ExternalCashbookCsvParserTests
         Encoding.UTF8.GetBytes(Header + "\n" + string.Join("\n", rows));
 
     private static ParsedExternalCashbook Parse(byte[] bytes, int count = 2, decimal debits = 20m,
-        decimal credits = 50m, decimal opening = 100m, decimal closing = 130m) =>
+        decimal credits = 50m, decimal opening = 100m, decimal closing = 130m, bool creditsIncreaseBalance = true) =>
         ExternalCashbookCsvParser.Parse(bytes, "USD",
             new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc),
-            debits, credits, opening, closing, count);
+            debits, credits, opening, closing, count, creditsIncreaseBalance);
 
     [Fact]
     public void Parses_rows_and_reconciles_declared_control_totals()
@@ -30,6 +30,16 @@ public sealed class ExternalCashbookCsvParserTests
         Assert.Equal(20m, parsed.TotalDebits);
         Assert.Equal(50m, parsed.TotalCredits);
         Assert.Equal(64, parsed.Transactions[0].TransactionFingerprint.Length);
+    }
+
+    [Fact]
+    public void Supports_debit_increase_balance_convention_for_ledger_cash_accounts()
+    {
+        var parsed = Parse(Csv(
+            "TX-1,2026-01-02T00:00:00Z,,RCPT-1,Receipt,50,0,USD,CASH,false,",
+            "TX-2,2026-01-03T00:00:00Z,,PAY-1,Payment,0,20,USD,CASH,false,"),
+            debits: 50m, credits: 20m, closing: 130m, creditsIncreaseBalance: false);
+        Assert.Equal(2, parsed.Transactions.Count);
     }
 
     [Fact]
