@@ -111,7 +111,9 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                 SELECT t.*, b."Status" AS batch_status, b."SourceSystemCode" AS source_system,
                        b."SourceLedgerIdentifier" AS ledger_id, b."SourceAccountCode" AS account_code,
                        b."CreditsIncreaseBalance" AS credits_increase, b."UploadedBy" AS uploader_id,
-                       b."IndependentlyReviewedBy" AS authenticator_id
+                       b."IndependentlyReviewedBy" AS authenticator_id,
+                       b."ReviewWorkflowId" AS source_workflow_id,
+                       b."IndependentEvidenceReference" AS source_auth_evidence
                   INTO outgoing
                   FROM "ExternalCashbookImportedTransactions" t
                   JOIN "ExternalCashbookImportBatches" b ON b."Id" = t."ImportBatchId" AND b."CompanyId" = t."CompanyId"
@@ -124,7 +126,9 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                 SELECT t.*, b."Status" AS batch_status, b."SourceSystemCode" AS source_system,
                        b."SourceLedgerIdentifier" AS ledger_id, b."SourceAccountCode" AS account_code,
                        b."CreditsIncreaseBalance" AS credits_increase, b."UploadedBy" AS uploader_id,
-                       b."IndependentlyReviewedBy" AS authenticator_id
+                       b."IndependentlyReviewedBy" AS authenticator_id,
+                       b."ReviewWorkflowId" AS source_workflow_id,
+                       b."IndependentEvidenceReference" AS source_auth_evidence
                   INTO incoming
                   FROM "ExternalCashbookImportedTransactions" t
                   JOIN "ExternalCashbookImportBatches" b ON b."Id" = t."ImportBatchId" AND b."CompanyId" = t."CompanyId"
@@ -133,32 +137,58 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                 IF NOT FOUND THEN
                     RAISE EXCEPTION 'The incoming transfer leg is not in this company';
                 END IF;
-                IF outgoing.batch_status <> 1 OR incoming.batch_status <> 1 OR
-                   outgoing."Status" <> 0 OR incoming."Status" <> 0 OR
-                   outgoing."IsReversal" OR incoming."IsReversal" THEN
-                    RAISE EXCEPTION 'Transfer legs must be unmatched, non-reversal rows in independently authenticated batches';
-                END IF;
-                IF outgoing."Currency" <> incoming."Currency" OR outgoing."Currency" <> NEW."Currency" OR
-                   outgoing."SourceDocumentReference" <> NEW."TransferReference" OR
-                   incoming."SourceDocumentReference" <> NEW."TransferReference" OR
-                   outgoing."Debit" + outgoing."Credit" <> NEW."Amount" OR
-                   incoming."Debit" + incoming."Credit" <> NEW."Amount" THEN
-                    RAISE EXCEPTION 'Transfer legs must agree on exact reference, currency and amount';
+                IF outgoing.batch_status <> 1 OR incoming.batch_status <> 1 THEN
+                    RAISE EXCEPTION 'Both source batches must remain independently authenticated';
                 END IF;
                 IF outgoing.source_system = incoming.source_system AND
                    outgoing.ledger_id = incoming.ledger_id AND
                    outgoing.account_code = incoming.account_code THEN
                     RAISE EXCEPTION 'A transfer must connect two distinct cashbook accounts';
                 END IF;
-                IF (outgoing.credits_increase AND (outgoing."Debit" <> NEW."Amount" OR outgoing."Credit" <> 0)) OR
-                   (NOT outgoing.credits_increase AND (outgoing."Credit" <> NEW."Amount" OR outgoing."Debit" <> 0)) OR
-                   (incoming.credits_increase AND (incoming."Credit" <> NEW."Amount" OR incoming."Debit" <> 0)) OR
-                   (NOT incoming.credits_increase AND (incoming."Debit" <> NEW."Amount" OR incoming."Credit" <> 0)) THEN
-                    RAISE EXCEPTION 'Transfer legs must have opposite cash-flow directions under each account balance convention';
-                END IF;
-                IF outgoing.uploader_id = NEW."ProposedBy" OR incoming.uploader_id = NEW."ProposedBy" OR
-                   outgoing.authenticator_id = NEW."ProposedBy" OR incoming.authenticator_id = NEW."ProposedBy" THEN
-                    RAISE EXCEPTION 'The transfer proposer cannot be either source uploader or authenticator';
+
+                -- Proposal and approval require the exact two-leg evidence to remain live.
+                -- Rejection is still permitted if a source row changed while the proposal was pending.
+                IF TG_OP = 'INSERT' OR NEW."Status" = 1 THEN
+                    IF outgoing."Status" <> 0 OR incoming."Status" <> 0 OR
+                       outgoing."IsReversal" OR incoming."IsReversal" THEN
+                        RAISE EXCEPTION 'Transfer legs must be unmatched, non-reversal rows';
+                    END IF;
+                    IF outgoing."Currency" <> incoming."Currency" OR outgoing."Currency" <> NEW."Currency" OR
+                       outgoing."SourceDocumentReference" <> NEW."TransferReference" OR
+                       incoming."SourceDocumentReference" <> NEW."TransferReference" OR
+                       outgoing."Debit" + outgoing."Credit" <> NEW."Amount" OR
+                       incoming."Debit" + incoming."Credit" <> NEW."Amount" THEN
+                        RAISE EXCEPTION 'Transfer legs must agree on exact reference, currency and amount';
+                    END IF;
+                    IF (outgoing.credits_increase AND (outgoing."Debit" <> NEW."Amount" OR outgoing."Credit" <> 0)) OR
+                       (NOT outgoing.credits_increase AND (outgoing."Credit" <> NEW."Amount" OR outgoing."Debit" <> 0)) OR
+                       (incoming.credits_increase AND (incoming."Credit" <> NEW."Amount" OR incoming."Debit" <> 0)) OR
+                       (NOT incoming.credits_increase AND (incoming."Debit" <> NEW."Amount" OR incoming."Credit" <> 0)) THEN
+                        RAISE EXCEPTION 'Transfer legs must have opposite cash-flow directions under each account balance convention';
+                    END IF;
+                    IF outgoing.source_workflow_id IS NULL OR incoming.source_workflow_id IS NULL OR
+                       length(trim(outgoing.source_auth_evidence)) = 0 OR length(trim(incoming.source_auth_evidence)) = 0 OR
+                       NOT EXISTS (
+                           SELECT 1 FROM "WorkflowRequests" w
+                           JOIN "WorkflowApprovals" a ON a."WorkflowRequestId" = w."Id" AND a."CompanyId" = w."CompanyId"
+                           WHERE w."Id" = outgoing.source_workflow_id AND w."CompanyId" = NEW."CompanyId"
+                             AND w."RequestType" = 'ExternalCashbookImportBatch' AND w."ReferenceId" = outgoing."ImportBatchId"
+                             AND w."SubmittedBy" = outgoing.uploader_id AND w."Status" = 1
+                             AND a."ApproverId" = outgoing.authenticator_id AND a."Approved" = true
+                       ) OR NOT EXISTS (
+                           SELECT 1 FROM "WorkflowRequests" w
+                           JOIN "WorkflowApprovals" a ON a."WorkflowRequestId" = w."Id" AND a."CompanyId" = w."CompanyId"
+                           WHERE w."Id" = incoming.source_workflow_id AND w."CompanyId" = NEW."CompanyId"
+                             AND w."RequestType" = 'ExternalCashbookImportBatch' AND w."ReferenceId" = incoming."ImportBatchId"
+                             AND w."SubmittedBy" = incoming.uploader_id AND w."Status" = 1
+                             AND a."ApproverId" = incoming.authenticator_id AND a."Approved" = true
+                       ) THEN
+                        RAISE EXCEPTION 'Both cashbook source batches require independent authenticated workflow evidence';
+                    END IF;
+                    IF outgoing.uploader_id = NEW."ProposedBy" OR incoming.uploader_id = NEW."ProposedBy" OR
+                       outgoing.authenticator_id = NEW."ProposedBy" OR incoming.authenticator_id = NEW."ProposedBy" THEN
+                        RAISE EXCEPTION 'The transfer proposer cannot be either source uploader or authenticator';
+                    END IF;
                 END IF;
 
                 SELECT EXISTS (
@@ -205,8 +235,8 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                  WHERE w."Id" = NEW."WorkflowRequestId" AND w."CompanyId" = NEW."CompanyId"
                    AND w."ReferenceId" = NEW."Id" AND w."RequestType" = 'ExternalCashbookTransferPair';
                 IF workflow_submitter IS NULL OR workflow_submitter <> NEW."ProposedBy" OR
-                   (NEW."Status" = 1 AND (workflow_status <> 1 OR workflow_approver <> NEW."ApprovedBy")) OR
-                   (NEW."Status" = 2 AND (workflow_status <> 2 OR workflow_approver <> NEW."RejectedBy")) THEN
+                   (NEW."Status" = 1 AND (workflow_status <> 1 OR workflow_approver IS DISTINCT FROM NEW."ApprovedBy")) OR
+                   (NEW."Status" = 2 AND (workflow_status <> 2 OR workflow_approver IS DISTINCT FROM NEW."RejectedBy")) THEN
                     RAISE EXCEPTION 'Transfer-pair decision must agree with its linked approval workflow';
                 END IF;
                 IF NEW."Status" = 1 THEN
@@ -221,7 +251,9 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                 ELSE
                     IF NEW."RejectedBy" IS NULL OR NEW."RejectedAt" IS NULL OR
                        NEW."RejectedBy" = NEW."ProposedBy" OR
-                       NEW."RejectedBy" IN (outgoing.uploader_id, incoming.uploader_id, outgoing.authenticator_id, incoming.authenticator_id) OR
+                       NEW."RejectedBy" IN (outgoing.uploader_id, incoming.uploader_id, outgoing.authenticator_id, incoming.authenticator_id,
+                           outgoing."MatchedBy", incoming."MatchedBy", outgoing."ExcludedBy", incoming."ExcludedBy") OR
+                       NOT EXISTS (SELECT 1 FROM "Users" u WHERE u."Id" = NEW."RejectedBy" AND u."CompanyId" = NEW."CompanyId" AND u."IsActive" = true) OR
                        NOT EXISTS (SELECT 1 FROM "WorkflowApprovals" a
                                     WHERE a."CompanyId" = NEW."CompanyId" AND a."WorkflowRequestId" = NEW."WorkflowRequestId"
                                       AND a."ApproverId" = NEW."RejectedBy" AND a."Approved" = false) THEN
