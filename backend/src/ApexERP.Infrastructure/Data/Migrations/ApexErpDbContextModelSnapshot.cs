@@ -4155,6 +4155,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<string>("SourceAccountCode").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
                     b.Property<string>("StatementReference").IsRequired().HasMaxLength(160).HasColumnType("character varying(160)");
                     b.Property<string>("Currency").IsRequired().HasMaxLength(3).HasColumnType("character varying(3)");
+                    b.Property<bool>("CreditsIncreaseBalance").HasColumnType("boolean");
                     b.Property<DateTime>("PeriodStart").HasColumnType("timestamp with time zone");
                     b.Property<DateTime>("PeriodEnd").HasColumnType("timestamp with time zone");
                     b.Property<decimal>("OpeningBalance").HasColumnType("numeric(20,6)");
@@ -4187,7 +4188,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                             t.HasCheckConstraint("CK_ExternalCashbookBatch_Period", "\"PeriodEnd\" > \"PeriodStart\"");
                             t.HasCheckConstraint("CK_ExternalCashbookBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\"");
                             t.HasCheckConstraint("CK_ExternalCashbookBatch_Totals", "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0");
-                            t.HasCheckConstraint("CK_ExternalCashbookBatch_Balance", "\"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" = \"ClosingBalance\"");
+                            t.HasCheckConstraint("CK_ExternalCashbookBatch_Balance", "CASE WHEN \"CreditsIncreaseBalance\" THEN \"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" ELSE \"OpeningBalance\" + \"TotalDebits\" - \"TotalCredits\" END = \"ClosingBalance\"");
                             t.HasCheckConstraint("CK_ExternalCashbookBatch_Review", "(\"Status\" = 0 AND \"IndependentEvidenceReference\" IS NULL AND \"IndependentlyReviewedBy\" IS NULL AND \"IndependentlyReviewedAt\" IS NULL) OR (\"Status\" = 1 AND \"ReviewWorkflowId\" IS NOT NULL AND length(trim(\"IndependentEvidenceReference\")) > 0 AND \"IndependentlyReviewedBy\" IS NOT NULL AND \"IndependentlyReviewedAt\" IS NOT NULL) OR \"Status\" = 2");
                         });
                 });
