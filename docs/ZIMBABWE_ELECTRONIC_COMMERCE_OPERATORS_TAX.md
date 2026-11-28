@@ -98,5 +98,5 @@ Production activation remains subject to PostgreSQL migration and integration-te
 
 - Income Tax Act [Chapter 23:06], section 12A (taxation of certain income deemed to be from a source within Zimbabwe).
 - Finance Act No. 7 of 2025 (removal of the qualifying annual revenue threshold from 1 January 2026).
-- Finance (Due Dates for Submission of Returns) Regulations, 2026, SI 81 of 2026 (ECOT return due dates).
+- Finance (Due Dates for Submission of Returns and References to the Zimbabwe Dollar) Regulations, 2025, SI 81 of 2025 (ECOT return due dates).
 - VAT Act [Chapter 23:12], section 13A and ZIMRA's January 2026 DSWT public notice (separate withholding tax treatment).
