@@ -21,7 +21,7 @@ public sealed record UploadExternalCashbookRequest(
     decimal TotalDebits,
     decimal TotalCredits,
     int TransactionCount,
-    bool CreditsIncreaseBalance,
+    bool? CreditsIncreaseBalance,
     IFormFile File);
 
 public sealed record ReviewExternalCashbookRequest(string EvidenceReference);
@@ -57,6 +57,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
         if (req.PeriodStart.Kind != DateTimeKind.Utc || req.PeriodEnd.Kind != DateTimeKind.Utc ||
             req.PeriodStart >= req.PeriodEnd)
             return BadRequest(new { error = "Cashbook period boundaries must be valid UTC timestamps." });
+        if (!req.CreditsIncreaseBalance.HasValue)
+            return BadRequest(new { error = "The source's debit/credit balance convention must be explicitly selected." });
         if (string.IsNullOrWhiteSpace(req.SourceSystemCode) || req.SourceSystemCode.Trim().Length > 80 ||
             string.IsNullOrWhiteSpace(req.SourceSystemName) || req.SourceSystemName.Trim().Length > 160 ||
             string.IsNullOrWhiteSpace(req.SourceAccountCode) || req.SourceAccountCode.Trim().Length > 100 ||
@@ -70,7 +72,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             var bytes = stream.ToArray();
             var currency = req.Currency?.Trim().ToUpperInvariant() ?? string.Empty;
             var parsed = ExternalCashbookCsvParser.Parse(bytes, currency, req.PeriodStart, req.PeriodEnd,
-                req.TotalDebits, req.TotalCredits, req.OpeningBalance, req.ClosingBalance, req.TransactionCount, req.CreditsIncreaseBalance);
+                req.TotalDebits, req.TotalCredits, req.OpeningBalance, req.ClosingBalance, req.TransactionCount, req.CreditsIncreaseBalance.Value);
             var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
             var mediaType = string.IsNullOrWhiteSpace(req.File.ContentType) ? "text/csv" : req.File.ContentType.Trim();
             var fileName = Path.GetFileName(req.File.FileName.Replace((char)92, '/'));
@@ -116,7 +118,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     SourceAccountCode = accountCode,
                     StatementReference = req.StatementReference.Trim(),
                     Currency = currency,
-                    CreditsIncreaseBalance = req.CreditsIncreaseBalance,
+                    CreditsIncreaseBalance = req.CreditsIncreaseBalance.Value,
                     PeriodStart = req.PeriodStart,
                     PeriodEnd = req.PeriodEnd,
                     OpeningBalance = req.OpeningBalance,
