@@ -2499,12 +2499,13 @@ namespace ApexERP.Tests
             var certified = await service.CertifyBudgetExecutionActualAsync(companyId, actual.Id, actualCertifierId);
             Assert.Equal(PublicSectorBudgetActualStatus.Certified, certified.Status);
 
+            var reversalId = await ctx.ExternalCashbookImportedTransactions
+                .Where(x => x.CompanyId == companyId && x.ExternalTransactionId == "TX-3")
+                .Select(x => x.Id).SingleAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId, budgetLineId,
                     PublicSectorBudgetActualEventKind.CashPayment,
-                    PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction,
-                    await db.NewContext(companyId).ExternalCashbookImportedTransactions
-                        .Where(x => x.ExternalTransactionId == "TX-3").Select(x => x.Id).SingleAsync(),
+                    PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction, reversalId,
                     new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc),
                     CashFlowCategory.Operating, preparerId));
 
