@@ -52,6 +52,19 @@ public sealed class ExternalCashbookTransferPairTests
                 Email = "transfer.approver@example.test", PasswordHash = "test-only",
                 FirstName = "Transfer", LastName = "Approver", IsActive = true
             });
+            seed.Users.AddRange(
+                new User
+                {
+                    Id = sourceReviewerA, CompanyId = companyId, RoleId = roleId,
+                    Email = "source.reviewer.a@example.test", PasswordHash = "test-only",
+                    FirstName = "Source", LastName = "Reviewer A", IsActive = true
+                },
+                new User
+                {
+                    Id = sourceReviewerB, CompanyId = companyId, RoleId = roleId,
+                    Email = "source.reviewer.b@example.test", PasswordHash = "test-only",
+                    FirstName = "Source", LastName = "Reviewer B", IsActive = true
+                });
 
             var sourceBytesA = Encoding.UTF8.GetBytes("authenticated-source-account-A");
             var sourceBytesB = Encoding.UTF8.GetBytes("authenticated-source-account-B");
