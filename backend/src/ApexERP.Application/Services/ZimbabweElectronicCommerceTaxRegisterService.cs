@@ -368,7 +368,7 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
     }
 
     private static string Csv(string value) =>
-        """ + (value ?? string.Empty).Replace(""", """") + """;
+        "\"" + (value ?? string.Empty).Replace("\"", "\"\"") + "\"";
 }
 
 /// <summary>Manual, evidence-backed quarterly ECOT filing workflow. No direct TaRMS API call is made.</summary>
