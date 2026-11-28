@@ -100,6 +100,8 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
                 table.CheckConstraint("CK_ExternalCashbookTransaction_SourceLine", "\"SourceLineNumber\" > 1");
                 table.CheckConstraint("CK_ExternalCashbookTransaction_Identity",
                     "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64");
+                table.CheckConstraint("CK_ExternalCashbookTransaction_Review",
+                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
             });
         migrationBuilder.CreateIndex("UX_ExternalCashbookBatch_StatementIdentity", "ExternalCashbookImportBatches",
             new[] { "CompanyId", "SourceSystemCode", "SourceAccountCode", "StatementReference" }, unique: true);
@@ -111,6 +113,8 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
             new[] { "CompanyId", "ImportBatchId", "ExternalTransactionId" }, unique: true);
         migrationBuilder.CreateIndex("UX_ExternalCashbookTransaction_Fingerprint", "ExternalCashbookImportedTransactions",
             new[] { "CompanyId", "ImportBatchId", "TransactionFingerprint" }, unique: true);
+        migrationBuilder.CreateIndex("UX_ExternalCashbookTransaction_MatchedBankTransaction", "ExternalCashbookImportedTransactions",
+            "MatchedBankTransactionId", unique: true, filter: "\"MatchedBankTransactionId\" IS NOT NULL");
         migrationBuilder.CreateIndex("IX_ExternalCashbookImportBatch_ImportBatchId", "ExternalCashbookImportedTransactions", "ImportBatchId");
     }
 
