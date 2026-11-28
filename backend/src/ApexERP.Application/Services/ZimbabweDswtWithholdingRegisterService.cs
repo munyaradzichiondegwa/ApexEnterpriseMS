@@ -636,3 +636,68 @@ public sealed class ZimbabweDswtFilingWorkflowService
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
 }
+
+/// <summary>
+/// A withholding record may be marked remitted only when its complete monthly DSWT
+/// liability is covered by a payment-confirmed TaRMS filing whose immutable snapshot
+/// still agrees with the current monthly register.
+/// </summary>
+public static class ZimbabweDswtRemittanceValidator
+{
+    public static void EnsureValid(
+        ZimbabweDswtFiling? filing,
+        ZimbabweDswtMonthlyReturnSummary current,
+        DateTime remittedAt,
+        string evidenceReference)
+    {
+        if (filing == null || filing.Status != ZimbabweDswtFilingStatus.PaymentConfirmed)
+            throw new InvalidOperationException("A payment-confirmed TaRMS filing is required before marking a DSWT withholding as remitted.");
+
+        if (filing.TaxYear != current.TaxYear || filing.TaxPeriod != current.TaxPeriod ||
+            !string.Equals(filing.TaxpayerTin, current.TaxpayerTin, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The confirmed DSWT filing does not match the current taxpayer and reporting period.");
+
+        if (filing.PaymentAmount != current.CalculatedTaxAmount ||
+            filing.TaxAmount != current.CalculatedTaxAmount ||
+            !string.Equals(filing.PaymentCurrency, "USD", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(filing.Currency, "USD", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The confirmed ZIMRA payment must cover the full current monthly DSWT liability in USD.");
+
+        if (filing.PaymentConfirmedAt == null || remittedAt < filing.PaymentConfirmedAt.Value)
+            throw new InvalidOperationException("The remittance date cannot precede the confirmed TaRMS payment date.");
+
+        var reference = evidenceReference.Trim();
+        if (string.IsNullOrWhiteSpace(filing.PaymentReference) ||
+            string.IsNullOrWhiteSpace(filing.PaymentEvidenceReference) ||
+            (!string.Equals(reference, filing.PaymentReference, StringComparison.Ordinal) &&
+             !string.Equals(reference, filing.PaymentEvidenceReference, StringComparison.Ordinal)))
+            throw new InvalidOperationException("The remittance evidence reference must match the payment-confirmed TaRMS filing.");
+
+        var payloadHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(filing.PayloadJson))).ToLowerInvariant();
+        if (!string.Equals(payloadHash, filing.PayloadSha256, StringComparison.Ordinal))
+            throw new InvalidOperationException("The DSWT filing payload failed its immutable SHA-256 integrity check.");
+
+        ZimbabweDswtMonthlyReturnSummary? snapshot;
+        try
+        {
+            snapshot = System.Text.Json.JsonSerializer.Deserialize<ZimbabweDswtMonthlyReturnSummary>(filing.PayloadJson);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            throw new InvalidOperationException("The confirmed DSWT filing payload cannot be validated.");
+        }
+
+        if (snapshot == null ||
+            snapshot.TaxYear != current.TaxYear || snapshot.TaxPeriod != current.TaxPeriod ||
+            !string.Equals(snapshot.TaxpayerTin, current.TaxpayerTin, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(snapshot.TaxpayerName, current.TaxpayerName, StringComparison.Ordinal) ||
+            !string.Equals(snapshot.CurrencyOfDeclaration, "USD", StringComparison.OrdinalIgnoreCase) ||
+            snapshot.GrossPaymentsSubjectToDswt != current.GrossPaymentsSubjectToDswt ||
+            snapshot.TaxableIncome != current.TaxableIncome ||
+            snapshot.CalculatedTaxAmount != current.CalculatedTaxAmount ||
+            snapshot.SupplierNetRemittance != current.SupplierNetRemittance ||
+            snapshot.PaymentCount != current.PaymentCount)
+            throw new InvalidOperationException("The paid DSWT filing snapshot no longer agrees with the current monthly withholding register.");
+    }
+}
