@@ -82,6 +82,9 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<ApPayment> ApPayments => Set<ApPayment>();
         public DbSet<ZimbabweDswtWithholdingRecord> ZimbabweDswtWithholdingRecords => Set<ZimbabweDswtWithholdingRecord>();
         public DbSet<ZimbabweDswtFiling> ZimbabweDswtFilings => Set<ZimbabweDswtFiling>();
+        public DbSet<ZimbabweElectronicCommerceOperator> ZimbabweElectronicCommerceOperators => Set<ZimbabweElectronicCommerceOperator>();
+        public DbSet<ZimbabweElectronicCommerceRevenueRecord> ZimbabweElectronicCommerceRevenueRecords => Set<ZimbabweElectronicCommerceRevenueRecord>();
+        public DbSet<ZimbabweElectronicCommerceFiling> ZimbabweElectronicCommerceFilings => Set<ZimbabweElectronicCommerceFiling>();
         public DbSet<ApPaymentAllocation> ApPaymentAllocations => Set<ApPaymentAllocation>();
         public DbSet<BankAccount> BankAccounts => Set<BankAccount>();
         public DbSet<BankTransaction> BankTransactions => Set<BankTransaction>();
@@ -513,6 +516,52 @@ namespace ApexERP.Infrastructure.Data
                 t.HasCheckConstraint("CK_ZimbabweDswtFilings_Hash",
                     "char_length(\"PayloadSha256\") = 64 AND char_length(\"IdempotencyKey\") = 64");
             });
+            modelBuilder.Entity<ZimbabweElectronicCommerceOperator>().HasIndex(x =>
+                new { x.CompanyId, x.OperatorLegalName, x.DomicileCountryCode }).IsUnique();
+            modelBuilder.Entity<ZimbabweElectronicCommerceOperator>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_ZimbabweEcotOperators_Identity",
+                    "length(trim(\"OperatorLegalName\")) > 0 AND length(\"DomicileCountryCode\") = 2 AND \"DomicileCountryCode\" <> 'ZW' AND \"OperatorKind\" IN (0, 1)");
+                t.HasCheckConstraint("CK_ZimbabweEcotOperators_Representative",
+                    "\"RepresentativeCountryCode\" IS NULL OR length(\"RepresentativeCountryCode\") = 2");
+            });
+            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x =>
+                new { x.CompanyId, x.OperatorId, x.SourceReference }).IsUnique();
+            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x =>
+                new { x.CompanyId, x.OperatorId, x.TaxYear, x.TaxQuarter, x.Status });
+            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Amounts",
+                    "\"GrossRevenue\" > 0 AND \"TaxableGrossRevenue\" >= 0 AND \"TaxableGrossRevenue\" <= \"GrossRevenue\" AND \"TaxRate\" IN (0, 0.05) AND \"TaxLiability\" >= 0");
+                t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Period",
+                    "\"TaxYear\" >= 2026 AND \"TaxQuarter\" BETWEEN 1 AND 4 AND \"Currency\" = 'USD'");
+                t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Legacy",
+                    "NOT \"RequiresLegacyThresholdReview\" OR (\"TaxableGrossRevenue\" = 0 AND \"TaxRate\" = 0 AND \"TaxLiability\" = 0)");
+            });
+            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>()
+                .HasOne<ZimbabweElectronicCommerceOperator>().WithMany()
+                .HasForeignKey(x => x.OperatorId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_ZimbabweEcotRevenue_Operator");
+            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
+                new { x.CompanyId, x.OperatorId, x.TaxYear, x.TaxQuarter, x.ReturnVersion }).IsUnique();
+            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
+                new { x.CompanyId, x.IdempotencyKey }).IsUnique();
+            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
+                new { x.CompanyId, x.SubmissionReference }).IsUnique()
+                .HasFilter("\"SubmissionReference\" IS NOT NULL");
+            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_ZimbabweEcotFilings_Period",
+                    "\"TaxYear\" >= 2026 AND \"TaxQuarter\" BETWEEN 1 AND 4 AND \"ReturnVersion\" >= 1 AND \"Currency\" = 'USD'");
+                t.HasCheckConstraint("CK_ZimbabweEcotFilings_Amounts",
+                    "\"GrossRevenue\" >= 0 AND \"TaxableGrossRevenue\" >= 0 AND \"ExcludedRevenue\" >= 0 AND \"LegacyRevenuePendingReview\" >= 0 AND \"TaxAmount\" >= 0 AND \"RevenueCount\" >= 0 AND \"TaxableRecordCount\" >= 0 AND \"ExcludedRecordCount\" >= 0 AND \"LegacyReviewCount\" >= 0");
+                t.HasCheckConstraint("CK_ZimbabweEcotFilings_Hash",
+                    "char_length(\"PayloadSha256\") = 64 AND char_length(\"IdempotencyKey\") = 64");
+            });
+            modelBuilder.Entity<ZimbabweElectronicCommerceFiling>()
+                .HasOne<ZimbabweElectronicCommerceOperator>().WithMany()
+                .HasForeignKey(x => x.OperatorId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_ZimbabweEcotFiling_Operator");
             modelBuilder.Entity<User>().HasIndex(u => new { u.CompanyId, u.Email }).IsUnique();
             modelBuilder.Entity<GlAccount>().HasIndex(a => new { a.CompanyId, a.Code }).IsUnique();
             modelBuilder.Entity<Customer>().HasIndex(c => new { c.CompanyId, c.Code }).IsUnique();
