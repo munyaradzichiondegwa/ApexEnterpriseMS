@@ -309,7 +309,8 @@ public sealed class BankStatementImportController : ApiControllerBase
                 batch.AuthenticationProviderCode, batch.AuthenticationEvidenceReference,
                 batch.ProviderVerifiedSha256, batch.AuthenticatedBy, batch.AuthenticatedAt });
         }
-        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+        { return BadRequest(new { error = ex.Message }); }
     }
 
     [HttpPost("imports/{id:guid}/authenticate")]
