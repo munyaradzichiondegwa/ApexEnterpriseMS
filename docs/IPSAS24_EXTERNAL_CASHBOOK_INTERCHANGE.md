@@ -1,6 +1,6 @@
 # IPSAS 24 external cashbook interchange contract
 
-**Status:** Contract baseline with a persisted CSV evidence adapter implemented; governed source registration, source-owner identity verification and certified IPSAS 24 integration remain open.  
+**Status:** Persisted CSV evidence adapter and governed external-source registration/import binding implemented; independent documentary review is recorded, but automated source-owner identity verification and certified IPSAS 24 source-to-actual integration remain open.  
 **Applies to:** External government cashbooks and subledgers that provide cashbook transaction populations for IPSAS 24 cash-budget actual reconciliation.
 
 ## 1. Purpose and non-goals
@@ -116,6 +116,18 @@ A production adapter is not complete until it has:
 ## 10. Required source-owner decisions before production activation
 
 The entity/source owner must supply and approve the actual source export layout, stable transaction-ID semantics, date/time conventions, sign convention, currency precision, reversal semantics, control-total definitions, source authentication procedure, export frequency, correction policy, and authoritative source-system owner. Until those decisions and a representative redacted sample file are available, the adapter must remain disabled. A generic CSV parser without these source semantics is not an acceptable production integration.
+
+## 10A. Governed expected-source registration and import binding — 28 November 2026
+
+The existing `PublicSectorExpectedCashSource` register has been extended with an `ExternalCashbook` source kind; no parallel source registry was created. An external registration captures the stable source-system code, external ledger identifier, external account code, currency, debit/credit balance convention, source-owner name, role, work contact and authority-evidence reference. It remains a draft until the existing preparer submission and independent approval lifecycle is completed.
+
+Approval records the independent approver and timestamp as a **documentary review of the supplied source-owner authority evidence**. This is not represented as cryptographic signature validation, national identity verification or live confirmation with the external institution. Approved registrations are immutable; a change requires a new effective-dated registration.
+
+Every new cashbook upload must provide the approved expected-source registration ID and the external ledger identifier. The API checks company scope, approved status, documentary-review status, exact system/account/ledger identity, currency, balance convention and effective period. The batch stores the registration foreign key and ledger identifier. Legacy batches retain a null registration link and cannot be retroactively treated as governed registrations by inference.
+
+The database migration adds non-null evidence constraints for external registrations, a restrictive batch-to-register foreign key and tenant/company-scoped lookup index. The EF model snapshot is updated accordingly.
+
+**Still deliberately blocked:** this change does not yet implement live population retrieval for `ExternalCashbook`, transaction-level source-to-budget-actual allocation, transfer elimination, source completeness certification or inclusion in comparable budget actuals. The existing cash-source population and reconciliation code does not yet recognise external cashbook transaction IDs as source records. Consequently, registration and upload binding are not sufficient to create a cash-source period submission or satisfy IPSAS 24 comparability. The next implementation step is the external cashbook population adapter and linked actual-allocation validation.
 
 ## 11. Current ApexERP boundary
 
