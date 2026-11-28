@@ -64,3 +64,17 @@ public sealed class ModifiedCashRecognitionLedgerEvent : TenantEntity
     public Guid? CertifiedBy { get; set; }
     public DateTime? CertifiedAt { get; set; }
 }
+
+/// <summary>
+/// Independent inspection/acceptance evidence for a goods-receipt line. The receipt quantity
+/// is not treated as an accepted obligation until a different user records this evidence.
+/// </summary>
+public sealed class PublicSectorGoodsReceiptAcceptance : TenantEntity
+{
+    public Guid GoodsReceiptLineId { get; set; }
+    public decimal AcceptedQuantity { get; set; }
+    public decimal RejectedQuantity { get; set; }
+    public Guid AcceptedBy { get; set; }
+    public DateTime AcceptedAt { get; set; }
+    public string EvidenceReference { get; set; } = string.Empty;
+}
