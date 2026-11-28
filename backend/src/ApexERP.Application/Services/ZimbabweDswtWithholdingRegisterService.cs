@@ -109,7 +109,7 @@ public sealed class ZimbabweDswtWithholdingRegisterService
             PaymentReference = paymentReference,
             IntermediaryName = request.IntermediaryName.Trim(),
             SupplierName = request.SupplierName.Trim(),
-            SupplierCountryCode = request.SupplierCountryCode.ToUpperInvariant(),
+            SupplierCountryCode = supplierCountryCode,
             Currency = request.Currency.ToUpperInvariant(),
             GrossPaymentAmount = evaluated.TaxablePaymentAmount,
             WithholdingRate = evaluated.WithholdingRate,
