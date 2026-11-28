@@ -969,7 +969,7 @@ namespace ApexERP.Application.Services
             if (!HasValidExternalCashbookDisposition(row))
                 throw new InvalidOperationException("The external cashbook transaction has inconsistent match or exclusion disposition metadata.");
             if (await _db.ExternalCashbookTransferPairs.AnyAsync(x =>
-                x.CompanyId == companyId && x.Status == ExternalCashbookTransferPairStatus.Approved &&
+                x.CompanyId == companyId && x.Status != ExternalCashbookTransferPairStatus.Rejected &&
                 (x.FromTransactionId == row.Id || x.ToTransactionId == row.Id), ct))
                 throw new InvalidOperationException("A source row in an approved inter-account transfer pair cannot be recognised as budget revenue or expenditure.");
             var batch = await _db.ExternalCashbookImportBatches.FirstOrDefaultAsync(x =>
@@ -1037,6 +1037,10 @@ namespace ApexERP.Application.Services
                     if (rows.Sum(x => x.Debit) != batch.TotalDebits || rows.Sum(x => x.Credit) != batch.TotalCredits)
                         throw new InvalidOperationException($"External cashbook source {expected.SourceCode} row totals no longer agree with batch controls.");
                     var batchRowIds = rows.Select(x => x.Id).ToArray();
+                    if (await _db.ExternalCashbookTransferPairs.AnyAsync(x =>
+                        x.CompanyId == companyId && x.Status == ExternalCashbookTransferPairStatus.PendingApproval &&
+                        (batchRowIds.Contains(x.FromTransactionId) || batchRowIds.Contains(x.ToTransactionId)), ct))
+                        throw new InvalidOperationException("A cashbook source row has a pending transfer-pair proposal. Resolve that independent approval before source-population certification.");
                     var approvedTransferPairs = await _db.ExternalCashbookTransferPairs.Where(x =>
                         x.CompanyId == companyId && x.Status == ExternalCashbookTransferPairStatus.Approved &&
                         (batchRowIds.Contains(x.FromTransactionId) || batchRowIds.Contains(x.ToTransactionId)))
@@ -1765,6 +1769,11 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The transaction is not part of an authenticated batch for this registered source.");
                 if (row.IsReversal)
                     throw new InvalidOperationException("A reversal row cannot be mapped as a positive cash receipt or payment. Signed reversal-chain accounting is not yet supported; independently review and exclude the reversal until that workflow is available.");
+                var pendingTransferPair = await _db.ExternalCashbookTransferPairs.AnyAsync(x =>
+                    x.CompanyId == companyId && x.Status == ExternalCashbookTransferPairStatus.PendingApproval &&
+                    (x.FromTransactionId == row.Id || x.ToTransactionId == row.Id), ct);
+                if (pendingTransferPair)
+                    throw new InvalidOperationException("A pending transfer-pair proposal must be decided before its source row can be reconciled.");
                 var transferPaired = await _db.ExternalCashbookTransferPairs.AnyAsync(x =>
                     x.CompanyId == companyId && x.Status == ExternalCashbookTransferPairStatus.Approved &&
                     (x.FromTransactionId == row.Id || x.ToTransactionId == row.Id), ct);
