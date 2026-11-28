@@ -4475,11 +4475,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("CompanyId");
                     b.HasIndex("FromTransactionId")
-                        .HasDatabaseName("IX_ExternalCashbookTransferPair_FromTransaction");
+                        .HasDatabaseName("IX_ExternalCashbookTransferPairs_FromTransactionId");
                     b.HasIndex("ToTransactionId")
-                        .HasDatabaseName("IX_ExternalCashbookTransferPair_ToTransaction");
+                        .HasDatabaseName("IX_ExternalCashbookTransferPairs_ToTransactionId");
                     b.HasIndex("CompanyId", "FromTransactionId").IsUnique()
                         .HasFilter(@"""Status"" <> 2")
                         .HasDatabaseName("UX_ExternalCashbookTransferPair_From_Active");
