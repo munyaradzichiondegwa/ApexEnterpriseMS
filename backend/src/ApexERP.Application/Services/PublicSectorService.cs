@@ -831,6 +831,36 @@ namespace ApexERP.Application.Services
                 CloseEnough(closingBalance, population.ClosingGlBalance.Value);
         }
 
+        private static bool HasValidExternalCashbookDisposition(ExternalCashbookImportedTransaction row)
+        {
+            var hasNoMatch = !row.MatchedBankTransactionId.HasValue &&
+                !row.MatchedArReceiptId.HasValue && !row.MatchedApPaymentId.HasValue;
+            var hasNoMatchActor = !row.MatchedBy.HasValue && !row.MatchedAt.HasValue;
+            var hasNoExclusion = !row.ExcludedBy.HasValue && !row.ExcludedAt.HasValue &&
+                string.IsNullOrWhiteSpace(row.ExclusionReason);
+            return row.Status switch
+            {
+                ExternalCashbookTransactionStatus.Imported =>
+                    hasNoMatch && hasNoMatchActor && hasNoExclusion,
+                ExternalCashbookTransactionStatus.MatchedToBank =>
+                    row.MatchedBankTransactionId.HasValue && !row.MatchedArReceiptId.HasValue &&
+                    !row.MatchedApPaymentId.HasValue && row.MatchedBy.HasValue && row.MatchedAt.HasValue &&
+                    hasNoExclusion,
+                ExternalCashbookTransactionStatus.MatchedToArReceipt =>
+                    !row.MatchedBankTransactionId.HasValue && row.MatchedArReceiptId.HasValue &&
+                    !row.MatchedApPaymentId.HasValue && row.MatchedBy.HasValue && row.MatchedAt.HasValue &&
+                    hasNoExclusion,
+                ExternalCashbookTransactionStatus.MatchedToApPayment =>
+                    !row.MatchedBankTransactionId.HasValue && !row.MatchedArReceiptId.HasValue &&
+                    row.MatchedApPaymentId.HasValue && row.MatchedBy.HasValue && row.MatchedAt.HasValue &&
+                    hasNoExclusion,
+                ExternalCashbookTransactionStatus.Excluded =>
+                    hasNoMatch && hasNoMatchActor && row.ExcludedBy.HasValue &&
+                    row.ExcludedAt.HasValue && !string.IsNullOrWhiteSpace(row.ExclusionReason),
+                _ => false
+            };
+        }
+
         private async Task<List<ExternalCashbookImportedTransaction>> GetValidatedExternalCashbookBatchRowsAsync(
             Guid companyId, ExternalCashbookImportBatch batch, CancellationToken ct)
         {
@@ -919,6 +949,8 @@ namespace ApexERP.Application.Services
                 x.Id == sourceRecordId && x.CompanyId == companyId &&
                 x.Status == ExternalCashbookTransactionStatus.Imported, ct)
                 ?? throw new InvalidOperationException("An unmatched, non-excluded external cashbook transaction is required.");
+            if (!HasValidExternalCashbookDisposition(row))
+                throw new InvalidOperationException("The external cashbook transaction has inconsistent match or exclusion disposition metadata.");
             var batch = await _db.ExternalCashbookImportBatches.FirstOrDefaultAsync(x =>
                 x.Id == row.ImportBatchId && x.CompanyId == companyId &&
                 x.Status == ExternalCashbookImportStatus.Authenticated, ct)
@@ -991,26 +1023,20 @@ namespace ApexERP.Application.Services
                             row.TransactionDate < periodStart || row.TransactionDate >= periodEnd ||
                             !string.Equals(row.Currency, currency, StringComparison.OrdinalIgnoreCase))
                             throw new InvalidOperationException($"External cashbook source {expected.SourceCode} contains an invalid or out-of-period transaction.");
-                        var duplicateEvidence = row.Status switch
+                        if (!HasValidExternalCashbookDisposition(row))
+                            throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} has inconsistent match or exclusion disposition metadata.");
+                        var duplicateEvidence = row.Status != ExternalCashbookTransactionStatus.Imported;
+                        if (row.Status == ExternalCashbookTransactionStatus.Excluded &&
+                            (row.ExcludedBy == batch.UploadedBy || row.ExcludedBy == batch.IndependentlyReviewedBy))
+                            throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} was excluded by the uploader or source authenticator.");
+                        if (row.Status is ExternalCashbookTransactionStatus.MatchedToBank or
+                            ExternalCashbookTransactionStatus.MatchedToArReceipt or
+                            ExternalCashbookTransactionStatus.MatchedToApPayment)
                         {
-                            ExternalCashbookTransactionStatus.Imported => false,
-                            ExternalCashbookTransactionStatus.MatchedToBank =>
-                                row.MatchedBankTransactionId.HasValue && row.MatchedBy.HasValue && row.MatchedAt.HasValue &&
-                                row.MatchedBy != batch.UploadedBy && row.MatchedBy != batch.IndependentlyReviewedBy,
-                            ExternalCashbookTransactionStatus.MatchedToArReceipt =>
-                                row.MatchedArReceiptId.HasValue && row.MatchedBy.HasValue && row.MatchedAt.HasValue &&
-                                row.MatchedBy != batch.UploadedBy && row.MatchedBy != batch.IndependentlyReviewedBy,
-                            ExternalCashbookTransactionStatus.MatchedToApPayment =>
-                                row.MatchedApPaymentId.HasValue && row.MatchedBy.HasValue && row.MatchedAt.HasValue &&
-                                row.MatchedBy != batch.UploadedBy && row.MatchedBy != batch.IndependentlyReviewedBy,
-                            ExternalCashbookTransactionStatus.Excluded =>
-                                row.ExcludedBy.HasValue && row.ExcludedAt.HasValue &&
-                                !string.IsNullOrWhiteSpace(row.ExclusionReason) &&
-                                row.ExcludedBy != batch.UploadedBy && row.ExcludedBy != batch.IndependentlyReviewedBy,
-                            _ => false
-                        };
-                        if (row.Status != ExternalCashbookTransactionStatus.Imported && !duplicateEvidence)
-                            throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} has incomplete or non-independent duplicate/exclusion evidence.");
+                            if (row.MatchedBy == batch.UploadedBy || row.MatchedBy == batch.IndependentlyReviewedBy ||
+                                !await IsExternalCashbookDuplicateMatchValidAsync(companyId, row, batch, ct))
+                                throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} has a stale, invalid or non-independent cross-source match.");
+                        }
                         if (row.Status is ExternalCashbookTransactionStatus.MatchedToBank or
                             ExternalCashbookTransactionStatus.MatchedToArReceipt or
                             ExternalCashbookTransactionStatus.MatchedToApPayment)
