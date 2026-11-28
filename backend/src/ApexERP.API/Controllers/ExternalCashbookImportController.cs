@@ -606,6 +606,10 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             x.Status != PublicSectorBudgetActualStatus.Reversed, ct);
         if (alreadyCaptured)
             throw new InvalidOperationException("A cashbook transaction already used by a budget actual cannot be matched or excluded. Reverse and independently certify the actual first.");
+        if (await _db.ExternalCashbookTransferPairs.AnyAsync(x =>
+            x.CompanyId == CompanyId && x.Status != ExternalCashbookTransferPairStatus.Rejected &&
+            (x.FromTransactionId == transactionId || x.ToTransactionId == transactionId), ct))
+            throw new InvalidOperationException("A cashbook row reserved by a pending or approved transfer pair cannot be matched or excluded. Decide the transfer proposal first; an approved pair is retained as an internal transfer.");
     }
 
 
