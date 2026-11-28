@@ -103,10 +103,12 @@ namespace ApexERP.Application.Services
         {
             var integrity = ValidateIntegrity(envelope, existingImportBatchIds, existingStatementKeys);
             if (!integrity.IsValid) return integrity;
-            if (envelope.AuthenticationMethod != BankStatementAuthenticationMethod.IndependentBankConfirmation ||
+            if (envelope.AuthenticationMethod is not BankStatementAuthenticationMethod.IndependentBankConfirmation and
+                not BankStatementAuthenticationMethod.TrustedBankApi and
+                not BankStatementAuthenticationMethod.VerifiedDigitalSignature ||
                 !envelope.AuthenticationVerified ||
                 string.IsNullOrWhiteSpace(envelope.AuthenticationEvidenceReference))
-                return Reject("Only independently evidenced bank confirmation is enabled. Trusted API and digital-signature authentication remain disabled until server-side verifiers are configured.");
+                return Reject("Bank origin must be verified by an independent human approval or a configured server-side bank API/digital-signature verifier.");
             return integrity with
             {
                 Reason = "Statement bytes and verified source-authentication metadata passed validation."
