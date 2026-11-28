@@ -26,7 +26,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                 {
                     b.HasOne("ApexERP.Domain.Entities.GoodsReceiptLine", null)
                         .WithMany().HasForeignKey("GoodsReceiptLineId")
-                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired()
+                        .HasConstraintName("FK_PublicSectorGoodsReceiptAcceptance_GoodsReceiptLine");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweElectronicCommerceRevenueRecord", b =>
