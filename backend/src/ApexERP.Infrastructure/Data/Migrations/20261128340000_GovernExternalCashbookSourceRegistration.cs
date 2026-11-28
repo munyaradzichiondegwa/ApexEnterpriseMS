@@ -68,6 +68,10 @@ public sealed class GovernExternalCashbookSourceRegistration : Migration
             nullable: false,
             defaultValue: "");
         migrationBuilder.CreateIndex(
+            name: "IX_ExternalCashbookImportBatches_ExpectedCashSourceId",
+            table: "ExternalCashbookImportBatches",
+            column: "ExpectedCashSourceId");
+        migrationBuilder.CreateIndex(
             name: "IX_ExternalCashbookBatch_ExpectedCashSource",
             table: "ExternalCashbookImportBatches",
             columns: new[] { "CompanyId", "ExpectedCashSourceId" });
@@ -109,6 +113,9 @@ public sealed class GovernExternalCashbookSourceRegistration : Migration
             """);
         migrationBuilder.DropForeignKey(
             name: "FK_ExternalCashbookBatch_ExpectedCashSource",
+            table: "ExternalCashbookImportBatches");
+        migrationBuilder.DropIndex(
+            name: "IX_ExternalCashbookImportBatches_ExpectedCashSourceId",
             table: "ExternalCashbookImportBatches");
         migrationBuilder.DropIndex(
             name: "IX_ExternalCashbookBatch_ExpectedCashSource",
