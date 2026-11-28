@@ -195,6 +195,7 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<ModifiedCashRecognitionPolicy> ModifiedCashRecognitionPolicies => Set<ModifiedCashRecognitionPolicy>();
         public DbSet<ModifiedCashRecognitionMapping> ModifiedCashRecognitionMappings => Set<ModifiedCashRecognitionMapping>();
         public DbSet<ModifiedCashRecognitionLedgerEvent> ModifiedCashRecognitionLedgerEvents => Set<ModifiedCashRecognitionLedgerEvent>();
+        public DbSet<PublicSectorGoodsReceiptAcceptance> PublicSectorGoodsReceiptAcceptances => Set<PublicSectorGoodsReceiptAcceptance>();
         public DbSet<BankStatementImportBatch> BankStatementImportBatches => Set<BankStatementImportBatch>();
         public DbSet<BankStatementImportedTransaction> BankStatementImportedTransactions => Set<BankStatementImportedTransaction>();
         public DbSet<ExternalCashbookImportBatch> ExternalCashbookImportBatches => Set<ExternalCashbookImportBatch>();
@@ -1055,6 +1056,16 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
                 .HasOne<Commitment>().WithMany().HasForeignKey(x => x.CommitmentId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ModifiedCashLedger_Commitment");
+            modelBuilder.Entity<PublicSectorGoodsReceiptAcceptance>()
+                .HasIndex(x => new { x.CompanyId, x.GoodsReceiptLineId }).IsUnique()
+                .HasDatabaseName("UX_PublicSectorGoodsReceiptAcceptance_Line");
+            modelBuilder.Entity<PublicSectorGoodsReceiptAcceptance>().ToTable(t =>
+                t.HasCheckConstraint("CK_PublicSectorGoodsReceiptAcceptance_Evidence",
+                    "\"AcceptedQuantity\" >= 0 AND \"RejectedQuantity\" >= 0 AND \"AcceptedQuantity\" + \"RejectedQuantity\" > 0 AND length(trim(\"EvidenceReference\")) > 0 AND \"AcceptedBy\" <> '00000000-0000-0000-0000-000000000000'"));
+            modelBuilder.Entity<PublicSectorGoodsReceiptAcceptance>()
+                .HasOne<GoodsReceiptLine>().WithMany()
+                .HasForeignKey(x => x.GoodsReceiptLineId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_PublicSectorGoodsReceiptAcceptance_GoodsReceiptLine");
             modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
                 .HasOne<ModifiedCashRecognitionLedgerEvent>().WithMany().HasForeignKey(x => x.OriginalEventId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ModifiedCashLedger_OriginalEvent");
@@ -1342,6 +1353,12 @@ namespace ApexERP.Infrastructure.Data
                     entry.Property(x => x.Status).OriginalValue == ModifiedCashLedgerEventStatus.Certified)
                     throw new InvalidOperationException("Certified modified-cash ledger events are immutable; correct them through a separately certified reversal.");
             }
+            foreach (var entry in ChangeTracker.Entries<PublicSectorGoodsReceiptAcceptance>())
+            {
+                if (entry.State is EntityState.Modified or EntityState.Deleted)
+                    throw new InvalidOperationException("Independent goods-receipt acceptance evidence is immutable and cannot be amended or deleted.");
+            }
+
             foreach (var entry in ChangeTracker.Entries<BankStatementImportBatch>())
             {
                 if (entry.State == EntityState.Deleted)
