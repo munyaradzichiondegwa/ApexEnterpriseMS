@@ -66,6 +66,8 @@ public sealed class BankStatementOriginVerifierRegistry
         if (method is not BankStatementOriginAuthenticationMethod.TrustedBankApi and
             not BankStatementOriginAuthenticationMethod.VerifiedDigitalSignature)
             throw new InvalidOperationException("Provider verification supports only trusted bank API or verified digital-signature methods.");
+        if (string.IsNullOrWhiteSpace(request.ProviderEvidenceReference))
+            throw new ArgumentException("A provider-side statement or verification reference is required.", nameof(request));
         var key = (providerCode.Trim().ToUpperInvariant(), method);
         if (!_verifiers.TryGetValue(key, out var verifier))
             throw new InvalidOperationException($"No server-side verifier is configured for bank provider '{providerCode}' and method '{method}'. Authentication remains disabled.");
