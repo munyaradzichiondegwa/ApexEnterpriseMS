@@ -65,6 +65,8 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
                 var incoming = await _db.ExternalCashbookImportedTransactions.FirstOrDefaultAsync(x =>
                     x.Id == req.ToTransactionId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("The incoming source row was not found in this company.");
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{outgoing.ImportBatchId:N}", token);
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{incoming.ImportBatchId:N}", token);
                 var outgoingBatch = await _db.ExternalCashbookImportBatches.FirstOrDefaultAsync(x =>
                     x.Id == outgoing.ImportBatchId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("The outgoing source batch is missing.");
@@ -74,6 +76,16 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
 
                 ValidateEvidence(outgoing, incoming, outgoingBatch, incomingBatch,
                     req.TransferReference.Trim(), req.Amount, req.Currency.Trim().ToUpperInvariant(), UserId);
+                if (await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
+                    x.CompanyId == CompanyId &&
+                    x.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
+                    (x.SourceRecordId == outgoing.Id || x.SourceRecordId == incoming.Id) &&
+                    x.Status != PublicSectorBudgetActualStatus.Rejected &&
+                    x.Status != PublicSectorBudgetActualStatus.Reversed))
+                    throw new InvalidOperationException("A source row already used by a budget actual cannot be paired. Reverse and certify the existing actual first.");
+                if (await _db.PublicSectorCashSourceReconciliationLines.AnyAsync(x =>
+                    x.CompanyId == CompanyId && (x.SourceRecordId == outgoing.Id || x.SourceRecordId == incoming.Id)))
+                    throw new InvalidOperationException("A source row already included in record-level cash reconciliation cannot be paired. Resolve the existing reconciliation revision first.");
                 var approver = await _db.Users.FirstOrDefaultAsync(x =>
                     x.Id == req.ApproverId && x.CompanyId == CompanyId && x.IsActive, token)
                     ?? throw new InvalidOperationException("The proposed approver is not an active user in this company.");
@@ -161,6 +173,8 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
                 var incoming = await _db.ExternalCashbookImportedTransactions.FirstOrDefaultAsync(x =>
                     x.Id == pair.ToTransactionId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("The incoming source row is no longer available.");
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{outgoing.ImportBatchId:N}", token);
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{incoming.ImportBatchId:N}", token);
                 var outgoingBatch = await _db.ExternalCashbookImportBatches.FirstOrDefaultAsync(x =>
                     x.Id == outgoing.ImportBatchId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("The outgoing source batch is no longer available.");
@@ -182,6 +196,9 @@ public sealed class ExternalCashbookTransferPairController : ApiControllerBase
                     Comments = req.Comments,
                     DecidedAt = DateTime.UtcNow
                 });
+                // Persist the decision evidence before the database trigger validates the
+                // workflow status transition and the terminal pair decision.
+                await _db.SaveChangesAsync(token);
                 workflow.Status = req.Approved ? WorkflowStatus.Approved : WorkflowStatus.Rejected;
                 if (req.Approved)
                 {
