@@ -2436,7 +2436,7 @@ namespace ApexERP.Tests
                     Id = reviewWorkflowId, CompanyId = companyId,
                     RequestType = "ExternalCashbookImportBatch", ReferenceId = batchId,
                     ReferenceTable = nameof(ExternalCashbookImportBatch), SubmittedBy = preparerId,
-                    Amount = 70m, Status = WorkflowStatus.Approved, CreatedBy = preparerId
+                    Amount = 90m, Status = WorkflowStatus.Approved, CreatedBy = preparerId
                 });
                 import.WorkflowApprovals.Add(new WorkflowApproval
                 {
@@ -2453,7 +2453,7 @@ namespace ApexERP.Tests
                     SourceLedgerIdentifier = "LEDGER-01", SourceAccountCode = "IFMIS-CASH-01",
                     StatementReference = "IFMIS-2026-01", Currency = "USD",
                     CreditsIncreaseBalance = true, PeriodStart = periodStart, PeriodEnd = periodEnd,
-                    OpeningBalance = 100m, ClosingBalance = 130m, TotalDebits = 40m, TotalCredits = 50m,
+                    OpeningBalance = 100m, ClosingBalance = 110m, TotalDebits = 40m, TotalCredits = 50m,
                     TransactionCount = 3, OriginalFileName = "ifmis-2026.csv", MediaType = "text/csv",
                     ParserVersion = "apex-ipsas24-cashbook-v1",
                     Sha256 = Convert.ToHexString(SHA256.HashData(originalBytes)).ToLowerInvariant(),
