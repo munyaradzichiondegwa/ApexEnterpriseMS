@@ -80,7 +80,7 @@ builder.Services.AddScoped<ZimbabweDswtWithholdingRegisterService>();
 builder.Services.AddScoped<ZimbabweDswtFilingWorkflowService>();
 builder.Services.AddScoped<ZimbabweElectronicCommerceTaxRegisterService>();
 builder.Services.AddScoped<ZimbabweElectronicCommerceFilingWorkflowService>();
-builder.Services.AddSingleton<BankStatementOriginVerifierRegistry>();
+builder.Services.AddScoped<BankStatementOriginVerifierRegistry>();
 builder.Services.AddScoped<ReportingService>();
 builder.Services.AddScoped<ManufacturingService>();
 builder.Services.AddScoped<SupplyChainService>();
