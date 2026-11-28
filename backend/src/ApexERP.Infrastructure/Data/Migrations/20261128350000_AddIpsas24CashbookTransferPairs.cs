@@ -88,17 +88,13 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
             table: "ExternalCashbookTransferPairs",
             column: "WorkflowRequestId");
         migrationBuilder.CreateIndex(
-            name: "IX_ExternalCashbookTransferPair_FromTransaction",
+            name: "IX_ExternalCashbookTransferPairs_FromTransactionId",
             table: "ExternalCashbookTransferPairs",
             column: "FromTransactionId");
         migrationBuilder.CreateIndex(
-            name: "IX_ExternalCashbookTransferPair_ToTransaction",
+            name: "IX_ExternalCashbookTransferPairs_ToTransactionId",
             table: "ExternalCashbookTransferPairs",
             column: "ToTransactionId");
-        migrationBuilder.CreateIndex(
-            name: "IX_ExternalCashbookTransferPairs_CompanyId",
-            table: "ExternalCashbookTransferPairs",
-            column: "CompanyId");
 
         migrationBuilder.Sql("""
             CREATE OR REPLACE FUNCTION apex_guard_external_cashbook_transfer_pair()
