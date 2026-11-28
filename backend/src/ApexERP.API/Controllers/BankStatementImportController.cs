@@ -240,6 +240,9 @@ public sealed class BankStatementImportController : ApiControllerBase
                 throw new InvalidOperationException("The uploader or workflow submitter cannot authenticate the statement.");
             var bankAccount = await _db.BankAccounts.AsNoTracking().SingleAsync(x =>
                 x.Id == snapshot.BankAccountId && x.CompanyId == CompanyId, ct);
+            if (!string.Equals(bankAccount.AccountNo, snapshot.SourceAccountReference, StringComparison.Ordinal) ||
+                !string.Equals(bankAccount.BankName, snapshot.SourceInstitution, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The registered bank account identity no longer matches the imported statement metadata.");
             var providerRequest = new BankStatementOriginVerificationRequest(
                 CompanyId, snapshot.BankAccountId, snapshot.SourceInstitution, bankAccount.AccountNo,
                 snapshot.StatementReference, snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.Sha256,
@@ -281,6 +284,11 @@ public sealed class BankStatementImportController : ApiControllerBase
                     ?? throw new InvalidOperationException("The independent approval is no longer valid.");
                 if (approvedWorkflow.SubmittedBy == UserId || item.UploadedBy == UserId)
                     throw new InvalidOperationException("The uploader or workflow submitter cannot authenticate the statement.");
+                var currentBankAccount = await _db.BankAccounts.SingleAsync(x =>
+                    x.Id == item.BankAccountId && x.CompanyId == CompanyId, token);
+                if (!string.Equals(currentBankAccount.AccountNo, snapshot.SourceAccountReference, StringComparison.Ordinal) ||
+                    !string.Equals(currentBankAccount.BankName, snapshot.SourceInstitution, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The registered bank account identity changed while provider verification was in progress.");
                 item.AuthenticationMethod = req.AuthenticationMethod;
                 item.AuthenticationEvidenceReference = providerResult.EvidenceReference;
                 item.AuthenticationProviderCode = providerResult.ProviderCode;
