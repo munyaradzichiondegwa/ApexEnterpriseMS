@@ -2322,6 +2322,76 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task External_cashbook_registration_requires_documentary_review_and_stays_out_of_actuals_until_adapter_exists()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var budgetVersionId = Guid.NewGuid();
+            var preparerId = Guid.NewGuid();
+            var approverId = Guid.NewGuid();
+            var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "External Cashbook MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.PublicSectorBudgetVersions.Add(new PublicSectorBudgetVersion
+                {
+                    Id = budgetVersionId, CompanyId = companyId, FinancialYear = 2026,
+                    VersionNumber = 1, Kind = PublicSectorBudgetVersionKind.Original,
+                    Status = PublicSectorBudgetVersionStatus.Approved, Currency = "USD",
+                    AccountingBasis = AccountingBasis.Cash, ClassificationBasis = "Cash",
+                    EntityScope = "External Cashbook MDA", PeriodStart = periodStart, PeriodEnd = periodEnd,
+                    AuthorityReference = "Appropriation Act 2026", ApprovedBy = approverId,
+                    ApprovedAt = DateTime.UtcNow, CreatedBy = preparerId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId);
+            var service = new PublicSectorService(ctx, new AuditService(ctx));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateExpectedCashSourceAsync(companyId, budgetVersionId,
+                    "ExternalCashbook", "IFMIS-CASH-01", "IFMIS",
+                    null, true, periodStart, periodEnd, preparerId,
+                    default, "IFMIS", "LEDGER-01", "IFMIS-CASH-01", "USD", true,
+                    "Treasury Cashbook Officer", "Director of Finance",
+                    "cashbook.owner@gov.example", null));
+
+            var registration = await service.CreateExpectedCashSourceAsync(companyId, budgetVersionId,
+                "ExternalCashbook", "IFMIS-CASH-01", "IFMIS",
+                null, true, periodStart, periodEnd, preparerId,
+                default, "IFMIS", "LEDGER-01", "IFMIS-CASH-01", "USD", true,
+                "Treasury Cashbook Officer", "Director of Finance",
+                "cashbook.owner@gov.example", "AUTHORITY-LETTER-2026-014");
+
+            Assert.Equal("PendingDocumentaryReview", registration.SourceOwnerAuthorityReviewStatus);
+            await service.SubmitExpectedCashSourceAsync(companyId, registration.Id, preparerId);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ApproveExpectedCashSourceAsync(companyId, registration.Id, preparerId));
+
+            var approved = await service.ApproveExpectedCashSourceAsync(companyId, registration.Id, approverId);
+            Assert.Equal("Approved", approved.Status);
+            Assert.Equal("DocumentaryEvidenceReviewed", approved.SourceOwnerAuthorityReviewStatus);
+            Assert.Equal(approverId, approved.SourceOwnerAuthorityReviewedBy);
+            Assert.NotNull(approved.SourceOwnerAuthorityReviewedAt);
+
+            // The registration is immutable once approved.
+            approved.ExternalAccountCode = "ALTERED-ACCOUNT";
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
+
+            // Registration is not the same as a certified source-population adapter.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateCashSourceSubmissionAsync(companyId, registration.Id,
+                    0, 0m, 0m, 0m, "USD", "Cashbook evidence", preparerId));
+        }
+
+        [PostgresFact]
         public async Task Expected_cash_source_register_requires_independent_approval_and_is_immutable()
         {
             await using var db = await TestDb.CreateAsync();
