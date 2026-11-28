@@ -195,9 +195,9 @@ public sealed class ZimbabweDswtRemittanceValidatorTests
     {
         var error = Assert.Throws<InvalidOperationException>(() =>
             ZimbabweDswtRemittanceValidator.EnsureValid(
-                Filing(), Summary(tax: 20m),
+                Filing(), Summary(count: 2),
                 new DateTime(2026, 12, 15, 11, 0, 0, DateTimeKind.Utc), "BANK-EVIDENCE-001"));
-        Assert.Contains("full current monthly", error.Message);
+        Assert.Contains("snapshot", error.Message);
     }
 
     [Fact]
