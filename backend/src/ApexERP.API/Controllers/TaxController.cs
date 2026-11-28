@@ -240,6 +240,15 @@ namespace ApexERP.API.Controllers
             { return BadRequest(new { error = ex.Message }); }
         }
 
+        [HttpPost("ecot/operators/{id:guid}/revenues/{recordId:guid}/reverse")]
+        public async Task<IActionResult> ReverseEcotRevenue(
+            Guid id, Guid recordId, [FromBody] ZimbabweEcotRevenueReversalRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _ecot.ReverseRevenueAsync(CompanyId, id, recordId, request, ct)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { return BadRequest(new { error = ex.Message }); }
+        }
+
         /// <summary>Creates an immutable quarterly ECOT return snapshot for manual TaRMS filing.</summary>
         [HttpPost("ecot/filings/prepare")]
         public async Task<IActionResult> PrepareEcotFiling(
