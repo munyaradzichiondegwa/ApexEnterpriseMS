@@ -542,6 +542,12 @@ namespace ApexERP.Infrastructure.Data
                 .HasOne<ZimbabweElectronicCommerceOperator>().WithMany()
                 .HasForeignKey(x => x.OperatorId).OnDelete(DeleteBehavior.Restrict)
                 .HasConstraintName("FK_ZimbabweEcotRevenue_Operator");
+            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x => x.ReversalOfId)
+                .IsUnique().HasFilter("\"ReversalOfId\" IS NOT NULL");
+            modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>()
+                .HasOne<ZimbabweElectronicCommerceRevenueRecord>().WithMany()
+                .HasForeignKey(x => x.ReversalOfId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_ZimbabweEcotRevenue_Reversal");
             modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
                 new { x.CompanyId, x.OperatorId, x.TaxYear, x.TaxQuarter, x.ReturnVersion }).IsUnique();
             modelBuilder.Entity<ZimbabweElectronicCommerceFiling>().HasIndex(x =>
