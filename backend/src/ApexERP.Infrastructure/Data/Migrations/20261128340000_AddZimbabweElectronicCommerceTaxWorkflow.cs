@@ -22,6 +22,7 @@ public sealed class AddZimbabweElectronicCommerceTaxWorkflow : Migration
                 OperatorLegalName = table.Column<string>(type: "text", nullable: false),
                 DomicileCountryCode = table.Column<string>(type: "text", nullable: false),
                 OperatorTin = table.Column<string>(type: "text", nullable: true),
+                OperatorIdentityEvidenceReference = table.Column<string>(type: "text", nullable: false),
                 OperatorKind = table.Column<int>(type: "integer", nullable: false),
                 ResidentRepresentativeName = table.Column<string>(type: "text", nullable: true),
                 ResidentRepresentativeTin = table.Column<string>(type: "text", nullable: true),
@@ -43,7 +44,7 @@ public sealed class AddZimbabweElectronicCommerceTaxWorkflow : Migration
             {
                 table.PrimaryKey("PK_ZimbabweElectronicCommerceOperators", x => x.Id);
                 table.CheckConstraint("CK_ZimbabweEcotOperators_Identity",
-                    "length(trim(\"OperatorLegalName\")) > 0 AND length(\"DomicileCountryCode\") = 2 AND \"DomicileCountryCode\" <> 'ZW' AND \"OperatorKind\" IN (0, 1)");
+                    "length(trim(\"OperatorLegalName\")) > 0 AND length(\"DomicileCountryCode\") = 2 AND \"DomicileCountryCode\" <> 'ZW' AND length(trim(\"OperatorIdentityEvidenceReference\")) > 0 AND \"OperatorKind\" IN (0, 1)");
                 table.CheckConstraint("CK_ZimbabweEcotOperators_Representative",
                     "\"RepresentativeCountryCode\" IS NULL OR length(\"RepresentativeCountryCode\") = 2");
             });
