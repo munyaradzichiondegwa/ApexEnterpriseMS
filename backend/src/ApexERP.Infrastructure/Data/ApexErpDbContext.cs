@@ -438,8 +438,16 @@ namespace ApexERP.Infrastructure.Data
                 .HasFilter("\"MatchedBankTransactionId\" IS NOT NULL")
                 .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedBankTransaction");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasIndex(x => x.MatchedArReceiptId).IsUnique()
+                .HasFilter("\"MatchedArReceiptId\" IS NOT NULL")
+                .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedArReceipt");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasIndex(x => x.MatchedApPaymentId).IsUnique()
+                .HasFilter("\"MatchedApPaymentId\" IS NOT NULL")
+                .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedApPayment");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasCheckConstraint("CK_ExternalCashbookTransaction_Review",
-                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
+                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR ((\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 3 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NOT NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 4 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NOT NULL)) AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.Status })
                 .HasDatabaseName("IX_ExternalCashbookTransaction_BatchStatus");
@@ -453,6 +461,12 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasOne<BankTransaction>().WithMany().HasForeignKey(x => x.MatchedBankTransactionId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_MatchedBankTransaction");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasOne<ArReceipt>().WithMany().HasForeignKey(x => x.MatchedArReceiptId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_MatchedArReceipt");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasOne<ApPayment>().WithMany().HasForeignKey(x => x.MatchedApPaymentId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_MatchedApPayment");
 
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.PaymentReference }).IsUnique();
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.ApPaymentId })
