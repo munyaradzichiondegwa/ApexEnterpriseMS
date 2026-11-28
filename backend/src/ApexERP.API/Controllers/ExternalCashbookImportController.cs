@@ -13,6 +13,7 @@ namespace ApexERP.API.Controllers;
 public sealed record UploadExternalCashbookRequest(
     string SourceSystemCode,
     string SourceSystemName,
+    string SourceLedgerIdentifier,
     string SourceAccountCode,
     string StatementReference,
     string Currency,
@@ -24,7 +25,8 @@ public sealed record UploadExternalCashbookRequest(
     decimal TotalCredits,
     int TransactionCount,
     bool? CreditsIncreaseBalance,
-    IFormFile File);
+    IFormFile File,
+    Guid? ExpectedCashSourceId = null);
 
 public sealed record ReviewExternalCashbookRequest(string EvidenceReference);
 public sealed record MatchExternalCashbookBankTransactionRequest(Guid BankTransactionId);
@@ -63,8 +65,11 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             return BadRequest(new { error = "Cashbook period boundaries must be valid UTC timestamps." });
         if (!req.CreditsIncreaseBalance.HasValue)
             return BadRequest(new { error = "The source's debit/credit balance convention must be explicitly selected." });
+        if (!req.ExpectedCashSourceId.HasValue || req.ExpectedCashSourceId.Value == Guid.Empty)
+            return BadRequest(new { error = "An approved expected-cash-source registration is required before an external cashbook can be imported." });
         if (string.IsNullOrWhiteSpace(req.SourceSystemCode) || req.SourceSystemCode.Trim().Length > 80 ||
             string.IsNullOrWhiteSpace(req.SourceSystemName) || req.SourceSystemName.Trim().Length > 160 ||
+            string.IsNullOrWhiteSpace(req.SourceLedgerIdentifier) || req.SourceLedgerIdentifier.Trim().Length > 160 ||
             string.IsNullOrWhiteSpace(req.SourceAccountCode) || req.SourceAccountCode.Trim().Length > 100 ||
             string.IsNullOrWhiteSpace(req.StatementReference) || req.StatementReference.Trim().Length > 160)
             return BadRequest(new { error = "Source system code/name, account code and statement reference are required and must fit their documented limits." });
@@ -90,6 +95,24 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var accountCode = req.SourceAccountCode.Trim();
                 await _db.AcquireTransactionLockAsync(
                     $"ipsas24-external-cashbook:{CompanyId:N}:{sourceCode}:{accountCode}", token);
+
+                var registration = await _db.PublicSectorExpectedCashSources.FirstOrDefaultAsync(x =>
+                    x.Id == req.ExpectedCashSourceId.Value && x.CompanyId == CompanyId &&
+                    x.BudgetVersionId != Guid.Empty && x.SourceKind == "ExternalCashbook" &&
+                    x.Status == "Approved", token)
+                    ?? throw new InvalidOperationException("The selected external cashbook source is not an approved registration for this company.");
+                if (registration.SourceOwnerAuthorityReviewStatus != "DocumentaryEvidenceReviewed" ||
+                    !registration.SourceOwnerAuthorityReviewedBy.HasValue ||
+                    !registration.SourceOwnerAuthorityReviewedAt.HasValue)
+                    throw new InvalidOperationException("The source-owner authority evidence has not completed independent documentary review.");
+                if (!string.Equals(registration.ExternalSourceSystemCode, sourceCode, StringComparison.Ordinal) ||
+                    !string.Equals(registration.ExternalAccountCode, accountCode, StringComparison.Ordinal) ||
+                    !string.Equals(registration.ExternalLedgerIdentifier, req.SourceLedgerIdentifier?.Trim(), StringComparison.Ordinal))
+                    throw new InvalidOperationException("The import source-system, ledger or account identity does not match the approved expected-source registration.");
+                if (!string.Equals(registration.ExternalCurrency, currency, StringComparison.Ordinal) ||
+                    registration.ExternalCreditsIncreaseBalance != req.CreditsIncreaseBalance ||
+                    req.PeriodStart < registration.EffectiveFrom || req.PeriodEnd > registration.EffectiveTo)
+                    throw new InvalidOperationException("The import currency, debit/credit convention or period falls outside the approved expected-source registration.");
 
                 if (await _db.ExternalCashbookImportBatches.AnyAsync(x =>
                     x.CompanyId == CompanyId && x.SourceSystemCode == sourceCode &&
@@ -170,6 +193,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 var item = new ExternalCashbookImportBatch
                 {
                     CompanyId = CompanyId,
+                    ExpectedCashSourceId = registration.Id,
                     SourceSystemCode = sourceCode,
                     SourceSystemName = req.SourceSystemName.Trim(),
                     SourceAccountCode = accountCode,
@@ -218,7 +242,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     });
                 _audit.Record(CompanyId, UserId, "ExternalCashbookImportBatch.Uploaded", "PublicSector",
                     nameof(ExternalCashbookImportBatch), item.Id, null,
-                    new { item.SourceSystemCode, item.SourceAccountCode, item.StatementReference,
+                    new { item.ExpectedCashSourceId, item.SourceSystemCode, item.SourceSystemName,
+                        SourceLedgerIdentifier = req.SourceLedgerIdentifier, item.SourceAccountCode, item.StatementReference,
                         item.PeriodStart, item.PeriodEnd, item.TransactionCount, item.TotalDebits,
                         item.TotalCredits, item.Sha256, item.ByteLength, item.ParserVersion,
                         Status = "PendingIndependentReview" });
