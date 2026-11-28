@@ -373,6 +373,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     x.Id == transactionId && x.CompanyId == CompanyId && x.ImportBatchId == batch.Id &&
                     x.Status == ExternalCashbookTransactionStatus.Imported, token)
                     ?? throw new InvalidOperationException("Only an unmatched, non-excluded cashbook row can be excluded.");
+                await EnsureTransactionNotCapturedAsBudgetActualAsync(line.Id, token);
 
                 line.Status = ExternalCashbookTransactionStatus.Excluded;
                 line.ExclusionReason = $"{req.Reason.Trim()} | Evidence: {req.EvidenceReference.Trim()}";
@@ -415,6 +416,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     x.Id == transactionId && x.CompanyId == CompanyId && x.ImportBatchId == batch.Id &&
                     x.Status == ExternalCashbookTransactionStatus.Imported, token)
                     ?? throw new InvalidOperationException("An unmatched imported cashbook row was not found.");
+                await EnsureTransactionNotCapturedAsBudgetActualAsync(line.Id, token);
                 var bankTransaction = await _db.BankTransactions.SingleOrDefaultAsync(x =>
                     x.Id == req.BankTransactionId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("Bank transaction not found in this company.");
@@ -474,6 +476,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     x.Id == transactionId && x.CompanyId == CompanyId && x.ImportBatchId == batch.Id &&
                     x.Status == ExternalCashbookTransactionStatus.Imported, token)
                     ?? throw new InvalidOperationException("An unmatched imported cashbook row was not found.");
+                await EnsureTransactionNotCapturedAsBudgetActualAsync(line.Id, token);
                 var receipt = await _db.ArReceipts.SingleOrDefaultAsync(x =>
                     x.Id == req.SourceRecordId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("AR receipt not found in this company.");
@@ -528,6 +531,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     x.Id == transactionId && x.CompanyId == CompanyId && x.ImportBatchId == batch.Id &&
                     x.Status == ExternalCashbookTransactionStatus.Imported, token)
                     ?? throw new InvalidOperationException("An unmatched imported cashbook row was not found.");
+                await EnsureTransactionNotCapturedAsBudgetActualAsync(line.Id, token);
                 var payment = await _db.ApPayments.SingleOrDefaultAsync(x =>
                     x.Id == req.SourceRecordId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("AP payment not found in this company.");
@@ -586,4 +590,17 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             batch.IndependentEvidenceReference, batch.IndependentlyReviewedBy,
             batch.IndependentlyReviewedAt, IncludedInBudgetActuals = false, Transactions = transactions });
     }
+    private async Task EnsureTransactionNotCapturedAsBudgetActualAsync(Guid transactionId, CancellationToken ct)
+    {
+        var alreadyCaptured = await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
+            x.CompanyId == CompanyId &&
+            x.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
+            x.SourceRecordId == transactionId &&
+            x.Status != PublicSectorBudgetActualStatus.Rejected &&
+            x.Status != PublicSectorBudgetActualStatus.Reversed, ct);
+        if (alreadyCaptured)
+            throw new InvalidOperationException("A cashbook transaction already used by a budget actual cannot be matched or excluded. Reverse and independently certify the actual first.");
+    }
+
+
 }
