@@ -337,14 +337,15 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     x.Id == req.SourceRecordId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("AR receipt not found in this company.");
                 var isReceiptDirection = batch.CreditsIncreaseBalance ? line.Credit > 0m : line.Debit > 0m;
+                var receiptReference = receipt.Reference;
                 if (!isReceiptDirection || !receipt.JournalEntryId.HasValue ||
                     !await _db.JournalEntries.AnyAsync(x => x.Id == receipt.JournalEntryId.Value &&
                         x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token) ||
                     receipt.ReceiptDate != line.TransactionDate ||
                     receipt.Amount != (line.Debit + line.Credit) ||
                     !string.Equals(receipt.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
-                    string.IsNullOrWhiteSpace(receipt.Reference) ||
-                    !string.Equals(receipt.Reference.Trim(), line.SourceDocumentReference.Trim(), StringComparison.Ordinal))
+                    string.IsNullOrWhiteSpace(receiptReference) ||
+                    !string.Equals(receiptReference.Trim(), line.SourceDocumentReference.Trim(), StringComparison.Ordinal))
                     throw new InvalidOperationException("The AR receipt must be a posted receipt with matching inflow direction, date, amount, currency and exact source reference.");
                 if (await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
                     x.CompanyId == CompanyId && x.MatchedArReceiptId == receipt.Id, token))
@@ -390,14 +391,15 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     x.Id == req.SourceRecordId && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("AP payment not found in this company.");
                 var isPaymentDirection = batch.CreditsIncreaseBalance ? line.Debit > 0m : line.Credit > 0m;
+                var paymentReference = payment.BankReference;
                 if (!isPaymentDirection || !payment.JournalEntryId.HasValue ||
                     !await _db.JournalEntries.AnyAsync(x => x.Id == payment.JournalEntryId.Value &&
                         x.CompanyId == CompanyId && x.Status == JournalStatus.Posted, token) ||
                     payment.PaymentDate != line.TransactionDate ||
                     payment.Amount != (line.Debit + line.Credit) ||
                     !string.Equals(payment.Currency, line.Currency, StringComparison.OrdinalIgnoreCase) ||
-                    string.IsNullOrWhiteSpace(payment.BankReference) ||
-                    !string.Equals(payment.BankReference.Trim(), line.SourceDocumentReference.Trim(), StringComparison.Ordinal))
+                    string.IsNullOrWhiteSpace(paymentReference) ||
+                    !string.Equals(paymentReference.Trim(), line.SourceDocumentReference.Trim(), StringComparison.Ordinal))
                     throw new InvalidOperationException("The AP payment must be a posted payment with matching outflow direction, date, amount, currency and exact bank reference.");
                 if (await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
                     x.CompanyId == CompanyId && x.MatchedApPaymentId == payment.Id, token))
