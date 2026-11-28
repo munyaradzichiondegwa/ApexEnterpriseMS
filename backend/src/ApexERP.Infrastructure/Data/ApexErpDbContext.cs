@@ -1481,11 +1481,6 @@ namespace ApexERP.Infrastructure.Data
                         nameof(ZimbabweDswtFiling.PaymentAmount), nameof(ZimbabweDswtFiling.PaymentCurrency),
                         nameof(ZimbabweDswtFiling.PaymentEvidenceReference), nameof(ZimbabweDswtFiling.Status) });
 
-                if (paymentOnly)
-                    expectedChanges.UnionWith(new[] { nameof(ZimbabweElectronicCommerceFiling.PaymentConfirmedAt),
-                        nameof(ZimbabweElectronicCommerceFiling.PaymentReference), nameof(ZimbabweElectronicCommerceFiling.PaymentAmount),
-                        nameof(ZimbabweElectronicCommerceFiling.PaymentCurrency), nameof(ZimbabweElectronicCommerceFiling.PaymentEvidenceReference) });
-
                 var changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name);
                 if (!validTransition || changed.Any(name => !expectedChanges.Contains(name)))
                     throw new InvalidOperationException(
@@ -1566,11 +1561,10 @@ namespace ApexERP.Infrastructure.Data
                         nameof(ZimbabweElectronicCommerceFiling.AcknowledgementReference),
                         nameof(ZimbabweElectronicCommerceFiling.AcknowledgementEvidenceReference),
                         nameof(ZimbabweElectronicCommerceFiling.Status) });
-                else if (original == ZimbabweEcotFilingStatus.Acknowledged && current == ZimbabweEcotFilingStatus.PaymentConfirmed)
+                if (paymentOnly)
                     expectedChanges.UnionWith(new[] { nameof(ZimbabweElectronicCommerceFiling.PaymentConfirmedAt),
                         nameof(ZimbabweElectronicCommerceFiling.PaymentReference), nameof(ZimbabweElectronicCommerceFiling.PaymentAmount),
-                        nameof(ZimbabweElectronicCommerceFiling.PaymentCurrency), nameof(ZimbabweElectronicCommerceFiling.PaymentEvidenceReference),
-                        nameof(ZimbabweElectronicCommerceFiling.Status) });
+                        nameof(ZimbabweElectronicCommerceFiling.PaymentCurrency), nameof(ZimbabweElectronicCommerceFiling.PaymentEvidenceReference) });
 
                 var changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name);
                 if (!validTransition || changed.Any(name => !expectedChanges.Contains(name)))
