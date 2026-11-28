@@ -2454,7 +2454,7 @@ namespace ApexERP.Tests
                     SourceLedgerIdentifier = "LEDGER-01", SourceAccountCode = "IFMIS-CASH-01",
                     StatementReference = "IFMIS-2026-01", Currency = "USD",
                     CreditsIncreaseBalance = true, PeriodStart = periodStart, PeriodEnd = periodEnd,
-                    OpeningBalance = 100m, ClosingBalance = 110m, TotalDebits = 40m, TotalCredits = 70m,
+                    OpeningBalance = 100m, ClosingBalance = 130m, TotalDebits = 40m, TotalCredits = 70m,
                     TransactionCount = 4, OriginalFileName = "ifmis-2026.csv", MediaType = "text/csv",
                     ParserVersion = "apex-ipsas24-cashbook-v1",
                     Sha256 = Convert.ToHexString(SHA256.HashData(originalBytes)).ToLowerInvariant(),
