@@ -91,7 +91,8 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
             throw new InvalidOperationException("ECOT operator profiles are for operators domiciled outside Zimbabwe.");
         if (request.OperatorKind == ZimbabweDigitalOperatorKind.Other)
             throw new InvalidOperationException("Only foreign electronic-commerce operators and satellite broadcasting services fall within this ECOT register.");
-        if (!string.IsNullOrWhiteSpace(request.OperatorTin) && request.OperatorTin.Trim().Length > 40)
+        var operatorTin = Required(request.OperatorTin, "The foreign operator's ZIMRA TIN is required.");
+        if (operatorTin.Length > 40)
             throw new ArgumentException("The operator TIN cannot exceed 40 characters.", nameof(request));
 
         var duplicate = await _db.ZimbabweElectronicCommerceOperators.AnyAsync(x =>
@@ -105,7 +106,7 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
             CompanyId = companyId,
             OperatorLegalName = name,
             DomicileCountryCode = country,
-            OperatorTin = string.IsNullOrWhiteSpace(request.OperatorTin) ? null : request.OperatorTin.Trim(),
+            OperatorTin = operatorTin,
             OperatorKind = request.OperatorKind,
             Status = ZimbabweEcotOperatorStatus.Draft,
             CreatedBy = _db.CurrentUserId
@@ -126,20 +127,22 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
         var item = await FindOperatorAsync(companyId, operatorId, ct);
         if (item.Status is ZimbabweEcotOperatorStatus.Closed or ZimbabweEcotOperatorStatus.Suspended)
             throw new InvalidOperationException("A closed or suspended operator profile cannot be activated.");
+        var appointedAt = DateTime.SpecifyKind(request.AppointedAt, DateTimeKind.Utc);
+        var notifiedAt = DateTime.SpecifyKind(request.NotifiedToZimraAt, DateTimeKind.Utc);
         var representative = Required(request.RepresentativeName, "A Zimbabwe-resident representative taxpayer is required.");
         var tin = Required(request.RepresentativeTin, "The representative taxpayer's TIN is required.");
         var country = CountryCode(request.RepresentativeCountryCode, "The representative country code is invalid.");
         if (country != "ZW")
             throw new InvalidOperationException("Income Tax Act section 12A requires the representative taxpayer to be domiciled in Zimbabwe.");
         if (request.AppointedAt == default || request.NotifiedToZimraAt == default ||
-            request.NotifiedToZimraAt < request.AppointedAt)
+            notifiedAt < appointedAt)
             throw new ArgumentException("The appointment and subsequent written ZIMRA notification dates are required.");
         var appointmentRef = Required(request.AppointmentReference, "The representative appointment reference is required.");
         var appointmentEvidence = Required(request.AppointmentEvidenceReference, "Evidence of appointment is required.");
         var notificationRef = Required(request.ZimraNotificationReference, "The written ZIMRA notification reference is required.");
         var notificationEvidence = Required(request.ZimraNotificationEvidenceReference, "Evidence of written ZIMRA notification is required.");
         if (item.FirstQualifyingRevenueDate.HasValue &&
-            request.AppointedAt.Date > item.FirstQualifyingRevenueDate.Value.Date.AddDays(30))
+            appointedAt.Date > item.FirstQualifyingRevenueDate.Value.Date.AddDays(30))
             throw new InvalidOperationException("The appointment date is more than 30 days after the first qualifying revenue date. Record the late appointment through a separately reviewed tax-compliance exception; do not mark the operator compliant.");
 
         var before = new
@@ -151,10 +154,10 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
         item.ResidentRepresentativeName = representative;
         item.ResidentRepresentativeTin = tin;
         item.RepresentativeCountryCode = country;
-        item.RepresentativeAppointedAt = request.AppointedAt;
+        item.RepresentativeAppointedAt = appointedAt;
         item.AppointmentReference = appointmentRef;
         item.AppointmentEvidenceReference = appointmentEvidence;
-        item.ZimraNotifiedAt = request.NotifiedToZimraAt;
+        item.ZimraNotifiedAt = notifiedAt;
         item.ZimraNotificationReference = notificationRef;
         item.ZimraNotificationEvidenceReference = notificationEvidence;
         item.Status = ZimbabweEcotOperatorStatus.Active;
@@ -174,13 +177,14 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
         var item = await FindOperatorAsync(companyId, operatorId, ct);
         if (item.Status is ZimbabweEcotOperatorStatus.Closed or ZimbabweEcotOperatorStatus.Suspended)
             throw new InvalidOperationException("Revenue cannot be recorded against a closed or suspended operator profile.");
+        var revenueDate = DateTime.SpecifyKind(request.RevenueDate.Date, DateTimeKind.Utc);
         var sourceReference = Required(request.SourceReference, "The source invoice or revenue reference is required.");
         var customer = Required(request.CustomerName, "The customer name is required.");
         var evidence = Required(request.EvidenceReference, "Source revenue evidence is required.");
         var customerCountry = CountryCode(request.CustomerCountryCode, "The customer country code is invalid.");
-        if (request.RevenueDate == default || request.RevenueDate.Date > DateTime.UtcNow.Date)
+        if (request.RevenueDate == default || revenueDate.Date > DateTime.UtcNow.Date)
             throw new ArgumentException("A valid revenue date no later than today is required.", nameof(request));
-        if (request.RevenueDate.Date < new DateTime(2025, 12, 1))
+        if (revenueDate.Date < new DateTime(2025, 12, 1, 0, 0, 0, DateTimeKind.Utc))
             throw new InvalidOperationException("Revenue before 1 December 2025 belongs to a prior statutory reporting cycle and requires a separately reviewed legacy assessment.");
         if (request.GrossRevenue <= 0m)
             throw new ArgumentOutOfRangeException(nameof(request.GrossRevenue), "Gross revenue must be positive.");
@@ -198,9 +202,9 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
         var taxRequest = new ZimbabweElectronicCommerceTaxRequest(
             request.GrossRevenue, "USD", item.OperatorKind, true, customerResident,
             request.ExcludedByIncomeTaxActSection12);
-        var evaluated = ZimbabweElectronicCommerceTaxEvaluator.Evaluate(taxRequest, request.RevenueDate);
-        var (taxYear, quarter) = GetTaxPeriod(request.RevenueDate.Date);
-        var legacyReview = request.RevenueDate.Date < EffectiveFrom &&
+        var evaluated = ZimbabweElectronicCommerceTaxEvaluator.Evaluate(taxRequest, revenueDate);
+        var (taxYear, quarter) = GetTaxPeriod(revenueDate.Date);
+        var legacyReview = revenueDate.Date < EffectiveFrom &&
             customerResident && !request.ExcludedByIncomeTaxActSection12 &&
             item.OperatorKind != ZimbabweDigitalOperatorKind.Other;
         var record = new ZimbabweElectronicCommerceRevenueRecord
@@ -208,7 +212,7 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
             CompanyId = companyId,
             OperatorId = item.Id,
             SourceReference = sourceReference,
-            RevenueDate = request.RevenueDate,
+            RevenueDate = revenueDate,
             CustomerName = customer,
             CustomerCountryCode = customerCountry,
             Currency = "USD",
@@ -239,10 +243,10 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
                 new { record.OperatorId, record.SourceReference, record.RevenueDate, record.GrossRevenue,
                     record.TaxableGrossRevenue, record.TaxRate, record.TaxLiability, record.TaxTreatmentReason });
         if (legacyReview && (!item.FirstQualifyingRevenueDate.HasValue ||
-            request.RevenueDate.Date < item.FirstQualifyingRevenueDate.Value.Date))
-            item.FirstQualifyingRevenueDate = request.RevenueDate.Date;
+            revenueDate.Date < item.FirstQualifyingRevenueDate.Value.Date))
+            item.FirstQualifyingRevenueDate = revenueDate.Date;
         else if (evaluated.Taxable && (!item.FirstQualifyingRevenueDate.HasValue ||
-            request.RevenueDate.Date < item.FirstQualifyingRevenueDate.Value.Date))
+            revenueDate.Date < item.FirstQualifyingRevenueDate.Value.Date))
             item.FirstQualifyingRevenueDate = request.RevenueDate.Date;
         await _db.SaveChangesAsync(ct);
         return record;
@@ -280,8 +284,10 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterService
         return new ZimbabweEcotQuarterlySummary(
             item.Id, item.OperatorLegalName, item.OperatorTin ?? string.Empty,
             item.ResidentRepresentativeName ?? string.Empty, item.ResidentRepresentativeTin ?? string.Empty,
-            taxYear, quarter, period.PeriodStartInclusive, period.PeriodEndExclusive,
-            period.ReturnDueDate, period.PaymentDueDate, "USD",
+            taxYear, quarter, DateTime.SpecifyKind(period.PeriodStartInclusive, DateTimeKind.Utc),
+            DateTime.SpecifyKind(period.PeriodEndExclusive, DateTimeKind.Utc),
+            DateTime.SpecifyKind(period.ReturnDueDate, DateTimeKind.Utc),
+            DateTime.SpecifyKind(period.PaymentDueDate, DateTimeKind.Utc), "USD",
             records.Sum(x => x.GrossRevenue), taxable.Sum(x => x.TaxableGrossRevenue),
             excluded.Sum(x => x.GrossRevenue), legacy.Sum(x => x.GrossRevenue),
             taxable.Sum(x => x.TaxLiability), records.Count, taxable.Count, excluded.Count, legacy.Count,
