@@ -836,6 +836,7 @@ namespace ApexERP.Application.Services
         {
             if (batch.CompanyId != companyId || batch.Status != ExternalCashbookImportStatus.Authenticated ||
                 !batch.IndependentlyReviewedBy.HasValue || !batch.IndependentlyReviewedAt.HasValue ||
+                string.IsNullOrWhiteSpace(batch.IndependentEvidenceReference) ||
                 batch.UploadedBy == batch.IndependentlyReviewedBy)
                 throw new InvalidOperationException("An independently authenticated external cashbook batch is required.");
             var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(batch.OriginalBytes)).ToLowerInvariant();
@@ -854,6 +855,60 @@ namespace ApexERP.Application.Services
                 !string.Equals(p.Currency, row.Currency, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("The persisted external cashbook population no longer agrees with its authenticated original file.");
             return rows;
+        }
+
+        private async Task<bool> IsExternalCashbookDuplicateMatchValidAsync(
+            Guid companyId, ExternalCashbookImportedTransaction row,
+            ExternalCashbookImportBatch batch, CancellationToken ct)
+        {
+            if (!row.MatchedBy.HasValue || !row.MatchedAt.HasValue ||
+                row.MatchedBy == batch.UploadedBy || row.MatchedBy == batch.IndependentlyReviewedBy)
+                return false;
+            if (row.Status == ExternalCashbookTransactionStatus.MatchedToBank)
+            {
+                if (!row.MatchedBankTransactionId.HasValue) return false;
+                var bank = await _db.BankTransactions.FirstOrDefaultAsync(x =>
+                    x.Id == row.MatchedBankTransactionId.Value && x.CompanyId == companyId, ct);
+                if (bank == null || !bank.JournalEntryId.HasValue ||
+                    !await _db.JournalEntries.AnyAsync(x => x.Id == bank.JournalEntryId.Value &&
+                        x.CompanyId == companyId && x.Status == JournalStatus.Posted, ct))
+                    return false;
+                var accountCurrency = await _db.BankAccounts.Where(x =>
+                    x.Id == bank.BankAccountId && x.CompanyId == companyId).Select(x => x.Currency).SingleOrDefaultAsync(ct);
+                var reference = string.IsNullOrWhiteSpace(bank.Reference) ? string.Empty : bank.Reference.Trim();
+                return bank.TransactionDate == row.TransactionDate && bank.Debit == row.Debit &&
+                    bank.Credit == row.Credit && string.Equals(accountCurrency, row.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(reference, row.SourceDocumentReference.Trim(), StringComparison.Ordinal);
+            }
+            if (row.Status == ExternalCashbookTransactionStatus.MatchedToArReceipt)
+            {
+                if (!row.MatchedArReceiptId.HasValue) return false;
+                var receipt = await _db.ArReceipts.FirstOrDefaultAsync(x =>
+                    x.Id == row.MatchedArReceiptId.Value && x.CompanyId == companyId, ct);
+                var inflow = batch.CreditsIncreaseBalance ? row.Credit > 0m : row.Debit > 0m;
+                return receipt != null && receipt.JournalEntryId.HasValue && inflow &&
+                    await _db.JournalEntries.AnyAsync(x => x.Id == receipt.JournalEntryId.Value &&
+                        x.CompanyId == companyId && x.Status == JournalStatus.Posted, ct) &&
+                    receipt.ReceiptDate == row.TransactionDate && receipt.Amount == row.Debit + row.Credit &&
+                    string.Equals(receipt.Currency, row.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals((receipt.Reference ?? string.Empty).Trim(),
+                        row.SourceDocumentReference.Trim(), StringComparison.Ordinal);
+            }
+            if (row.Status == ExternalCashbookTransactionStatus.MatchedToApPayment)
+            {
+                if (!row.MatchedApPaymentId.HasValue) return false;
+                var payment = await _db.ApPayments.FirstOrDefaultAsync(x =>
+                    x.Id == row.MatchedApPaymentId.Value && x.CompanyId == companyId, ct);
+                var outflow = batch.CreditsIncreaseBalance ? row.Debit > 0m : row.Credit > 0m;
+                return payment != null && payment.JournalEntryId.HasValue && outflow &&
+                    await _db.JournalEntries.AnyAsync(x => x.Id == payment.JournalEntryId.Value &&
+                        x.CompanyId == companyId && x.Status == JournalStatus.Posted, ct) &&
+                    payment.PaymentDate == row.TransactionDate && payment.Amount == row.Debit + row.Credit &&
+                    string.Equals(payment.Currency, row.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals((payment.BankReference ?? string.Empty).Trim(),
+                        row.SourceDocumentReference.Trim(), StringComparison.Ordinal);
+            }
+            return false;
         }
 
         private async Task<(ExternalCashbookImportedTransaction Transaction, ExternalCashbookImportBatch Batch)>
@@ -956,6 +1011,13 @@ namespace ApexERP.Application.Services
                         };
                         if (row.Status != ExternalCashbookTransactionStatus.Imported && !duplicateEvidence)
                             throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} has incomplete or non-independent duplicate/exclusion evidence.");
+                        if (row.Status is ExternalCashbookTransactionStatus.MatchedToBank or
+                            ExternalCashbookTransactionStatus.MatchedToArReceipt or
+                            ExternalCashbookTransactionStatus.MatchedToApPayment)
+                        {
+                            if (!await IsExternalCashbookDuplicateMatchValidAsync(companyId, row, batch, ct))
+                                throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} has a stale or invalid cross-source match.");
+                        }
                         var reference = string.IsNullOrWhiteSpace(row.SourceDocumentReference) ? row.ExternalTransactionId : row.SourceDocumentReference;
                         if (!records.TryAdd(row.Id, new ExpectedCashSourceRecord(amount, reference,
                             row.TransactionDate, row.Currency, null, true, duplicateEvidence)))
