@@ -22,6 +22,20 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweElectronicCommerceRevenueRecord", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.ZimbabweElectronicCommerceOperator", null)
+                        .WithMany().HasForeignKey("OperatorId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                    b.HasOne("ApexERP.Domain.Entities.ZimbabweElectronicCommerceRevenueRecord", null)
+                        .WithMany().HasForeignKey("ReversalOfId").OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweElectronicCommerceFiling", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.ZimbabweElectronicCommerceOperator", null)
+                        .WithMany().HasForeignKey("OperatorId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweDswtFiling", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
@@ -115,6 +129,140 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         });
                 });
 
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweElectronicCommerceOperator", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<string>("OperatorLegalName").IsRequired().HasColumnType("text");
+                    b.Property<string>("DomicileCountryCode").IsRequired().HasColumnType("text");
+                    b.Property<string>("OperatorTin").HasColumnType("text");
+                    b.Property<int>("OperatorKind").HasColumnType("integer");
+                    b.Property<string>("ResidentRepresentativeName").HasColumnType("text");
+                    b.Property<string>("ResidentRepresentativeTin").HasColumnType("text");
+                    b.Property<string>("RepresentativeCountryCode").HasColumnType("text");
+                    b.Property<DateTime?>("RepresentativeAppointedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("AppointmentReference").HasColumnType("text");
+                    b.Property<string>("AppointmentEvidenceReference").HasColumnType("text");
+                    b.Property<DateTime?>("ZimraNotifiedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("ZimraNotificationReference").HasColumnType("text");
+                    b.Property<string>("ZimraNotificationEvidenceReference").HasColumnType("text");
+                    b.Property<DateTime?>("FirstQualifyingRevenueDate").HasColumnType("timestamp with time zone");
+                    b.Property<int>("Status").HasColumnType("integer");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "OperatorLegalName", "DomicileCountryCode").IsUnique();
+                    b.ToTable("ZimbabweElectronicCommerceOperators", t =>
+                        {
+                            t.HasCheckConstraint("CK_ZimbabweEcotOperators_Identity", "length(trim(\"OperatorLegalName\")) > 0 AND length(\"DomicileCountryCode\") = 2 AND \"DomicileCountryCode\" <> 'ZW' AND \"OperatorKind\" IN (0, 1)");
+                            t.HasCheckConstraint("CK_ZimbabweEcotOperators_Representative", "\"RepresentativeCountryCode\" IS NULL OR length(\"RepresentativeCountryCode\") = 2");
+                        });
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweElectronicCommerceRevenueRecord", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("OperatorId").HasColumnType("uuid");
+                    b.Property<string>("SourceReference").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("RevenueDate").HasColumnType("timestamp with time zone");
+                    b.Property<string>("CustomerName").IsRequired().HasColumnType("text");
+                    b.Property<string>("CustomerCountryCode").IsRequired().HasColumnType("text");
+                    b.Property<string>("Currency").IsRequired().HasColumnType("text");
+                    b.Property<decimal>("GrossRevenue").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("TaxableGrossRevenue").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("TaxRate").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("TaxLiability").HasColumnType("numeric(20,6)");
+                    b.Property<bool>("CustomerResidentInZimbabwe").HasColumnType("boolean");
+                    b.Property<bool>("ExcludedByIncomeTaxActSection12").HasColumnType("boolean");
+                    b.Property<string>("ExclusionLegalReference").HasColumnType("text");
+                    b.Property<bool>("RequiresLegacyThresholdReview").HasColumnType("boolean");
+                    b.Property<string>("TaxTreatmentReason").IsRequired().HasColumnType("text");
+                    b.Property<string>("EvidenceReference").IsRequired().HasColumnType("text");
+                    b.Property<int>("TaxYear").HasColumnType("integer");
+                    b.Property<int>("TaxQuarter").HasColumnType("integer");
+                    b.Property<int>("Status").HasColumnType("integer");
+                    b.Property<Guid?>("ReversalOfId").HasColumnType("uuid");
+                    b.Property<string>("ReversalReason").HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "OperatorId", "SourceReference").IsUnique();
+                    b.HasIndex("CompanyId", "OperatorId", "TaxYear", "TaxQuarter", "Status");
+                    b.HasIndex("OperatorId");
+                    b.HasIndex("ReversalOfId").IsUnique().HasFilter("\"ReversalOfId\" IS NOT NULL");
+                    b.ToTable("ZimbabweElectronicCommerceRevenueRecords", t =>
+                        {
+                            t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Amounts", "\"GrossRevenue\" > 0 AND \"TaxableGrossRevenue\" >= 0 AND \"TaxableGrossRevenue\" <= \"GrossRevenue\" AND \"TaxRate\" IN (0, 0.05) AND \"TaxLiability\" >= 0");
+                            t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Period", "\"TaxYear\" >= 2026 AND \"TaxQuarter\" BETWEEN 1 AND 4 AND \"Currency\" = 'USD'");
+                            t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Legacy", "NOT \"RequiresLegacyThresholdReview\" OR (\"TaxableGrossRevenue\" = 0 AND \"TaxRate\" = 0 AND \"TaxLiability\" = 0)");
+                        });
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweElectronicCommerceFiling", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("OperatorId").HasColumnType("uuid");
+                    b.Property<int>("TaxYear").HasColumnType("integer");
+                    b.Property<int>("TaxQuarter").HasColumnType("integer");
+                    b.Property<int>("ReturnVersion").HasColumnType("integer");
+                    b.Property<string>("OperatorLegalName").IsRequired().HasColumnType("text");
+                    b.Property<string>("OperatorTin").IsRequired().HasColumnType("text");
+                    b.Property<string>("RepresentativeName").IsRequired().HasColumnType("text");
+                    b.Property<string>("RepresentativeTin").IsRequired().HasColumnType("text");
+                    b.Property<string>("Currency").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("PeriodStartInclusive").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime>("PeriodEndExclusive").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime>("ReturnDueDate").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime>("PaymentDueDate").HasColumnType("timestamp with time zone");
+                    b.Property<decimal>("GrossRevenue").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("TaxableGrossRevenue").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("ExcludedRevenue").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("LegacyRevenuePendingReview").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("TaxAmount").HasColumnType("numeric(20,6)");
+                    b.Property<int>("RevenueCount").HasColumnType("integer");
+                    b.Property<int>("TaxableRecordCount").HasColumnType("integer");
+                    b.Property<int>("ExcludedRecordCount").HasColumnType("integer");
+                    b.Property<int>("LegacyReviewCount").HasColumnType("integer");
+                    b.Property<string>("PayloadJson").IsRequired().HasColumnType("text");
+                    b.Property<string>("PayloadSha256").IsRequired().HasColumnType("text");
+                    b.Property<string>("IdempotencyKey").IsRequired().HasColumnType("text");
+                    b.Property<int>("Status").HasColumnType("integer");
+                    b.Property<string>("SubmissionChannel").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("SubmittedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("SubmittedBy").HasColumnType("uuid");
+                    b.Property<string>("SubmissionReference").HasColumnType("text");
+                    b.Property<string>("SubmissionEvidenceReference").HasColumnType("text");
+                    b.Property<DateTime?>("AcknowledgedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("AcknowledgementReference").HasColumnType("text");
+                    b.Property<string>("AcknowledgementEvidenceReference").HasColumnType("text");
+                    b.Property<DateTime?>("PaymentConfirmedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("PaymentReference").HasColumnType("text");
+                    b.Property<decimal?>("PaymentAmount").HasColumnType("numeric(20,6)");
+                    b.Property<string>("PaymentCurrency").HasColumnType("text");
+                    b.Property<string>("PaymentEvidenceReference").HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "OperatorId", "TaxYear", "TaxQuarter", "ReturnVersion").IsUnique();
+                    b.HasIndex("CompanyId", "IdempotencyKey").IsUnique();
+                    b.HasIndex("CompanyId", "SubmissionReference").IsUnique().HasFilter("\"SubmissionReference\" IS NOT NULL");
+                    b.HasIndex("OperatorId");
+                    b.ToTable("ZimbabweElectronicCommerceFilings", t =>
+                        {
+                            t.HasCheckConstraint("CK_ZimbabweEcotFilings_Period", "\"TaxYear\" >= 2026 AND \"TaxQuarter\" BETWEEN 1 AND 4 AND \"ReturnVersion\" >= 1 AND \"Currency\" = 'USD'");
+                            t.HasCheckConstraint("CK_ZimbabweEcotFilings_Amounts", "\"GrossRevenue\" >= 0 AND \"TaxableGrossRevenue\" >= 0 AND \"ExcludedRevenue\" >= 0 AND \"LegacyRevenuePendingReview\" >= 0 AND \"TaxAmount\" >= 0 AND \"RevenueCount\" >= 0 AND \"TaxableRecordCount\" >= 0 AND \"ExcludedRecordCount\" >= 0 AND \"LegacyReviewCount\" >= 0");
+                            t.HasCheckConstraint("CK_ZimbabweEcotFilings_Hash", "char_length(\"PayloadSha256\") = 64 AND char_length(\"IdempotencyKey\") = 64");
+                        });
+                });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.OrganisationalBranch", b =>
                 {
