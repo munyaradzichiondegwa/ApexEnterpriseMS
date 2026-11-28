@@ -112,6 +112,17 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                 PERFORM pg_advisory_xact_lock(hashtextextended(LEAST(NEW."FromTransactionId"::text, NEW."ToTransactionId"::text), 0));
                 PERFORM pg_advisory_xact_lock(hashtextextended(GREATEST(NEW."FromTransactionId"::text, NEW."ToTransactionId"::text), 0));
 
+                IF TG_OP = 'INSERT' OR NEW."Status" = 1 THEN
+                    IF EXISTS (
+                        SELECT 1 FROM "PublicSectorBudgetExecutionActuals" a
+                         WHERE a."CompanyId" = NEW."CompanyId" AND a."SourceKind" = 3
+                           AND a."SourceRecordId" IN (NEW."FromTransactionId", NEW."ToTransactionId")
+                           AND a."Status" NOT IN (3, 4)
+                    ) THEN
+                        RAISE EXCEPTION 'A cashbook source row already used by an active IPSAS 24 budget actual cannot be paired';
+                    END IF;
+                END IF;
+
                 SELECT t.*, b."Status" AS batch_status, b."SourceSystemCode" AS source_system,
                        b."SourceLedgerIdentifier" AS ledger_id, b."SourceAccountCode" AS account_code,
                        b."CreditsIncreaseBalance" AS credits_increase, b."UploadedBy" AS uploader_id,
@@ -297,12 +308,35 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
             CREATE TRIGGER TR_ExternalCashbookTransferPair_SourceGuard
             BEFORE UPDATE OR DELETE ON "ExternalCashbookImportedTransactions"
             FOR EACH ROW EXECUTE FUNCTION apex_guard_cashbook_transfer_pair_source();
+
+            CREATE OR REPLACE FUNCTION apex_guard_external_cashbook_actual_transfer_pair()
+            RETURNS trigger AS $cashbook_actual_transfer$
+            BEGIN
+                IF NEW."SourceKind" = 3 THEN
+                    PERFORM pg_advisory_xact_lock(hashtextextended(NEW."SourceRecordId"::text, 0));
+                    IF NEW."Status" NOT IN (3, 4) AND EXISTS (
+                        SELECT 1 FROM "ExternalCashbookTransferPairs" p
+                         WHERE p."CompanyId" = NEW."CompanyId" AND p."Status" IN (0, 1)
+                           AND (p."FromTransactionId" = NEW."SourceRecordId" OR p."ToTransactionId" = NEW."SourceRecordId")
+                    ) THEN
+                        RAISE EXCEPTION 'A cashbook source row reserved by a pending or approved transfer pair cannot be recognised as an IPSAS 24 budget actual';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END;
+            $cashbook_actual_transfer$ LANGUAGE plpgsql;
+
+            CREATE TRIGGER TR_ExternalCashbookActual_TransferPairGuard
+            BEFORE INSERT OR UPDATE ON "PublicSectorBudgetExecutionActuals"
+            FOR EACH ROW EXECUTE FUNCTION apex_guard_external_cashbook_actual_transfer_pair();
             """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS TR_ExternalCashbookActual_TransferPairGuard ON "PublicSectorBudgetExecutionActuals";
+            DROP FUNCTION IF EXISTS apex_guard_external_cashbook_actual_transfer_pair();
             DROP TRIGGER IF EXISTS TR_ExternalCashbookTransferPair_SourceGuard ON "ExternalCashbookImportedTransactions";
             DROP FUNCTION IF EXISTS apex_guard_cashbook_transfer_pair_source();
             DROP TRIGGER IF EXISTS TR_ExternalCashbookTransferPair_Guard ON "ExternalCashbookTransferPairs";
