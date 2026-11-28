@@ -1,3 +1,4 @@
+using System.Text;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -10,6 +11,7 @@ namespace ApexERP.API.Controllers
     public sealed record ZimbabweDswtRemittanceRequest(DateTime RemittedAt, string EvidenceReference);
     public sealed record ZimbabweDswtApPaymentReconciliationRequest(Guid ApPaymentId);
     public sealed record ZimbabweDswtBankReconciliationRequest(Guid StatementTransactionId);
+    public sealed record ZimbabweEcotFilingPrepareRequest(Guid OperatorId, int TaxYear, int Quarter, int ReturnVersion);
 
     [Route("api/v1/tax")]
     public class TaxController : ApiControllerBase
@@ -18,14 +20,20 @@ namespace ApexERP.API.Controllers
         private readonly TaxComplianceService _tax;
         private readonly ZimbabweDswtWithholdingRegisterService _dswt;
         private readonly ZimbabweDswtFilingWorkflowService _dswtFilings;
+        private readonly ZimbabweElectronicCommerceTaxRegisterService _ecot;
+        private readonly ZimbabweElectronicCommerceFilingWorkflowService _ecotFilings;
 
         public TaxController(ApexErpDbContext db, TaxComplianceService tax,
-            ZimbabweDswtWithholdingRegisterService dswt, ZimbabweDswtFilingWorkflowService dswtFilings)
+            ZimbabweDswtWithholdingRegisterService dswt, ZimbabweDswtFilingWorkflowService dswtFilings,
+            ZimbabweElectronicCommerceTaxRegisterService ecot,
+            ZimbabweElectronicCommerceFilingWorkflowService ecotFilings)
         {
             _db = db;
             _tax = tax;
             _dswt = dswt;
             _dswtFilings = dswtFilings;
+            _ecot = ecot;
+            _ecotFilings = ecotFilings;
         }
 
         [HttpGet("codes")]
@@ -174,5 +182,112 @@ namespace ApexERP.API.Controllers
             catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
             { return BadRequest(new { error = ex.Message }); }
         }
+        /// <summary>Creates a foreign operator profile for the separate 5% operator-level ECOT.</summary>
+        [HttpPost("ecot/operators")]
+        public async Task<IActionResult> CreateEcotOperator(
+            [FromBody] ZimbabweEcotOperatorRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _ecot.CreateOperatorAsync(CompanyId, request, ct)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("ecot/operators/{id:guid}")]
+        public async Task<IActionResult> GetEcotOperator(Guid id, CancellationToken ct)
+        {
+            var item = await _ecot.GetOperatorAsync(CompanyId, id, ct);
+            return item is null ? NotFound() : Ok(item);
+        }
+
+        [HttpPut("ecot/operators/{id:guid}/representative")]
+        public async Task<IActionResult> RecordEcotRepresentative(
+            Guid id, [FromBody] ZimbabweEcotRepresentativeAppointmentRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _ecot.RecordRepresentativeAppointmentAsync(CompanyId, id, request, ct)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("ecot/operators/{id:guid}/revenues")]
+        public async Task<IActionResult> RecordEcotRevenue(
+            Guid id, [FromBody] ZimbabweEcotRevenueRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _ecot.RecordRevenueAsync(CompanyId, id, request, ct)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("ecot/operators/{id:guid}/quarterly-return")]
+        public async Task<IActionResult> GetEcotQuarterlyReturn(
+            Guid id, [FromQuery] int taxYear, [FromQuery] int quarter, CancellationToken ct)
+        {
+            try { return Ok(await _ecot.GenerateQuarterlySummaryAsync(CompanyId, id, taxYear, quarter, ct)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("ecot/operators/{id:guid}/quarterly-return.csv")]
+        public async Task<IActionResult> ExportEcotQuarterlyReturn(
+            Guid id, [FromQuery] int taxYear, [FromQuery] int quarter, CancellationToken ct)
+        {
+            try
+            {
+                var csv = await _ecot.GenerateQuarterlyCsvAsync(CompanyId, id, taxYear, quarter, ct);
+                return File(Encoding.UTF8.GetBytes(csv), "text/csv",
+                    $"ECOT-{taxYear}-Q{quarter}.csv");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Creates an immutable quarterly ECOT return snapshot for manual TaRMS filing.</summary>
+        [HttpPost("ecot/filings/prepare")]
+        public async Task<IActionResult> PrepareEcotFiling(
+            [FromBody] ZimbabweEcotFilingPrepareRequest request, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _ecotFilings.PrepareAsync(CompanyId, request.OperatorId,
+                    new ZimbabweEcotFilingPreparationRequest(request.TaxYear, request.Quarter, request.ReturnVersion), ct));
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("ecot/filings/{id:guid}")]
+        public async Task<IActionResult> GetEcotFiling(Guid id, CancellationToken ct)
+        {
+            var filing = await _ecotFilings.GetAsync(CompanyId, id, ct);
+            return filing is null ? NotFound() : Ok(filing);
+        }
+
+        /// <summary>Records a human-confirmed TaRMS filing; no direct electronic submission occurs.</summary>
+        [HttpPut("ecot/filings/{id:guid}/submission")]
+        public async Task<IActionResult> MarkEcotFilingSubmitted(
+            Guid id, [FromBody] ZimbabweEcotFilingSubmissionRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _ecotFilings.MarkSubmittedAsync(CompanyId, id, request, ct)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPut("ecot/filings/{id:guid}/acknowledgement")]
+        public async Task<IActionResult> RecordEcotFilingAcknowledgement(
+            Guid id, [FromBody] ZimbabweEcotFilingAcknowledgementRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _ecotFilings.RecordAcknowledgementAsync(CompanyId, id, request, ct)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPut("ecot/filings/{id:guid}/payment")]
+        public async Task<IActionResult> ConfirmEcotFilingPayment(
+            Guid id, [FromBody] ZimbabweEcotFilingPaymentRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _ecotFilings.ConfirmPaymentAsync(CompanyId, id, request, ct)); }
+            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
+            { return BadRequest(new { error = ex.Message }); }
+        }
+
     }
 }
