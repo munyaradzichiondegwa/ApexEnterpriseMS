@@ -445,6 +445,9 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasOne<ExternalCashbookImportBatch>().WithMany().HasForeignKey(x => x.ImportBatchId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_Batch");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasOne<BankTransaction>().WithMany().HasForeignKey(x => x.MatchedBankTransactionId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_MatchedBankTransaction");
 
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.PaymentReference }).IsUnique();
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.ApPaymentId })
