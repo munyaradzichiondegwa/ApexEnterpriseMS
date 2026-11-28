@@ -4151,7 +4151,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
                     b.Property<Guid>("CompanyId").HasColumnType("uuid");
                     b.Property<Guid?>("ExpectedCashSourceId").HasColumnType("uuid");
-                    b.Property<string>("SourceLedgerIdentifier").IsRequired().HasMaxLength(160).HasColumnType("character varying(160)");
+                    b.Property<string>("SourceLedgerIdentifier").IsRequired().HasMaxLength(160).HasDefaultValue("").HasColumnType("character varying(160)");
                     b.Property<string>("SourceSystemCode").IsRequired().HasMaxLength(80).HasColumnType("character varying(80)");
                     b.Property<string>("SourceSystemName").IsRequired().HasMaxLength(160).HasColumnType("character varying(160)");
                     b.Property<string>("SourceAccountCode").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
@@ -4493,7 +4493,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         {
                             t.HasCheckConstraint("CK_PublicSectorExpectedCashSource_Period", "\"EffectiveTo\" > \"EffectiveFrom\"");
                             t.HasCheckConstraint("CK_ExpectedCashSource_ExternalRegistration",
-                                "(\"SourceKind\" <> 'ExternalCashbook') OR (length(trim(\"ExternalSourceSystemCode\")) > 0 AND length(trim(\"ExternalLedgerIdentifier\")) > 0 AND length(trim(\"ExternalAccountCode\")) > 0 AND char_length(\"ExternalCurrency\") = 3 AND \"ExternalCreditsIncreaseBalance\" IS NOT NULL AND length(trim(\"SourceOwnerName\")) > 0 AND length(trim(\"SourceOwnerRole\")) > 0 AND length(trim(\"SourceOwnerWorkContact\")) > 0 AND length(trim(\"SourceOwnerAuthorityEvidenceReference\")) > 0)");
+                                "(\"SourceKind\" <> 'ExternalCashbook') OR (\"ExternalSourceSystemCode\" IS NOT NULL AND length(trim(\"ExternalSourceSystemCode\")) > 0 AND \"ExternalLedgerIdentifier\" IS NOT NULL AND length(trim(\"ExternalLedgerIdentifier\")) > 0 AND \"ExternalAccountCode\" IS NOT NULL AND length(trim(\"ExternalAccountCode\")) > 0 AND \"ExternalCurrency\" IS NOT NULL AND char_length(\"ExternalCurrency\") = 3 AND \"ExternalCreditsIncreaseBalance\" IS NOT NULL AND \"SourceOwnerName\" IS NOT NULL AND length(trim(\"SourceOwnerName\")) > 0 AND \"SourceOwnerRole\" IS NOT NULL AND length(trim(\"SourceOwnerRole\")) > 0 AND \"SourceOwnerWorkContact\" IS NOT NULL AND length(trim(\"SourceOwnerWorkContact\")) > 0 AND \"SourceOwnerAuthorityEvidenceReference\" IS NOT NULL AND length(trim(\"SourceOwnerAuthorityEvidenceReference\")) > 0 AND (\"Status\" <> 'Approved' OR (\"SourceOwnerAuthorityReviewStatus\" = 'DocumentaryEvidenceReviewed' AND \"SourceOwnerAuthorityReviewedBy\" IS NOT NULL AND \"SourceOwnerAuthorityReviewedAt\" IS NOT NULL)))");
                         });
                 });
 
