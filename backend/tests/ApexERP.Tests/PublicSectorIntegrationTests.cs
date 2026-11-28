@@ -2323,7 +2323,7 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
-        public async Task External_cashbook_registration_requires_documentary_review_and_stays_out_of_actuals_until_adapter_exists()
+        public async Task External_cashbook_registration_and_authenticated_population_are_independently_controlled()
         {
             await using var db = await TestDb.CreateAsync();
             var companyId = Guid.NewGuid();
@@ -2386,10 +2386,62 @@ namespace ApexERP.Tests
             approved.ExternalAccountCode = "ALTERED-ACCOUNT";
             await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
 
-            // Registration is not the same as a certified source-population adapter.
+            // An approved registration alone cannot be submitted without authenticated source rows.
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateCashSourceSubmissionAsync(companyId, registration.Id,
                     0, 0m, 0m, 0m, "USD", "Cashbook evidence", preparerId));
+
+            // Restore the tracked registration after the deliberate immutability attempt.
+            await ctx.Entry(approved).ReloadAsync();
+
+            const string header = "ExternalTransactionId,TransactionDate,PostingDate,SourceDocumentReference,Description,Debit,Credit,Currency,ExternalAccountCode,ReversalIndicator,OriginalTransactionId";
+            var originalBytes = Encoding.UTF8.GetBytes(header + "\n" +
+                "TX-1,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,RCPT-1,Receipt,0,50,USD,IFMIS-CASH-01,false," + "\n" +
+                "TX-2,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,PAY-1,Payment,20,0,USD,IFMIS-CASH-01,false,");
+            var parsed = ExternalCashbookCsvParser.Parse(originalBytes, "USD", periodStart, periodEnd,
+                20m, 50m, 100m, 130m, 2, true);
+            var batchId = Guid.NewGuid();
+            await using (var import = db.NewContext(companyId))
+            {
+                import.ExternalCashbookImportBatches.Add(new ExternalCashbookImportBatch
+                {
+                    Id = batchId, CompanyId = companyId, ExpectedCashSourceId = registration.Id,
+                    SourceSystemCode = "IFMIS", SourceSystemName = "IFMIS",
+                    SourceLedgerIdentifier = "LEDGER-01", SourceAccountCode = "IFMIS-CASH-01",
+                    StatementReference = "IFMIS-2026-01", Currency = "USD",
+                    CreditsIncreaseBalance = true, PeriodStart = periodStart, PeriodEnd = periodEnd,
+                    OpeningBalance = 100m, ClosingBalance = 130m, TotalDebits = 20m, TotalCredits = 50m,
+                    TransactionCount = 2, OriginalFileName = "ifmis-2026.csv", MediaType = "text/csv",
+                    ParserVersion = "apex-ipsas24-cashbook-v1",
+                    Sha256 = Convert.ToHexString(SHA256.HashData(originalBytes)).ToLowerInvariant(),
+                    ByteLength = originalBytes.LongLength, OriginalBytes = originalBytes,
+                    UploadedBy = preparerId, UploadedAt = DateTime.UtcNow,
+                    IndependentEvidenceReference = "TREASURY-EMAIL-2026-001",
+                    IndependentlyReviewedBy = approverId, IndependentlyReviewedAt = DateTime.UtcNow,
+                    Status = ExternalCashbookImportStatus.Authenticated, CreatedBy = preparerId
+                });
+                import.ExternalCashbookImportedTransactions.AddRange(parsed.Transactions.Select(row =>
+                    new ExternalCashbookImportedTransaction
+                    {
+                        CompanyId = companyId, ImportBatchId = batchId,
+                        ExternalTransactionId = row.ExternalTransactionId,
+                        TransactionDate = row.TransactionDate, PostingDate = row.PostingDate,
+                        SourceDocumentReference = row.SourceDocumentReference, Description = row.Description,
+                        Debit = row.Debit, Credit = row.Credit, Currency = row.Currency,
+                        ExternalAccountCode = row.ExternalAccountCode, IsReversal = row.IsReversal,
+                        OriginalTransactionId = row.OriginalTransactionId, SourceLineNumber = row.SourceLineNumber,
+                        TransactionFingerprint = row.TransactionFingerprint,
+                        Status = ExternalCashbookTransactionStatus.Imported, CreatedBy = preparerId
+                    }));
+                await import.SaveChangesAsync();
+            }
+
+            var submission = await service.CreateCashSourceSubmissionAsync(companyId, registration.Id,
+                2, 70m, 100m, 130m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
+            Assert.Equal(2, submission.RecordCount);
+            Assert.Equal(70m, submission.ControlTotal);
+            Assert.Equal(100m, submission.OpeningBalance);
+            Assert.Equal(130m, submission.ClosingBalance);
         }
 
         [PostgresFact]
