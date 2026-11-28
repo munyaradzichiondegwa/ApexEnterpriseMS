@@ -62,7 +62,11 @@ namespace ApexERP.API.Controllers
         Guid? BudgetGlAccountId, Guid? FundCentreId, Guid? CostCentreId, DateTime EffectiveFrom, DateTime? EffectiveTo);
     public record TaxRemittanceComponentRequest(Guid InvoiceId, Guid TaxComponentId, decimal AmountApplied);
 
-    public record CreateExpectedCashSourceRequest(Guid BudgetVersionId, string SourceKind, string SourceCode, string SourceName, string? SourceIdentifier, bool IsRequired, DateTime EffectiveFrom, DateTime EffectiveTo);
+    public record CreateExpectedCashSourceRequest(Guid BudgetVersionId, string SourceKind, string SourceCode, string SourceName, string? SourceIdentifier, bool IsRequired, DateTime EffectiveFrom, DateTime EffectiveTo,
+        string? ExternalSourceSystemCode = null, string? ExternalLedgerIdentifier = null, string? ExternalAccountCode = null,
+        string? ExternalCurrency = null, bool? ExternalCreditsIncreaseBalance = null, string? SourceOwnerName = null,
+        string? SourceOwnerRole = null, string? SourceOwnerWorkContact = null,
+        string? SourceOwnerAuthorityEvidenceReference = null);
     public record CreateCashSourceSubmissionRequest(Guid ExpectedCashSourceId, int RecordCount,
         decimal ControlTotal, decimal OpeningBalance, decimal ClosingBalance, string Currency,
         string EvidenceReference, string? RevisionReason);
@@ -1054,7 +1058,10 @@ namespace ApexERP.API.Controllers
             {
                 var item = await _publicSector.CreateExpectedCashSourceAsync(CompanyId, req.BudgetVersionId,
                     req.SourceKind, req.SourceCode, req.SourceName, req.SourceIdentifier, req.IsRequired,
-                    req.EffectiveFrom, req.EffectiveTo, UserId, ct);
+                    req.EffectiveFrom, req.EffectiveTo, UserId, ct,
+                    req.ExternalSourceSystemCode, req.ExternalLedgerIdentifier, req.ExternalAccountCode,
+                    req.ExternalCurrency, req.ExternalCreditsIncreaseBalance, req.SourceOwnerName,
+                    req.SourceOwnerRole, req.SourceOwnerWorkContact, req.SourceOwnerAuthorityEvidenceReference);
                 return Ok(item);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
