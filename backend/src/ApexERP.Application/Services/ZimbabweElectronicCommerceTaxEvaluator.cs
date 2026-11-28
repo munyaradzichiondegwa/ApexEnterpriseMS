@@ -1,3 +1,5 @@
+using ApexERP.Domain.Entities;
+
 namespace ApexERP.Application.Services;
 
 /// <summary>
@@ -6,13 +8,6 @@ namespace ApexERP.Application.Services;
 /// This is the non-resident operator's income-tax liability; it is not DSWT and is not
 /// a customer surcharge or an intermediary withholding.
 /// </summary>
-public enum ZimbabweDigitalOperatorKind
-{
-    ElectronicCommerceOperator,
-    SatelliteBroadcastingService,
-    Other
-}
-
 public sealed record ZimbabweElectronicCommerceTaxRequest(
     decimal QualifyingGrossRevenue,
     string Currency,
