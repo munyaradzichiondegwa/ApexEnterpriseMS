@@ -1,0 +1,102 @@
+# Zimbabwe Electronic Commerce Operators' Tax (ECOT) — ApexERP
+
+## 1. Tax identity and legal incidence
+
+This module implements the separate 5% Electronic Commerce Operators' Tax (ECOT) under Income Tax Act [Chapter 23:06], section 12A and the applicable charging provisions.
+
+The **foreign electronic-commerce operator or satellite-broadcasting service provider is the statutory taxpayer**. The Zimbabwe-resident representative taxpayer is recorded for statutory administration and filing. The representative is not substituted for the operator as the economic taxpayer.
+
+The 5% ECOT must not be confused with Digital Services Withholding Tax (DSWT):
+
+| Tax | Rate | Taxpayer / collection responsibility |
+|---|---:|---|
+| ECOT, Income Tax Act s12A | 5% | Foreign electronic-commerce or satellite operator on qualifying Zimbabwe-source gross revenue |
+| DSWT, VAT Act s13A | 15.5% or 3/23 | Withheld by the Zimbabwean financial intermediary on qualifying foreign digital-service payments |
+
+ApexERP does not add ECOT as a customer surcharge and does not deduct the 5% from every outward remittance. The ECOT register calculates the operator's own liability. The DSWT module remains separate.
+
+## 2. Effective date and threshold
+
+The pre-2026 ECOT regime included a US$500,000 annual revenue threshold. Finance Act No. 7 of 2025 removed that qualifying threshold with effect from 1 January 2026. For qualifying revenue from 1 January 2026, the 5% rate is applied without that annual threshold.
+
+Revenue dated before 1 January 2026 is not silently included in the 2026 no-threshold calculation. In particular, December 2025 revenue falls within the first quarterly reporting window of 2026 but remains subject to a separate 2025 threshold assessment. ApexERP retains it as a legacy-review item and blocks preparation of the Q1 2026 return until the assessment is separately resolved. The system does not invent the prior-year threshold result.
+
+## 3. Quarterly statutory calendar
+
+The statutory revenue windows and payment dates are modelled separately from return due dates.
+
+| Quarter | Revenue window | Payment due | Return due |
+|---|---|---|---|
+| Q1 | 1 December–28/29 February | 25 March | 5 April |
+| Q2 | 1 March–31 May | 25 June | 5 July |
+| Q3 | 1 June–31 August | 25 September | 5 October |
+| Q4 | 1 September–30 November | 20 December | 5 January (following year) |
+
+Payment can fall before the later return-submission deadline. ApexERP therefore records payment confirmation as an independent event; payment does not force a return into Submitted or Acknowledged status.
+
+## 4. Operator and representative register
+
+A company-scoped operator profile captures:
+
+- Foreign operator legal name, domicile country, operator TIN and service category.
+- Whether the operator is an electronic-commerce operator or satellite-broadcasting service provider.
+- Zimbabwe-resident representative name, TIN and country of domicile.
+- Appointment date, appointment reference and appointment evidence.
+- Written ZIMRA notification date, reference and evidence.
+- First qualifying revenue date, used to check the 30-day appointment requirement.
+
+A profile remains Draft until the resident representative appointment and written ZIMRA notification evidence are recorded. The service rejects an appointment more than 30 days after the first qualifying revenue date; late appointments require a separately reviewed tax-compliance exception and are not automatically treated as compliant.
+
+## 5. Transaction-level revenue register
+
+Each revenue record captures source reference, revenue date, customer name and country, USD gross revenue, section 12 exclusion basis, evidence reference and the computed tax treatment.
+
+- Zimbabwe customer residency is derived from the two-letter customer country code; it is not accepted as an unchecked caller-supplied boolean.
+- A section 12 exclusion requires a legal reference.
+- ECOT revenue is accepted in USD only until an approved conversion policy is implemented.
+- The evaluator applies the 5% rate to qualifying revenue from 1 January 2026.
+- Pre-2026 qualifying revenue is retained with a legacy-threshold-review flag and zero automatically assessed tax.
+- Source references are unique within the operator register.
+- Revenue rows are append-only. A correction must not silently overwrite source evidence.
+
+## 6. Quarterly return and payment workflow
+
+The workflow provides:
+
+1. Quarterly revenue summary and CSV export.
+2. Preparation of an immutable return snapshot with a SHA-256 hash and idempotency key.
+3. Manual TaRMS submission reference and evidence capture.
+4. TaRMS acknowledgement or rejection reference and evidence capture.
+5. Independent payment reference, amount, currency and proof capture.
+
+The payment amount must exactly match the prepared ECOT liability. Payment can be recorded before the return is submitted or acknowledged, because the statutory payment date precedes the return due date in each quarter. The system does not claim to submit returns directly to TaRMS.
+
+## 7. ApexERP implementation boundary
+
+Implemented on the feature branch:
+
+- Operator profile and resident-representative evidence register.
+- Revenue capture and use of the existing statutory 5% ECOT evaluator.
+- Quarterly summary and CSV export.
+- Legacy 2025 threshold-review blocker.
+- Immutable quarterly filing snapshot, hash and idempotency control.
+- Manual submission, acknowledgement/rejection and independent payment evidence workflow.
+- API endpoints under the Tax controller.
+
+Not represented as completed:
+
+- Direct TaRMS integration or automated ZIMRA acknowledgements.
+- Automated 2025 threshold determination.
+- Automatic GL journal posting or bank settlement.
+- Non-USD currency conversion.
+- Late-appointment exception approval.
+- Legal determination of individual section 12 exclusions beyond requiring an evidence reference.
+
+Production activation remains subject to PostgreSQL migration and integration-test verification, ZIMRA process confirmation, tax-policy sign-off and user acceptance testing.
+
+## 8. Primary legal references
+
+- Income Tax Act [Chapter 23:06], section 12A (taxation of certain income deemed to be from a source within Zimbabwe).
+- Finance Act No. 7 of 2025 (removal of the qualifying annual revenue threshold from 1 January 2026).
+- Finance (Due Dates for Submission of Returns) Regulations, 2026, SI 81 of 2026 (ECOT return due dates).
+- VAT Act [Chapter 23:12], section 13A and ZIMRA's January 2026 DSWT public notice (separate withholding tax treatment).
