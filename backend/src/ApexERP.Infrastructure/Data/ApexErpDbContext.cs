@@ -379,7 +379,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique();
             modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.PeriodStart, x.PeriodEnd });
             modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.ExternalTransactionId }).IsUnique();
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.ExternalTransactionId });
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.TransactionFingerprint }).IsUnique();
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.PaymentReference }).IsUnique();
             modelBuilder.Entity<ZimbabweDswtWithholdingRecord>().HasIndex(x => new { x.CompanyId, x.ApPaymentId })
                 .IsUnique().HasFilter("\"ApPaymentId\" IS NOT NULL");
