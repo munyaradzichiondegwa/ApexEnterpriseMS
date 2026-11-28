@@ -96,7 +96,7 @@ public sealed class BankStatementEvidenceValidatorTests
     }
 
     [Fact]
-    public void Validate_RejectsTrustedApiAndDigitalSignatureUntilServerVerifiersExist()
+    public void Validate_AcceptsProviderMethodsOnlyAfterServerVerifierConfirmsOrigin()
     {
         var api = BankStatementEvidenceValidator.Validate(
             Envelope(method: BankStatementAuthenticationMethod.TrustedBankApi, verified: true),
@@ -105,9 +105,23 @@ public sealed class BankStatementEvidenceValidatorTests
             Envelope(method: BankStatementAuthenticationMethod.VerifiedDigitalSignature, verified: true),
             new HashSet<Guid>(), new HashSet<string>());
 
+        Assert.True(api.IsValid);
+        Assert.True(signature.IsValid);
+    }
+
+    [Fact]
+    public void Validate_RejectsProviderMethodsWithoutServerVerification()
+    {
+        var api = BankStatementEvidenceValidator.Validate(
+            Envelope(method: BankStatementAuthenticationMethod.TrustedBankApi, verified: false),
+            new HashSet<Guid>(), new HashSet<string>());
+        var signature = BankStatementEvidenceValidator.Validate(
+            Envelope(method: BankStatementAuthenticationMethod.VerifiedDigitalSignature, verified: false),
+            new HashSet<Guid>(), new HashSet<string>());
+
         Assert.False(api.IsValid);
         Assert.False(signature.IsValid);
-        Assert.Contains("server-side verifiers", api.Reason);
+        Assert.Contains("server-side", api.Reason);
     }
 
     [Fact]
@@ -118,7 +132,7 @@ public sealed class BankStatementEvidenceValidatorTests
             new HashSet<Guid>(), new HashSet<string>());
 
         Assert.False(result.IsValid);
-        Assert.Contains("independently evidenced bank confirmation", result.Reason);
+        Assert.Contains("server-side bank API/digital-signature verifier", result.Reason);
     }
 
     [Fact]
