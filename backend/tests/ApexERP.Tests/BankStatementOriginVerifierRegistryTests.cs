@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Entities;
 using Xunit;
@@ -6,11 +7,14 @@ namespace ApexERP.Tests;
 
 public sealed class BankStatementOriginVerifierRegistryTests
 {
-    private static BankStatementOriginVerificationRequest Request(string digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") =>
+    private static readonly byte[] StatementBytes = { 1, 2, 3 };
+    private static string StatementDigest => Convert.ToHexString(SHA256.HashData(StatementBytes)).ToLowerInvariant();
+
+    private static BankStatementOriginVerificationRequest Request(string? digest = null) =>
         new(Guid.NewGuid(), Guid.NewGuid(), "Test Bank", "ACC-001", "STMT-001",
             new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc),
             new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            digest, 12, new byte[] { 1, 2, 3 }, "provider-statement-id:STMT-001");
+            digest ?? StatementDigest, StatementBytes.Length, StatementBytes, "provider-statement-id:STMT-001");
 
     [Fact]
     public async Task Registry_fails_closed_when_no_provider_adapter_is_registered()
@@ -27,14 +31,14 @@ public sealed class BankStatementOriginVerifierRegistryTests
     [Fact]
     public async Task Registry_accepts_only_a_provider_result_that_attests_to_the_exact_statement_digest()
     {
-        const string digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var request = Request();
         var registry = new BankStatementOriginVerifierRegistry(new[]
         {
-            new FakeVerifier("TESTBANK", BankStatementOriginAuthenticationMethod.TrustedBankApi, digest)
+            new FakeVerifier("TESTBANK", BankStatementOriginAuthenticationMethod.TrustedBankApi, request.Sha256)
         });
 
         var result = await registry.VerifyAsync("testbank",
-            BankStatementOriginAuthenticationMethod.TrustedBankApi, Request(digest));
+            BankStatementOriginAuthenticationMethod.TrustedBankApi, request);
 
         Assert.True(result.IsVerified);
         Assert.Equal("TESTBANK", result.ProviderCode);
@@ -62,8 +66,8 @@ public sealed class BankStatementOriginVerifierRegistryTests
         var error = Assert.Throws<InvalidOperationException>(() =>
             new BankStatementOriginVerifierRegistry(new IBankStatementOriginVerifier[]
             {
-                new FakeVerifier("TESTBANK", BankStatementOriginAuthenticationMethod.TrustedBankApi, new string('a', 64)),
-                new FakeVerifier("testbank", BankStatementOriginAuthenticationMethod.TrustedBankApi, new string('a', 64))
+                new FakeVerifier("TESTBANK", BankStatementOriginAuthenticationMethod.TrustedBankApi, StatementDigest),
+                new FakeVerifier("testbank", BankStatementOriginAuthenticationMethod.TrustedBankApi, StatementDigest)
             }));
 
         Assert.Contains("must be unique", error.Message);
