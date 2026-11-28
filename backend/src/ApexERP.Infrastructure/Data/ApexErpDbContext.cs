@@ -1310,6 +1310,9 @@ namespace ApexERP.Infrastructure.Data
                         nameof(ExternalCashbookImportBatch.Status),
                         nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
                     };
+                    if (entry.Property(x => x.Status).OriginalValue != ExternalCashbookImportStatus.PendingIndependentReview &&
+                        entry.Properties.Any(p => p.IsModified && p.Metadata.Name is not (nameof(BaseEntity.UpdatedAt) or nameof(BaseEntity.UpdatedBy))))
+                        throw new InvalidOperationException("An authenticated or rejected external cashbook batch is terminal and cannot be changed.");
                     if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
                         throw new InvalidOperationException("Original external cashbook bytes, digest, source identity, period and control totals are immutable.");
                 }
@@ -1333,6 +1336,9 @@ namespace ApexERP.Infrastructure.Data
                         nameof(ExternalCashbookImportedTransaction.ExcludedAt),
                         nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
                     };
+                    if (entry.Property(x => x.Status).OriginalValue != ExternalCashbookTransactionStatus.Imported &&
+                        entry.Properties.Any(p => p.IsModified && p.Metadata.Name is not (nameof(BaseEntity.UpdatedAt) or nameof(BaseEntity.UpdatedBy))))
+                        throw new InvalidOperationException("A matched or excluded external cashbook transaction is terminal and cannot be changed.");
                     if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
                         throw new InvalidOperationException("Imported external cashbook transaction source data is immutable.");
                 }
