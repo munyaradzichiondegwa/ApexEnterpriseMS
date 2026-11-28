@@ -1752,6 +1752,8 @@ namespace ApexERP.Application.Services
                     x.Id == row.ImportBatchId && x.CompanyId == companyId &&
                     x.ExpectedCashSourceId == expected.Id && x.Status == ExternalCashbookImportStatus.Authenticated, ct)
                     ?? throw new InvalidOperationException("The transaction is not part of an authenticated batch for this registered source.");
+                if (row.IsReversal)
+                    throw new InvalidOperationException("A reversal row cannot be mapped as a positive cash receipt or payment. Signed reversal-chain accounting is not yet supported; independently review and exclude the reversal until that workflow is available.");
                 var duplicateOrExcluded = row.Status != ExternalCashbookTransactionStatus.Imported;
                 if (duplicateOrExcluded != isExcluded)
                     throw new InvalidOperationException("Rows matched to bank/AR/AP or independently excluded must be recorded as exclusions; only unmatched rows can be allocated to budget actuals.");
@@ -3725,6 +3727,8 @@ namespace ApexERP.Application.Services
                 var evidence = await GetAuthenticatedExternalCashbookActualSourceAsync(companyId, version.Id, sourceRecordId, ct);
                 var row = evidence.Transaction;
                 var batch = evidence.Batch;
+                if (row.IsReversal)
+                    throw new InvalidOperationException("A reversal row cannot be certified as a positive IPSAS 24 cash actual. Signed reversal-chain accounting is not yet supported.");
                 var receiptInSourceLedger = batch.CreditsIncreaseBalance ? row.Credit > 0m : row.Debit > 0m;
                 if (isReceipt != receiptInSourceLedger)
                     throw new InvalidOperationException("The cash receipt/payment event does not agree with the approved external cashbook debit/credit balance convention.");
