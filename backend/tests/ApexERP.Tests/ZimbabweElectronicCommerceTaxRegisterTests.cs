@@ -40,6 +40,15 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterTests
         Assert.Equal(0.05m, revenue.TaxRate);
         Assert.Equal(50m, revenue.TaxLiability);
 
+        var revenueToReverse = await register.RecordRevenueAsync(companyId, operatorProfile.Id,
+            new ZimbabweEcotRevenueRequest(
+                "INV-ECOT-DUPLICATE", new DateTime(2026, 1, 16, 0, 0, 0, DateTimeKind.Utc),
+                "Zimbabwe Customer Ltd", "ZW", 100m, "USD", false, null, "Duplicate invoice evidence"));
+        var reversal = await register.ReverseRevenueAsync(companyId, operatorProfile.Id, revenueToReverse.Id,
+            new ZimbabweEcotRevenueReversalRequest(
+                "REV-INV-ECOT-DUPLICATE", "Duplicate revenue record", "Approved reversal memo"));
+        Assert.Equal(ZimbabweEcotRevenueStatus.Reversed, reversal.Status);
+
         await register.RecordRepresentativeAppointmentAsync(companyId, operatorProfile.Id,
             new ZimbabweEcotRepresentativeAppointmentRequest(
                 "Resident Representative", "TIN-REP-001", "ZW",
@@ -50,6 +59,8 @@ public sealed class ZimbabweElectronicCommerceTaxRegisterTests
 
         var summary = await register.GenerateQuarterlySummaryAsync(companyId, operatorProfile.Id, 2026, 1);
         Assert.Empty(summary.PreparationBlockers);
+        Assert.Equal(1, summary.RevenueCount);
+        Assert.Equal(1000m, summary.GrossRevenue);
         Assert.Equal(50m, summary.TaxAmount);
         Assert.Equal(new DateTime(2026, 3, 25), summary.PaymentDueDate.Date);
         Assert.Equal(new DateTime(2026, 4, 5), summary.ReturnDueDate.Date);
