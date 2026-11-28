@@ -791,7 +791,7 @@ namespace ApexERP.Application.Services
 
         private static readonly HashSet<string> ExpectedCashSourceKinds = new(StringComparer.OrdinalIgnoreCase)
         {
-            "BankAccount", "ReceivablesControl", "PayablesControl"
+            "BankAccount", "ReceivablesControl", "PayablesControl", "ExternalCashbook"
         };
 
         private sealed record ExpectedCashSourceRecord(
@@ -1195,7 +1195,12 @@ namespace ApexERP.Application.Services
         public async Task<PublicSectorExpectedCashSource> CreateExpectedCashSourceAsync(
             Guid companyId, Guid budgetVersionId, string sourceKind, string sourceCode,
             string sourceName, string? sourceIdentifier, bool isRequired,
-            DateTime effectiveFrom, DateTime effectiveTo, Guid actorId, CancellationToken ct = default)
+            DateTime effectiveFrom, DateTime effectiveTo, Guid actorId, CancellationToken ct = default,
+            string? externalSourceSystemCode = null, string? externalLedgerIdentifier = null,
+            string? externalAccountCode = null, string? externalCurrency = null,
+            bool? externalCreditsIncreaseBalance = null, string? sourceOwnerName = null,
+            string? sourceOwnerRole = null, string? sourceOwnerWorkContact = null,
+            string? sourceOwnerAuthorityEvidenceReference = null)
         {
             if (string.IsNullOrWhiteSpace(sourceKind) || !ExpectedCashSourceKinds.Contains(sourceKind.Trim()) ||
                 string.IsNullOrWhiteSpace(sourceCode) || string.IsNullOrWhiteSpace(sourceName) ||
@@ -1211,7 +1216,25 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The expected source effective period must be contained within the approved budget reporting period.");
 
             var kind = ExpectedCashSourceKinds.Single(x => string.Equals(x, sourceKind.Trim(), StringComparison.OrdinalIgnoreCase));
-            if (!Guid.TryParse(sourceIdentifier, out _))
+            if (kind == "ExternalCashbook")
+            {
+                if (string.IsNullOrWhiteSpace(externalSourceSystemCode) || externalSourceSystemCode.Trim().Length > 80 ||
+                    string.IsNullOrWhiteSpace(externalLedgerIdentifier) || externalLedgerIdentifier.Trim().Length > 160 ||
+                    string.IsNullOrWhiteSpace(externalAccountCode) || externalAccountCode.Trim().Length > 100 ||
+                    string.IsNullOrWhiteSpace(externalCurrency) || externalCurrency.Trim().Length != 3 ||
+                    !externalCreditsIncreaseBalance.HasValue ||
+                    string.IsNullOrWhiteSpace(sourceOwnerName) || sourceOwnerName.Trim().Length > 160 ||
+                    string.IsNullOrWhiteSpace(sourceOwnerRole) || sourceOwnerRole.Trim().Length > 120 ||
+                    string.IsNullOrWhiteSpace(sourceOwnerWorkContact) || sourceOwnerWorkContact.Trim().Length > 200 ||
+                    string.IsNullOrWhiteSpace(sourceOwnerAuthorityEvidenceReference) ||
+                    sourceOwnerAuthorityEvidenceReference.Trim().Length > 1000)
+                    throw new InvalidOperationException("External cashbook registration requires stable source-system, ledger and account identifiers, currency and balance convention, source-owner name/role/work contact, and an authority-evidence reference.");
+                if (!string.Equals(sourceCode.Trim(), externalAccountCode.Trim(), StringComparison.Ordinal))
+                    throw new InvalidOperationException("The expected-source code must exactly equal the registered external account code.");
+                if (!string.Equals(externalCurrency.Trim(), externalCurrency.Trim().ToUpperInvariant(), StringComparison.Ordinal))
+                    throw new InvalidOperationException("External source currency must be supplied in uppercase ISO 4217 format.");
+            }
+            else if (!Guid.TryParse(sourceIdentifier, out _))
                 throw new InvalidOperationException("Bank, receivables-control and payables-control sources require an internal BankAccount or control GL account identifier.");
             var code = sourceCode.Trim();
             if (await _db.PublicSectorExpectedCashSources.AnyAsync(x =>
@@ -1224,6 +1247,16 @@ namespace ApexERP.Application.Services
                 CompanyId = companyId, BudgetVersionId = budgetVersionId,
                 SourceKind = kind, SourceCode = code, SourceName = sourceName.Trim(),
                 SourceIdentifier = string.IsNullOrWhiteSpace(sourceIdentifier) ? null : sourceIdentifier.Trim(),
+                ExternalSourceSystemCode = kind == "ExternalCashbook" ? externalSourceSystemCode!.Trim().ToUpperInvariant() : null,
+                ExternalLedgerIdentifier = kind == "ExternalCashbook" ? externalLedgerIdentifier!.Trim() : null,
+                ExternalAccountCode = kind == "ExternalCashbook" ? externalAccountCode!.Trim() : null,
+                ExternalCurrency = kind == "ExternalCashbook" ? externalCurrency!.Trim() : null,
+                ExternalCreditsIncreaseBalance = kind == "ExternalCashbook" ? externalCreditsIncreaseBalance : null,
+                SourceOwnerName = kind == "ExternalCashbook" ? sourceOwnerName!.Trim() : null,
+                SourceOwnerRole = kind == "ExternalCashbook" ? sourceOwnerRole!.Trim() : null,
+                SourceOwnerWorkContact = kind == "ExternalCashbook" ? sourceOwnerWorkContact!.Trim() : null,
+                SourceOwnerAuthorityEvidenceReference = kind == "ExternalCashbook" ? sourceOwnerAuthorityEvidenceReference!.Trim() : null,
+                SourceOwnerAuthorityReviewStatus = kind == "ExternalCashbook" ? "PendingDocumentaryReview" : "NotRequired",
                 IsRequired = isRequired, EffectiveFrom = effectiveFrom, EffectiveTo = effectiveTo,
                 Status = "Draft", CreatedBy = actorId
             };
@@ -1264,12 +1297,25 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("Only a pending expected cash source can be approved.");
             if (item.CreatedBy == approverId || item.SubmittedBy == approverId)
                 throw new InvalidOperationException("The preparer or submitter cannot approve their own expected cash source.");
+            if (item.SourceKind == "ExternalCashbook")
+            {
+                if (string.IsNullOrWhiteSpace(item.SourceOwnerAuthorityEvidenceReference) ||
+                    string.IsNullOrWhiteSpace(item.SourceOwnerName) ||
+                    string.IsNullOrWhiteSpace(item.SourceOwnerRole) ||
+                    string.IsNullOrWhiteSpace(item.SourceOwnerWorkContact))
+                    throw new InvalidOperationException("External cashbook source-owner authority evidence is incomplete and cannot be approved.");
+                item.SourceOwnerAuthorityReviewStatus = "DocumentaryEvidenceReviewed";
+                item.SourceOwnerAuthorityReviewedBy = approverId;
+                item.SourceOwnerAuthorityReviewedAt = DateTime.UtcNow;
+            }
             item.Status = "Approved";
             item.ApprovedBy = approverId;
             item.ApprovedAt = DateTime.UtcNow;
             _audit.Record(companyId, approverId, "PublicSectorExpectedCashSource.Approved", "PublicSector",
                 nameof(PublicSectorExpectedCashSource), item.Id, new { Status = "PendingApproval" },
-                new { item.Status, item.ApprovedBy, item.ApprovedAt });
+                new { item.Status, item.ApprovedBy, item.ApprovedAt,
+                    item.SourceOwnerAuthorityReviewStatus, item.SourceOwnerAuthorityReviewedBy,
+                    item.SourceOwnerAuthorityReviewedAt, item.SourceOwnerAuthorityEvidenceReference });
             await _db.SaveChangesAsync(ct);
             return item;
         }
