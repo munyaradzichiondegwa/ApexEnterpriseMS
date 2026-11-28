@@ -66,6 +66,10 @@ namespace ApexERP.Application.Services
         public sealed record BudgetAutomaticReconciliationCandidate(PublicSectorBudgetReconciliationType Type,
             string StatementSection, decimal ExpectedAdjustment, string Explanation,
             string SourceFingerprint, DateTime CalculatedAt);
+        public sealed record ModifiedCashDisclosureLine(Guid PolicyId, string PolicyReference,
+            string SourceEventKind, DateTime EventDate, decimal SignedAmount, string Currency,
+            Guid BudgetVersionLineId, string BudgetLineDescription, string EvidenceReference);
+
         public sealed record BudgetComparisonReport(Guid OriginalBudgetVersionId, Guid? FinalBudgetVersionId,
             int FinancialYear, string Currency, string AccountingBasis, string ClassificationBasis,
             string EntityScope, string FinancialStatementEntityScope, DateTime PeriodStart, DateTime PeriodEnd,
@@ -76,7 +80,11 @@ namespace ApexERP.Application.Services
             IReadOnlyList<BudgetAutomaticReconciliationCandidate> AutomaticReconciliationCandidates,
             IReadOnlyList<PublicSectorBudgetVarianceExplanation> VarianceExplanations,
             bool VarianceExplanationsComplete, bool OriginalToFinalExplanationsComplete,
-            BudgetFinancialStatementReconciliation FinancialStatementReconciliation);
+            BudgetFinancialStatementReconciliation FinancialStatementReconciliation)
+        {
+            public IReadOnlyList<ModifiedCashDisclosureLine> ModifiedCashDisclosures { get; init; } =
+                Array.Empty<ModifiedCashDisclosureLine>();
+        }
 
         public async Task<PublicSectorBudgetVersion> CreateBudgetVersionAsync(Guid companyId, int financialYear,
             PublicSectorBudgetVersionKind kind, string currency, AccountingBasis accountingBasis,
@@ -2177,6 +2185,7 @@ namespace ApexERP.Application.Services
             else if (companyProfile != null)
                 statementEntityScope = companyProfile.Name;
             var cashActualsByBudgetLine = new Dictionary<Guid, decimal>();
+            var modifiedCashDisclosures = new List<ModifiedCashDisclosureLine>();
             var usesZfrmClassification =
                 original.ClassificationBasis.Contains("ZFRM", StringComparison.OrdinalIgnoreCase) ||
                 original.ClassificationBasis.Contains("Zimbabwe Financial Reporting Manual", StringComparison.OrdinalIgnoreCase);
@@ -2320,8 +2329,7 @@ namespace ApexERP.Application.Services
                         ledger.EventDate < actualVersion.PeriodEnd &&
                         policy.CompanyId == companyId &&
                         policy.BudgetVersionId == actualVersion.Id &&
-                        policy.Status == ModifiedCashRecognitionPolicyStatus.Approved &&
-                        policy.Treatment == ModifiedCashBudgetTreatment.IncludeInBudgetActual
+                        policy.Status == ModifiedCashRecognitionPolicyStatus.Approved
                     select new { Ledger = ledger, Policy = policy, Mapping = mapping }
                 ).ToListAsync(ct);
                 var invalidModifiedCashEvents = 0;
@@ -2408,7 +2416,15 @@ namespace ApexERP.Application.Services
                                 x.EventKind == ModifiedCashLedgerEventKind.Reversal &&
                                 x.Status != ModifiedCashLedgerEventStatus.Rejected, ct);
                     }
-                    if (!valid) invalidModifiedCashEvents++;
+                    if (!valid)
+                        invalidModifiedCashEvents++;
+                    else if (captured.Policy.Treatment == ModifiedCashBudgetTreatment.DiscloseSeparately)
+                        modifiedCashDisclosures.Add(new ModifiedCashDisclosureLine(
+                            captured.Policy.Id, captured.Policy.PolicyReference, ledger.EventKind.ToString(),
+                            ledger.EventDate,
+                            ledger.EventKind == ModifiedCashLedgerEventKind.Recognition ? ledger.Amount : -ledger.Amount,
+                            ledger.Currency, captured.Mapping.BudgetVersionLineId,
+                            captured.Mapping.BudgetLineDescription, ledger.EvidenceReference));
                 }
                 if (invalidModifiedCashEvents > 0)
                     comparabilityIssues.Add($"Modified-cash recognition evidence is stale or invalid for {invalidModifiedCashEvents} certified ledger events.");
@@ -2528,7 +2544,9 @@ namespace ApexERP.Application.Services
                         .GroupBy(x => x.BudgetVersionLineId))
                         cashActualsByBudgetLine[group.Key] = group.Sum(x =>
                             x.ReversalOfId.HasValue ? -x.Amount : x.Amount);
-                    foreach (var group in modifiedCashEvents.GroupBy(x => x.Mapping.BudgetVersionLineId))
+                    foreach (var group in modifiedCashEvents
+                        .Where(x => x.Policy.Treatment == ModifiedCashBudgetTreatment.IncludeInBudgetActual)
+                        .GroupBy(x => x.Mapping.BudgetVersionLineId))
                     {
                         var modifiedCashAmount = group.Sum(x =>
                             x.Ledger.EventKind == ModifiedCashLedgerEventKind.Recognition
@@ -2891,7 +2909,10 @@ namespace ApexERP.Application.Services
                 statementPeriodStart, statementPeriodEnd, true, comparable,
                 comparabilityMessage, rows, reconciliations, automaticReconciliationCandidates,
                 varianceExplanations, explanationComplete,
-                originalToFinalExplanationsComplete, financialStatementReconciliation);
+                originalToFinalExplanationsComplete, financialStatementReconciliation)
+            {
+                ModifiedCashDisclosures = modifiedCashDisclosures
+            };
         }
 
 
