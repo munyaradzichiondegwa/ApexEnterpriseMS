@@ -26,6 +26,9 @@ public sealed record UploadBankStatementRequest(
     IFormFile File);
 
 public sealed record AuthenticateBankStatementRequest(string ConfirmationReference);
+public sealed record AuthenticateBankStatementProviderRequest(
+    string ProviderCode, BankStatementOriginAuthenticationMethod AuthenticationMethod,
+    string ProviderEvidenceReference);
 public sealed record MatchBankStatementTransactionRequest(Guid BankTransactionId);
 public sealed record ExcludeBankStatementTransactionRequest(string Reason);
 
@@ -36,12 +39,15 @@ public sealed class BankStatementImportController : ApiControllerBase
     private readonly ApexErpDbContext _db;
     private readonly ApprovalChainService _approvals;
     private readonly AuditService _audit;
+    private readonly BankStatementOriginVerifierRegistry _originVerifiers;
 
-    public BankStatementImportController(ApexErpDbContext db, ApprovalChainService approvals, AuditService audit)
+    public BankStatementImportController(ApexErpDbContext db, ApprovalChainService approvals,
+        AuditService audit, BankStatementOriginVerifierRegistry originVerifiers)
     {
         _db = db;
         _approvals = approvals;
         _audit = audit;
+        _originVerifiers = originVerifiers;
     }
 
     /// <summary>Imports a strict UTF-8 CSV. The original bytes are retained and hashed, but the
@@ -194,6 +200,87 @@ public sealed class BankStatementImportController : ApiControllerBase
 
     /// <summary>Authenticates only through independent human confirmation. Trusted API and
     /// digital-signature methods remain disabled until their server-side verifiers are configured.</summary>
+    [HttpGet("authentication-providers")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public IActionResult GetConfiguredAuthenticationProviders() =>
+        Ok(_originVerifiers.GetConfiguredProviders());
+
+    /// <summary>
+    /// Authenticates a statement through a registered server-side bank API or digital-signature
+    /// verifier. No provider is enabled merely by submitting a provider code or evidence string.
+    /// </summary>
+    [HttpPost("imports/{id:guid}/authenticate-provider")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> AuthenticateProvider(
+        Guid id, AuthenticateBankStatementProviderRequest req, CancellationToken ct)
+    {
+        try
+        {
+            var batch = await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"bank-statement-batch:{CompanyId:N}:{id:N}", token);
+                var item = await _db.BankStatementImportBatches.SingleOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == CompanyId, token)
+                    ?? throw new InvalidOperationException("Bank statement import batch not found.");
+                if (item.Status != BankStatementImportStatus.PendingAuthentication ||
+                    !item.AuthenticationWorkflowId.HasValue || item.UploadedBy == UserId)
+                    throw new InvalidOperationException("An independent approver must authenticate a submitted, unauthenticated batch.");
+                if (string.IsNullOrWhiteSpace(req.ProviderEvidenceReference))
+                    throw new InvalidOperationException("A provider-side statement or verification reference is required.");
+                var workflow = await _db.WorkflowRequests.Include(x => x.Approvals).SingleOrDefaultAsync(x =>
+                    x.Id == item.AuthenticationWorkflowId.Value && x.CompanyId == CompanyId &&
+                    x.RequestType == "BankStatementImportBatch" && x.ReferenceId == item.Id &&
+                    x.Status == WorkflowStatus.Approved &&
+                    x.Approvals.Any(a => a.Approved && a.ApproverId == UserId), token)
+                    ?? throw new InvalidOperationException("An approved independent bank-confirmation workflow is required.");
+                if (workflow.SubmittedBy == UserId || item.UploadedBy == UserId)
+                    throw new InvalidOperationException("The uploader or workflow submitter cannot authenticate the statement.");
+                var bankAccount = await _db.BankAccounts.SingleAsync(x =>
+                    x.Id == item.BankAccountId && x.CompanyId == CompanyId, token);
+                var providerRequest = new BankStatementOriginVerificationRequest(
+                    CompanyId, item.BankAccountId, item.SourceInstitution, bankAccount.AccountNo,
+                    item.StatementReference, item.PeriodStart, item.PeriodEnd, item.Sha256,
+                    item.ByteLength, item.OriginalBytes, req.ProviderEvidenceReference.Trim());
+                var providerResult = await _originVerifiers.VerifyAsync(
+                    req.ProviderCode, req.AuthenticationMethod, providerRequest, token);
+                var method = req.AuthenticationMethod switch
+                {
+                    BankStatementOriginAuthenticationMethod.TrustedBankApi => BankStatementAuthenticationMethod.TrustedBankApi,
+                    BankStatementOriginAuthenticationMethod.VerifiedDigitalSignature => BankStatementAuthenticationMethod.VerifiedDigitalSignature,
+                    _ => throw new InvalidOperationException("Only configured bank API or digital-signature providers can use this endpoint.")
+                };
+                var evidenceValidation = BankStatementEvidenceValidator.Validate(
+                    new BankStatementEvidenceEnvelope(
+                        CompanyId, item.Id, bankAccount.AccountNo, item.StatementReference,
+                        item.PeriodStart, item.PeriodEnd, item.OriginalBytes, item.ByteLength,
+                        item.MediaType, item.ParserVersion, item.Sha256, method, true,
+                        providerResult.EvidenceReference),
+                    new HashSet<Guid>(), new HashSet<string>());
+                if (!evidenceValidation.IsValid)
+                    throw new InvalidOperationException(evidenceValidation.Reason);
+                item.AuthenticationMethod = req.AuthenticationMethod;
+                item.AuthenticationEvidenceReference = providerResult.EvidenceReference;
+                item.AuthenticationProviderCode = providerResult.ProviderCode;
+                item.ProviderVerifiedSha256 = providerResult.VerifiedSha256;
+                item.AuthenticatedBy = UserId;
+                item.AuthenticatedAt = DateTime.UtcNow;
+                item.Status = BankStatementImportStatus.Authenticated;
+                _audit.Record(CompanyId, UserId, "BankStatementImportBatch.ProviderAuthenticated", "Banking",
+                    nameof(BankStatementImportBatch), item.Id,
+                    new { Status = BankStatementImportStatus.PendingAuthentication },
+                    new { item.Status, item.AuthenticationMethod, item.AuthenticationProviderCode,
+                        item.AuthenticationEvidenceReference, item.ProviderVerifiedSha256,
+                        item.AuthenticatedBy, item.AuthenticatedAt });
+                await _db.SaveChangesAsync(token);
+                return item;
+            }, ct);
+            return Ok(new { batch.Id, batch.Status, batch.AuthenticationMethod,
+                batch.AuthenticationProviderCode, batch.AuthenticationEvidenceReference,
+                batch.ProviderVerifiedSha256, batch.AuthenticatedBy, batch.AuthenticatedAt });
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
     [HttpPost("imports/{id:guid}/authenticate")]
     [HasPermission(Permissions.PublicSectorBudgetOverride)]
     public async Task<IActionResult> Authenticate(Guid id, AuthenticateBankStatementRequest req, CancellationToken ct)
@@ -233,6 +320,8 @@ public sealed class BankStatementImportController : ApiControllerBase
                     throw new InvalidOperationException(evidenceValidation.Reason);
                 item.AuthenticationMethod = BankStatementOriginAuthenticationMethod.IndependentBankConfirmation;
                 item.AuthenticationEvidenceReference = req.ConfirmationReference.Trim();
+                item.AuthenticationProviderCode = null;
+                item.ProviderVerifiedSha256 = null;
                 item.AuthenticatedBy = UserId;
                 item.AuthenticatedAt = DateTime.UtcNow;
                 item.Status = BankStatementImportStatus.Authenticated;
