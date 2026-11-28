@@ -28,8 +28,7 @@ public enum ZimbabweEcotFilingStatus
     Prepared,
     Submitted,
     Acknowledged,
-    Rejected,
-    PaymentConfirmed
+    Rejected
 }
 
 /// <summary>
