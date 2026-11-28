@@ -165,43 +165,43 @@ public sealed class AddZimbabweElectronicCommerceTaxWorkflow : Migration
             });
 
         migrationBuilder.CreateIndex(
-            name: "IX_ZimbabweElectronicCommerceOperators_CompanyId_OperatorLegalName_DomicileCountryCode",
+            name: "UX_EcotOperator_CompanyNameCountry",
             table: "ZimbabweElectronicCommerceOperators",
             columns: new[] { "CompanyId", "OperatorLegalName", "DomicileCountryCode" },
             unique: true);
         migrationBuilder.CreateIndex(
-            name: "IX_ZimbabweElectronicCommerceRevenueRecords_CompanyId_OperatorId_SourceReference",
+            name: "UX_EcotRevenue_OperatorSource",
             table: "ZimbabweElectronicCommerceRevenueRecords",
             columns: new[] { "CompanyId", "OperatorId", "SourceReference" },
             unique: true);
         migrationBuilder.CreateIndex(
-            name: "IX_ZimbabweElectronicCommerceRevenueRecords_CompanyId_OperatorId_TaxYear_TaxQuarter_Status",
+            name: "IX_EcotRevenue_OperatorPeriodStatus",
             table: "ZimbabweElectronicCommerceRevenueRecords",
             columns: new[] { "CompanyId", "OperatorId", "TaxYear", "TaxQuarter", "Status" });
         migrationBuilder.CreateIndex(
-            name: "IX_ZimbabweElectronicCommerceRevenueRecords_OperatorId", table: "ZimbabweElectronicCommerceRevenueRecords",
+            name: "IX_EcotRevenue_Operator", table: "ZimbabweElectronicCommerceRevenueRecords",
             column: "OperatorId");
         migrationBuilder.CreateIndex(
-            name: "IX_ZimbabweElectronicCommerceRevenueRecords_ReversalOfId", table: "ZimbabweElectronicCommerceRevenueRecords",
+            name: "UX_EcotRevenue_Reversal", table: "ZimbabweElectronicCommerceRevenueRecords",
             column: "ReversalOfId", unique: true, filter: "\"ReversalOfId\" IS NOT NULL");
 
         migrationBuilder.CreateIndex(
-            name: "IX_ZimbabweElectronicCommerceFilings_CompanyId_OperatorId_TaxYear_TaxQuarter_ReturnVersion",
+            name: "UX_EcotFiling_OperatorPeriodVersion",
             table: "ZimbabweElectronicCommerceFilings",
             columns: new[] { "CompanyId", "OperatorId", "TaxYear", "TaxQuarter", "ReturnVersion" },
             unique: true);
         migrationBuilder.CreateIndex(
-            name: "IX_ZimbabweElectronicCommerceFilings_CompanyId_IdempotencyKey",
+            name: "UX_EcotFiling_Idempotency",
             table: "ZimbabweElectronicCommerceFilings",
             columns: new[] { "CompanyId", "IdempotencyKey" },
             unique: true);
         migrationBuilder.CreateIndex(
-            name: "IX_ZimbabweElectronicCommerceFilings_CompanyId_SubmissionReference",
+            name: "UX_EcotFiling_SubmissionReference",
             table: "ZimbabweElectronicCommerceFilings",
             columns: new[] { "CompanyId", "SubmissionReference" },
             unique: true, filter: "\"SubmissionReference\" IS NOT NULL");
         migrationBuilder.CreateIndex(
-            name: "IX_ZimbabweElectronicCommerceFilings_OperatorId",
+            name: "IX_EcotFiling_Operator",
             table: "ZimbabweElectronicCommerceFilings", column: "OperatorId");
     }
 
