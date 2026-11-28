@@ -4127,7 +4127,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("BankAccountId");
-                    b.HasIndex("ImportBatchId");
+                    b.HasIndex("ImportBatchId")
+                        .HasDatabaseName("IX_ExternalCashbookImportedTransactions_ImportBatchId");
                     b.HasIndex("CompanyId", "ImportBatchId", "Status")
                         .HasDatabaseName("IX_BankStatementTransaction_BatchStatus");
                     b.HasIndex("CompanyId", "BankAccountId", "ExternalTransactionId").IsUnique()
@@ -4181,8 +4182,10 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("CompanyId", "SourceSystemCode", "SourceAccountCode", "PeriodStart", "PeriodEnd");
-                    b.HasIndex("CompanyId", "SourceSystemCode", "SourceAccountCode", "StatementReference").IsUnique();
+                    b.HasIndex("CompanyId", "SourceSystemCode", "SourceAccountCode", "PeriodStart", "PeriodEnd")
+                        .HasDatabaseName("IX_ExternalCashbookBatch_SourcePeriod");
+                    b.HasIndex("CompanyId", "SourceSystemCode", "SourceAccountCode", "StatementReference").IsUnique()
+                        .HasDatabaseName("UX_ExternalCashbookBatch_StatementIdentity");
                     b.ToTable("ExternalCashbookImportBatches", t =>
                         {
                             t.HasCheckConstraint("CK_ExternalCashbookBatch_Period", "\"PeriodEnd\" > \"PeriodStart\"");
@@ -4224,11 +4227,15 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("ImportBatchId");
-                    b.HasIndex("CompanyId", "ImportBatchId", "Status");
-                    b.HasIndex("CompanyId", "ImportBatchId", "ExternalTransactionId").IsUnique();
-                    b.HasIndex("CompanyId", "ImportBatchId", "TransactionFingerprint").IsUnique();
+                    b.HasIndex("CompanyId", "ImportBatchId", "Status")
+                        .HasDatabaseName("IX_ExternalCashbookTransaction_BatchStatus");
+                    b.HasIndex("CompanyId", "ImportBatchId", "ExternalTransactionId").IsUnique()
+                        .HasDatabaseName("UX_ExternalCashbookTransaction_ExternalIdentity");
+                    b.HasIndex("CompanyId", "ImportBatchId", "TransactionFingerprint").IsUnique()
+                        .HasDatabaseName("UX_ExternalCashbookTransaction_Fingerprint");
                     b.HasIndex("MatchedBankTransactionId").IsUnique()
-                        .HasFilter("\"MatchedBankTransactionId\" IS NOT NULL");
+                        .HasFilter("\"MatchedBankTransactionId\" IS NOT NULL")
+                        .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedBankTransaction");
                     b.ToTable("ExternalCashbookImportedTransactions", t =>
                         {
                             t.HasCheckConstraint("CK_ExternalCashbookTransaction_Amounts", "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)");
