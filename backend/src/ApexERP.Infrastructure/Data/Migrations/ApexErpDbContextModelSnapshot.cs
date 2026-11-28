@@ -25,15 +25,18 @@ namespace ApexERP.Infrastructure.Data.Migrations
             modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweElectronicCommerceRevenueRecord", b =>
                 {
                     b.HasOne("ApexERP.Domain.Entities.ZimbabweElectronicCommerceOperator", null)
-                        .WithMany().HasForeignKey("OperatorId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                        .WithMany().HasForeignKey("OperatorId").OnDelete(DeleteBehavior.Restrict).IsRequired()
+                        .HasConstraintName("FK_ZimbabweEcotRevenue_Operator");
                     b.HasOne("ApexERP.Domain.Entities.ZimbabweElectronicCommerceRevenueRecord", null)
-                        .WithMany().HasForeignKey("ReversalOfId").OnDelete(DeleteBehavior.Restrict);
+                        .WithMany().HasForeignKey("ReversalOfId").OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ZimbabweEcotRevenue_Reversal");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweElectronicCommerceFiling", b =>
                 {
                     b.HasOne("ApexERP.Domain.Entities.ZimbabweElectronicCommerceOperator", null)
-                        .WithMany().HasForeignKey("OperatorId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                        .WithMany().HasForeignKey("OperatorId").OnDelete(DeleteBehavior.Restrict).IsRequired()
+                        .HasConstraintName("FK_ZimbabweEcotFiling_Operator");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweDswtFiling", b =>
@@ -194,7 +197,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
                     b.HasIndex("CompanyId", "OperatorId", "SourceReference").IsUnique();
-                    b.HasIndex("CompanyId", "OperatorId", "TaxYear", "TaxQuarter", "Status");
+                    b.HasIndex("CompanyId", "OperatorId", "TaxYear", "TaxQuarter", "Status")
+                        .HasDatabaseName("IX_EcotRevenue_Company_Operator_Period_Status");
                     b.HasIndex("OperatorId");
                     b.HasIndex("ReversalOfId").IsUnique().HasFilter("\"ReversalOfId\" IS NOT NULL");
                     b.ToTable("ZimbabweElectronicCommerceRevenueRecords", t =>
