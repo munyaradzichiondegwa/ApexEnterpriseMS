@@ -53,7 +53,7 @@ Each transaction row must include:
 - debit and credit amounts (non-negative; exactly one side must be positive);
 - currency;
 - external account/code and any source dimensions supplied by the ledger;
-- reversal indicator and original transaction ID for reversals;
+- reversal indicator and original transaction ID for reversals. The current importer requires the original to exist in the same or a prior accepted import, permits only one full reversal per original, and rejects partial reversals; partial reversal support requires a separately approved allocation model;
 - source line number.
 
 Rows with missing identities, ambiguous signs, unsupported currencies, out-of-period dates, duplicate IDs, or inconsistent reversal references must be rejected or quarantined. No silent row dropping or inferred transaction identity is permitted.
