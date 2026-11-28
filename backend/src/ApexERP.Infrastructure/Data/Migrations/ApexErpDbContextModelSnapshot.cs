@@ -4151,6 +4151,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
                     b.Property<Guid>("CompanyId").HasColumnType("uuid");
                     b.Property<Guid?>("ExpectedCashSourceId").HasColumnType("uuid");
+                    b.Property<string>("SourceLedgerIdentifier").IsRequired().HasMaxLength(160).HasColumnType("character varying(160)");
                     b.Property<string>("SourceSystemCode").IsRequired().HasMaxLength(80).HasColumnType("character varying(80)");
                     b.Property<string>("SourceSystemName").IsRequired().HasMaxLength(160).HasColumnType("character varying(160)");
                     b.Property<string>("SourceAccountCode").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
