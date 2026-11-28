@@ -22,6 +22,13 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.PublicSectorGoodsReceiptAcceptance", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.GoodsReceiptLine", null)
+                        .WithMany().HasForeignKey("GoodsReceiptLineId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.ZimbabweElectronicCommerceRevenueRecord", b =>
                 {
                     b.HasOne("ApexERP.Domain.Entities.ZimbabweElectronicCommerceOperator", null)
@@ -273,6 +280,30 @@ namespace ApexERP.Infrastructure.Data.Migrations
                             t.HasCheckConstraint("CK_ZimbabweEcotFilings_Period", "\"TaxYear\" >= 2026 AND \"TaxQuarter\" BETWEEN 1 AND 4 AND \"ReturnVersion\" >= 1 AND \"Currency\" = 'USD'");
                             t.HasCheckConstraint("CK_ZimbabweEcotFilings_Amounts", "\"GrossRevenue\" >= 0 AND \"TaxableGrossRevenue\" >= 0 AND \"ExcludedRevenue\" >= 0 AND \"LegacyRevenuePendingReview\" >= 0 AND \"TaxAmount\" >= 0 AND \"RevenueCount\" >= 0 AND \"TaxableRecordCount\" >= 0 AND \"ExcludedRecordCount\" >= 0 AND \"LegacyReviewCount\" >= 0");
                             t.HasCheckConstraint("CK_ZimbabweEcotFilings_Hash", "char_length(\"PayloadSha256\") = 64 AND char_length(\"IdempotencyKey\") = 64");
+                        });
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.PublicSectorGoodsReceiptAcceptance", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("GoodsReceiptLineId").HasColumnType("uuid");
+                    b.Property<decimal>("AcceptedQuantity").HasColumnType("numeric(20,6)");
+                    b.Property<decimal>("RejectedQuantity").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("AcceptedBy").HasColumnType("uuid");
+                    b.Property<DateTime>("AcceptedAt").HasColumnType("timestamp with time zone");
+                    b.Property<string>("EvidenceReference").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "GoodsReceiptLineId").IsUnique()
+                        .HasDatabaseName("UX_PublicSectorGoodsReceiptAcceptance_Line");
+                    b.HasIndex("GoodsReceiptLineId");
+                    b.ToTable("PublicSectorGoodsReceiptAcceptances", t =>
+                        {
+                            t.HasCheckConstraint("CK_PublicSectorGoodsReceiptAcceptance_Evidence", "\"AcceptedQuantity\" >= 0 AND \"RejectedQuantity\" >= 0 AND \"AcceptedQuantity\" + \"RejectedQuantity\" > 0 AND length(trim(\"EvidenceReference\")) > 0 AND \"AcceptedBy\" <> '00000000-0000-0000-0000-000000000000'");
                         });
                 });
 
