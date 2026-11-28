@@ -2503,25 +2503,15 @@ namespace ApexERP.Tests
                 .SingleAsync(x => x.CompanyId == companyId && x.ExternalTransactionId == "TX-3");
             var reversalId = reversal.Id;
 
-            // Exercise the positive-actual guard against an otherwise eligible imported reversal.
-            // Restore the independently reviewed exclusion immediately afterwards so the source
-            // population remains complete and the later certification checks its normal controls.
-            reversal.Status = ExternalCashbookTransactionStatus.Imported;
-            reversal.ExcludedBy = null;
-            reversal.ExcludedAt = null;
-            reversal.ExclusionReason = null;
-            await ctx.SaveChangesAsync();
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            // Exercise the positive-actual guard while preserving the independently reviewed,
+            // terminal exclusion. The source row must never be reopened merely to test the guard.
+            var reversalError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId, budgetLineId,
                     PublicSectorBudgetActualEventKind.CashPayment,
                     PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction, reversalId,
                     new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc),
                     CashFlowCategory.Operating, preparerId));
-            reversal.Status = ExternalCashbookTransactionStatus.Excluded;
-            reversal.ExcludedBy = actualCertifierId;
-            reversal.ExcludedAt = DateTime.UtcNow;
-            reversal.ExclusionReason = "Reversal requires a signed reversal chain not yet supported by IPSAS 24 actuals";
-            await ctx.SaveChangesAsync();
+            Assert.Contains("reversal", reversalError.Message, StringComparison.OrdinalIgnoreCase);
 
             var submission = await service.CreateCashSourceSubmissionAsync(companyId, registration.Id,
                 3, 90m, 100m, 110m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
