@@ -150,8 +150,9 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
 
                 SELECT t.*, b."Status" AS batch_status, b."SourceSystemCode" AS source_system,
                        b."SourceLedgerIdentifier" AS ledger_id, b."SourceAccountCode" AS account_code,
-                       b."CreditsIncreaseBalance" AS credits_increase, b."UploadedBy" AS uploader_id,
-                       b."IndependentlyReviewedBy" AS authenticator_id,
+                       b."CreditsIncreaseBalance" AS credits_increase, b."Currency" AS batch_currency,
+                       b."PeriodStart" AS period_start, b."PeriodEnd" AS period_end,
+                       b."UploadedBy" AS uploader_id, b."IndependentlyReviewedBy" AS authenticator_id,
                        b."ReviewWorkflowId" AS source_workflow_id,
                        b."IndependentEvidenceReference" AS source_auth_evidence
                   INTO incoming
