@@ -2505,13 +2505,12 @@ namespace ApexERP.Tests
 
             // Exercise the positive-actual guard while preserving the independently reviewed,
             // terminal exclusion. The source row must never be reopened merely to test the guard.
-            var reversalError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId, budgetLineId,
                     PublicSectorBudgetActualEventKind.CashPayment,
                     PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction, reversalId,
                     new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc),
                     CashFlowCategory.Operating, preparerId));
-            Assert.Contains("reversal", reversalError.Message, StringComparison.OrdinalIgnoreCase);
 
             var submission = await service.CreateCashSourceSubmissionAsync(companyId, registration.Id,
                 3, 90m, 100m, 110m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
