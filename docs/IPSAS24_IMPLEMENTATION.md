@@ -9,6 +9,10 @@
 - Zimbabwe Treasury requires the comparison to be presented as a separate additional financial statement and on a basis comparable to the budget. Appendix 5 of the available ZFRM specifies the Notes and Comment Ref columns as well as original, final, comparable actual and difference columns. ApexERP captures explicit note references on budget lines and comment references on variance explanations. See [Zimbabwe Financial Reporting Manual — section 4.6 and Appendix 5](https://zimtreasury.co.zw/wp-content/uploads/2025/03/zfrm-soft-copy-1-1.pdf) and [Treasury Circular No. 3 of 2025, Appendix 5](https://zimtreasury.co.zw/wp-content/uploads/2025/03/Treasury-Circular-No-3-of-2025-on-2024-IPSAS-Transitional-Financial-Statements-1.pdf).
 - IPSAS 24 material-variance explanations include changes from original to final budget and final budget to actual. Budget basis, classification basis, reporting period and entities covered must be disclosed.
 
+## Latest branch verification — 28 November 2026
+
+The current PR head is `8bfeaecea20bb2e8680cdb7914039681912876d5`. GitHub Actions run [#46169962340](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46169962340) completed successfully for all three jobs: EF Core migration drift and clean PostgreSQL installation/hardening; backend build and PostgreSQL integration tests; and frontend type-check, tests, production build and dependency audit. This run includes the period-continuity and independently reason-coded external-cashbook exclusion changes. It verifies the feature-branch code at this commit only; it is not a production migration, source-owner verification, Treasury approval, independent assurance or statutory issue approval.
+
 ## Current implementation status — 28 November 2026
 
 **This section supersedes older phase-status statements later in this document.** The feature branch now contains a broader IPSAS 24 implementation than the historical notes below describe. It is not yet a complete statutory-release certification.
