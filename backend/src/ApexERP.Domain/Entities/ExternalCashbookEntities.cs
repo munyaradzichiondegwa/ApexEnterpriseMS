@@ -12,6 +12,7 @@ public enum ExternalCashbookTransactionStatus { Imported, MatchedToBank, Exclude
 /// </summary>
 public sealed class ExternalCashbookImportBatch : TenantEntity
 {
+    public Guid? ExpectedCashSourceId { get; set; }
     public string SourceSystemCode { get; set; } = string.Empty;
     public string SourceSystemName { get; set; } = string.Empty;
     public string SourceAccountCode { get; set; } = string.Empty;
