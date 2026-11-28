@@ -69,6 +69,7 @@ ApexERP runs real, working business logic across all 16 core ERP modules, not UI
 - [Security and Multi-Tenancy](#security-and-multi-tenancy)
 - [Roles and Permissions](#roles-and-permissions)
 - [Accounting Controls](#accounting-controls)
+- [Public Sector Cashbook and IPSAS 24 Controls](#public-sector-cashbook-and-ipsas-24-controls)
 - [Testing](#testing)
 - [Regulatory Compliance](#regulatory-compliance)
 - [External Integrations](#external-integrations)
@@ -158,6 +159,20 @@ To explore the API, run the stack locally (see [Getting Started](#getting-starte
 ### Controls, Automation and Operations
 - New screens: Accounting Automation, Payables Controls, Receivables Controls, Reconciliation, Period Close, Audit Workspace, Governance and Approvals, Integrations and Jobs, Account Security, and an executive dashboard on the Dashboard page
 - Upgrade, configuration, backup and recovery, monitoring and runbook guidance (see [Operations and Documentation](#operations-and-documentation))
+
+---
+
+## Public Sector Cashbook and IPSAS 24 Controls
+
+ApexERP supports controlled reconciliation of imported public-sector cashbook evidence and the identification of internal transfers between independently sourced cashbook records.
+
+- **Source-batch authentication.** Each imported cashbook batch must retain its independent evidence reference, review workflow, reviewer identity, source account identity, currency, and reporting period. The reviewer must be separate from the uploader.
+- **Two-leg transfer evidence.** A proposed internal transfer must identify one outgoing and one incoming imported transaction. Both records must agree on the exact transfer reference, positive amount, currency, registered source account, and authenticated reporting period. Reversal rows and already-consumed source rows are not eligible.
+- **Independent decision.** Approval or rejection requires an active company user assigned through the workflow. The proposer and anyone who uploaded, authenticated, matched, or excluded either source row is disqualified from deciding the pair. A decision comment and workflow approval evidence are retained for audit.
+- **No premature budget recognition.** Pending proposals are not certified as transfers or treated as budget actuals. Approved pairs remain internal transfers; their source rows cannot also be captured as expenditure or revenue budget actuals.
+- **Concurrency and database safeguards.** Pair proposals and decisions are serialised against source reconciliation. PostgreSQL constraints and trigger guards protect pair uniqueness, valid decision states, source-row eligibility, and source evidence integrity.
+
+These controls support IPSAS 24 budget presentation and reconciliation workflows; they do not by themselves certify an entity's Statement of Comparison of Budget and Actual Amounts. Certification still depends on complete source registers, independently reviewed exclusions, reconciled live populations, and the applicable approval and attestation evidence.
 
 ---
 
@@ -393,7 +408,7 @@ cd frontend && npm test && npm run typecheck
 ./scripts/smoke-test.sh
 ```
 
-The integration tests create a throw-away database per test, apply the real migrations to it, and cover tenant isolation, PostgreSQL RLS under a non-owner/non-`BYPASSRLS` role, concurrent numbering, atomic and single reversal, reports, the approval workflow, period locking and ledger immutability. They are skipped when `APEX_TEST_DB` is not set. The connection user must be allowed to create databases and roles (`CREATEDB` and `CREATEROLE`, or a superuser). GitHub Actions runs these tests against an isolated PostgreSQL service.
+The integration tests create a throw-away database per test and apply the real migrations to it. Coverage includes tenant isolation, PostgreSQL RLS under a non-owner/non-`BYPASSRLS` role, concurrent numbering, atomic and single reversal, reports, approval workflows, period locking, ledger immutability, and the public-sector cashbook transfer-pair persistence and source-row protection regression cases. They are skipped when `APEX_TEST_DB` is not set. The connection user must be allowed to create databases and roles (`CREATEDB` and `CREATEROLE`, or a superuser). GitHub Actions runs these tests against an isolated PostgreSQL service.
 
 ---
 
