@@ -112,6 +112,37 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     x.CompanyId == CompanyId && previousBatches.Contains(x.ImportBatchId) &&
                     (externalIds.Contains(x.ExternalTransactionId) || fingerprints.Contains(x.TransactionFingerprint)), token))
                     throw new InvalidOperationException("The source account has already supplied one or more transaction identifiers or fingerprints.");
+                var reversalRows = parsed.Transactions.Where(x => x.IsReversal).ToArray();
+                if (reversalRows.Length > 0)
+                {
+                    var originalIds = reversalRows.Select(x => x.OriginalTransactionId!).Distinct().ToArray();
+                    var priorOriginals = previousBatches.Length == 0
+                        ? new List<ExternalCashbookImportedTransaction>()
+                        : await _db.ExternalCashbookImportedTransactions.Where(x =>
+                            x.CompanyId == CompanyId && previousBatches.Contains(x.ImportBatchId) &&
+                            originalIds.Contains(x.ExternalTransactionId)).ToListAsync(token);
+                    var priorReversals = previousBatches.Length == 0
+                        ? new List<ExternalCashbookImportedTransaction>()
+                        : await _db.ExternalCashbookImportedTransactions.Where(x =>
+                            x.CompanyId == CompanyId && previousBatches.Contains(x.ImportBatchId) &&
+                            x.IsReversal && originalIds.Contains(x.OriginalTransactionId!)).ToListAsync(token);
+                    var currentById = parsed.Transactions.ToDictionary(x => x.ExternalTransactionId, StringComparer.Ordinal);
+                    foreach (var reversal in reversalRows)
+                    {
+                        var originalId = reversal.OriginalTransactionId!;
+                        if (priorReversals.Any(x => x.OriginalTransactionId == originalId))
+                            throw new InvalidOperationException($"Reversal {reversal.ExternalTransactionId} attempts to reverse a transaction that was already reversed.");
+                        ParsedExternalCashbookRow? currentOriginal = currentById.TryGetValue(originalId, out var found)
+                            ? found : null;
+                        var priorOriginal = priorOriginals.SingleOrDefault(x => x.ExternalTransactionId == originalId);
+                        var originalIsReversal = currentOriginal?.IsReversal ?? priorOriginal?.IsReversal ?? false;
+                        var originalDebit = currentOriginal?.Debit ?? priorOriginal?.Debit;
+                        var originalCredit = currentOriginal?.Credit ?? priorOriginal?.Credit;
+                        if (originalDebit == null || originalCredit == null || originalIsReversal ||
+                            reversal.Debit != originalCredit.Value || reversal.Credit != originalDebit.Value)
+                            throw new InvalidOperationException($"Reversal {reversal.ExternalTransactionId} must reference an existing, unreversed source transaction and fully reverse its debit/credit amounts. Partial reversals are not supported by this import version.");
+                    }
+                }
 
                 var item = new ExternalCashbookImportBatch
                 {
