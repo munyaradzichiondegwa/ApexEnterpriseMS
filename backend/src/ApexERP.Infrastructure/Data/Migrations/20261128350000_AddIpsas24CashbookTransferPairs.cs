@@ -116,6 +116,9 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                   JOIN "ExternalCashbookImportBatches" b ON b."Id" = t."ImportBatchId" AND b."CompanyId" = t."CompanyId"
                  WHERE t."Id" = NEW."FromTransactionId" AND t."CompanyId" = NEW."CompanyId"
                  FOR SHARE OF t, b;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'The outgoing transfer leg is not in this company';
+                END IF;
 
                 SELECT t.*, b."Status" AS batch_status, b."SourceSystemCode" AS source_system,
                        b."SourceLedgerIdentifier" AS ledger_id, b."SourceAccountCode" AS account_code,
@@ -126,9 +129,8 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                   JOIN "ExternalCashbookImportBatches" b ON b."Id" = t."ImportBatchId" AND b."CompanyId" = t."CompanyId"
                  WHERE t."Id" = NEW."ToTransactionId" AND t."CompanyId" = NEW."CompanyId"
                  FOR SHARE OF t, b;
-
-                IF outgoing."Id" IS NULL OR incoming."Id" IS NULL THEN
-                    RAISE EXCEPTION 'Both transfer legs must belong to the same company';
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'The incoming transfer leg is not in this company';
                 END IF;
                 IF outgoing.batch_status <> 1 OR incoming.batch_status <> 1 OR
                    outgoing."Status" <> 0 OR incoming."Status" <> 0 OR
@@ -147,16 +149,11 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                    outgoing.account_code = incoming.account_code THEN
                     RAISE EXCEPTION 'A transfer must connect two distinct cashbook accounts';
                 END IF;
-                IF outgoing.credits_increase THEN
-                    IF outgoing."Debit" <> NEW."Amount" OR outgoing."Credit" <> 0 OR
-                       incoming."Credit" <> NEW."Amount" OR incoming."Debit" <> 0 THEN
-                        RAISE EXCEPTION 'Transfer legs must have opposite cash-flow directions';
-                    END IF;
-                ELSE
-                    IF outgoing."Credit" <> NEW."Amount" OR outgoing."Debit" <> 0 OR
-                       incoming."Debit" <> NEW."Amount" OR incoming."Credit" <> 0 THEN
-                        RAISE EXCEPTION 'Transfer legs must have opposite cash-flow directions';
-                    END IF;
+                IF (outgoing.credits_increase AND (outgoing."Debit" <> NEW."Amount" OR outgoing."Credit" <> 0)) OR
+                   (NOT outgoing.credits_increase AND (outgoing."Credit" <> NEW."Amount" OR outgoing."Debit" <> 0)) OR
+                   (incoming.credits_increase AND (incoming."Credit" <> NEW."Amount" OR incoming."Debit" <> 0)) OR
+                   (NOT incoming.credits_increase AND (incoming."Debit" <> NEW."Amount" OR incoming."Credit" <> 0)) THEN
+                    RAISE EXCEPTION 'Transfer legs must have opposite cash-flow directions under each account balance convention';
                 END IF;
                 IF outgoing.uploader_id = NEW."ProposedBy" OR incoming.uploader_id = NEW."ProposedBy" OR
                    outgoing.authenticator_id = NEW."ProposedBy" OR incoming.authenticator_id = NEW."ProposedBy" THEN
@@ -168,8 +165,6 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                      WHERE p."CompanyId" = NEW."CompanyId" AND p."Status" <> 2
                        AND p."Id" <> NEW."Id"
                        AND (p."FromTransactionId" IN (NEW."FromTransactionId", NEW."ToTransactionId")
-                         OR p."ToTransactionId" IN (NEW."FromTransactionId", NEW."ToTransactionId")
-                         OR p."FromTransactionId" IN (NEW."FromTransactionId", NEW."ToTransactionId")
                          OR p."ToTransactionId" IN (NEW."FromTransactionId", NEW."ToTransactionId"))
                 ) INTO existing_pair;
                 IF existing_pair THEN
@@ -211,6 +206,8 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                     END IF;
                 ELSE
                     IF NEW."RejectedBy" IS NULL OR NEW."RejectedAt" IS NULL OR
+                       NEW."RejectedBy" = NEW."ProposedBy" OR
+                       NEW."RejectedBy" IN (outgoing.uploader_id, incoming.uploader_id, outgoing.authenticator_id, incoming.authenticator_id) OR
                        NOT EXISTS (SELECT 1 FROM "WorkflowApprovals" a
                                     WHERE a."CompanyId" = NEW."CompanyId" AND a."WorkflowRequestId" = NEW."WorkflowRequestId"
                                       AND a."ApproverId" = NEW."RejectedBy" AND a."Approved" = false) THEN
@@ -240,7 +237,10 @@ public sealed class AddIpsas24CashbookTransferPairs : Migration
                 ) THEN
                     RAISE EXCEPTION 'A source row in an approved transfer pair cannot change its reconciliation disposition';
                 END IF;
-                RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
+                IF TG_OP = 'DELETE' THEN
+                    RETURN OLD;
+                END IF;
+                RETURN NEW;
             END;
             $cashbook_transfer_source$ LANGUAGE plpgsql;
 
