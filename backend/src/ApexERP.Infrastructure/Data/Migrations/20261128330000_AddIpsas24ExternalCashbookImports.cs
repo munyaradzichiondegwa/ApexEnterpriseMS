@@ -118,8 +118,6 @@ public sealed class AddIpsas24ExternalCashbookImports : Migration
             new[] { "CompanyId", "ImportBatchId", "TransactionFingerprint" }, unique: true);
         migrationBuilder.CreateIndex("UX_ExternalCashbookTransaction_MatchedBankTransaction", "ExternalCashbookImportedTransactions",
             "MatchedBankTransactionId", unique: true, filter: "\"MatchedBankTransactionId\" IS NOT NULL");
-        migrationBuilder.CreateIndex("IX_ExternalCashbookTransaction_MatchedBankTransactionId",
-            "ExternalCashbookImportedTransactions", "MatchedBankTransactionId");
         migrationBuilder.CreateIndex("IX_ExternalCashbookImportBatch_ImportBatchId", "ExternalCashbookImportedTransactions", "ImportBatchId");
     }
 
