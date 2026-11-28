@@ -4150,6 +4150,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
                     b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid?>("ExpectedCashSourceId").HasColumnType("uuid");
                     b.Property<string>("SourceSystemCode").IsRequired().HasMaxLength(80).HasColumnType("character varying(80)");
                     b.Property<string>("SourceSystemName").IsRequired().HasMaxLength(160).HasColumnType("character varying(160)");
                     b.Property<string>("SourceAccountCode").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
@@ -4181,6 +4182,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
+                    b.HasIndex("CompanyId", "ExpectedCashSourceId")
+                        .HasDatabaseName("IX_ExternalCashbookBatch_ExpectedCashSource");
                     b.HasIndex("CompanyId", "SourceSystemCode", "SourceAccountCode", "PeriodStart", "PeriodEnd")
                         .HasDatabaseName("IX_ExternalCashbookBatch_SourcePeriod");
                     b.HasIndex("CompanyId", "SourceSystemCode", "SourceAccountCode", "StatementReference").IsUnique()
@@ -4457,6 +4460,18 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<string>("SourceCode").IsRequired().HasColumnType("text");
                     b.Property<string>("SourceName").IsRequired().HasColumnType("text");
                     b.Property<string>("SourceIdentifier").HasColumnType("text");
+                    b.Property<string>("ExternalSourceSystemCode").HasMaxLength(80).HasColumnType("character varying(80)");
+                    b.Property<string>("ExternalLedgerIdentifier").HasMaxLength(160).HasColumnType("character varying(160)");
+                    b.Property<string>("ExternalAccountCode").HasMaxLength(100).HasColumnType("character varying(100)");
+                    b.Property<string>("ExternalCurrency").HasMaxLength(3).HasColumnType("character varying(3)");
+                    b.Property<bool?>("ExternalCreditsIncreaseBalance").HasColumnType("boolean");
+                    b.Property<string>("SourceOwnerName").HasMaxLength(160).HasColumnType("character varying(160)");
+                    b.Property<string>("SourceOwnerRole").HasMaxLength(120).HasColumnType("character varying(120)");
+                    b.Property<string>("SourceOwnerWorkContact").HasMaxLength(200).HasColumnType("character varying(200)");
+                    b.Property<string>("SourceOwnerAuthorityEvidenceReference").HasMaxLength(1000).HasColumnType("character varying(1000)");
+                    b.Property<string>("SourceOwnerAuthorityReviewStatus").IsRequired().HasMaxLength(40).HasColumnType("character varying(40)");
+                    b.Property<Guid?>("SourceOwnerAuthorityReviewedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("SourceOwnerAuthorityReviewedAt").HasColumnType("timestamp with time zone");
                     b.Property<bool>("IsRequired").HasColumnType("boolean");
                     b.Property<DateTime>("EffectiveFrom").HasColumnType("timestamp with time zone");
                     b.Property<DateTime>("EffectiveTo").HasColumnType("timestamp with time zone");
@@ -4476,6 +4491,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("PublicSectorExpectedCashSources", t =>
                         {
                             t.HasCheckConstraint("CK_PublicSectorExpectedCashSource_Period", "\"EffectiveTo\" > \"EffectiveFrom\"");
+                            t.HasCheckConstraint("CK_ExpectedCashSource_ExternalRegistration",
+                                "(\"SourceKind\" <> 'ExternalCashbook') OR (length(trim(\"ExternalSourceSystemCode\")) > 0 AND length(trim(\"ExternalLedgerIdentifier\")) > 0 AND length(trim(\"ExternalAccountCode\")) > 0 AND char_length(\"ExternalCurrency\") = 3 AND \"ExternalCreditsIncreaseBalance\" IS NOT NULL AND length(trim(\"SourceOwnerName\")) > 0 AND length(trim(\"SourceOwnerRole\")) > 0 AND length(trim(\"SourceOwnerWorkContact\")) > 0 AND length(trim(\"SourceOwnerAuthorityEvidenceReference\")) > 0)");
                         });
                 });
 
@@ -8653,6 +8670,14 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .WithMany().HasForeignKey("MatchedBankTransactionId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("FK_BankStatementTransaction_MatchedBankTransaction");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ExternalCashbookImportBatch", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.PublicSectorExpectedCashSource", null)
+                        .WithMany().HasForeignKey("ExpectedCashSourceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ExternalCashbookBatch_ExpectedCashSource");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ExternalCashbookImportedTransaction", b =>
