@@ -21,6 +21,7 @@ public sealed record UploadExternalCashbookRequest(
     decimal TotalDebits,
     decimal TotalCredits,
     int TransactionCount,
+    bool CreditsIncreaseBalance,
     IFormFile File);
 
 public sealed record ReviewExternalCashbookRequest(string EvidenceReference);
@@ -69,7 +70,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             var bytes = stream.ToArray();
             var currency = req.Currency?.Trim().ToUpperInvariant() ?? string.Empty;
             var parsed = ExternalCashbookCsvParser.Parse(bytes, currency, req.PeriodStart, req.PeriodEnd,
-                req.TotalDebits, req.TotalCredits, req.OpeningBalance, req.ClosingBalance, req.TransactionCount);
+                req.TotalDebits, req.TotalCredits, req.OpeningBalance, req.ClosingBalance, req.TransactionCount, req.CreditsIncreaseBalance);
             var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
             var mediaType = string.IsNullOrWhiteSpace(req.File.ContentType) ? "text/csv" : req.File.ContentType.Trim();
             var fileName = Path.GetFileName(req.File.FileName.Replace((char)92, '/'));
@@ -115,6 +116,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     SourceAccountCode = accountCode,
                     StatementReference = req.StatementReference.Trim(),
                     Currency = currency,
+                    CreditsIncreaseBalance = req.CreditsIncreaseBalance,
                     PeriodStart = req.PeriodStart,
                     PeriodEnd = req.PeriodEnd,
                     OpeningBalance = req.OpeningBalance,
@@ -322,7 +324,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             .ToListAsync(ct);
         return Ok(new { batch.Id, batch.SourceSystemCode, batch.SourceSystemName,
             batch.SourceAccountCode, batch.StatementReference, batch.Currency,
-            batch.PeriodStart, batch.PeriodEnd, batch.OpeningBalance, batch.ClosingBalance,
+            batch.CreditsIncreaseBalance, batch.PeriodStart, batch.PeriodEnd, batch.OpeningBalance, batch.ClosingBalance,
             batch.TotalDebits, batch.TotalCredits, batch.TransactionCount, batch.Sha256,
             batch.ByteLength, batch.ParserVersion, batch.Status,
             batch.IndependentEvidenceReference, batch.IndependentlyReviewedBy,
