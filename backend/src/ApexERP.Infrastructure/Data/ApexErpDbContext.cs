@@ -528,10 +528,10 @@ namespace ApexERP.Infrastructure.Data
             });
             modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x =>
                 new { x.CompanyId, x.OperatorId, x.SourceReference }).IsUnique()
-                .HasDatabaseName("UX_EcotRevenue_Operator_Source");
+                .HasDatabaseName("UX_EcotRevenue_OperatorSource");
             modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().HasIndex(x =>
                 new { x.CompanyId, x.OperatorId, x.TaxYear, x.TaxQuarter, x.Status })
-                .HasDatabaseName("IX_EcotRevenue_Company_Operator_Period_Status");
+                .HasDatabaseName("IX_EcotRevenue_OperatorPeriodStatus");
             modelBuilder.Entity<ZimbabweElectronicCommerceRevenueRecord>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_ZimbabweEcotRevenue_Amounts",
