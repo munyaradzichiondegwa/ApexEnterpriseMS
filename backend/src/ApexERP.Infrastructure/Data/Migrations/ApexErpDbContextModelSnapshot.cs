@@ -4484,7 +4484,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasFilter(@"""Status"" <> 2")
                         .HasDatabaseName("UX_ExternalCashbookTransferPair_From_Active");
                     b.HasIndex("CompanyId", "ToTransactionId").IsUnique()
-                        .HasFilter("\\"Status\\" <> 2")
+                        .HasFilter(@"""Status"" <> 2")
                         .HasDatabaseName("UX_ExternalCashbookTransferPair_To_Active");
                     b.HasIndex("CompanyId", "WorkflowRequestId").IsUnique()
                         .HasDatabaseName("UX_ExternalCashbookTransferPair_Workflow");
