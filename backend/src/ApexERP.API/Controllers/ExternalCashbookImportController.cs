@@ -1,0 +1,271 @@
+using System.Security.Cryptography;
+using ApexERP.API.Authorization;
+using ApexERP.Application.Services;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexERP.API.Controllers;
+
+public sealed record UploadExternalCashbookRequest(
+    string SourceSystemCode,
+    string SourceSystemName,
+    string SourceAccountCode,
+    string StatementReference,
+    string Currency,
+    DateTime PeriodStart,
+    DateTime PeriodEnd,
+    decimal OpeningBalance,
+    decimal ClosingBalance,
+    decimal TotalDebits,
+    decimal TotalCredits,
+    int TransactionCount,
+    IFormFile File);
+
+public sealed record ReviewExternalCashbookRequest(string EvidenceReference);
+
+/// <summary>
+/// Imports a separately maintained cashbook or subledger as evidence only. Authenticated
+/// source rows are not automatically IPSAS 24 actuals and are not added to the bank/AR/AP
+/// source population. A later reconciliation and allocation workflow must explicitly do that.
+/// </summary>
+[Route("api/v1/ipsas24/external-cashbooks")]
+public sealed class ExternalCashbookImportController : ApiControllerBase
+{
+    private const long MaxUploadBytes = 20 * 1024 * 1024;
+    private readonly ApexErpDbContext _db;
+    private readonly ApprovalChainService _approvals;
+    private readonly AuditService _audit;
+
+    public ExternalCashbookImportController(ApexErpDbContext db, ApprovalChainService approvals, AuditService audit)
+    {
+        _db = db;
+        _approvals = approvals;
+        _audit = audit;
+    }
+
+    [HttpPost("imports")]
+    [Consumes("multipart/form-data")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> Upload([FromForm] UploadExternalCashbookRequest req, CancellationToken ct)
+    {
+        if (req.File == null || req.File.Length <= 0 || req.File.Length > MaxUploadBytes)
+            return BadRequest(new { error = "Upload a non-empty cashbook CSV no larger than 20 MB." });
+        if (req.PeriodStart.Kind != DateTimeKind.Utc || req.PeriodEnd.Kind != DateTimeKind.Utc ||
+            req.PeriodStart >= req.PeriodEnd)
+            return BadRequest(new { error = "Cashbook period boundaries must be valid UTC timestamps." });
+        if (string.IsNullOrWhiteSpace(req.SourceSystemCode) || req.SourceSystemCode.Trim().Length > 80 ||
+            string.IsNullOrWhiteSpace(req.SourceSystemName) || req.SourceSystemName.Trim().Length > 160 ||
+            string.IsNullOrWhiteSpace(req.SourceAccountCode) || req.SourceAccountCode.Trim().Length > 100 ||
+            string.IsNullOrWhiteSpace(req.StatementReference) || req.StatementReference.Trim().Length > 160)
+            return BadRequest(new { error = "Source system code/name, account code and statement reference are required and must fit their documented limits." });
+
+        try
+        {
+            await using var stream = new MemoryStream((int)req.File.Length);
+            await req.File.CopyToAsync(stream, ct);
+            var bytes = stream.ToArray();
+            var currency = req.Currency?.Trim().ToUpperInvariant() ?? string.Empty;
+            var parsed = ExternalCashbookCsvParser.Parse(bytes, currency, req.PeriodStart, req.PeriodEnd,
+                req.TotalDebits, req.TotalCredits, req.OpeningBalance, req.ClosingBalance, req.TransactionCount);
+            var sha = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+            var mediaType = string.IsNullOrWhiteSpace(req.File.ContentType) ? "text/csv" : req.File.ContentType.Trim();
+            var fileName = Path.GetFileName(req.File.FileName.Replace((char)92, '/'));
+            if (string.IsNullOrWhiteSpace(fileName)) fileName = "external-cashbook.csv";
+            if (fileName.Length > 255 || mediaType.Length > 128)
+                return BadRequest(new { error = "File name or media type exceeds the supported metadata length." });
+
+            var batch = await _db.InTransactionAsync(async token =>
+            {
+                var sourceCode = req.SourceSystemCode.Trim().ToUpperInvariant();
+                var accountCode = req.SourceAccountCode.Trim();
+                await _db.AcquireTransactionLockAsync(
+                    $"ipsas24-external-cashbook:{CompanyId:N}:{sourceCode}:{accountCode}", token);
+
+                if (await _db.ExternalCashbookImportBatches.AnyAsync(x =>
+                    x.CompanyId == CompanyId && x.SourceSystemCode == sourceCode &&
+                    x.SourceAccountCode == accountCode && x.StatementReference == req.StatementReference.Trim(), token))
+                    throw new InvalidOperationException("This source statement reference has already been imported.");
+
+                if (await _db.ExternalCashbookImportBatches.AnyAsync(x =>
+                    x.CompanyId == CompanyId && x.SourceSystemCode == sourceCode &&
+                    x.SourceAccountCode == accountCode &&
+                    x.Status != ExternalCashbookImportStatus.Rejected &&
+                    x.PeriodStart < req.PeriodEnd && x.PeriodEnd > req.PeriodStart, token))
+                    throw new InvalidOperationException("Cashbook periods for this source account cannot overlap. Resolve or formally replace the existing batch first.");
+
+                var externalIds = parsed.Transactions.Select(x => x.ExternalTransactionId).ToArray();
+                var fingerprints = parsed.Transactions.Select(x => x.TransactionFingerprint).ToArray();
+                var previousBatches = await _db.ExternalCashbookImportBatches
+                    .Where(x => x.CompanyId == CompanyId && x.SourceSystemCode == sourceCode &&
+                        x.SourceAccountCode == accountCode && x.Status != ExternalCashbookImportStatus.Rejected)
+                    .Select(x => x.Id).ToArrayAsync(token);
+                if (previousBatches.Length > 0 && await _db.ExternalCashbookImportedTransactions.AnyAsync(x =>
+                    x.CompanyId == CompanyId && previousBatches.Contains(x.ImportBatchId) &&
+                    (externalIds.Contains(x.ExternalTransactionId) || fingerprints.Contains(x.TransactionFingerprint)), token))
+                    throw new InvalidOperationException("The source account has already supplied one or more transaction identifiers or fingerprints.");
+
+                var item = new ExternalCashbookImportBatch
+                {
+                    CompanyId = CompanyId,
+                    SourceSystemCode = sourceCode,
+                    SourceSystemName = req.SourceSystemName.Trim(),
+                    SourceAccountCode = accountCode,
+                    StatementReference = req.StatementReference.Trim(),
+                    Currency = currency,
+                    PeriodStart = req.PeriodStart,
+                    PeriodEnd = req.PeriodEnd,
+                    OpeningBalance = req.OpeningBalance,
+                    ClosingBalance = req.ClosingBalance,
+                    TotalDebits = parsed.TotalDebits,
+                    TotalCredits = parsed.TotalCredits,
+                    TransactionCount = parsed.Transactions.Count,
+                    OriginalFileName = fileName,
+                    MediaType = mediaType,
+                    ParserVersion = ExternalCashbookCsvParser.ParserVersion,
+                    Sha256 = sha,
+                    ByteLength = bytes.LongLength,
+                    OriginalBytes = bytes,
+                    UploadedBy = UserId,
+                    UploadedAt = DateTime.UtcNow,
+                    Status = ExternalCashbookImportStatus.PendingIndependentReview,
+                    CreatedBy = UserId
+                };
+                _db.ExternalCashbookImportBatches.Add(item);
+                foreach (var row in parsed.Transactions)
+                    _db.ExternalCashbookImportedTransactions.Add(new ExternalCashbookImportedTransaction
+                    {
+                        CompanyId = CompanyId,
+                        ImportBatchId = item.Id,
+                        ExternalTransactionId = row.ExternalTransactionId,
+                        TransactionDate = row.TransactionDate,
+                        PostingDate = row.PostingDate,
+                        SourceDocumentReference = row.SourceDocumentReference,
+                        Description = row.Description,
+                        Debit = row.Debit,
+                        Credit = row.Credit,
+                        Currency = row.Currency,
+                        ExternalAccountCode = row.ExternalAccountCode,
+                        IsReversal = row.IsReversal,
+                        OriginalTransactionId = row.OriginalTransactionId,
+                        SourceLineNumber = row.SourceLineNumber,
+                        TransactionFingerprint = row.TransactionFingerprint,
+                        Status = ExternalCashbookTransactionStatus.Imported,
+                        CreatedBy = UserId
+                    });
+                _audit.Record(CompanyId, UserId, "ExternalCashbookImportBatch.Uploaded", "PublicSector",
+                    nameof(ExternalCashbookImportBatch), item.Id, null,
+                    new { item.SourceSystemCode, item.SourceAccountCode, item.StatementReference,
+                        item.PeriodStart, item.PeriodEnd, item.TransactionCount, item.TotalDebits,
+                        item.TotalCredits, item.Sha256, item.ByteLength, item.ParserVersion,
+                        Status = "PendingIndependentReview" });
+                await _db.SaveChangesAsync(token);
+                return item;
+            }, ct);
+
+            return Ok(new { batch.Id, batch.SourceSystemCode, batch.SourceAccountCode,
+                batch.StatementReference, batch.Status, batch.TransactionCount, batch.TotalDebits,
+                batch.TotalCredits, batch.Sha256, batch.ByteLength,
+                RequiresIndependentReview = true, IncludedInBudgetActuals = false });
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        catch (DbUpdateException) { return Conflict(new { error = "A duplicate source statement or transaction was detected. No partial import was retained." }); }
+    }
+
+    [HttpPost("imports/{id:guid}/submit-review")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> SubmitReview(Guid id, CancellationToken ct)
+    {
+        try
+        {
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == CompanyId, token)
+                    ?? throw new InvalidOperationException("External cashbook import batch not found.");
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
+                if (batch.Status != ExternalCashbookImportStatus.PendingIndependentReview ||
+                    batch.UploadedBy != UserId || batch.ReviewWorkflowId.HasValue)
+                    throw new InvalidOperationException("Only the uploader may submit an unsubmitted batch for independent source review.");
+                var workflow = await _approvals.SubmitForApprovalAsync(CompanyId,
+                    "ExternalCashbookImportBatch", batch.Id, nameof(ExternalCashbookImportBatch),
+                    UserId, batch.TotalDebits + batch.TotalCredits, null,
+                    batch.StatementReference, token);
+                batch.ReviewWorkflowId = workflow.Id;
+                await _db.SaveChangesAsync(token);
+                return Ok(new { batch.Id, batch.Status, batch.ReviewWorkflowId });
+            }, ct);
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    [HttpPost("imports/{id:guid}/authenticate")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> Authenticate(Guid id, ReviewExternalCashbookRequest req, CancellationToken ct)
+    {
+        try
+        {
+            var batch = await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
+                var item = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
+                    x.Id == id && x.CompanyId == CompanyId, token)
+                    ?? throw new InvalidOperationException("External cashbook import batch not found.");
+                if (item.Status != ExternalCashbookImportStatus.PendingIndependentReview ||
+                    !item.ReviewWorkflowId.HasValue || item.UploadedBy == UserId)
+                    throw new InvalidOperationException("An independent reviewer must authenticate a submitted cashbook batch.");
+                if (string.IsNullOrWhiteSpace(req.EvidenceReference) || req.EvidenceReference.Trim().Length > 1000)
+                    throw new InvalidOperationException("An independent source-owner confirmation/evidence reference is required.");
+                var workflow = await _db.WorkflowRequests.Include(x => x.Approvals).SingleOrDefaultAsync(x =>
+                    x.Id == item.ReviewWorkflowId.Value && x.CompanyId == CompanyId &&
+                    x.RequestType == "ExternalCashbookImportBatch" && x.ReferenceId == item.Id &&
+                    x.Status == WorkflowStatus.Approved &&
+                    x.Approvals.Any(a => a.Approved && a.ApproverId == UserId), token)
+                    ?? throw new InvalidOperationException("An approved independent source-review workflow is required.");
+                if (workflow.SubmittedBy == UserId || item.UploadedBy == UserId)
+                    throw new InvalidOperationException("The uploader or workflow submitter cannot authenticate the source batch.");
+
+                item.IndependentEvidenceReference = req.EvidenceReference.Trim();
+                item.IndependentlyReviewedBy = UserId;
+                item.IndependentlyReviewedAt = DateTime.UtcNow;
+                item.Status = ExternalCashbookImportStatus.Authenticated;
+                _audit.Record(CompanyId, UserId, "ExternalCashbookImportBatch.Authenticated", "PublicSector",
+                    nameof(ExternalCashbookImportBatch), item.Id,
+                    new { Status = ExternalCashbookImportStatus.PendingIndependentReview },
+                    new { item.Status, item.IndependentEvidenceReference, item.IndependentlyReviewedBy,
+                        item.IndependentlyReviewedAt });
+                await _db.SaveChangesAsync(token);
+                return item;
+            }, ct);
+            return Ok(new { batch.Id, batch.Status, batch.IndependentlyReviewedBy,
+                batch.IndependentlyReviewedAt, IncludedInBudgetActuals = false,
+                NextRequiredStep = "Reconcile to the bank, AR and AP source populations; then approve mappings and source-register completeness." });
+        }
+        catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+    }
+
+    [HttpGet("imports/{id:guid}")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> Get(Guid id, CancellationToken ct)
+    {
+        var batch = await _db.ExternalCashbookImportBatches.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, ct);
+        if (batch == null) return NotFound();
+        var transactions = await _db.ExternalCashbookImportedTransactions.AsNoTracking()
+            .Where(x => x.CompanyId == CompanyId && x.ImportBatchId == id)
+            .OrderBy(x => x.SourceLineNumber)
+            .Select(x => new { x.Id, x.ExternalTransactionId, x.TransactionDate, x.PostingDate,
+                x.SourceDocumentReference, x.Description, x.Debit, x.Credit, x.Currency,
+                x.ExternalAccountCode, x.IsReversal, x.OriginalTransactionId,
+                x.SourceLineNumber, x.Status })
+            .ToListAsync(ct);
+        return Ok(new { batch.Id, batch.SourceSystemCode, batch.SourceSystemName,
+            batch.SourceAccountCode, batch.StatementReference, batch.Currency,
+            batch.PeriodStart, batch.PeriodEnd, batch.OpeningBalance, batch.ClosingBalance,
+            batch.TotalDebits, batch.TotalCredits, batch.TransactionCount, batch.Sha256,
+            batch.ByteLength, batch.ParserVersion, batch.Status,
+            batch.IndependentEvidenceReference, batch.IndependentlyReviewedBy,
+            batch.IndependentlyReviewedAt, IncludedInBudgetActuals = false, Transactions = transactions });
+    }
+}
