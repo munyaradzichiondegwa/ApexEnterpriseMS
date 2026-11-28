@@ -38,7 +38,7 @@ Payment can fall before the later return-submission deadline. ApexERP therefore 
 
 A company-scoped operator profile captures:
 
-- Foreign operator legal name, domicile country, operator TIN and service category.
+- Foreign operator legal name, domicile country, operator TIN, service category and documentary identity/domicile evidence.
 - Whether the operator is an electronic-commerce operator or satellite-broadcasting service provider.
 - Zimbabwe-resident representative name, TIN and country of domicile.
 - Appointment date, appointment reference and appointment evidence.
