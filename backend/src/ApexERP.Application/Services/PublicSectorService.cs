@@ -1060,13 +1060,6 @@ namespace ApexERP.Application.Services
                                 !await IsExternalCashbookDuplicateMatchValidAsync(companyId, row, batch, ct))
                                 throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} has a stale, invalid or non-independent cross-source match.");
                         }
-                        if (row.Status is ExternalCashbookTransactionStatus.MatchedToBank or
-                            ExternalCashbookTransactionStatus.MatchedToArReceipt or
-                            ExternalCashbookTransactionStatus.MatchedToApPayment)
-                        {
-                            if (!await IsExternalCashbookDuplicateMatchValidAsync(companyId, row, batch, ct))
-                                throw new InvalidOperationException($"External cashbook transaction {row.ExternalTransactionId} has a stale or invalid cross-source match.");
-                        }
                         var reference = string.IsNullOrWhiteSpace(row.SourceDocumentReference) ? row.ExternalTransactionId : row.SourceDocumentReference;
                         if (!records.TryAdd(row.Id, new ExpectedCashSourceRecord(amount, reference,
                             row.TransactionDate, row.Currency, null, true, duplicateEvidence)))
