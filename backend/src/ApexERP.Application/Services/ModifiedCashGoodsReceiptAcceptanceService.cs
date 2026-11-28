@@ -36,16 +36,20 @@ public sealed class ModifiedCashGoodsReceiptAcceptanceService
 
             await _db.AcquireTransactionLockAsync(
                 $"ipsas24-goods-receipt-acceptance:{companyId:N}:{goodsReceiptLineId:N}", token);
+            // Receipt and purchase-order lines inherit ownership through their headers;
+            // they are BaseEntity rows and intentionally do not carry CompanyId.
             var line = await _db.GoodsReceiptLines.SingleOrDefaultAsync(x =>
-                x.Id == goodsReceiptLineId && x.CompanyId == companyId, token)
-                ?? throw new InvalidOperationException("Goods-receipt line not found in this company.");
+                x.Id == goodsReceiptLineId, token)
+                ?? throw new InvalidOperationException("Goods-receipt line not found.");
             var header = await _db.GoodsReceipts.SingleOrDefaultAsync(x =>
                 x.Id == line.GoodsReceiptId && x.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("Goods-receipt header not found in this company.");
+            var purchaseOrder = await _db.PurchaseOrders.SingleOrDefaultAsync(x =>
+                x.Id == header.PurchaseOrderId && x.CompanyId == companyId, token)
+                ?? throw new InvalidOperationException("The goods receipt is not linked to a purchase order owned by this company.");
             if (!await _db.PurchaseOrderLines.AnyAsync(x =>
-                x.Id == line.PurchaseOrderLineId && x.CompanyId == companyId &&
-                x.PurchaseOrderId == header.PurchaseOrderId, token))
-                throw new InvalidOperationException("The goods-receipt line is not linked to a company-owned purchase-order line.");
+                x.Id == line.PurchaseOrderLineId && x.PurchaseOrderId == purchaseOrder.Id, token))
+                throw new InvalidOperationException("The goods-receipt line is not linked to a line on its company-owned purchase order.");
             if (line.QuantityReceived <= 0m || line.UnitCost <= 0m ||
                 acceptedQuantity + rejectedQuantity != line.QuantityReceived)
                 throw new InvalidOperationException("The independent inspection must account for the entire received quantity, with accepted plus rejected quantities exactly equal to quantity received.");
