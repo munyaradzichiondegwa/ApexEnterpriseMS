@@ -1481,6 +1481,89 @@ namespace ApexERP.Infrastructure.Data
                         $"A DSWT filing cannot move from {original} to {current} or alter evidence outside its permitted transition.");
             }
 
+            foreach (var entry in ChangeTracker.Entries<ZimbabweElectronicCommerceOperator>())
+            {
+                if (entry.State == EntityState.Deleted)
+                    throw new InvalidOperationException("Foreign ECOT operator profiles are retained as statutory evidence and cannot be deleted.");
+                if (entry.State == EntityState.Modified)
+                {
+                    var allowed = new HashSet<string>
+                    {
+                        nameof(ZimbabweElectronicCommerceOperator.OperatorTin),
+                        nameof(ZimbabweElectronicCommerceOperator.ResidentRepresentativeName),
+                        nameof(ZimbabweElectronicCommerceOperator.ResidentRepresentativeTin),
+                        nameof(ZimbabweElectronicCommerceOperator.RepresentativeCountryCode),
+                        nameof(ZimbabweElectronicCommerceOperator.RepresentativeAppointedAt),
+                        nameof(ZimbabweElectronicCommerceOperator.AppointmentReference),
+                        nameof(ZimbabweElectronicCommerceOperator.AppointmentEvidenceReference),
+                        nameof(ZimbabweElectronicCommerceOperator.ZimraNotifiedAt),
+                        nameof(ZimbabweElectronicCommerceOperator.ZimraNotificationReference),
+                        nameof(ZimbabweElectronicCommerceOperator.ZimraNotificationEvidenceReference),
+                        nameof(ZimbabweElectronicCommerceOperator.FirstQualifyingRevenueDate),
+                        nameof(ZimbabweElectronicCommerceOperator.Status),
+                        nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
+                    };
+                    if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
+                        throw new InvalidOperationException("The foreign operator's legal identity and domicile are immutable; representative and registration evidence must be updated through their governed workflow.");
+                }
+            }
+
+            foreach (var entry in ChangeTracker.Entries<ZimbabweElectronicCommerceRevenueRecord>())
+            {
+                if (entry.State is EntityState.Modified or EntityState.Deleted)
+                    throw new InvalidOperationException("ECOT revenue evidence is append-only. Correct an erroneous record through a separately evidenced reversal and replacement.");
+            }
+
+            foreach (var entry in ChangeTracker.Entries<ZimbabweElectronicCommerceFiling>())
+            {
+                if (entry.State == EntityState.Deleted)
+                    throw new InvalidOperationException("ECOT filing snapshots and their evidence cannot be deleted.");
+                if (entry.State != EntityState.Modified) continue;
+
+                var allowed = new HashSet<string>
+                {
+                    nameof(ZimbabweElectronicCommerceFiling.Status),
+                    nameof(ZimbabweElectronicCommerceFiling.SubmittedAt), nameof(ZimbabweElectronicCommerceFiling.SubmittedBy),
+                    nameof(ZimbabweElectronicCommerceFiling.SubmissionReference), nameof(ZimbabweElectronicCommerceFiling.SubmissionEvidenceReference),
+                    nameof(ZimbabweElectronicCommerceFiling.AcknowledgedAt), nameof(ZimbabweElectronicCommerceFiling.AcknowledgementReference),
+                    nameof(ZimbabweElectronicCommerceFiling.AcknowledgementEvidenceReference),
+                    nameof(ZimbabweElectronicCommerceFiling.PaymentConfirmedAt), nameof(ZimbabweElectronicCommerceFiling.PaymentReference),
+                    nameof(ZimbabweElectronicCommerceFiling.PaymentAmount), nameof(ZimbabweElectronicCommerceFiling.PaymentCurrency),
+                    nameof(ZimbabweElectronicCommerceFiling.PaymentEvidenceReference),
+                    nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy)
+                };
+                if (entry.Properties.Any(p => p.IsModified && !allowed.Contains(p.Metadata.Name)))
+                    throw new InvalidOperationException("The ECOT return payload, hash and identity are immutable after preparation.");
+
+                var original = entry.Property(x => x.Status).OriginalValue;
+                var current = entry.Property(x => x.Status).CurrentValue;
+                var expectedChanges = new HashSet<string> { nameof(BaseEntity.UpdatedAt), nameof(BaseEntity.UpdatedBy) };
+                var validTransition =
+                    (original == ZimbabweEcotFilingStatus.Prepared && current == ZimbabweEcotFilingStatus.Submitted) ||
+                    (original == ZimbabweEcotFilingStatus.Submitted &&
+                        current is ZimbabweEcotFilingStatus.Acknowledged or ZimbabweEcotFilingStatus.Rejected) ||
+                    (original == ZimbabweEcotFilingStatus.Acknowledged && current == ZimbabweEcotFilingStatus.PaymentConfirmed);
+                if (original == ZimbabweEcotFilingStatus.Prepared && current == ZimbabweEcotFilingStatus.Submitted)
+                    expectedChanges.UnionWith(new[] { nameof(ZimbabweElectronicCommerceFiling.SubmittedAt),
+                        nameof(ZimbabweElectronicCommerceFiling.SubmittedBy), nameof(ZimbabweElectronicCommerceFiling.SubmissionReference),
+                        nameof(ZimbabweElectronicCommerceFiling.SubmissionEvidenceReference), nameof(ZimbabweElectronicCommerceFiling.Status) });
+                else if (original == ZimbabweEcotFilingStatus.Submitted &&
+                    current is ZimbabweEcotFilingStatus.Acknowledged or ZimbabweEcotFilingStatus.Rejected)
+                    expectedChanges.UnionWith(new[] { nameof(ZimbabweElectronicCommerceFiling.AcknowledgedAt),
+                        nameof(ZimbabweElectronicCommerceFiling.AcknowledgementReference),
+                        nameof(ZimbabweElectronicCommerceFiling.AcknowledgementEvidenceReference),
+                        nameof(ZimbabweElectronicCommerceFiling.Status) });
+                else if (original == ZimbabweEcotFilingStatus.Acknowledged && current == ZimbabweEcotFilingStatus.PaymentConfirmed)
+                    expectedChanges.UnionWith(new[] { nameof(ZimbabweElectronicCommerceFiling.PaymentConfirmedAt),
+                        nameof(ZimbabweElectronicCommerceFiling.PaymentReference), nameof(ZimbabweElectronicCommerceFiling.PaymentAmount),
+                        nameof(ZimbabweElectronicCommerceFiling.PaymentCurrency), nameof(ZimbabweElectronicCommerceFiling.PaymentEvidenceReference),
+                        nameof(ZimbabweElectronicCommerceFiling.Status) });
+
+                var changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name);
+                if (!validTransition || changed.Any(name => !expectedChanges.Contains(name)))
+                    throw new InvalidOperationException($"An ECOT filing cannot move from {original} to {current} or alter evidence outside its permitted transition.");
+            }
+
             foreach (var entry in ChangeTracker.Entries<JournalEntry>())
             {
                 if (entry.State is not (EntityState.Modified or EntityState.Deleted)) continue;
