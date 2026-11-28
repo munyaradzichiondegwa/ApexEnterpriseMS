@@ -4488,6 +4488,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasDatabaseName("UX_ExternalCashbookTransferPair_To_Active");
                     b.HasIndex("CompanyId", "WorkflowRequestId").IsUnique()
                         .HasDatabaseName("UX_ExternalCashbookTransferPair_Workflow");
+                    b.HasIndex("WorkflowRequestId")
+                        .HasDatabaseName("IX_ExternalCashbookTransferPair_WorkflowRequestId");
                     b.ToTable("ExternalCashbookTransferPairs", t =>
                         {
                             t.HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", @"""FromTransactionId"" <> ""ToTransactionId""");
