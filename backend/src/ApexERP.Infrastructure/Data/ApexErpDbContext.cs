@@ -376,10 +376,13 @@ namespace ApexERP.Infrastructure.Data
             }
 
             // ---- Unique/business indexes ----
-            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique();
-            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.PeriodStart, x.PeriodEnd });
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.ExternalTransactionId }).IsUnique();
-            modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.TransactionFingerprint }).IsUnique();
+            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique().HasDatabaseName("UX_ExternalCashbookBatch_StatementIdentity");
+            modelBuilder.Entity<ExternalCashbookImportBatch>().HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.PeriodStart, x.PeriodEnd })
+                .HasDatabaseName("IX_ExternalCashbookBatch_SourcePeriod");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.ExternalTransactionId }).IsUnique()
+                .HasDatabaseName("UX_ExternalCashbookTransaction_ExternalIdentity");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>().HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.TransactionFingerprint }).IsUnique()
+                .HasDatabaseName("UX_ExternalCashbookTransaction_Fingerprint");
             modelBuilder.Entity<ExternalCashbookImportBatch>()
                 .Property(x => x.SourceSystemCode).HasMaxLength(80);
             modelBuilder.Entity<ExternalCashbookImportBatch>()
@@ -432,12 +435,14 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.TransactionFingerprint }).IsUnique();
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasIndex(x => x.MatchedBankTransactionId).IsUnique()
-                .HasFilter("\"MatchedBankTransactionId\" IS NOT NULL");
+                .HasFilter("\"MatchedBankTransactionId\" IS NOT NULL")
+                .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedBankTransaction");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasCheckConstraint("CK_ExternalCashbookTransaction_Review",
                     "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.Status });
+                .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.Status })
+                .HasDatabaseName("IX_ExternalCashbookTransaction_BatchStatus");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasCheckConstraint("CK_ExternalCashbookTransaction_Amounts", "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)")
                 .HasCheckConstraint("CK_ExternalCashbookTransaction_SourceLine", "\"SourceLineNumber\" > 1")
