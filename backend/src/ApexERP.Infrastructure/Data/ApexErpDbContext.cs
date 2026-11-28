@@ -431,6 +431,12 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.TransactionFingerprint }).IsUnique();
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasIndex(x => x.MatchedBankTransactionId).IsUnique()
+                .HasFilter("\"MatchedBankTransactionId\" IS NOT NULL");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
+                .HasCheckConstraint("CK_ExternalCashbookTransaction_Review",
+                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
+            modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.Status });
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasCheckConstraint("CK_ExternalCashbookTransaction_Amounts", "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)")
