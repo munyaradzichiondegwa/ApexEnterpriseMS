@@ -36,6 +36,8 @@ public sealed class BankStatementImportBatch : TenantEntity
     public BankStatementOriginAuthenticationMethod AuthenticationMethod { get; set; } =
         BankStatementOriginAuthenticationMethod.UnverifiedUpload;
     public string? AuthenticationEvidenceReference { get; set; }
+    public string? AuthenticationProviderCode { get; set; }
+    public string? ProviderVerifiedSha256 { get; set; }
     public Guid? AuthenticationWorkflowId { get; set; }
     public Guid? AuthenticatedBy { get; set; }
     public DateTime? AuthenticatedAt { get; set; }
