@@ -264,6 +264,21 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     ?? throw new InvalidOperationException("An approved independent source-review workflow is required.");
                 if (workflow.SubmittedBy == UserId || item.UploadedBy == UserId)
                     throw new InvalidOperationException("The uploader or workflow submitter cannot authenticate the source batch.");
+                var storedHash = Convert.ToHexString(SHA256.HashData(item.OriginalBytes)).ToLowerInvariant();
+                if (item.ByteLength != item.OriginalBytes.LongLength ||
+                    !string.Equals(storedHash, item.Sha256, StringComparison.Ordinal))
+                    throw new InvalidOperationException("The retained original cashbook file failed its byte-length or SHA-256 integrity check.");
+                var reparsed = ExternalCashbookCsvParser.Parse(item.OriginalBytes, item.Currency,
+                    item.PeriodStart, item.PeriodEnd, item.TotalDebits, item.TotalCredits,
+                    item.OpeningBalance, item.ClosingBalance, item.TransactionCount,
+                    item.CreditsIncreaseBalance);
+                var storedRows = await _db.ExternalCashbookImportedTransactions.Where(x =>
+                    x.CompanyId == CompanyId && x.ImportBatchId == item.Id).ToListAsync(token);
+                var parsedById = reparsed.Transactions.ToDictionary(x => x.ExternalTransactionId, StringComparer.Ordinal);
+                if (storedRows.Count != item.TransactionCount ||
+                    storedRows.Any(x => !parsedById.TryGetValue(x.ExternalTransactionId, out var parsedRow) ||
+                        !string.Equals(parsedRow.TransactionFingerprint, x.TransactionFingerprint, StringComparison.Ordinal)))
+                    throw new InvalidOperationException("Persisted cashbook rows no longer agree with the immutable original file.");
 
                 item.IndependentEvidenceReference = req.EvidenceReference.Trim();
                 item.IndependentlyReviewedBy = UserId;
