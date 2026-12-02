@@ -32,6 +32,9 @@ public sealed record ProcurementStandstillStatus(
     int InformationRequestCount,
     int UnresolvedDeterminationCount,
     int UnansweredExtendingRequestCount,
+    int ChallengeCount,
+    int UnresolvedChallengeDeterminationCount,
+    int ActiveChallengeHoldCount,
     bool StandstillPeriodExpired,
     IReadOnlyList<string> Blockers,
     IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions);
@@ -277,6 +280,115 @@ public sealed class ProcurementLifecycleService
         }, ct);
     }
 
+    /// <summary>Records a bidder challenge. The filing alone does not automatically
+    /// suspend procurement; its legal effect must be separately determined.</summary>
+    public Task<ProcurementLifecycleEvent> RecordChallengeAsync(
+        Guid companyId, Guid tenderNoticeId, Guid challengingVendorId, string challengeReference,
+        DateTime filedAtUtc, string grounds, string evidenceReference, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (challengingVendorId == Guid.Empty || string.IsNullOrWhiteSpace(challengeReference) ||
+            string.IsNullOrWhiteSpace(grounds) || string.IsNullOrWhiteSpace(evidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A bidder, challenge reference, grounds, filing evidence and idempotency key are required.");
+        var filedAt = NormaliseUtc(filedAtUtc);
+        if (filedAt > DateTime.UtcNow.AddMinutes(5))
+            throw new InvalidOperationException("The recorded challenge filing time cannot be in the future.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var noticeEvent = events.LastOrDefault(x => x.EventType == "ProposedAwardNoticeIssued")
+                ?? throw new InvalidOperationException("A proposed-award notice must exist before a post-award challenge can be recorded.");
+            var notice = JsonSerializer.Deserialize<NoticePayload>(noticeEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The proposed-award notice event is invalid.");
+            if (!notice.Recipients.Any(x => x.VendorId == challengingVendorId))
+                throw new InvalidOperationException("The challenging bidder must be included in the proposed-award notice recipient snapshot.");
+            var payload = new ProcurementChallengePayload(1, challengingVendorId,
+                challengeReference.Trim(), filedAt, grounds.Trim(), evidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeFiled",
+                    payload, actorId, idempotencyKey, token);
+            var duplicate = events.Where(x => x.EventType == "ProcurementChallengeFiled")
+                .Select(x => JsonSerializer.Deserialize<ProcurementChallengePayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.ChallengeReference == payload.ChallengeReference);
+            if (duplicate)
+                throw new InvalidOperationException("A challenge with this reference has already been recorded for the tender.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeFiled",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records an authorised decision on whether a challenge suspends further
+    /// procurement action. Filing a challenge does not itself create an automatic stay.</summary>
+    public Task<ProcurementLifecycleEvent> DetermineChallengeEffectAsync(
+        Guid companyId, Guid tenderNoticeId, Guid challengeEventId, bool suspendsExecution,
+        string determinationReason, string authorityEvidenceReference, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (challengeEventId == Guid.Empty || string.IsNullOrWhiteSpace(determinationReason) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The challenge, reasoned determination, authority evidence and idempotency key are required.");
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var challenge = events.SingleOrDefault(x =>
+                x.Id == challengeEventId && x.EventType == "ProcurementChallengeFiled")
+                ?? throw new InvalidOperationException("The challenge event was not found for this tender.");
+            if (challenge.ActorId == actorId)
+                throw new InvalidOperationException("The challenge recorder cannot determine the legal effect of their own challenge record.");
+            var payload = new ChallengeDeterminationPayload(1, challengeEventId, suspendsExecution,
+                determinationReason.Trim(), authorityEvidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeDetermined",
+                    payload, actorId, idempotencyKey, token);
+            var alreadyDetermined = events.Where(x => x.EventType == "ProcurementChallengeDetermined")
+                .Select(x => JsonSerializer.Deserialize<ChallengeDeterminationPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.ChallengeEventId == challengeEventId);
+            if (alreadyDetermined)
+                throw new InvalidOperationException("This challenge already has a legal-effect determination.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeDetermined",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records an authorised lifting of a previously determined procurement hold.</summary>
+    public Task<ProcurementLifecycleEvent> LiftChallengeHoldAsync(
+        Guid companyId, Guid tenderNoticeId, Guid challengeEventId, string liftReason,
+        string authorityEvidenceReference, Guid actorId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (challengeEventId == Guid.Empty || string.IsNullOrWhiteSpace(liftReason) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The challenge, lift reason, authority evidence and idempotency key are required.");
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var determinationEvent = events.Where(x => x.EventType == "ProcurementChallengeDetermined")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ChallengeDeterminationPayload>(x.PayloadJson, JsonOptions)))
+                .FirstOrDefault(x => x.Payload?.ChallengeEventId == challengeEventId);
+            if (determinationEvent.Event == null || determinationEvent.Payload?.SuspendsExecution != true)
+                throw new InvalidOperationException("Only a challenge with an active, suspending determination can have its hold lifted.");
+            if (determinationEvent.Event.ActorId == actorId)
+                throw new InvalidOperationException("The challenge decision-maker cannot be the sole actor lifting their own hold.");
+            var payload = new ChallengeHoldLiftedPayload(1, challengeEventId,
+                liftReason.Trim(), authorityEvidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeHoldLifted",
+                    payload, actorId, idempotencyKey, token);
+            var alreadyLifted = events.Where(x => x.EventType == "ProcurementChallengeHoldLifted")
+                .Select(x => JsonSerializer.Deserialize<ChallengeHoldLiftedPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.ChallengeEventId == challengeEventId);
+            if (alreadyLifted)
+                throw new InvalidOperationException("This challenge hold has already been lifted.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeHoldLifted",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
     /// <summary>Calculates the current standstill state from the immutable event history.
     /// This is a standstill assessment only, not a complete contract-execution authorisation.</summary>
     public async Task<ProcurementStandstillStatus> GetStandstillStatusAsync(
@@ -327,13 +439,38 @@ public sealed class ProcurementLifecycleService
             if (suppliedDateZimbabwe > effectiveExpiry) effectiveExpiry = suppliedDateZimbabwe;
         }
 
+        var challenges = events.Where(x => x.EventType == "ProcurementChallengeFiled").ToList();
+        var challengeDeterminations = events.Where(x => x.EventType == "ProcurementChallengeDetermined")
+            .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ChallengeDeterminationPayload>(x.PayloadJson, JsonOptions)))
+            .Where(x => x.Payload != null).ToList();
+        var liftedChallengeIds = events.Where(x => x.EventType == "ProcurementChallengeHoldLifted")
+            .Select(x => JsonSerializer.Deserialize<ChallengeHoldLiftedPayload>(x.PayloadJson, JsonOptions)?.ChallengeEventId)
+            .Where(x => x.HasValue).Select(x => x!.Value).ToHashSet();
+        var unresolvedChallengeDeterminations = 0;
+        var activeChallengeHolds = 0;
+        foreach (var challenge in challenges)
+        {
+            var determination = challengeDeterminations.SingleOrDefault(x => x.Payload!.ChallengeEventId == challenge.Id);
+            if (determination == null)
+            {
+                unresolvedChallengeDeterminations++;
+                blockers.Add($"Challenge {challenge.Id} has no authorised determination of its suspensive effect.");
+            }
+            else if (determination.Payload!.SuspendsExecution && !liftedChallengeIds.Contains(challenge.Id))
+            {
+                activeChallengeHolds++;
+                blockers.Add($"Challenge {challenge.Id} has an active procurement suspension/legal hold.");
+            }
+        }
+
         var todayZimbabwe = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
         var expired = todayZimbabwe > effectiveExpiry && unresolvedDeterminations == 0 && unansweredExtensions == 0;
         if (!expired && unresolvedDeterminations == 0 && unansweredExtensions == 0)
             blockers.Add($"The standstill remains in force through {effectiveExpiry:yyyy-MM-dd} Zimbabwe time.");
         return new ProcurementStandstillStatus(tenderNoticeId, notice.IssuedDateZimbabwe,
             standstill.MinimumExpiryDate, effectiveExpiry, standstill.MinimumWorkingDays,
-            requests.Count, unresolvedDeterminations, unansweredExtensions, expired,
+            requests.Count, unresolvedDeterminations, unansweredExtensions, challenges.Count,
+            unresolvedChallengeDeterminations, activeChallengeHolds, expired,
             blockers, standstill.CalendarVersions);
     }
 
@@ -431,6 +568,13 @@ public sealed class ProcurementLifecycleService
             expectedSequence++;
         }
     }
+
+    private sealed record ProcurementChallengePayload(int SchemaVersion, Guid ChallengingVendorId,
+        string ChallengeReference, DateTime FiledAtUtc, string Grounds, string EvidenceReference);
+    private sealed record ChallengeDeterminationPayload(int SchemaVersion, Guid ChallengeEventId,
+        bool SuspendsExecution, string DeterminationReason, string AuthorityEvidenceReference);
+    private sealed record ChallengeHoldLiftedPayload(int SchemaVersion, Guid ChallengeEventId,
+        string LiftReason, string AuthorityEvidenceReference);
 
     private sealed record InformationRequestPayload(int SchemaVersion, Guid RequestingVendorId,
         string RequestReference, DateTime ReceivedAtUtc, string EvidenceReference);
