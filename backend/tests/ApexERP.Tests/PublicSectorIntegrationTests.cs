@@ -425,6 +425,10 @@ namespace ApexERP.Tests
             var awarded = await service.AwardAsync(companyId, tenderId, vendorId, "Highest evaluated compliant bid.");
             Assert.Equal(TenderStatus.Awarded, awarded.Status);
             Assert.Equal(vendorId, awarded.AwardedVendorId);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.AwardAsync(companyId, tenderId, secondVendorId, "A second award must not overwrite the finalised award."));
+            var persistedTender = await ctx.TenderNotices.SingleAsync(x => x.Id == tenderId);
+            Assert.Equal(vendorId, persistedTender.AwardedVendorId);
 
             var tenderAudit = await ctx.AuditLogs.Where(x => x.CompanyId == companyId &&
                 x.EntityId == tenderId && x.Action.StartsWith("Tender.")).Select(x => x.Action).ToListAsync();
