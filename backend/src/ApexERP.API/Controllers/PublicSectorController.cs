@@ -114,6 +114,15 @@ namespace ApexERP.API.Controllers
     public record ExecuteProcurementContract(Guid ContractDraftEventId, string ExecutedDocumentSha256,
         string SignedContractEvidenceReference, string SignatoryName, string SignatoryRole,
         string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
+    public record ProposeProcurementContractAmendment(Guid ContractExecutionEventId, string AmendmentReference,
+        string Reason, string DocumentSha256, decimal RevisedContractValue, DateOnly RevisedContractEndDate,
+        string ApprovalAuthorityEvidenceReference, string PerformanceSecurityRevalidationEvidenceReference,
+        string IdempotencyKey);
+    public record ReviewProcurementContractAmendment(Guid ProposalEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record ExecuteProcurementContractAmendment(Guid ProposalEventId, string ExecutedDocumentSha256,
+        string SignedAmendmentEvidenceReference, string SignatoryName, string SignatoryRole,
+        string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
     public record RecordProcurementAwardPublication(DateTime PublishedAtUtc, string PublicationChannel,
         string PublicationReference, string PublicationEvidenceReference, string PublishedContentSha256,
         string? PublicUrl, bool SameMannerAsOriginalConfirmed, DateTime AuthorityCopySentAtUtc,
@@ -1290,6 +1299,50 @@ namespace ApexERP.API.Controllers
                     req.ContractDraftEventId, req.ExecutedDocumentSha256,
                     req.SignedContractEvidenceReference, req.SignatoryName, req.SignatoryRole,
                     req.SignatoryAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/amendments/propose")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposeProcurementContractAmendment(Guid id,
+            ProposeProcurementContractAmendment req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposeContractAmendmentAsync(CompanyId, id,
+                    req.ContractExecutionEventId, req.AmendmentReference, req.Reason, req.DocumentSha256,
+                    req.RevisedContractValue, req.RevisedContractEndDate, req.ApprovalAuthorityEvidenceReference,
+                    req.PerformanceSecurityRevalidationEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/amendments/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementContractAmendment(Guid id,
+            ReviewProcurementContractAmendment req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewContractAmendmentAsync(CompanyId, id,
+                    req.ProposalEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/amendments/execute")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ExecuteProcurementContractAmendment(Guid id,
+            ExecuteProcurementContractAmendment req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ExecuteContractAmendmentAsync(CompanyId, id,
+                    req.ProposalEventId, req.ExecutedDocumentSha256, req.SignedAmendmentEvidenceReference,
+                    req.SignatoryName, req.SignatoryRole, req.SignatoryAuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
