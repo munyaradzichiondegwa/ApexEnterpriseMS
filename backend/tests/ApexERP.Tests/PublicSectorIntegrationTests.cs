@@ -3862,7 +3862,7 @@ namespace ApexERP.Tests
                 Assert.Equal(65m, entries[1].OutstandingAmount);
                 Assert.Equal(0m, entries[2].OutstandingAmount);
 
-                var tamper = entries[0];
+                var tamper = await verify.CommitmentLedgerEntries.SingleAsync(x => x.Id == entries[0].Id);
                 tamper.Reason = "tampered";
                 var failure = await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
                 Assert.IsType<PostgresException>(failure.InnerException);
