@@ -98,6 +98,12 @@ namespace ApexERP.API.Controllers
         string DeterminationReason, string AuthorityEvidenceReference, string IdempotencyKey);
     public record RecordStandstillInformationResponse(Guid RequestEventId, DateTime SuppliedAtUtc,
         string ResponseReference, string EvidenceReference, string IdempotencyKey);
+    public record RecordProcurementChallenge(Guid ChallengingVendorId, string ChallengeReference,
+        DateTime FiledAtUtc, string Grounds, string EvidenceReference, string IdempotencyKey);
+    public record DetermineProcurementChallenge(Guid ChallengeEventId, bool SuspendsExecution,
+        string DeterminationReason, string AuthorityEvidenceReference, string IdempotencyKey);
+    public record LiftProcurementChallengeHold(Guid ChallengeEventId, string LiftReason,
+        string AuthorityEvidenceReference, string IdempotencyKey);
     public record RecordScanRequest(string ScannedTagValue, string? ConditionNotes);
 
     [Route("api/v1/public-sector")]
@@ -1174,6 +1180,52 @@ namespace ApexERP.API.Controllers
             {
                 return Ok(await _procurementLifecycle.RecordInformationResponseSuppliedAsync(CompanyId, id,
                     requestEventId, req.SuppliedAtUtc, req.ResponseReference, req.EvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/challenges")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordProcurementChallenge(Guid id,
+            RecordProcurementChallenge req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordChallengeAsync(CompanyId, id,
+                    req.ChallengingVendorId, req.ChallengeReference, req.FiledAtUtc,
+                    req.Grounds, req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/challenges/{challengeEventId}/determine")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> DetermineProcurementChallenge(Guid id, Guid challengeEventId,
+            DetermineProcurementChallenge req, CancellationToken ct)
+        {
+            if (req.ChallengeEventId != challengeEventId)
+                return BadRequest(new { error = "The route and challenge event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.DetermineChallengeEffectAsync(CompanyId, id,
+                    challengeEventId, req.SuspendsExecution, req.DeterminationReason,
+                    req.AuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/challenges/{challengeEventId}/lift-hold")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> LiftProcurementChallengeHold(Guid id, Guid challengeEventId,
+            LiftProcurementChallengeHold req, CancellationToken ct)
+        {
+            if (req.ChallengeEventId != challengeEventId)
+                return BadRequest(new { error = "The route and challenge event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.LiftChallengeHoldAsync(CompanyId, id,
+                    challengeEventId, req.LiftReason, req.AuthorityEvidenceReference,
                     UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
