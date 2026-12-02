@@ -828,7 +828,10 @@ export default function PublicSectorPage() {
             <div className="lg:col-span-2 card overflow-x-auto">
               <table className="table-base">
                 <thead><tr><th>Tender #</th><th>Title</th><th>Deadline</th><th>Status</th><th>Bids</th><th>Action</th></tr></thead>
-                <tbody>{tenders.map((t: any) => (<tr key={t.id}><td className="font-mono">{t.tenderNo}</td><td>{t.title}</td><td>{new Date(t.submissionDeadline).toLocaleString()}</td><td>{t.status}</td><td>{t.bids?.length ?? 0}</td></tr>))}</tbody>
+                <tbody>{tenders.map((t: any) => (<tr key={t.id}><td className="font-mono">{t.tenderNo}</td><td>{t.title}</td><td>{new Date(t.submissionDeadline).toLocaleString()}</td><td>{t.status}</td><td>{t.bidCount ?? "Sealed"}</td><td className="space-x-2">
+                  {t.status === "Open" && !t.openingRecorded && t.scheduledOpeningDateTime && new Date(t.scheduledOpeningDateTime) <= new Date() && <button type="button" className="btn-secondary" onClick={() => prepareTenderOpening(t)}>Record public opening</button>}
+                  {t.status === "Open" && t.openingRecorded && <button type="button" className="btn-secondary" onClick={() => beginTenderEvaluation(t.id)}>Begin evaluation</button>}
+                </td></tr>))}</tbody>
               </table>
             </div>
             <form onSubmit={createTender} className="card space-y-3 h-fit">
