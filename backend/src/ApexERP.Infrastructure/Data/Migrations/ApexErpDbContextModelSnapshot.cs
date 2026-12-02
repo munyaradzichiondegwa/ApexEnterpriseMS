@@ -8503,12 +8503,6 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
             modelBuilder.Entity("ApexERP.Domain.Entities.WorkflowApproval", b =>
                 {
-                    b.HasOne("ApexERP.Domain.Entities.ExternalCashbookImportedTransaction", null)
-                        .WithMany()
-                        .HasForeignKey("ReversalSourceRecordId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .HasConstraintName("FK_PublicSectorBudgetExecutionActual_ReversalCashbookSource");
-
                     b.HasOne("ApexERP.Domain.Entities.Company", null)
                         .WithMany()
                         .HasForeignKey("CompanyId")
@@ -8980,6 +8974,12 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
             modelBuilder.Entity("ApexERP.Domain.Entities.PublicSectorBudgetExecutionActual", b =>
                 {
+                    b.HasOne("ApexERP.Domain.Entities.ExternalCashbookImportedTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("ReversalSourceRecordId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_PublicSectorBudgetExecutionActual_ReversalCashbookSource");
+
                     b.HasOne("ApexERP.Domain.Entities.PublicSectorBudgetVersion", null)
                         .WithMany()
                         .HasForeignKey("BudgetVersionId")
