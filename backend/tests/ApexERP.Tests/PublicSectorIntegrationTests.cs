@@ -434,6 +434,9 @@ namespace ApexERP.Tests
                 },
                 "The two timely bids were opened in public. Bidder names and totals were read aloud. No rejection or disqualification decision was made.",
                 "PROCUREMENT-FILE/OPENING-MINUTES-001", true, true, true);
+            var incompleteOpening = openingRequest with { BidEntries = new[] { openingRequest.BidEntries[0] } };
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordPublicBidOpeningAsync(companyId, tenderId, incompleteOpening, submitterId));
             var openingRecord = await service.RecordPublicBidOpeningAsync(companyId, tenderId, openingRequest, submitterId);
             Assert.Equal(2, openingRecord.BidEntries.Count);
             var genericSettings = new SettingsService(ctx);
