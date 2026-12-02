@@ -1,0 +1,59 @@
+export const procurementLifecycleActions = {
+  proposedAward: { label: "Issue proposed-award notice", endpoint: "proposed-award-notice", eventIdField: null, description: "Record the notice and complete bidder-recipient delivery snapshot. Include every eligible bidder and its delivery evidence.", template: { winningBidId: "", noticeReference: "", recipients: [{ vendorId: "", deliveryAddress: "", deliveryEvidenceReference: "", deliveryStatus: "Delivered" }] } },
+  informationRequest: { label: "Record bidder information request", endpoint: "standstill-information-requests", eventIdField: null, description: "The requesting vendor must be included in the proposed-award notice recipient snapshot.", template: { requestingVendorId: "", requestReference: "", receivedAtUtc: "", evidenceReference: "" } },
+  informationDetermination: { label: "Determine information-request effect", endpoint: "standstill-information-requests/{eventId}/determine", eventIdField: "requestEventId", description: "Select the corresponding StandstillInformationRequestReceived event. Maker-checker controls apply.", template: { extendsStandstill: false, determinationReason: "", authorityEvidenceReference: "" } },
+  informationResponse: { label: "Record information response supplied", endpoint: "standstill-information-requests/{eventId}/response-supplied", eventIdField: "requestEventId", description: "Select the corresponding information-request event and provide response and delivery evidence references.", template: { suppliedAtUtc: "", responseReference: "", evidenceReference: "" } },
+  challenge: { label: "Record procurement challenge", endpoint: "challenges", eventIdField: null, description: "Record bidder, filing timestamp, grounds and evidence. Legal standing and deadlines still require legal validation.", template: { challengingVendorId: "", challengeReference: "", filedAtUtc: "", grounds: "", evidenceReference: "" } },
+  challengeDetermination: { label: "Determine challenge suspensive effect", endpoint: "challenges/{eventId}/determine", eventIdField: "challengeEventId", description: "Select the corresponding ProcurementChallengeFiled event and record the reasoned determination and authority evidence.", template: { suspendsExecution: true, determinationReason: "", authorityEvidenceReference: "" } },
+  liftChallengeHold: { label: "Lift a suspensive challenge hold", endpoint: "challenges/{eventId}/lift-hold", eventIdField: "challengeEventId", description: "Select the challenge event and provide the reason and authority evidence for lifting the hold.", template: { liftReason: "", authorityEvidenceReference: "" } },
+  contractDraft: { label: "Record contract draft", endpoint: "contracts/drafts", eventIdField: null, description: "Use the winning bid, exact contract version and SHA-256 document digest. Dates use ISO YYYY-MM-DD.", template: { winningBidId: "", contractReference: "", contractVersion: 1, documentSha256: "", contractValue: 0, currency: "USD", contractStartDate: "", contractEndDate: "", requiredSecurityAmount: 0 } },
+  performanceSecurity: { label: "Verify performance security", endpoint: "contracts/drafts/{eventId}/performance-security/verify", eventIdField: "contractDraftEventId", description: "Select the matching ProcurementContractDraftRecorded event. This is a manual evidence attestation, not a bank/issuer callback.", template: { instrumentType: "", instrumentReference: "", issuingInstitution: "", securedAmount: 0, currency: "USD", expiryDate: "", evidenceReference: "" } },
+  executeContract: { label: "Execute contract", endpoint: "contracts/execute", eventIdField: "contractDraftEventId", description: "Select the contract draft. The API checks document digest, maker-checker, standstill and challenge blockers.", template: { executedDocumentSha256: "", signedContractEvidenceReference: "", signatoryName: "", signatoryRole: "", signatoryAuthorityEvidenceReference: "" } },
+  awardPublication: { label: "Record award publication and Authority copy", endpoint: "award-publication", eventIdField: null, description: "Record same-manner public publication and submission of a copy to the Authority, with separate timestamps, references and evidence. This does not publish to PRAZ/e-GP.", template: { publishedAtUtc: "", publicationChannel: "", publicationReference: "", publicationEvidenceReference: "", publishedContentSha256: "", publicUrl: null, sameMannerAsOriginalConfirmed: false, authorityCopySentAtUtc: "", authoritySubmissionReference: "", authoritySubmissionEvidenceReference: "" } },
+  publicationReview: { label: "Independently review publication evidence", endpoint: "award-publication/review", eventIdField: "publicationEventId", description: "Select the ProcurementAwardPublicationRecorded event. Reviewer separation and reasoned acceptance/rejection are enforced by the API.", template: { accepted: false, reviewReason: "", reviewerAuthorityEvidenceReference: "" } },
+} as const;
+
+export type ProcurementLifecycleActionKey = keyof typeof procurementLifecycleActions;
+
+export function getLifecycleActionSourceEventType(action: ProcurementLifecycleActionKey): string | null {
+  switch (action) {
+    case "informationDetermination":
+    case "informationResponse":
+      return "StandstillInformationRequestReceived";
+    case "challengeDetermination":
+    case "liftChallengeHold":
+      return "ProcurementChallengeFiled";
+    case "performanceSecurity":
+    case "executeContract":
+      return "ProcurementContractDraftRecorded";
+    case "publicationReview":
+      return "ProcurementAwardPublicationRecorded";
+    default:
+      return null;
+  }
+}
+
+export function buildLifecycleActionRequest(
+  actionKey: ProcurementLifecycleActionKey,
+  json: string,
+  selectedEventId: string,
+  generatedIdempotencyKey: string,
+): { endpoint: string; payload: Record<string, unknown> } {
+  const action = procurementLifecycleActions[actionKey];
+  const parsed: unknown = JSON.parse(json);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("The lifecycle request must be a JSON object.");
+  }
+  const payload = parsed as Record<string, unknown>;
+  if (typeof payload.idempotencyKey !== "string" || !payload.idempotencyKey.trim()) {
+    payload.idempotencyKey = generatedIdempotencyKey;
+  }
+  if (action.eventIdField) {
+    if (!selectedEventId) throw new Error("Select the related lifecycle event before submitting.");
+    payload[action.eventIdField] = selectedEventId;
+  }
+  return {
+    endpoint: action.endpoint.replace("{eventId}", encodeURIComponent(selectedEventId)),
+    payload,
+  };
+}
