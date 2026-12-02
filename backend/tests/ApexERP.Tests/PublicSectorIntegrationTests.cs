@@ -3601,8 +3601,35 @@ namespace ApexERP.Tests
             Assert.Equal(0, finalStandstillStatus.UnresolvedChallengeDeterminationCount);
             Assert.Equal(0, finalStandstillStatus.ActiveChallengeHoldCount);
 
+            var contractDraft = await lifecycle.RecordContractDraftAsync(companyId, tenderId,
+                winningBidId, "CONTRACT-2026-001", 1,
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                1000m, "USD", new DateOnly(2027, 1, 1), new DateOnly(2027, 12, 31),
+                100m, makerId, "contract-draft-001");
+            Assert.Equal("ProcurementContractDraftRecorded", contractDraft.EventType);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId, contractDraft.Id,
+                    "Bank Guarantee", "BG-001", "Test Bank", 100m, "USD",
+                    new DateOnly(2027, 12, 31), "BG-EVIDENCE-001", makerId,
+                    "performance-security-self"));
+            var security = await lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId,
+                contractDraft.Id, "Bank Guarantee", "BG-001", "Test Bank", 100m, "USD",
+                new DateOnly(2027, 12, 31), "BG-EVIDENCE-001", reviewerId,
+                "performance-security-verified-001");
+            Assert.Equal("PerformanceSecurityVerified", security.EventType);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId, contractDraft.Id,
+                    "Bank Guarantee", "BG-002", "Test Bank", 100m, "USD",
+                    new DateOnly(2027, 12, 31), "BG-EVIDENCE-002", reviewerId,
+                    "performance-security-verified-002"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.ExecuteContractAsync(companyId, tenderId, contractDraft.Id,
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
+                    "SIGNATORY-AUTHORITY-001", Guid.NewGuid(), "contract-execute-blocked-001"));
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(8, events.Count);
+            Assert.Equal(10, events.Count);
             Assert.Equal("ProposedAwardNoticeIssued", events[0].EventType);
             Assert.Equal("StandstillStarted", events[1].EventType);
             Assert.Equal("StandstillInformationRequestReceived", events[2].EventType);
@@ -3611,6 +3638,8 @@ namespace ApexERP.Tests
             Assert.Equal("ProcurementChallengeFiled", events[5].EventType);
             Assert.Equal("ProcurementChallengeDetermined", events[6].EventType);
             Assert.Equal("ProcurementChallengeHoldLifted", events[7].EventType);
+            Assert.Equal("ProcurementContractDraftRecorded", events[8].EventType);
+            Assert.Equal("PerformanceSecurityVerified", events[9].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
