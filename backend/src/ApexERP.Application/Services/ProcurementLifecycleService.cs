@@ -603,9 +603,9 @@ public sealed class ProcurementLifecycleService
                 .Where(x => x.Payload?.OriginalContractExecutionEventId == contractExecutionEventId)
                 .OrderBy(x => x.Payload!.AmendmentNumber).ToList();
             var latestProposal = priorAmendments.LastOrDefault();
-            if (latestProposal.Event != null && !events.Any(x =>
-                x.EventType == "ProcurementContractAmendmentExecuted" &&
-                JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == latestProposal.Event.Id))
+            if (latestProposal.Event != null && latestProposal.Event.IdempotencyKey != idempotencyKey &&
+                !events.Any(x => x.EventType == "ProcurementContractAmendmentExecuted" &&
+                    JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == latestProposal.Event.Id))
                 throw new InvalidOperationException("The previous amendment must be independently approved and executed before another amendment is proposed.");
 
             var latestExecuted = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
@@ -627,7 +627,8 @@ public sealed class ProcurementLifecycleService
                 documentSha256.Trim().ToLowerInvariant(), revisedContractValue, original.Currency,
                 revisedContractEndDate, approvalAuthorityEvidenceReference.Trim(),
                 performanceSecurityRevalidationEvidenceReference?.Trim());
-            if (priorAmendments.Any(x => x.Payload?.AmendmentReference == payload.AmendmentReference))
+            if (priorAmendments.Any(x => x.Payload?.AmendmentReference == payload.AmendmentReference &&
+                x.Event.IdempotencyKey != idempotencyKey))
                 throw new InvalidOperationException("This amendment reference has already been used for the executed contract.");
             return await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementContractAmendmentProposed", payload, proposerId, idempotencyKey, token);
@@ -652,8 +653,9 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The amendment proposal was not found.");
             if (proposal.ActorId == reviewerId)
                 throw new InvalidOperationException("The amendment proposer cannot review their own proposal.");
-            if (events.Any(x => x.EventType == "ProcurementContractAmendmentReviewed" &&
-                JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId))
+            var priorReview = events.FirstOrDefault(x => x.EventType == "ProcurementContractAmendmentReviewed" &&
+                JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
+            if (priorReview != null && priorReview.IdempotencyKey != idempotencyKey)
                 throw new InvalidOperationException("This amendment already has an independent review; a correction requires a separately authorised event.");
             var payload = new ContractAmendmentReviewPayload(1, proposalEventId, accepted,
                 reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
@@ -694,8 +696,9 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The amendment proposer, independent reviewer and executing officer must be separate actors.");
             if (!string.Equals(proposal.DocumentSha256, executedDocumentSha256.Trim(), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The signed amendment digest does not match the reviewed proposal.");
-            if (events.Any(x => x.EventType == "ProcurementContractAmendmentExecuted" &&
-                JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId))
+            var priorExecution = events.FirstOrDefault(x => x.EventType == "ProcurementContractAmendmentExecuted" &&
+                JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
+            if (priorExecution != null && priorExecution.IdempotencyKey != idempotencyKey)
                 throw new InvalidOperationException("This amendment proposal has already been executed.");
             var payload = new ContractAmendmentExecutedPayload(1, proposal.OriginalContractExecutionEventId,
                 proposalEventId, proposal.AmendmentNumber, proposal.AmendmentReference,
