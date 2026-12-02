@@ -3537,9 +3537,14 @@ namespace ApexERP.Tests
                 lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
                     "NOTICE-ST-002", recipients, makerId, "standstill-test-002"));
 
+            var requestReceivedAt = DateTime.UtcNow;
             var requestEvent = await lifecycle.RecordInformationRequestAsync(companyId, tenderId,
-                otherVendorId, "INFO-REQ-001", DateTime.UtcNow, "INCOMING-REQUEST-001",
+                otherVendorId, "INFO-REQ-001", requestReceivedAt, "INCOMING-REQUEST-001",
                 makerId, "information-request-001");
+            var requestRetry = await lifecycle.RecordInformationRequestAsync(companyId, tenderId,
+                otherVendorId, "INFO-REQ-001", requestReceivedAt, "INCOMING-REQUEST-001",
+                makerId, "information-request-001");
+            Assert.Equal(requestEvent.Id, requestRetry.Id);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.DetermineInformationRequestEffectAsync(companyId, tenderId,
                     requestEvent.Id, true, "Request is within the statutory period.",
@@ -3547,10 +3552,19 @@ namespace ApexERP.Tests
             var determination = await lifecycle.DetermineInformationRequestEffectAsync(companyId, tenderId,
                 requestEvent.Id, true, "Request is within the statutory period.",
                 "LEGAL-REVIEW-001", reviewerId, "information-determination-001");
+            var determinationRetry = await lifecycle.DetermineInformationRequestEffectAsync(companyId, tenderId,
+                requestEvent.Id, true, "Request is within the statutory period.",
+                "LEGAL-REVIEW-001", reviewerId, "information-determination-001");
+            Assert.Equal(determination.Id, determinationRetry.Id);
             Assert.Equal("StandstillInformationRequestDetermined", determination.EventType);
+            var responseSuppliedAt = DateTime.UtcNow;
             var response = await lifecycle.RecordInformationResponseSuppliedAsync(companyId, tenderId,
-                requestEvent.Id, DateTime.UtcNow, "RESPONSE-001", "OUTGOING-RESPONSE-001",
+                requestEvent.Id, responseSuppliedAt, "RESPONSE-001", "OUTGOING-RESPONSE-001",
                 makerId, "information-response-001");
+            var responseRetry = await lifecycle.RecordInformationResponseSuppliedAsync(companyId, tenderId,
+                requestEvent.Id, responseSuppliedAt, "RESPONSE-001", "OUTGOING-RESPONSE-001",
+                makerId, "information-response-001");
+            Assert.Equal(response.Id, responseRetry.Id);
             Assert.Equal("StandstillInformationResponseSupplied", response.EventType);
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
