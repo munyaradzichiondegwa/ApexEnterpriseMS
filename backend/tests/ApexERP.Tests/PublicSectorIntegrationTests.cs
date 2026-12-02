@@ -3567,6 +3567,15 @@ namespace ApexERP.Tests
             Assert.Equal(response.Id, responseRetry.Id);
             Assert.Equal("StandstillInformationResponseSupplied", response.EventType);
 
+            var standstillStatus = await lifecycle.GetStandstillStatusAsync(companyId, tenderId);
+            Assert.Equal(new DateOnly(2026, 12, 23), standstillStatus.MinimumExpiryDate);
+            Assert.Equal(standstillStatus.MinimumExpiryDate, standstillStatus.EffectiveExpiryDate);
+            Assert.Equal(1, standstillStatus.InformationRequestCount);
+            Assert.Equal(0, standstillStatus.UnresolvedDeterminationCount);
+            Assert.Equal(0, standstillStatus.UnansweredExtendingRequestCount);
+            Assert.False(standstillStatus.StandstillPeriodExpired);
+            Assert.NotEmpty(standstillStatus.Blockers);
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
             Assert.Equal(5, events.Count);
             Assert.Equal("ProposedAwardNoticeIssued", events[0].EventType);
