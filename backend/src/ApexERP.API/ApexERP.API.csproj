@@ -14,7 +14,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.10" />
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.6.2" />
-    <PackageReference Include="Microsoft.AspNetCore.SignalR" Version="1.1.0" />
     <!-- Required here (not just in ApexERP.Infrastructure) because `dotnet ef` requires the
          STARTUP project (-s ApexERP.API) to directly reference Design; PrivateAssets="All" on
          Infrastructure's reference intentionally doesn't flow through to consuming projects. -->
