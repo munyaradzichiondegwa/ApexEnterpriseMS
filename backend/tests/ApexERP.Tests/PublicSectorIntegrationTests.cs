@@ -429,6 +429,11 @@ namespace ApexERP.Tests
                 "PROCUREMENT-FILE/OPENING-MINUTES-001", true, true, true);
             var openingRecord = await service.RecordPublicBidOpeningAsync(companyId, tenderId, openingRequest, submitterId);
             Assert.Equal(2, openingRecord.BidEntries.Count);
+            var genericSettings = new SettingsService(ctx);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                genericSettings.GetAsync(companyId, $"procurement.tender.opening:{tenderId:N}"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                genericSettings.SetAsync(companyId, $"procurement.tender.opening:{tenderId:N}", "{}", submitterId));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordPublicBidOpeningAsync(companyId, tenderId, openingRequest, submitterId));
             var openedList = await service.GetTenderListAsync(companyId);
