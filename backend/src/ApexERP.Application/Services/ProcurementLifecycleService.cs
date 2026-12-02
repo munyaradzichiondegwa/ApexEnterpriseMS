@@ -133,7 +133,7 @@ public sealed class ProcurementLifecycleService
                 !eligibleVendorIds.OrderBy(x => x).SequenceEqual(recipientVendorIds.OrderBy(x => x)))
                 throw new InvalidOperationException("The notification recipient snapshot must contain every eligible bidder exactly once.");
 
-            var issuedAt = DateTime.UtcNow;
+            var issuedAt = NormaliseUtc(_utcNow());
             var zimbabweDate = DateOnly.FromDateTime(issuedAt.AddHours(2));
             var deadline = await _calendar.CalculateWorkingDayDeadlineAsync(companyId, zimbabweDate, 14, token);
             var recipientSnapshot = recipients.OrderBy(x => x.VendorId).ToList();
@@ -295,7 +295,7 @@ public sealed class ProcurementLifecycleService
             string.IsNullOrWhiteSpace(idempotencyKey))
             throw new InvalidOperationException("A bidder, challenge reference, grounds, filing evidence and idempotency key are required.");
         var filedAt = NormaliseUtc(filedAtUtc);
-        if (filedAt > DateTime.UtcNow.AddMinutes(5))
+        if (filedAt > NormaliseUtc(_utcNow()).AddMinutes(5))
             throw new InvalidOperationException("The recorded challenge filing time cannot be in the future.");
 
         return _db.InTransactionAsync(async token =>
@@ -643,7 +643,7 @@ public sealed class ProcurementLifecycleService
             }
         }
 
-        var todayZimbabwe = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+        var todayZimbabwe = DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2));
         var expired = todayZimbabwe > effectiveExpiry && unresolvedDeterminations == 0 && unansweredExtensions == 0;
         if (!expired && unresolvedDeterminations == 0 && unansweredExtensions == 0)
             blockers.Add($"The standstill remains in force through {effectiveExpiry:yyyy-MM-dd} Zimbabwe time.");
