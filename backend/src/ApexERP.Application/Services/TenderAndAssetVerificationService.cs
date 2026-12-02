@@ -83,6 +83,11 @@ namespace ApexERP.Application.Services
         {
             return _db.InTransactionAsync(async token =>
             {
+                var todayInZimbabwe = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+                if (gazettePublicationDate > todayInZimbabwe)
+                    throw new InvalidOperationException("The Gazette publication date cannot be in the future.");
+                if (proposedClosingDateTime <= DateTimeOffset.UtcNow)
+                    throw new InvalidOperationException("A new tender must have a future submission deadline.");
                 var calculation = await _procurementCalendar.CalculateCompetitiveBiddingDeadlineAsync(
                     companyId, gazettePublicationDate, procurementScope, token);
                 var closingDate = DateOnly.FromDateTime(proposedClosingDateTime.DateTime);
