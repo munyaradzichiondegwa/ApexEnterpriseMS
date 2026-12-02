@@ -59,6 +59,15 @@ public sealed class ZimbabweProcurementWorkingDayTests
     }
 
     [Fact]
+    public void Fourteen_day_procurement_standstill_skips_weekends_and_uses_the_approved_calendar()
+    {
+        var result = ZimbabweProcurementWorkingDayCalculator.AddWorkingDays(
+            new DateOnly(2026, 12, 1), 14, Calendar2026());
+
+        Assert.Equal(new DateOnly(2026, 12, 21), result);
+    }
+
+    [Fact]
     public void Zero_or_negative_working_day_period_is_rejected()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() =>
