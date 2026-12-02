@@ -3864,6 +3864,17 @@ namespace ApexERP.Tests
                 Assert.Equal(65m, entries[1].OutstandingAmount);
                 Assert.Equal(0m, entries[2].OutstandingAmount);
 
+                var newestFirstPage = await service.GetCommitmentLedgerAsync(companyId, commitmentId,
+                    CancellationToken.None, page: 1, pageSize: 2);
+                Assert.Equal(new long[] { 3, 2 }, newestFirstPage.Select(x => x.Sequence));
+                var secondPage = await service.GetCommitmentLedgerAsync(companyId, commitmentId,
+                    CancellationToken.None, page: 2, pageSize: 2);
+                Assert.Equal(new long[] { 1 }, secondPage.Select(x => x.Sequence));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.GetCommitmentLedgerAsync(companyId, commitmentId, CancellationToken.None, page: 0));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.GetCommitmentLedgerAsync(companyId, commitmentId, CancellationToken.None, pageSize: 501));
+
                 var tamper = await verify.CommitmentLedgerEntries.SingleAsync(x => x.Id == entries[0].Id);
                 tamper.Reason = "tampered";
                 var failure = await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
