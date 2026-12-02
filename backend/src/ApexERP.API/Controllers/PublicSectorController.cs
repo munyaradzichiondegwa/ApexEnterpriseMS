@@ -90,6 +90,8 @@ namespace ApexERP.API.Controllers
     public record ScoreBidRequest(decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
     public record AwardTenderRequest(Guid WinningVendorId, string Justification);
     public record SubmitTenderAwardApprovalRequest(Guid WinningVendorId);
+    public record IssueProposedAwardNoticeRequest(Guid WinningBidId, string NoticeReference,
+        IReadOnlyCollection<ProposedAwardRecipient> Recipients, string IdempotencyKey);
     public record RecordScanRequest(string ScannedTagValue, string? ConditionNotes);
 
     [Route("api/v1/public-sector")]
@@ -98,6 +100,7 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly PublicSectorService _publicSector;
         private readonly TenderService _tender;
+        private readonly ProcurementLifecycleService _procurementLifecycle;
         private readonly ZimbabweProcurementCalendarService _procurementCalendar;
         private readonly AssetVerificationService _assetVerification;
         private readonly ApprovalChainService _approvalChains;
@@ -106,11 +109,13 @@ namespace ApexERP.API.Controllers
 
         public PublicSectorController(ApexErpDbContext db, PublicSectorService publicSector, TenderService tender,
             AssetVerificationService assetVerification, ApprovalChainService approvalChains,
+            ProcurementLifecycleService procurementLifecycle,
             CashFlowStatementService cashFlow, AuditService audit, ZimbabweProcurementCalendarService? procurementCalendar = null)
         {
             _db = db;
             _publicSector = publicSector;
             _tender = tender;
+            _procurementLifecycle = procurementLifecycle;
             _procurementCalendar = procurementCalendar ?? new ZimbabweProcurementCalendarService(db, audit);
             _assetVerification = assetVerification;
             _approvalChains = approvalChains;
@@ -1108,6 +1113,27 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.PublicSectorTendersAward)]
         public async Task<IActionResult> AwardTender(Guid id, AwardTenderRequest req) =>
             Ok(await _tender.AwardAsync(CompanyId, id, req.WinningVendorId, req.Justification));
+
+        [HttpPost("tenders/{id}/proposed-award-notice")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> IssueProposedAwardNotice(Guid id,
+            IssueProposedAwardNoticeRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.IssueProposedAwardNoticeAsync(CompanyId, id,
+                    req.WinningBidId, req.NoticeReference, req.Recipients, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/procurement-lifecycle")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementLifecycleEvents(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetEventsAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
 
         // ---- Asset Verification ----
 
