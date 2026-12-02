@@ -11,6 +11,9 @@ export const procurementLifecycleActions = {
   executeContract: { label: "Execute contract", endpoint: "contracts/execute", eventIdField: "contractDraftEventId", description: "Select the contract draft. The API checks document digest, maker-checker, standstill and challenge blockers.", template: { executedDocumentSha256: "", signedContractEvidenceReference: "", signatoryName: "", signatoryRole: "", signatoryAuthorityEvidenceReference: "" } },
   awardPublication: { label: "Record award publication and Authority copy", endpoint: "award-publication", eventIdField: null, description: "Record same-manner public publication and submission of a copy to the Authority, with separate timestamps, references and evidence. This does not publish to PRAZ/e-GP.", template: { publishedAtUtc: "", publicationChannel: "", publicationReference: "", publicationEvidenceReference: "", publishedContentSha256: "", publicUrl: null, sameMannerAsOriginalConfirmed: false, authorityCopySentAtUtc: "", authoritySubmissionReference: "", authoritySubmissionEvidenceReference: "" } },
   publicationReview: { label: "Independently review publication evidence", endpoint: "award-publication/review", eventIdField: "publicationEventId", description: "Select the ProcurementAwardPublicationRecorded event. Reviewer separation and reasoned acceptance/rejection are enforced by the API.", template: { accepted: false, reviewReason: "", reviewerAuthorityEvidenceReference: "" } },
+  proposeContractAmendment: { label: "Propose contract amendment", endpoint: "contracts/amendments/propose", eventIdField: "contractExecutionEventId", description: "Select the ProcurementContractExecuted event. Record the revised terms, approval authority evidence, document digest and (where security is required) evidence that security remains adequate.", template: { amendmentReference: "", reason: "", documentSha256: "", revisedContractValue: 0, revisedContractEndDate: "", approvalAuthorityEvidenceReference: "", performanceSecurityRevalidationEvidenceReference: "" } },
+  reviewContractAmendment: { label: "Independently review contract amendment", endpoint: "contracts/amendments/review", eventIdField: "proposalEventId", description: "Select the ProcurementContractAmendmentProposed event. The proposer cannot review their own amendment.", template: { accepted: false, reviewReason: "", reviewerAuthorityEvidenceReference: "" } },
+  executeContractAmendment: { label: "Execute contract amendment", endpoint: "contracts/amendments/execute", eventIdField: "proposalEventId", description: "Select the reviewed amendment proposal. The signed amendment digest must match the proposal and proposer, reviewer and executor must be different actors.", template: { executedDocumentSha256: "", signedAmendmentEvidenceReference: "", signatoryName: "", signatoryRole: "", signatoryAuthorityEvidenceReference: "" } },
 } as const;
 
 export type ProcurementLifecycleActionKey = keyof typeof procurementLifecycleActions;
@@ -28,6 +31,11 @@ export function getLifecycleActionSourceEventType(action: ProcurementLifecycleAc
       return "ProcurementContractDraftRecorded";
     case "publicationReview":
       return "ProcurementAwardPublicationRecorded";
+    case "proposeContractAmendment":
+      return "ProcurementContractExecuted";
+    case "reviewContractAmendment":
+    case "executeContractAmendment":
+      return "ProcurementContractAmendmentProposed";
     default:
       return null;
   }
