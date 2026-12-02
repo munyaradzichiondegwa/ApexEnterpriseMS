@@ -112,25 +112,25 @@ The original commitment amount and every prior adjustment must remain reconstruc
 
 
 
-### 4.2.3 Confirmed purchase-order denomination defect
+### 4.2.3 Purchase-order denomination controls — implementation update (2 December 2026)
 
-Additional source tracing narrows the earlier currency uncertainty to a concrete model defect:
+The branch now contains a first currency-control increment, superseding the earlier finding that purchase orders had no currency field:
 
-- `Vendor` carries a `Currency` property, but `PurchaseOrder` has no `Currency` or `ExchangeRate` property.
-- `SupplyChainService.CreatePurchaseOrderAsync` calculates each PO line from quantity × unit cost and sums those values into `PurchaseOrder.Total`. It does not load the vendor, compare vendor currency with company functional currency, or capture a denomination/rate on the PO.
-- `SupplyChainService.ApproveAsync` approves the PO without validating its denomination.
-- `PublicSectorService.CommitAsync` commits `PurchaseOrder.Total` as a budget amount. AP posting later realises `ApInvoice.Subtotal × ApInvoice.ExchangeRate` as a base-currency amount.
-- This is not merely missing metadata for contract amendments: it means the PO commitment's denomination is not explicit at the point it is created. A later AP invoice can carry a currency/rate that changes the base-currency amount. No amendment adjustment can safely reconcile that without first defining and enforcing the PO currency and FX snapshot.
+- `PurchaseOrder.Currency` is an immutable, nullable three-letter ISO currency snapshot. Migration `20261202190000_AddPurchaseOrderCurrency` deliberately leaves historical values null because the vendor master cannot prove the denomination of an old contract.
+- `SupplyChainService.CreatePurchaseOrderAsync` copies and validates the vendor currency. For a public-sector PO linked to a fund centre, creation fails closed unless the PO currency equals the company's functional currency. This prevents a foreign-currency PO total from being treated as a base-currency encumbrance without conversion.
+- `SupplyChainService.ApproveAsync` repeats the public-sector currency check at approval and rejects legacy POs with unknown currency.
+- AP invoice capture requires the invoice currency to match the immutable PO currency. A linked commitment must belong to that PO and fund centre. AP posting continues to realise the commitment using the invoice's base-currency amount.
+- The commitment-creation path rejects a PO whose currency does not equal the company's base currency before recording the encumbrance.
 
-Required remediation before contract-to-commitment amendment application:
+This is a conservative same-currency control, not an FX conversion workflow. No approved PO-to-base FX snapshot, rate-source provenance, rate approval, or foreign-currency public-sector commitment valuation is implemented. Commercial POs may retain a foreign currency, but must not be used to create a public-sector fund-centre commitment under the current control. Historical PO currency remains unknown until independently reconciled; do not infer it from current vendor master data.
 
-1. Define PO denomination as an immutable approval-time snapshot (currency, rate, rate source/date and base-currency equivalent), or explicitly restrict public-sector POs to company functional currency and enforce that restriction at creation and approval.
-2. Reconcile legacy approved POs and commitments whose denomination cannot be established. Do not silently infer currency from today's vendor master because that master may have changed since PO approval.
-3. Ensure AP invoice matching validates invoice currency/rate against the PO denomination and applies documented tolerances/variance treatment; do not silently use invoice FX to over-realise the commitment.
-4. Only then enable amendment adjustments and add migration/backfill plus PostgreSQL tests.
+Remaining currency work is therefore:
+1. decide whether foreign-currency public-sector commitments are in scope; if yes, introduce an approved, immutable FX quote snapshot using the existing approved exchange-rate model, with source, rate date, approver and deterministic rounding;
+2. reconcile legacy PO/commitment denominations from original contractual evidence and record the reviewer and evidence; never bulk-backfill from today's vendor currency;
+3. ensure AP posting applies the PO's approved conversion basis (or a separately approved invoice-date variance policy) and records any FX variance independently;
+4. add PostgreSQL tests for changed vendor currency after PO creation, unknown legacy currency, rate approval/provenance, cross-currency rejection, AP matching, and rollback.
 
-Until these controls exist, the financial integration must fail closed; do not apply the contract's revised value directly to `Commitment.Amount`.
-
+Until a controlled FX policy exists, the current same-currency public-sector restriction must remain in force. Do not weaken it to permit foreign-currency commitments merely to support contract amendments.
 
 ### 4.2.2 Purchase-order approval and payment-schedule findings
 
@@ -236,4 +236,4 @@ Before enabling production enforcement, obtain written Zimbabwe legal/PRAZ confi
 
 PR #28 adds a separate `CommitmentLedgerEntry` table for the existing public-sector budget encumbrance lifecycle. Each commitment creation, AP realisation, explicit release and PO cancellation appends a sequenced row in the same transaction as the existing `Commitment` aggregate update. Rows retain event type, amount movement, realised movement, outstanding balance snapshot, reason, source reference, actor and UTC timestamp. A PostgreSQL trigger rejects UPDATE, DELETE and TRUNCATE operations. The register is tenant-filtered and its commitment foreign key is restrictive. Existing commitments are backfilled as `OpeningBalance` snapshots using their current amount, realised amount and outstanding balance. The migration explicitly does not claim to reconstruct movements before the ledger existed. AP posting now records the AP invoice number and invoice ID in each realisation source reference. The company-scoped history is exposed newest-first through the permission-protected endpoint with bounded pagination (maximum 500 rows per request). The company-scoped history is exposed through the permission-protected `GET api/v1/public-sector/commitments/{id}/ledger` endpoint. A database insert guard serializes writers, verifies that the entry's CompanyId matches the referenced commitment, enforces consecutive sequence numbers and permitted event transitions, and reconciles each movement to the commitment aggregate. This prevents forged cross-company rows, sequence gaps and false outstanding-balance snapshots.
 
-This foundation preserves the movement history of existing operations but does not yet permit controlled commitment amount adjustments. In particular, procurement amendment events still lack an explicit executed-contract-to-PO/commitment relationship. Do not apply an amendment to a commitment by matching only vendor, tender, amount or currency. The next financial increment must establish that link explicitly, require independent authority approval, revalidate available budget and the realised-amount floor, use the existing commitment transaction lock, and apply the adjustment atomically with the amendment execution record. Currency provenance and legacy PO reconciliation remain prerequisites.
+This foundation preserves the movement history of existing operations but does not yet permit controlled commitment amount adjustments. In particular, procurement amendment events still lack an explicit executed-contract-to-PO/commitment relationship. Do not apply an amendment to a commitment by matching only vendor, tender, amount or currency. The next financial increment must establish that link explicitly, require independent authority approval, revalidate available budget and the realised-amount floor, use the existing commitment transaction lock, and apply the adjustment atomically with the amendment execution record. The same-currency public-sector guard is implemented; approved foreign-currency conversion and evidence-based legacy PO reconciliation remain separate prerequisites if foreign-currency commitments are later enabled.
