@@ -27,6 +27,12 @@ namespace ApexERP.Application.Services
                 Summ(await sp.GetRequiredService<RevenueService>().RecogniseDueAsync(c, DateTime.UtcNow, null, ct))),
             new("controls.detect", "Run control detectors", Day, async (sp, c, ct) =>
             { var r = await sp.GetRequiredService<ControlMonitoringService>().RunDetectorsAsync(c, 35, ct); return $"{r.Raised} new, {r.AlreadyOpen} already open"; }),
+            new("procurement.award-publication.deadlines", "Monitor procurement award publication deadlines", Day, async (sp, c, ct) =>
+            {
+                var r = await sp.GetRequiredService<ProcurementLifecycleService>()
+                    .MonitorAwardPublicationDeadlinesAsync(c, DateTime.UtcNow, ct);
+                return $"{r.Raised} new publication exceptions; {r.Overdue} overdue, {r.Late} late, {r.AlreadyTracked} already tracked";
+            }),
             new("controls.selftests", "Run control self-tests", Day, async (sp, c, ct) =>
             { var r = await sp.GetRequiredService<ControlMonitoringService>().RunSelfTestsAsync(c, ct); return $"{r.Count(x => x.Passed)}/{r.Count} passed"; }),
             new("reconciliation.nightly", "Reconcile sub-ledgers to the GL", Day, async (sp, c, ct) =>
