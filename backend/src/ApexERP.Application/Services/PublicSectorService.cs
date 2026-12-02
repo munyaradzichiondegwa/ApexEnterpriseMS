@@ -2563,7 +2563,26 @@ namespace ApexERP.Application.Services
                         if (reversalTarget == null || reversalTarget.Status != PublicSectorBudgetActualStatus.Reversed ||
                             reversalTarget.Amount != certifiedActual.Amount || reversalTarget.EventKind == certifiedActual.EventKind ||
                             string.IsNullOrWhiteSpace(certifiedActual.ReversalReason))
+                        {
                             invalidCertifiedCashActuals++;
+                        }
+                        else if (certifiedActual.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction)
+                        {
+                            if (!certifiedActual.ReversalSourceRecordId.HasValue)
+                                invalidCertifiedCashActuals++;
+                            else
+                            {
+                                try
+                                {
+                                    await ValidateExternalCashbookBudgetActualReversalAsync(
+                                        companyId, reversalTarget, certifiedActual, ct);
+                                }
+                                catch (InvalidOperationException)
+                                {
+                                    invalidCertifiedCashActuals++;
+                                }
+                            }
+                        }
                     }
                     else if (!await IsCertifiedCashActualSourceValidAsync(companyId, certifiedActual, ct))
                         invalidCertifiedCashActuals++;
