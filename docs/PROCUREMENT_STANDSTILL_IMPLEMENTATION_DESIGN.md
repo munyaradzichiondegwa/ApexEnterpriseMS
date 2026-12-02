@@ -230,3 +230,10 @@ External delivery, PRAZ publication/e-GP integration and legally binding electro
 ## 9. Legal validation gate
 
 Before enabling production enforcement, obtain written Zimbabwe legal/PRAZ confirmation of the exact section 55 notification requirements, the applicable section 67(2) request window and extension mechanics, the section 68 one-month publication calculation, section 73 challenge/standstill effects, and performance-security requirements for each procurement method/category. This design is a software control specification, not a legal opinion.
+
+
+## 10. Commitment movement history foundation — 2 December 2026
+
+PR #28 adds a separate `CommitmentLedgerEntry` table for the existing public-sector budget encumbrance lifecycle. Each commitment creation, AP realisation, explicit release and PO cancellation appends a sequenced row in the same transaction as the existing `Commitment` aggregate update. Rows retain event type, amount movement, realised movement, outstanding balance snapshot, reason, source reference, actor and UTC timestamp. A PostgreSQL trigger rejects UPDATE, DELETE and TRUNCATE operations. The register is tenant-filtered and its commitment foreign key is restrictive.
+
+This foundation preserves the movement history of existing operations but does not yet permit controlled commitment amount adjustments. In particular, procurement amendment events still lack an explicit executed-contract-to-PO/commitment relationship. Do not apply an amendment to a commitment by matching only vendor, tender, amount or currency. The next financial increment must establish that link explicitly, require independent authority approval, revalidate available budget and the realised-amount floor, use the existing commitment transaction lock, and apply the adjustment atomically with the amendment execution record. Currency provenance and legacy PO reconciliation remain prerequisites.
