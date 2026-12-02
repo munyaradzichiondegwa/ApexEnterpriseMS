@@ -599,7 +599,7 @@ namespace ApexERP.Application.Services
                     .OrderBy(x => x.Sequence).ToListAsync(token);
                 if (existingLifecycleEvents.Count != 0)
                     throw new InvalidOperationException("A tender cannot be finalised for award after procurement lifecycle events have already been recorded.");
-                var awardActorId = _db.CurrentUserId;
+                var awardActorId = _db.CurrentUserId ?? throw new InvalidOperationException("An authenticated award actor is required to finalise a procurement award.");
                 var awardPayload = JsonSerializer.Serialize(new
                 {
                     SchemaVersion = 1,
