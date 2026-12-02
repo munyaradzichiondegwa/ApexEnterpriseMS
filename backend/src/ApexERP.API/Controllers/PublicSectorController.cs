@@ -104,6 +104,16 @@ namespace ApexERP.API.Controllers
         string DeterminationReason, string AuthorityEvidenceReference, string IdempotencyKey);
     public record LiftProcurementChallengeHold(Guid ChallengeEventId, string LiftReason,
         string AuthorityEvidenceReference, string IdempotencyKey);
+    public record RecordProcurementContractDraft(Guid WinningBidId, string ContractReference,
+        int ContractVersion, string DocumentSha256, decimal ContractValue, string Currency,
+        DateOnly ContractStartDate, DateOnly ContractEndDate, decimal RequiredSecurityAmount,
+        string IdempotencyKey);
+    public record VerifyProcurementPerformanceSecurity(Guid ContractDraftEventId, string InstrumentType,
+        string InstrumentReference, string IssuingInstitution, decimal SecuredAmount, string Currency,
+        DateOnly ExpiryDate, string EvidenceReference, string IdempotencyKey);
+    public record ExecuteProcurementContract(Guid ContractDraftEventId, string ExecutedDocumentSha256,
+        string SignedContractEvidenceReference, string SignatoryName, string SignatoryRole,
+        string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
     public record RecordScanRequest(string ScannedTagValue, string? ConditionNotes);
 
     [Route("api/v1/public-sector")]
@@ -1229,6 +1239,53 @@ namespace ApexERP.API.Controllers
                     UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/drafts")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordProcurementContractDraft(Guid id,
+            RecordProcurementContractDraft req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordContractDraftAsync(CompanyId, id,
+                    req.WinningBidId, req.ContractReference, req.ContractVersion, req.DocumentSha256,
+                    req.ContractValue, req.Currency, req.ContractStartDate, req.ContractEndDate,
+                    req.RequiredSecurityAmount, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/drafts/{contractDraftEventId}/performance-security/verify")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> VerifyProcurementPerformanceSecurity(Guid id,
+            Guid contractDraftEventId, VerifyProcurementPerformanceSecurity req, CancellationToken ct)
+        {
+            if (req.ContractDraftEventId != contractDraftEventId)
+                return BadRequest(new { error = "The route and contract draft event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.VerifyPerformanceSecurityAsync(CompanyId, id,
+                    contractDraftEventId, req.InstrumentType, req.InstrumentReference,
+                    req.IssuingInstitution, req.SecuredAmount, req.Currency, req.ExpiryDate,
+                    req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/execute")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ExecuteProcurementContract(Guid id,
+            ExecuteProcurementContract req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ExecuteContractAsync(CompanyId, id,
+                    req.ContractDraftEventId, req.ExecutedDocumentSha256,
+                    req.SignedContractEvidenceReference, req.SignatoryName, req.SignatoryRole,
+                    req.SignatoryAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("tenders/{id}/standstill-status")]
