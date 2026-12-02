@@ -106,6 +106,8 @@ External delivery, PRAZ publication/e-GP integration and legally binding electro
 14. Contract amendments create new linked records and never mutate the executed instrument.
 15. Audit events record before/after lifecycle state, actor, evidence and correlation/idempotency reference.
 16. The daily section 68 monitor raises one tenant-scoped, fingerprinted control exception for each overdue or late tender and does not duplicate it on repeated scheduler runs.
+17. Cross-tenant tender identifiers and publication commands are rejected; the tenant-scoped monitor cannot see or raise exceptions for another tenant's lifecycle events.
+18. Two concurrent publication submissions from separate DbContexts with the same actor, payload and idempotency key produce one immutable event; a fresh-context hash-chain read verifies successfully.
 
 ## 9. Legal validation gate
 
