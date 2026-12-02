@@ -3875,6 +3875,26 @@ namespace ApexERP.Tests
                     truncate.Database.ExecuteSqlRawAsync("TRUNCATE TABLE \"CommitmentLedgerEntries\""));
                 Assert.Contains("append-only", truncateFailure.Message.ToLowerInvariant());
             }
+
+            await using (var foreignTenant = db.NewContext(Guid.NewGuid()))
+            {
+                foreignTenant.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+                {
+                    CompanyId = foreignTenant.CompanyId,
+                    CommitmentId = commitmentId,
+                    Sequence = 1,
+                    EventType = "ForgedCrossTenantEntry",
+                    AmountDelta = 1m,
+                    RealisedAmountDelta = 0m,
+                    OutstandingAmount = 1m,
+                    Reason = "Cross-tenant insertion test",
+                    SourceReference = "FOREIGN-PO-REFERENCE",
+                    ActorId = Guid.NewGuid(),
+                    OccurredAtUtc = DateTime.UtcNow
+                });
+                var tenantFailure = await Assert.ThrowsAsync<DbUpdateException>(() => foreignTenant.SaveChangesAsync());
+                Assert.IsType<PostgresException>(tenantFailure.InnerException);
+            }
         }
 
 
