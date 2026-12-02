@@ -38,6 +38,12 @@ namespace ApexERP.Infrastructure.Data.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_ProcurementLifecycleEvents", x => x.Id);
+                    table.ForeignKey(
+                        name: "FK_ProcurementLifecycleEvents_TenderNotices_TenderNoticeId",
+                        column: x => x.TenderNoticeId,
+                        principalTable: "TenderNotices",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Restrict);
                     table.CheckConstraint("CK_ProcurementLifecycleEvent_Sequence", "\"Sequence\" > 0");
                     table.CheckConstraint("CK_ProcurementLifecycleEvent_Identity",
                         "length(trim(\"EventType\")) > 0 AND length(trim(\"IdempotencyKey\")) > 0 AND length(\"EventHash\") = 64 AND (length(\"PreviousEventHash\") = 0 OR length(\"PreviousEventHash\") = 64)");
