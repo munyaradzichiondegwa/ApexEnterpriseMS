@@ -80,12 +80,17 @@ public sealed class AddCommitmentLedgerEntries : Migration
                 ORDER BY "Sequence" DESC LIMIT 1;
 
                 IF NOT FOUND THEN
-                    IF NEW."Sequence" <> 1 OR NEW."EventType" <> 'Created'
-                       OR NEW."AmountDelta" <= 0 OR NEW."RealisedAmountDelta" <> 0
-                       OR NEW."AmountDelta" <> v_commitment."Amount"
-                       OR NEW."OutstandingAmount" <> v_commitment."Amount"
-                       OR v_commitment."RealisedAmount" <> 0 OR v_commitment."Status" <> 0 THEN
-                        RAISE EXCEPTION 'The first commitment ledger entry must accurately record commitment creation.';
+                    IF NEW."Sequence" <> 1 OR NEW."AmountDelta" <> v_commitment."Amount"
+                       OR NEW."AmountDelta" <= 0
+                       OR NEW."RealisedAmountDelta" <> v_commitment."RealisedAmount"
+                       OR NEW."OutstandingAmount" <> CASE WHEN v_commitment."Status" = 0
+                            THEN GREATEST(v_commitment."Amount" - v_commitment."RealisedAmount", 0)
+                            ELSE 0 END
+                       OR NOT (
+                            (NEW."EventType" = 'Created' AND v_commitment."RealisedAmount" = 0 AND v_commitment."Status" = 0)
+                            OR NEW."EventType" = 'OpeningBalance'
+                       ) THEN
+                        RAISE EXCEPTION 'The first commitment ledger entry must accurately record creation or a reconciled opening balance.';
                     END IF;
                     RETURN NEW;
                 END IF;
@@ -126,7 +131,21 @@ public sealed class AddCommitmentLedgerEntries : Migration
             CREATE TRIGGER "TR_CommitmentLedgerEntries_Tenant"
             BEFORE INSERT ON "CommitmentLedgerEntries"
             FOR EACH ROW EXECUTE FUNCTION fn_guard_commitment_ledger_tenant();
-            """);
+
+            -- Preserve existing encumbrances without fabricating their pre-ledger movement history.
+            INSERT INTO "CommitmentLedgerEntries"
+                ("Id", "CompanyId", "CommitmentId", "Sequence", "EventType", "AmountDelta",
+                 "RealisedAmountDelta", "OutstandingAmount", "Reason", "SourceReference",
+                 "ActorId", "OccurredAtUtc", "CreatedAt")
+            SELECT
+                gen_random_uuid(), c."CompanyId", c."Id", 1, 'OpeningBalance', c."Amount",
+                c."RealisedAmount",
+                CASE WHEN c."Status" = 0 THEN GREATEST(c."Amount" - c."RealisedAmount", 0) ELSE 0 END,
+                'Legacy commitment opening balance imported during ledger migration; earlier movements were not reconstructed.',
+                'LEGACY-COMMITMENT:' || c."Id"::text,
+                '00000000-0000-0000-0000-000000000000'::uuid,
+                CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+            FROM "Commitments" c;
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
