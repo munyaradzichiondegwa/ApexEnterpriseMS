@@ -2088,8 +2088,9 @@ namespace ApexERP.Application.Services
                         submission.OpeningBalance + population.NetMovement.Value != submission.ClosingBalance) ||
                     !AreCashSourceSubmissionBalancesReconciled(expected,
                         submission.OpeningBalance, submission.ClosingBalance, population) ||
-                    !population.RecordIds.SetEquals(lines.Select(x => x.SourceRecordId).Distinct()))
-                    throw new InvalidOperationException("The live source population changed after submission; record-level reconciliation cannot be approved.");
+                    !population.RecordIds.SetEquals(lines.Select(x => x.SourceRecordId).Distinct()) ||
+                    !await IsCurrentCashSourceReconciliationAsync(companyId, expected, submission, population, ct))
+                    throw new InvalidOperationException("The live source population or one or more record-level actual links changed; record-level reconciliation cannot be approved.");
             }
             submission.RecordLevelStatus = accepted ? "Reviewed" : "Rejected";
             submission.RecordLevelReviewedBy = reviewerId;
