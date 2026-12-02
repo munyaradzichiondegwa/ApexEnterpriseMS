@@ -3873,7 +3873,7 @@ namespace ApexERP.Tests
             {
                 var truncateFailure = await Assert.ThrowsAsync<PostgresException>(() =>
                     truncate.Database.ExecuteSqlRawAsync("TRUNCATE TABLE \"CommitmentLedgerEntries\""));
-                Assert.Contains("append-only", truncateFailure.Message, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("append-only", truncateFailure.Message.ToLowerInvariant());
             }
         }
 
