@@ -2546,10 +2546,10 @@ namespace ApexERP.Tests
                 companyId, certifiedPayment.Id,
                 "Reverse the payment using the authenticated source cashbook reversal row.",
                 reversalInitiatorId, importedReversal.Id);
-            Assert.Equal(importedReversal.Id, sourceLinkedReversal.SourceRecordId);
+            Assert.Equal(certifiedPayment.SourceRecordId, sourceLinkedReversal.SourceRecordId);
+            Assert.Equal(importedReversal.Id, sourceLinkedReversal.ReversalSourceRecordId);
             Assert.Equal(certifiedPayment.Id, sourceLinkedReversal.ReversalOfId);
-            Assert.Equal(new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc),
-                sourceLinkedReversal.SourceDate);
+            Assert.Equal(certifiedPayment.SourceDate, sourceLinkedReversal.SourceDate);
             await service.SubmitBudgetExecutionActualAsync(companyId, sourceLinkedReversal.Id, reversalInitiatorId);
             var certifiedSourceLinkedReversal = await service.CertifyBudgetExecutionActualAsync(
                 companyId, sourceLinkedReversal.Id, reversalCertifierId);
