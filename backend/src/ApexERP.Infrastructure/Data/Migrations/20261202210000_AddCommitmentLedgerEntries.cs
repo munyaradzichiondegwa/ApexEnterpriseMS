@@ -55,12 +55,29 @@ public sealed class AddCommitmentLedgerEntries : Migration
             CREATE TRIGGER "TR_CommitmentLedgerEntries_NoTruncate"
             BEFORE TRUNCATE ON "CommitmentLedgerEntries"
             FOR EACH STATEMENT EXECUTE FUNCTION fn_prevent_commitment_ledger_mutation();
+            CREATE OR REPLACE FUNCTION fn_guard_commitment_ledger_tenant()
+            RETURNS trigger LANGUAGE plpgsql AS $tenant$
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1 FROM "Commitments"
+                    WHERE "Id" = NEW."CommitmentId" AND "CompanyId" = NEW."CompanyId"
+                ) THEN
+                    RAISE EXCEPTION 'Commitment ledger entry company must match its commitment company.';
+                END IF;
+                RETURN NEW;
+            END;
+            $tenant$;
+            CREATE TRIGGER "TR_CommitmentLedgerEntries_Tenant"
+            BEFORE INSERT ON "CommitmentLedgerEntries"
+            FOR EACH ROW EXECUTE FUNCTION fn_guard_commitment_ledger_tenant();
             """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS "TR_CommitmentLedgerEntries_Tenant" ON "CommitmentLedgerEntries";
+            DROP FUNCTION IF EXISTS fn_guard_commitment_ledger_tenant();
             DROP TRIGGER IF EXISTS "TR_CommitmentLedgerEntries_NoTruncate" ON "CommitmentLedgerEntries";
             DROP TRIGGER IF EXISTS "TR_CommitmentLedgerEntries_AppendOnly" ON "CommitmentLedgerEntries";
             DROP FUNCTION IF EXISTS fn_prevent_commitment_ledger_mutation();
