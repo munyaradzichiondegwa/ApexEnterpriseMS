@@ -610,15 +610,15 @@ public sealed class ProcurementLifecycleService
             var authorityDate = DateOnly.FromDateTime(authoritySentAt.AddHours(2));
             if (publishedDate < awardDate || authorityDate < awardDate)
                 throw new InvalidOperationException("Publication evidence cannot predate the recorded tender award decision.");
-            if (events.Any(x => x.EventType == "ProcurementAwardPublicationRecorded"))
-                throw new InvalidOperationException("Award publication evidence is already recorded; corrections require a separately reviewed correction event.");
-
             var payload = new AwardPublicationPayload(1, award.Id, award.EventAtUtc,
                 awardDate, dueDate, publishedAt, publicationChannel.Trim(),
                 publicationReference.Trim(), publicationEvidenceReference.Trim(),
                 publishedContentSha256.Trim().ToLowerInvariant(), publicUrl?.Trim(),
                 sameMannerAsOriginalConfirmed, authoritySentAt,
                 authoritySubmissionReference.Trim(), authoritySubmissionEvidenceReference.Trim());
+            var priorPublication = events.FirstOrDefault(x => x.EventType == "ProcurementAwardPublicationRecorded");
+            if (priorPublication != null && priorPublication.IdempotencyKey != idempotencyKey)
+                throw new InvalidOperationException("Award publication evidence is already recorded; corrections require a separately reviewed correction event.");
             var row = await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementAwardPublicationRecorded", payload, actorId, idempotencyKey, token);
             _audit.Record(companyId, actorId, "Procurement.AwardPublicationRecorded", "PublicSector",
@@ -651,10 +651,11 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The award-publication evidence event was not found.");
             if (publication.ActorId == reviewerId)
                 throw new InvalidOperationException("The publication recorder cannot review their own publication evidence.");
-            if (events.Any(x => x.EventType == "ProcurementAwardPublicationReviewed"))
-                throw new InvalidOperationException("Publication evidence already has an independent determination; a correction/review event must be separately authorised.");
             var payload = new AwardPublicationReviewPayload(1, publicationEventId, accepted,
                 reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            var priorReview = events.FirstOrDefault(x => x.EventType == "ProcurementAwardPublicationReviewed");
+            if (priorReview != null && priorReview.IdempotencyKey != idempotencyKey)
+                throw new InvalidOperationException("Publication evidence already has an independent determination; a correction/review event must be separately authorised.");
             var row = await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementAwardPublicationReviewed", payload, reviewerId, idempotencyKey, token);
             _audit.Record(companyId, reviewerId, "Procurement.AwardPublicationReviewed", "PublicSector",
@@ -684,9 +685,7 @@ public sealed class ProcurementLifecycleService
         if (review == null) blockers.Add("Independent review of publication evidence is outstanding.");
         else if (!review.Accepted) blockers.Add("Publication evidence was not accepted by the independent reviewer.");
         var today = DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2));
-        var overdue = today > dueDate && (publication == null ||
-            DateOnly.FromDateTime(publication.PublishedAtUtc.AddHours(2)) > dueDate ||
-            DateOnly.FromDateTime(publication.AuthorityCopySentAtUtc.AddHours(2)) > dueDate);
+        var overdue = today > dueDate && publication == null;
         var complete = publication != null && review?.Accepted == true;
         var late = publication != null &&
             (DateOnly.FromDateTime(publication.PublishedAtUtc.AddHours(2)) > dueDate ||
