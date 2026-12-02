@@ -1,5 +1,7 @@
 # Zimbabwe Electronic Commerce Operators' Tax (ECOT) — ApexERP
 
+**Mainline status (2 December 2026):** The company-scoped operator register, revenue ledger, representative appointment/notification evidence and manual quarterly filing/payment workflow are implemented on `main`. The migration and PostgreSQL integration tests are included in mainline CI [#46879204036](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46879204036), which passed all three jobs and 454 backend tests. This verifies the application workflow, not ZIMRA acceptance or production deployment.
+
 ## 1. Tax identity and legal incidence
 
 This module implements the separate 5% Electronic Commerce Operators' Tax (ECOT) under Income Tax Act [Chapter 23:06], section 12A and the applicable charging provisions.
@@ -73,7 +75,7 @@ The payment amount must exactly match the prepared ECOT liability. Payment can b
 
 ## 7. ApexERP implementation boundary
 
-Implemented on the feature branch:
+Implemented on mainline:
 
 - Operator profile and resident-representative evidence register.
 - Revenue capture and use of the existing statutory 5% ECOT evaluator.
@@ -86,13 +88,15 @@ Implemented on the feature branch:
 Not represented as completed:
 
 - Direct TaRMS integration or automated ZIMRA acknowledgements.
+- Independent approval of each operator profile or transaction-level revenue record.
 - Automated 2025 threshold determination.
-- Automatic GL journal posting or bank settlement.
+- Automatic GL journal posting or bank settlement; the payment confirmation is evidence capture, not bank settlement reconciliation.
+- Integration as an IPSAS 24 tax actual source or approved budget-treatment mapping.
 - Non-USD currency conversion.
 - Late-appointment exception approval.
 - Legal determination of individual section 12 exclusions beyond requiring an evidence reference.
 
-Production activation remains subject to PostgreSQL migration and integration-test verification, ZIMRA process confirmation, tax-policy sign-off and user acceptance testing.
+PostgreSQL migration and integration-test verification passed in mainline CI [#46879204036](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46879204036). Production activation still requires ZIMRA process confirmation, taxpayer-specific registration, tax-policy/legal sign-off and user acceptance testing.
 
 ## 8. Primary legal references
 
