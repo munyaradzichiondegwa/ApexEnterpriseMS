@@ -105,6 +105,7 @@ External delivery, PRAZ publication/e-GP integration and legally binding electro
 13. Section 68 deadline uses Zimbabwe-local calendar-month arithmetic from the immutable award-decision event; both publication and Authority-copy transmission require evidence and independent review; late completion remains a retained exception and is raised by the daily tenant-scoped control-exception job.
 14. Contract amendments create new linked records and never mutate the executed instrument.
 15. Audit events record before/after lifecycle state, actor, evidence and correlation/idempotency reference.
+16. The daily section 68 monitor raises one tenant-scoped, fingerprinted control exception for each overdue or late tender and does not duplicate it on repeated scheduler runs.
 
 ## 9. Legal validation gate
 
