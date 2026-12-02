@@ -910,7 +910,17 @@ public sealed class ProcurementLifecycleService
 
             var po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
                 x.Id == proposal.PurchaseOrderId && x.CompanyId == companyId, token);
+            if (po == null)
+                throw new InvalidOperationException("The purchase order no longer exists in this company.");
+            await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{po.Id:N}", token);
+            po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
+                x.Id == proposal.PurchaseOrderId && x.CompanyId == companyId, token);
             var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.Id == proposal.CommitmentId && x.CompanyId == companyId, token);
+            if (commitment == null)
+                throw new InvalidOperationException("The budget commitment no longer exists in this company.");
+            await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitment.Id:N}", token);
+            commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
                 x.Id == proposal.CommitmentId && x.CompanyId == companyId, token);
             if (po == null || commitment == null ||
                 po.Status != PurchaseOrderStatus.Approved ||
