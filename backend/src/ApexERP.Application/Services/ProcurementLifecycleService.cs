@@ -23,6 +23,9 @@ public sealed record ProposedAwardNoticeResult(
     int MinimumWorkingDays,
     IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions,
     int RecipientCount);
+public sealed record ProcurementAwardPublicationMonitoringResult(
+    int Raised, int AlreadyTracked, int Overdue, int Late);
+
 public sealed record ProcurementAwardPublicationStatus(
     Guid TenderNoticeId, DateOnly AwardDateZimbabwe, DateOnly PublicationDueDate,
     bool PublicationRecorded, bool AuthorityCopySubmitted, bool IndependentlyReviewed,
@@ -695,6 +698,92 @@ public sealed class ProcurementLifecycleService
         return new ProcurementAwardPublicationStatus(tenderNoticeId, awardDate, dueDate,
             publication != null, publication != null, review != null, review?.Accepted == true,
             overdue, complete, late, blockers);
+    }
+
+    /// <summary>
+    /// Daily scheduler detector for missed section 68 publication duties. It raises tenant-scoped
+    /// control exceptions for an unrecorded publication after the deadline or for publication/
+    /// Authority transmission evidenced after the deadline. It does not make a legal finding.
+    /// </summary>
+    public Task<ProcurementAwardPublicationMonitoringResult> MonitorAwardPublicationDeadlinesAsync(
+        Guid companyId, DateTime nowUtc, CancellationToken ct = default)
+    {
+        var now = NormaliseUtc(nowUtc);
+        var todayZimbabwe = DateOnly.FromDateTime(now.AddHours(2));
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-publication-deadline-monitor:{companyId:N}", token);
+            var events = await _db.ProcurementLifecycleEvents
+                .Where(x => x.CompanyId == companyId)
+                .OrderBy(x => x.TenderNoticeId).ThenBy(x => x.Sequence)
+                .ToListAsync(token);
+            var findings = new List<ControlException>();
+            var overdue = 0;
+            var late = 0;
+            foreach (var group in events.GroupBy(x => x.TenderNoticeId))
+            {
+                var award = group.SingleOrDefault(x => x.EventType == "TenderAwardFinalised");
+                if (award == null) continue;
+                var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
+                var dueDate = awardDate.AddMonths(1);
+                var publicationEvent = group.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationRecorded");
+                string detector;
+                int score;
+                string description;
+                if (publicationEvent == null)
+                {
+                    if (todayZimbabwe <= dueDate) continue;
+                    detector = "PROCUREMENT_AWARD_PUBLICATION_OVERDUE";
+                    score = 75;
+                    description = $"Tender {group.Key} has no recorded evidence of section 68 award-notice publication and Authority-copy submission. Award date: {awardDate:yyyy-MM-dd}; deadline: {dueDate:yyyy-MM-dd} (Zimbabwe time).";
+                    overdue++;
+                }
+                else
+                {
+                    var publication = JsonSerializer.Deserialize<AwardPublicationPayload>(publicationEvent.PayloadJson, JsonOptions);
+                    if (publication == null)
+                    {
+                        detector = "PROCUREMENT_AWARD_PUBLICATION_EVIDENCE_INVALID";
+                        score = 80;
+                        description = $"Tender {group.Key} has a publication event whose evidence payload cannot be read; independent validation is required.";
+                    }
+                    else
+                    {
+                        var publicationDate = DateOnly.FromDateTime(publication.PublishedAtUtc.AddHours(2));
+                        var authorityDate = DateOnly.FromDateTime(publication.AuthorityCopySentAtUtc.AddHours(2));
+                        if (publicationDate <= dueDate && authorityDate <= dueDate) continue;
+                        detector = "PROCUREMENT_AWARD_PUBLICATION_LATE";
+                        score = 80;
+                        description = $"Tender {group.Key} has late section 68 publication evidence. Deadline: {dueDate:yyyy-MM-dd}; notice published: {publicationDate:yyyy-MM-dd}; Authority copy sent: {authorityDate:yyyy-MM-dd} (Zimbabwe time).";
+                        late++;
+                    }
+                }
+
+                var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    $"{detector}|{companyId:N}|{group.Key:N}|{dueDate:yyyy-MM-dd}"))).ToLowerInvariant()[..40];
+                findings.Add(new ControlException
+                {
+                    CompanyId = companyId, DetectorCode = detector, Fingerprint = fingerprint,
+                    Category = "Public procurement", Severity = "High", RiskScore = score,
+                    SourceType = nameof(TenderNotice), SourceId = group.Key,
+                    Description = description, Status = "CLASSIFIED", DueDate = now.AddDays(5)
+                });
+            }
+
+            var fingerprints = findings.Select(x => x.Fingerprint).Distinct().ToList();
+            var existing = fingerprints.Count == 0 ? new HashSet<string>() :
+                (await _db.ControlExceptions.Where(x => x.CompanyId == companyId &&
+                    fingerprints.Contains(x.Fingerprint)).Select(x => x.Fingerprint).ToListAsync(token)).ToHashSet();
+            var newFindings = findings.Where(x => !existing.Contains(x.Fingerprint))
+                .GroupBy(x => x.Fingerprint).Select(x => x.First()).ToList();
+            if (newFindings.Count > 0)
+            {
+                _db.ControlExceptions.AddRange(newFindings);
+                await _db.SaveChangesAsync(token);
+            }
+            return new ProcurementAwardPublicationMonitoringResult(newFindings.Count,
+                existing.Count, overdue, late);
+        }, ct);
     }
 
     private static bool IsSha256(string value) =>
