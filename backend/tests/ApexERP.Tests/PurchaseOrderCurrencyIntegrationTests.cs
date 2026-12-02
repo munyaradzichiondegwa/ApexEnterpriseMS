@@ -140,4 +140,38 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
 
         await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
     }
+    [PostgresFact]
+    public async Task AP_capture_rejects_an_invalid_currency_code()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, "USD");
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var service = CreateService(ctx);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(seeded.CompanyId, seeded.SupplierId,
+                new DateTime(2026, 12, 2), "US$", 1m,
+                Array.Empty<ApInvoiceLineRequest>()));
+
+        Assert.Contains("three-letter ISO currency", error.Message);
+        Assert.Empty(await ctx.ApInvoices.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task AP_capture_rejects_a_zero_or_negative_exchange_rate()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, "USD");
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var service = CreateService(ctx);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(seeded.CompanyId, seeded.SupplierId,
+                new DateTime(2026, 12, 2), "USD", 0m,
+                Array.Empty<ApInvoiceLineRequest>()));
+
+        Assert.Contains("greater than zero", error.Message);
+        Assert.Empty(await ctx.ApInvoices.ToListAsync());
+    }
+
 }
