@@ -1,3 +1,12 @@
+## Purchase-order currency control finding — 2 December 2026
+
+- Confirmed `Vendor.Currency` exists but `PurchaseOrder` has no currency or FX snapshot.
+- `SupplyChainService.CreatePurchaseOrderAsync` sums quantity × unit cost into `PurchaseOrder.Total` without reading vendor currency or validating against company functional currency; PO approval adds no denomination check.
+- `PublicSectorService.CommitAsync` commits that unqualified total. AP posting realises `ApInvoice.Subtotal × ExchangeRate` in base currency. Thus the encumbrance and AP realisation may not share a proven denomination basis.
+- This is a confirmed control gap, not an assumption that every existing PO is foreign currency. Historical PO denomination cannot safely be reconstructed from the current vendor master.
+- Outstanding prerequisite: choose and implement PO currency/FX policy, enforce it at creation/approval/AP matching, reconcile legacy POs, and only then implement contract amendment-to-commitment adjustments. No automatic adjustment to `Commitment.Amount` is safe before this work.
+
+---
 ## Purchase-order approval and payment-schedule inspection — 2 December 2026
 
 - Confirmed `SupplyChainController.ApprovePo` transactionally approves the PO and creates its budget commitment against `approved.Total` and the PO's fund centre.
