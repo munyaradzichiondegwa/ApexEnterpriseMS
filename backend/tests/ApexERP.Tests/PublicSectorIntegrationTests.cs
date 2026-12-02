@@ -3878,6 +3878,9 @@ namespace ApexERP.Tests
             var foreignCompanyId = Guid.NewGuid();
             await using (var foreignTenant = db.NewContext(foreignCompanyId))
             {
+                var foreignService = new PublicSectorService(foreignTenant, new AuditService(foreignTenant));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    foreignService.GetCommitmentLedgerAsync(foreignCompanyId, commitmentId));
                 foreignTenant.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
                 {
                     CompanyId = foreignCompanyId,
