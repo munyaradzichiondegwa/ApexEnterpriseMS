@@ -120,6 +120,10 @@ namespace ApexERP.API.Controllers
         string IdempotencyKey);
     public record ReviewProcurementContractAmendment(Guid ProposalEventId, bool Accepted,
         string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record ProposeContractPurchaseOrderLink(Guid ContractExecutionEventId, Guid PurchaseOrderId,
+        string ApprovalAuthorityEvidenceReference, string IdempotencyKey);
+    public record ReviewContractPurchaseOrderLink(Guid ProposalEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
     public record ExecuteProcurementContractAmendment(Guid ProposalEventId, string ExecutedDocumentSha256,
         string SignedAmendmentEvidenceReference, string SignatoryName, string SignatoryRole,
         string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
@@ -1354,6 +1358,34 @@ namespace ApexERP.API.Controllers
                     req.ProposalEventId, req.ExecutedDocumentSha256, req.SignedAmendmentEvidenceReference,
                     req.SignatoryName, req.SignatoryRole, req.SignatoryAuthorityEvidenceReference,
                     UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/purchase-order-link/propose")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposeContractPurchaseOrderLink(Guid id,
+            ProposeContractPurchaseOrderLink req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposeContractPurchaseOrderLinkAsync(CompanyId, id,
+                    req.ContractExecutionEventId, req.PurchaseOrderId,
+                    req.ApprovalAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/purchase-order-link/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewContractPurchaseOrderLink(Guid id,
+            ReviewContractPurchaseOrderLink req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewContractPurchaseOrderLinkAsync(CompanyId, id,
+                    req.ProposalEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
