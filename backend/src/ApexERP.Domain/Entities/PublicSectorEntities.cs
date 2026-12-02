@@ -281,6 +281,24 @@ namespace ApexERP.Domain.Entities
         public ICollection<TenderBid> Bids { get; set; } = new List<TenderBid>();
     }
 
+    /// <summary>
+    /// Append-only, hash-chained record of a statutory procurement lifecycle event.
+    /// PayloadJson contains a versioned event contract; legal state is derived from this log,
+    /// never from mutable tender status or client-supplied dates.
+    /// </summary>
+    public class ProcurementLifecycleEvent : TenantEntity
+    {
+        public Guid TenderNoticeId { get; set; }
+        public long Sequence { get; set; }
+        public string EventType { get; set; } = string.Empty;
+        public DateTime EventAtUtc { get; set; }
+        public Guid ActorId { get; set; }
+        public string IdempotencyKey { get; set; } = string.Empty;
+        public string PayloadJson { get; set; } = string.Empty;
+        public string PreviousEventHash { get; set; } = string.Empty;
+        public string EventHash { get; set; } = string.Empty;
+    }
+
     public class TenderBid : TenantEntity
     {
         public Guid TenderNoticeId { get; set; }
