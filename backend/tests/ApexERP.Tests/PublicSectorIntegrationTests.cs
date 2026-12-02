@@ -3877,6 +3877,32 @@ namespace ApexERP.Tests
                 Assert.Contains("append-only", truncateFailure.Message.ToLowerInvariant());
             }
 
+            await using (var invalidSequence = db.NewContext(companyId))
+            {
+                invalidSequence.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+                {
+                    CompanyId = companyId, CommitmentId = commitmentId, Sequence = 5,
+                    EventType = "Released", AmountDelta = 0m, RealisedAmountDelta = 0m,
+                    OutstandingAmount = 0m, Reason = "Attempt to skip a sequence",
+                    SourceReference = "PO-LEDGER-001", ActorId = Guid.NewGuid(), OccurredAtUtc = DateTime.UtcNow
+                });
+                var sequenceFailure = await Assert.ThrowsAsync<DbUpdateException>(() => invalidSequence.SaveChangesAsync());
+                Assert.IsType<PostgresException>(sequenceFailure.InnerException);
+            }
+
+            await using (var invalidBalance = db.NewContext(companyId))
+            {
+                invalidBalance.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+                {
+                    CompanyId = companyId, CommitmentId = commitmentId, Sequence = 4,
+                    EventType = "Realised", AmountDelta = 0m, RealisedAmountDelta = 1m,
+                    OutstandingAmount = 1m, Reason = "Attempt to falsify balance",
+                    SourceReference = "PO-LEDGER-001", ActorId = Guid.NewGuid(), OccurredAtUtc = DateTime.UtcNow
+                });
+                var balanceFailure = await Assert.ThrowsAsync<DbUpdateException>(() => invalidBalance.SaveChangesAsync());
+                Assert.IsType<PostgresException>(balanceFailure.InnerException);
+            }
+
             var foreignCompanyId = Guid.NewGuid();
             await using (var foreignTenant = db.NewContext(foreignCompanyId))
             {
