@@ -794,6 +794,11 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The purchase order was not found in this company.");
             if (po.Status != PurchaseOrderStatus.Approved || !po.FundCentreId.HasValue)
                 throw new InvalidOperationException("Financial linkage requires an approved public-sector purchase order assigned to a fund centre.");
+            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                ?? throw new InvalidOperationException("Company not found.");
+            if (!string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !await _db.FundCentres.AnyAsync(x => x.Id == po.FundCentreId.Value && x.CompanyId == companyId, token))
+                throw new InvalidOperationException("The PO currency must equal company base currency and its fund centre must belong to this company.");
             if (po.VendorId != draft.WinningVendorId)
                 throw new InvalidOperationException("The purchase-order vendor does not match the executed contract's awarded vendor.");
             if (string.IsNullOrWhiteSpace(po.Currency) ||
@@ -926,6 +931,9 @@ public sealed class ProcurementLifecycleService
             if (po == null || commitment == null ||
                 po.Status != PurchaseOrderStatus.Approved ||
                 po.VendorId != proposal.WinningVendorId ||
+                !await _db.FundCentres.AnyAsync(x => x.Id == proposal.FundCentreId && x.CompanyId == companyId, token) ||
+                !string.Equals(po.Currency, (await _db.Companies.Where(x => x.Id == companyId)
+                    .Select(x => x.BaseCurrency).SingleOrDefaultAsync(token)), StringComparison.OrdinalIgnoreCase) ||
                 po.FundCentreId != proposal.FundCentreId ||
                 po.Total != proposal.PurchaseOrderTotal ||
                 !string.Equals(po.Currency, proposal.PurchaseOrderCurrency, StringComparison.OrdinalIgnoreCase) ||
