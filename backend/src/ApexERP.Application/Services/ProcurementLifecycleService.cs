@@ -74,6 +74,11 @@ public sealed class ProcurementLifecycleService
                     throw new InvalidOperationException("The idempotency key has already been used for a different procurement event.");
                 var priorPayload = JsonSerializer.Deserialize<NoticePayload>(prior.PayloadJson, JsonOptions)
                     ?? throw new InvalidOperationException("The stored proposed-award notice event is invalid.");
+                var requestedRecipients = recipients.OrderBy(x => x.VendorId).ToList();
+                if (priorPayload.WinningBidId != winningBidId ||
+                    !string.Equals(priorPayload.NoticeReference, noticeReference.Trim(), StringComparison.Ordinal) ||
+                    !RecipientsMatch(priorPayload.Recipients, requestedRecipients))
+                    throw new InvalidOperationException("The idempotency key was already used with a different proposed-award notice payload.");
                 var standstill = await _db.ProcurementLifecycleEvents.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
                     x.EventType == "StandstillStarted" &&
@@ -85,6 +90,11 @@ public sealed class ProcurementLifecycleService
                     standstillPayload.MinimumWorkingDays, standstillPayload.CalendarVersions,
                     priorPayload.Recipients.Count);
             }
+
+            if (await _db.ProcurementLifecycleEvents.AnyAsync(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
+                x.EventType == "ProposedAwardNoticeIssued", token))
+                throw new InvalidOperationException("A proposed-award notice has already been issued for this tender; a replacement requires a separately authorised correction or cancellation event.");
 
             var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
                 x.Id == tenderNoticeId && x.CompanyId == companyId, token)
@@ -183,6 +193,24 @@ public sealed class ProcurementLifecycleService
         _db.ProcurementLifecycleEvents.Add(row);
         await _db.SaveChangesAsync(ct);
         return row;
+    }
+
+    private static bool RecipientsMatch(
+        IReadOnlyList<ProposedAwardRecipient> stored,
+        IReadOnlyList<ProposedAwardRecipient> requested)
+    {
+        if (stored.Count != requested.Count) return false;
+        var left = stored.OrderBy(x => x.VendorId).ToArray();
+        var right = requested.OrderBy(x => x.VendorId).ToArray();
+        for (var i = 0; i < left.Length; i++)
+        {
+            if (left[i].VendorId != right[i].VendorId ||
+                !string.Equals(left[i].DeliveryAddress?.Trim(), right[i].DeliveryAddress?.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(left[i].DeliveryEvidenceReference?.Trim(), right[i].DeliveryEvidenceReference?.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(left[i].DeliveryStatus?.Trim(), right[i].DeliveryStatus?.Trim(), StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return true;
     }
 
     private static void VerifyHashChain(IReadOnlyList<ProcurementLifecycleEvent> events)
