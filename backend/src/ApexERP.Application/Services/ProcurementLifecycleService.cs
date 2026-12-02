@@ -788,6 +788,10 @@ public sealed class ProcurementLifecycleService
             var po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
                 x.Id == purchaseOrderId && x.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("The purchase order was not found in this company.");
+            await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{po.Id:N}", token);
+            po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
+                x.Id == purchaseOrderId && x.CompanyId == companyId, token)
+                ?? throw new InvalidOperationException("The purchase order was not found in this company.");
             if (po.Status != PurchaseOrderStatus.Approved || !po.FundCentreId.HasValue)
                 throw new InvalidOperationException("Financial linkage requires an approved public-sector purchase order assigned to a fund centre.");
             if (po.VendorId != draft.WinningVendorId)
@@ -802,23 +806,50 @@ public sealed class ProcurementLifecycleService
             var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.PurchaseOrderId == po.Id, token)
                 ?? throw new InvalidOperationException("The approved purchase order has no company-scoped budget commitment.");
+            await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitment.Id:N}", token);
+            commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == commitment.Id, token)
+                ?? throw new InvalidOperationException("The budget commitment no longer exists.");
             if (commitment.FundCentreId != po.FundCentreId.Value ||
                 commitment.Amount != po.Total ||
                 commitment.Status != CommitmentStatus.Active ||
                 commitment.RealisedAmount < 0m || commitment.RealisedAmount > commitment.Amount)
                 throw new InvalidOperationException("The purchase order's active commitment does not reconcile to its approved fund-centre allocation and PO total.");
-            if (events.Any(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed" &&
-                JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)?.ContractExecutionEventId == contractExecutionEventId))
-                throw new InvalidOperationException("The executed contract already has a purchase-order linkage proposal.");
-            var otherTenderLink = await _db.ProcurementLifecycleEvents.Where(x =>
-                    x.CompanyId == companyId && x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
-                .Select(x => x.PayloadJson).ToListAsync(token);
-            if (otherTenderLink.Any(json =>
+            if (draft.WinningVendorId != executed.WinningVendorId)
+                throw new InvalidOperationException("The executed contract vendor does not match its source contract draft.");
+            var contractLinkProposals = events.Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId).ToList();
+            foreach (var existingLink in contractLinkProposals)
             {
-                var link = JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(json, JsonOptions);
-                return link?.PurchaseOrderId == purchaseOrderId;
-            }))
-                throw new InvalidOperationException("This purchase order is already reserved by another contract-link proposal.");
+                var decision = events.FirstOrDefault(x => x.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                    JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == existingLink.Event.Id);
+                var review = decision == null ? null :
+                    JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(decision.PayloadJson, JsonOptions);
+                if (review?.Accepted != false)
+                    throw new InvalidOperationException("The executed contract already has a pending or accepted purchase-order linkage. A rejected proposal may be replaced.");
+            }
+            var otherTenderLinkEvents = await _db.ProcurementLifecycleEvents.Where(x =>
+                    x.CompanyId == companyId &&
+                    (x.EventType == "ProcurementContractPurchaseOrderLinkProposed" ||
+                     x.EventType == "ProcurementContractPurchaseOrderLinkReviewed"))
+                .ToListAsync(token);
+            var reservedByOtherContract = otherTenderLinkEvents
+                .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.PurchaseOrderId == purchaseOrderId && x.Event.TenderNoticeId != tenderNoticeId)
+                .Any(x =>
+                {
+                    var decision = otherTenderLinkEvents.FirstOrDefault(y =>
+                        y.TenderNoticeId == x.Event.TenderNoticeId &&
+                        y.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                        JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(y.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id);
+                    var review = decision == null ? null :
+                        JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(decision.PayloadJson, JsonOptions);
+                    return review?.Accepted != false;
+                });
+            if (reservedByOtherContract)
+                throw new InvalidOperationException("This purchase order is already reserved by another pending or accepted contract-link proposal.");
 
             var payload = new ContractPurchaseOrderLinkProposalPayload(1, contractExecutionEventId,
                 latestAmendment.Event?.Id, purchaseOrderId, commitment.Id, draft.WinningVendorId, commitment.FundCentreId,
