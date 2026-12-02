@@ -114,6 +114,12 @@ namespace ApexERP.API.Controllers
     public record ExecuteProcurementContract(Guid ContractDraftEventId, string ExecutedDocumentSha256,
         string SignedContractEvidenceReference, string SignatoryName, string SignatoryRole,
         string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
+    public record RecordProcurementAwardPublication(DateTime PublishedAtUtc, string PublicationChannel,
+        string PublicationReference, string PublicationEvidenceReference, string PublishedContentSha256,
+        string? PublicUrl, bool SameMannerAsOriginalConfirmed, DateTime AuthorityCopySentAtUtc,
+        string AuthoritySubmissionReference, string AuthoritySubmissionEvidenceReference, string IdempotencyKey);
+    public record ReviewProcurementAwardPublication(Guid PublicationEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
     public record RecordScanRequest(string ScannedTagValue, string? ConditionNotes);
 
     [Route("api/v1/public-sector")]
@@ -1286,6 +1292,45 @@ namespace ApexERP.API.Controllers
                     req.SignatoryAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/award-publication")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordProcurementAwardPublication(Guid id,
+            RecordProcurementAwardPublication req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordAwardPublicationAsync(CompanyId, id,
+                    req.PublishedAtUtc, req.PublicationChannel, req.PublicationReference,
+                    req.PublicationEvidenceReference, req.PublishedContentSha256, req.PublicUrl,
+                    req.SameMannerAsOriginalConfirmed, req.AuthorityCopySentAtUtc,
+                    req.AuthoritySubmissionReference, req.AuthoritySubmissionEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/award-publication/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementAwardPublication(Guid id,
+            ReviewProcurementAwardPublication req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewAwardPublicationAsync(CompanyId, id,
+                    req.PublicationEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/award-publication-status")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementAwardPublicationStatus(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetAwardPublicationStatusAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
 
         [HttpGet("tenders/{id}/standstill-status")]
