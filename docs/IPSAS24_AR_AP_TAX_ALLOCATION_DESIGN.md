@@ -1,6 +1,6 @@
 # IPSAS 24 AR/AP tax allocation controls
 
-**Status:** implemented and verified on the current feature-branch head. The full backend, frontend and migration/RLS/backup CI matrix passed in workflow [#46149077075](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46149077075), including 342/342 backend unit and PostgreSQL integration tests.  
+**Status (2 December 2026):** the VAT/WHT tax actual allocation controls are on mainline and verified by workflow [#46879204036](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46879204036), which passed all three jobs, including 454 backend tests, frontend checks/build and migration drift/clean-install/hardening checks. ECOT/DST has a separate mainline operator register and manual quarterly filing workflow, but is not enabled as an IPSAS 24 tax actual type.  
 **Scope:** tax-bearing cash actuals from posted AR receipts, AP supplier payments and separate WHT remittances.
 
 ## Accounting rules enforced
@@ -34,7 +34,7 @@ Tax mappings and budget policies are created as drafts, submitted through the co
 
 ## Known boundaries
 
-- The implementation currently supports VAT and WHT. DST and other tax types are not enabled for IPSAS 24 actuals.
+- The IPSAS 24 tax actual adapter supports VAT and WHT. ECOT/DST is implemented in a separate foreign-operator register and manual filing/payment workflow, but is not enabled as an IPSAS 24 actual type. Other tax types remain disabled.
 - An AR invoice and an AP invoice currently use one VAT control-account argument per posting. Multiple tax codes may be represented, but their approved mappings must resolve to that same control account for the invoice.
 - WHT remittance allocation requires the bank transaction to be reconciled and its posted journal to contain one exact WHT payable debit line per mapped payable account. Mixed-purpose bank payments containing other debit components are not silently treated as WHT-only remittances.
 - WHT IncludeInBudgetActual follows the originating AP expense dimension only for a single-line invoice. Multi-line WHT must use an approved SeparateClassification or ExcludeFromBudgetActual policy; the application does not prorate the invoice-level WHT component across expense lines.
@@ -43,7 +43,7 @@ Tax mappings and budget policies are created as drafts, submitted through the co
 
 ## Acceptance evidence
 
-The current-head PostgreSQL integration suite verifies AR/AP tax posting, exact tax journal-line provenance, explicit settlement allocation evidence, tax policy resolution and WHT remittance allocation. Workflow #46149077075 passed all 342 backend tests, frontend type-check/tests/production build, migration drift, clean install, hardening, least-privilege RLS boot and backup/restore checks.
+The current-head PostgreSQL integration suite verifies AR/AP tax posting, exact tax journal-line provenance, explicit settlement allocation evidence, tax policy resolution and WHT remittance allocation. Current mainline workflow #46879204036 passed 454 backend tests, frontend type-check/tests/production build, migration drift, clean install, hardening, least-privilege RLS boot and backup/restore checks. The earlier 342-test workflow #46149077075 is historical branch-era evidence.
 
 ## Release rule
 
@@ -51,13 +51,13 @@ Tax-bearing actuals are not comparable merely because the invoice is posted. Eac
 
 
 
-## Verification and scope correction — 28 November 2026
+## Historical verification and scope correction — 28 November 2026
 
 The case-variant cash-flow reconciliation guard at commit `992123a6451e61e06e7f479ca9c649d9297249ef` passed workflow [#46150746080](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46150746080), including backend PostgreSQL integration, frontend build/audit and migration/clean-install/RLS/backup checks. This run verifies the branch head before this documentation-only follow-up.
 
 ### DST remains unsupported for IPSAS 24 actuals
 
-The domain enum contains a DST value, but that alone is not end-to-end support. Current database check constraints and posting/settlement validation intentionally restrict the implemented mapping contract to VAT and WHT. Do not create DST mappings or budget policies until the following are implemented together: tax-code identity and effective dates; distinct AR/AP tax-account mapping purposes and required GL account types; immutable invoice tax-component and exact journal-line provenance; explicit settlement/remittance treatment; independent budget-treatment approval; reversal/replacement; and PostgreSQL regressions for posting, settlement, remittance, certification and source completeness. No DST rate, legal incidence or recoverability rule is preconfigured by this application.
+The separate ECOT module now defines the 5% operator-level liability and statutory taxpayer for qualifying foreign operators under Income Tax Act section 12A, with a company-scoped revenue register and manual quarterly filing/payment evidence. That does not make ECOT an IPSAS 24 tax actual type: current database check constraints and posting/settlement validation intentionally restrict the implemented budget-treatment mapping contract to VAT and WHT. Do not create ECOT/DST budget mappings until the following are implemented together: tax-code identity and effective dates; distinct AR/AP tax-account mapping purposes and required GL account types; immutable invoice tax-component and exact journal-line provenance; explicit settlement/remittance treatment; independent budget-treatment approval; reversal/replacement; and PostgreSQL regressions for posting, settlement, remittance, certification and source completeness. No customer surcharge, ECOT GL posting, ECOT recoverability or budget actual treatment is inferred by the separate operator register.
 
 ### Additional tax types
 

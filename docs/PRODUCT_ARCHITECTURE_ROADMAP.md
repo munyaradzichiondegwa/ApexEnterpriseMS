@@ -1,12 +1,12 @@
 # ApexERP product architecture and consolidation acceptance register
 
-> **Mainline status correction — 2 December 2026:** This register originated during the PR #17 consolidation and contains historical branch language. PR #17 is merged, and PRs #18–#19 added IPSAS 24 cashbook transfer-pair controls. Main is `7639bbe729ca5b10c8c738602882a77c2dae8e9e`; latest mainline CI [#46185813484](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46185813484) passed 454 backend tests plus frontend and migration/RLS/restore jobs. Remaining acceptance gates below are still applicable unless specifically superseded; CI does not prove production deployment, provider certification, statutory approval or independent assurance.
+> **Mainline status correction — 2 December 2026:** This register originated during the PR #17 consolidation and contains historical branch language. PR #17 is merged; PRs #18–#19 added IPSAS 24 transfer-pair controls; PR #21 added source-linked same-period cashbook reversals. Main is `d5ef6eab027c61b632718fa2c92bbee5570fb3b7`; CI [#46879204036](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46879204036) passed 454 backend tests plus frontend and migration/RLS/restore jobs. Remaining acceptance gates below are still applicable unless specifically superseded; CI does not prove production deployment, provider certification, statutory approval or independent assurance.
 
 
 **Controlling product specification:** Product Architecture & Roadmap Specification — *ApexERP: Multi-Tenant Enterprise Architecture & Product Expansion* supplied by the product owner on 27 November 2026.
 
-**Implementation baseline:** `main` at `7639bbe729ca5b10c8c738602882a77c2dae8e9e`  
-**Consolidated enterprise PR:** #17 merged. IPSAS 24 transfer-pair PRs #18 and #19 merged.  
+**Implementation baseline:** `main` at `d5ef6eab027c61b632718fa2c92bbee5570fb3b7`  
+**Consolidated enterprise PR:** #17 merged. IPSAS 24 transfer-pair PRs #18 and #19 and source-linked reversal PR #21 merged.  
 **Status:** the enterprise-platform foundation is on mainline; implementation acceptance and production/statutory release verification remain in progress. This document is not a declaration that every capability is complete or production-ready.
 
 ## 1. Product position and customer segments

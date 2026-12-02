@@ -1,10 +1,16 @@
 # Zimbabwe Electronic Commerce Operators' Tax (ECOT) — ApexERP
 
+**Mainline status (2 December 2026):** The company-scoped operator register, revenue ledger, representative appointment/notification evidence and manual quarterly filing/payment workflow are implemented on `main`. The migration and PostgreSQL integration tests are included in mainline CI [#46879204036](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46879204036), which passed all three jobs and 454 backend tests. This verifies the application workflow, not ZIMRA acceptance or production deployment.
+
 ## 1. Tax identity and legal incidence
 
 This module implements the separate 5% Electronic Commerce Operators' Tax (ECOT) under Income Tax Act [Chapter 23:06], section 12A and the applicable charging provisions.
 
-The **foreign electronic-commerce operator or satellite-broadcasting service provider is the statutory taxpayer**. The Zimbabwe-resident representative taxpayer is recorded for statutory administration and filing. The representative is not substituted for the operator as the economic taxpayer.
+The **foreign electronic-commerce operator or satellite-broadcasting service provider is the person whose qualifying Zimbabwe-source revenue is taxed under section 12A**. From 1 January 2026, Finance Act No. 7 of 2025 removes the former US$500,000 threshold in section 12A(2). A non-resident operator must appoint a Zimbabwe-domiciled representative taxpayer within 30 days and notify ZIMRA in writing.
+
+The **foreign operator is the statutory taxpayer** under section 12A(2), on its qualifying Zimbabwe-source revenues. Section 12A(5) requires the non-resident operator to appoint a Zimbabwe-domiciled representative taxpayer within 30 days of becoming liable and notify ZIMRA in writing. The link to the general representative-taxpayer rules is explicit: section 12A(1) applies to income deemed under section 12(6) and (7), and section 53(g) defines the representative for that same income as the person appointed under section 12A(5). Accordingly, sections 54–56 apply to the ECOT representative. The representative may be assessed in their own name in representative capacity; tax is recoverable from the operator's assets in the representative's possession or control; the representative has a statutory indemnity right against the operator; and conditional personal liability arises if, while tax remains unpaid, the representative disposes of the chargeable income or funds from which the tax could lawfully have been paid. The customer is not the statutory taxpayer; any customer price pass-through is a separate contractual/pricing decision.
+
+Legal references: [Income Tax Act, Chapter 23:06 (ZIMRA consolidated text, 1 December 2024), sections 12A and 53–56](https://www.zimra.co.zw/legislation/17-acts?download=4233:income-tax-act-updated-to-1st-dec-2024); [Finance Act No. 7 of 2025, section 14](https://zimlii.org/akn/zw/act/2025/7/eng%402025-12-29/source.pdf#page=12). Obtain ZIMRA/tax-counsel confirmation of any subsequent amendments before production activation.
 
 The 5% ECOT must not be confused with Digital Services Withholding Tax (DSWT):
 
@@ -73,7 +79,7 @@ The payment amount must exactly match the prepared ECOT liability. Payment can b
 
 ## 7. ApexERP implementation boundary
 
-Implemented on the feature branch:
+Implemented on mainline:
 
 - Operator profile and resident-representative evidence register.
 - Revenue capture and use of the existing statutory 5% ECOT evaluator.
@@ -86,17 +92,20 @@ Implemented on the feature branch:
 Not represented as completed:
 
 - Direct TaRMS integration or automated ZIMRA acknowledgements.
+- Independent approval of each operator profile or transaction-level revenue record.
+- Production UAT evidence that the appointed representative has accepted the appointment, can access the operator's relevant records/funds and understands the representative-capacity duties under sections 53–56; any additional contractual indemnity document must be legally reviewed rather than assumed to be a statutory prerequisite.
 - Automated 2025 threshold determination.
-- Automatic GL journal posting or bank settlement.
+- Automatic GL journal posting or bank settlement; the payment confirmation is evidence capture, not bank settlement reconciliation.
+- Integration as an IPSAS 24 tax actual source or approved budget-treatment mapping.
 - Non-USD currency conversion.
 - Late-appointment exception approval.
 - Legal determination of individual section 12 exclusions beyond requiring an evidence reference.
 
-Production activation remains subject to PostgreSQL migration and integration-test verification, ZIMRA process confirmation, tax-policy sign-off and user acceptance testing.
+PostgreSQL migration and integration-test verification passed in mainline CI [#46879204036](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46879204036). Production activation still requires ZIMRA process confirmation, taxpayer-specific registration, tax-policy/legal sign-off and user acceptance testing.
 
 ## 8. Primary legal references
 
-- Income Tax Act [Chapter 23:06], section 12A (taxation of certain income deemed to be from a source within Zimbabwe).
-- Finance Act No. 7 of 2025 (removal of the qualifying annual revenue threshold from 1 January 2026).
-- Finance (Due Dates for Submission of Returns and References to the Zimbabwe Dollar) Regulations, 2025, SI 81 of 2025 (ECOT return due dates).
+- [Income Tax Act, Chapter 23:06 (ZIMRA consolidated text to 1 December 2024)](https://www.zimra.co.zw/legislation/17-acts?download=4233:income-tax-act-updated-to-1st-dec-2024), especially sections 12A and 53–56 (operator source taxation, representative taxpayer duties, recoverability, indemnity and conditional personal liability).
+- [Finance Act No. 7 of 2025, section 14](https://www.veritaszim.net/node/7806) (removal of the US$500,000 qualifying annual revenue threshold in Income Tax Act section 12A(2), effective 1 January 2026).
+- [ZIMRA Public Notice 53 of 2025](https://www.zimra.co.zw/public-notices?download=4391%3Apublic-notice-53-of-due-dates-for-submission-of-returns) implementing SI 81 of 2025 (separate ECOT return due dates: 5 April, 5 July, 5 October and 5 January; tax payment dates remain separately prescribed).
 - VAT Act [Chapter 23:12], section 13A and ZIMRA's January 2026 DSWT public notice (separate withholding tax treatment).
