@@ -113,4 +113,31 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
         Assert.Contains("no verified currency", error.Message);
         Assert.Empty(await ctx.ApInvoices.ToListAsync());
     }
+
+    [PostgresFact]
+    public async Task Database_rejects_invalid_purchase_order_currency_on_insert()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var vendorId = Guid.NewGuid();
+        await using var ctx = db.NewContext(companyId);
+        ctx.Companies.Add(new Company
+        {
+            Id = companyId, Name = "PO currency constraint test",
+            BaseCurrency = "USD", FunctionalCurrency = "USD"
+        });
+        ctx.Vendors.Add(new Vendor
+        {
+            Id = vendorId, CompanyId = companyId, Code = "PO-CHECK-V",
+            Name = "Currency Constraint Vendor", Currency = "USD"
+        });
+        ctx.PurchaseOrders.Add(new PurchaseOrder
+        {
+            CompanyId = companyId, VendorId = vendorId, PoNo = "PO-CHECK-001",
+            IssueDate = new DateTime(2026, 12, 2), Status = PurchaseOrderStatus.Draft,
+            Total = 25m, Currency = "US"
+        });
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
+    }
 }
