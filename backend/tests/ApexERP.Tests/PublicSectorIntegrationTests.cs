@@ -413,7 +413,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, approverId);
             var service = new TenderService(ctx, new ApprovalChainService(ctx));
             var sealedList = await service.GetTenderListAsync(companyId);
             Assert.Null(Assert.Single(sealedList).BidCount);
