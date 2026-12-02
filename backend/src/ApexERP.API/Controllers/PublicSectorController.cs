@@ -84,6 +84,7 @@ namespace ApexERP.API.Controllers
         DateOnly GazettePublicationDate, string ProcurementScope);
     public record CreateProcurementCalendarDraftRequest(int Year, int Version, string SourceReference,
         string SourceUrl, bool CompletenessAttested, IReadOnlyList<ZimbabwePublicHoliday> Holidays);
+    public record CalculatePrequalificationDeadlineRequest(DateOnly GazettePublicationDate);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
     public record ScoreBidRequest(decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
     public record AwardTenderRequest(Guid WinningVendorId, string Justification);
@@ -979,6 +980,14 @@ namespace ApexERP.API.Controllers
         }
 
         // ---- E-Tendering ----
+
+        [HttpPost("procurement-calendars/prequalification-deadline")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> CalculatePrequalificationDeadline(CalculatePrequalificationDeadlineRequest req)
+        {
+            try { return Ok(await _procurementCalendar.CalculatePrequalificationDeadlineAsync(CompanyId, req.GazettePublicationDate)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
 
         [HttpGet("procurement-calendars")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
