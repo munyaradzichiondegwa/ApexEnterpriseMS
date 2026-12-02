@@ -3856,13 +3856,13 @@ namespace ApexERP.Tests
                 var service = new PublicSectorService(verify, new AuditService(verify));
                 var entries = await service.GetCommitmentLedgerAsync(companyId, commitmentId);
                 Assert.Equal(3, entries.Count);
-                Assert.Equal(new long[] { 1, 2, 3 }, entries.Select(x => x.Sequence));
-                Assert.Equal(new[] { "Created", "Realised", "Realised" }, entries.Select(x => x.EventType));
-                Assert.Equal(100m, entries[0].AmountDelta);
+                Assert.Equal(new long[] { 3, 2, 1 }, entries.Select(x => x.Sequence));
+                Assert.Equal(new[] { "Realised", "Realised", "Created" }, entries.Select(x => x.EventType));
+                Assert.Equal(100m, entries[2].AmountDelta);
                 Assert.Equal(35m, entries[1].RealisedAmountDelta);
-                Assert.Equal(65m, entries[2].RealisedAmountDelta);
+                Assert.Equal(65m, entries[0].RealisedAmountDelta);
                 Assert.Equal(65m, entries[1].OutstandingAmount);
-                Assert.Equal(0m, entries[2].OutstandingAmount);
+                Assert.Equal(0m, entries[0].OutstandingAmount);
 
                 var newestFirstPage = await service.GetCommitmentLedgerAsync(companyId, commitmentId,
                     CancellationToken.None, page: 1, pageSize: 2);
