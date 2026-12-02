@@ -928,6 +928,7 @@ public sealed class ProcurementLifecycleService
                 po.FundCentreId != proposal.FundCentreId ||
                 po.Total != proposal.PurchaseOrderTotal ||
                 !string.Equals(po.Currency, proposal.PurchaseOrderCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(proposal.ContractCurrency, proposal.PurchaseOrderCurrency, StringComparison.OrdinalIgnoreCase) ||
                 commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != proposal.FundCentreId ||
                 commitment.Amount != proposal.PurchaseOrderTotal ||
                 commitment.Status != CommitmentStatus.Active ||
