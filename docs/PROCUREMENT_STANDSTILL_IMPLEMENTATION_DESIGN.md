@@ -122,7 +122,7 @@ The proposal is appended to the tender's hash-chained procurement event register
 
 **Deliberate current limitation:** only a one-contract/one-PO linkage is accepted, and the approved PO total must exactly equal the latest executed contract value. Multi-PO or partial allocations are blocked until an independently approved allocation schedule is implemented. This workflow establishes an explicit, reviewed relationship only; it does not change PO totals, commitment amounts, payment schedules or GL balances. No commitment adjustment has yet been posted. The next implementation must introduce a separately approved PO change-order record and an append-only commitment adjustment tied to the accepted link and executed amendment. It must preserve AP realisation, enforce the realised-amount floor, reuse the exact commitment lock, revalidate available budget for increases and use the existing independent budget-override chain where required.
 
-### 4.2.3 Purchase-order denomination controls — implementation update (2 December 2026)
+### 4.2.4 Purchase-order denomination controls — implementation update (2 December 2026)
 
 The branch now contains a first currency-control increment, superseding the earlier finding that purchase orders had no currency field:
 
