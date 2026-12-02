@@ -599,10 +599,13 @@ public sealed class ProcurementLifecycleService
                 payload, actorId, idempotencyKey, token,
                 occurredAtUtc.HasValue ? NormaliseUtc(occurredAtUtc.Value) : NormaliseUtc(_utcNow()));
             if (existingEvents.Count == 0)
+            {
                 _audit.Record(companyId, actorId, "Procurement.TenderAwardFinalised", "PublicSector",
                     nameof(TenderNotice), tenderNoticeId, null,
                     new { row.Id, row.EventAtUtc, WinningBidId = winningBidId,
                         WinningVendorId = winningVendorId, ApprovalWorkflowId = approvalWorkflowId });
+                await _db.SaveChangesAsync(token);
+            }
             return row;
         }, ct);
     }
