@@ -137,9 +137,11 @@ public sealed class ProcurementLifecycleService
     {
         if (!await _db.TenderNotices.AnyAsync(x => x.CompanyId == companyId && x.Id == tenderNoticeId, ct))
             throw new InvalidOperationException("Tender notice not found.");
-        return await _db.ProcurementLifecycleEvents.Where(x =>
+        var events = await _db.ProcurementLifecycleEvents.Where(x =>
                 x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId)
             .OrderBy(x => x.Sequence).ToListAsync(ct);
+        VerifyHashChain(events);
+        return events;
     }
 
     private async Task<ProcurementLifecycleEvent> AppendEventAsync<TPayload>(
@@ -156,9 +158,11 @@ public sealed class ProcurementLifecycleService
             return existing;
         }
 
-        var last = await _db.ProcurementLifecycleEvents.Where(x =>
+        var priorEvents = await _db.ProcurementLifecycleEvents.Where(x =>
                 x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId)
-            .OrderByDescending(x => x.Sequence).FirstOrDefaultAsync(ct);
+            .OrderBy(x => x.Sequence).ToListAsync(ct);
+        VerifyHashChain(priorEvents);
+        var last = priorEvents.LastOrDefault();
         var sequence = (last?.Sequence ?? 0) + 1;
         var previousHash = last?.EventHash ?? string.Empty;
         var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
@@ -179,6 +183,27 @@ public sealed class ProcurementLifecycleService
         _db.ProcurementLifecycleEvents.Add(row);
         await _db.SaveChangesAsync(ct);
         return row;
+    }
+
+    private static void VerifyHashChain(IReadOnlyList<ProcurementLifecycleEvent> events)
+    {
+        var previousHash = string.Empty;
+        long expectedSequence = 1;
+        foreach (var row in events)
+        {
+            if (row.Sequence != expectedSequence || row.PreviousEventHash != previousHash)
+                throw new InvalidOperationException("The procurement lifecycle event sequence or hash link is invalid.");
+            var canonical = string.Join("|", row.CompanyId.ToString("N"), row.TenderNoticeId.ToString("N"),
+                row.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), row.EventType,
+                row.EventAtUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                row.ActorId.ToString("N"), row.IdempotencyKey, row.PayloadJson, row.PreviousEventHash);
+            var expectedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+            if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(expectedHash), Encoding.ASCII.GetBytes(row.EventHash)))
+                throw new InvalidOperationException("The procurement lifecycle event hash is invalid.");
+            previousHash = row.EventHash;
+            expectedSequence++;
+        }
     }
 
     private sealed record NoticePayload(int SchemaVersion, Guid WinningBidId, Guid WinningVendorId,
