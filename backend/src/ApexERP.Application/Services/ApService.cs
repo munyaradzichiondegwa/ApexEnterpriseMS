@@ -29,6 +29,13 @@ namespace ApexERP.Application.Services
             Guid? fundCentreId = null, Guid? grantId = null, Guid? commitmentId = null, CancellationToken ct = default,
             string? supplierInvoiceNo = null, Guid? purchaseOrderId = null)
         {
+            var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (normalisedCurrency.Length != 3 || normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
+                throw new InvalidOperationException("AP invoice currency must be a valid three-letter ISO currency code.");
+            if (exchangeRate <= 0m)
+                throw new InvalidOperationException("AP invoice exchange rate must be greater than zero.");
+            currency = normalisedCurrency;
+
             var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == supplierId && s.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Supplier not found.");
 
