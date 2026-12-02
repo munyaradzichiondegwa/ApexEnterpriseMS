@@ -98,6 +98,72 @@ public sealed class SupplyChainIntegrationTests
         Assert.Empty(await ctx.InventoryMovements.ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Purchase_order_currency_is_snapshotted_and_does_not_follow_later_vendor_master_changes()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        PurchaseOrder po;
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            po = await service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 12, 1), null,
+                new[] { new PoLineRequest(seeded.ItemId, 2m, 25m) });
+            var vendor = await ctx.Vendors.SingleAsync(x => x.Id == seeded.VendorId);
+            vendor.Currency = "ZWL";
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persisted = await verify.PurchaseOrders.SingleAsync(x => x.Id == po.Id);
+        Assert.Equal("USD", persisted.Currency);
+        Assert.Equal("ZWL", (await verify.Vendors.SingleAsync(x => x.Id == seeded.VendorId)).Currency);
+    }
+
+    [PostgresFact]
+    public async Task Purchase_order_creation_rejects_an_invalid_vendor_currency_code()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var vendor = await ctx.Vendors.SingleAsync(x => x.Id == seeded.VendorId);
+        vendor.Currency = "US DOLLAR";
+        await ctx.SaveChangesAsync();
+
+        var service = CreateSupplyChainService(ctx);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 12, 1), null,
+                new[] { new PoLineRequest(seeded.ItemId, 1m, 10m) }));
+        Assert.Contains("valid three-letter ISO currency", error.Message);
+        Assert.Empty(await ctx.PurchaseOrders.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Public_sector_fund_centre_purchase_order_rejects_foreign_currency_before_creation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var company = await ctx.Companies.SingleAsync(x => x.Id == companyId);
+        company.IsPublicSectorEntity = true;
+        company.FunctionalCurrency = "ZWL";
+        await ctx.SaveChangesAsync();
+
+        var service = CreateSupplyChainService(ctx);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 12, 1), null,
+                new[] { new PoLineRequest(seeded.ItemId, 1m, 10m) },
+                fundCentreId: Guid.NewGuid()));
+        Assert.Contains("company's functional currency", error.Message);
+        Assert.Empty(await ctx.PurchaseOrders.ToListAsync());
+    }
+
     private static async Task<(Guid TenantId, Guid VendorId, Guid ItemId, Guid OtherItemId)> SeedCompanyAsync(
         TestDb db, Guid companyId)
     {
