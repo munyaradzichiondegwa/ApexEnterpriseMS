@@ -245,6 +245,9 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("Tender notice not found.");
             if (tender.Status != TenderStatus.Open)
                 throw new InvalidOperationException("Opening preparation is available only before evaluation begins.");
+            if (await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId &&
+                x.Key == $"{BidOpeningKeyPrefix}{tenderNoticeId:N}", ct))
+                throw new InvalidOperationException("The public bid-opening record has already been finalised.");
             if (DateTime.UtcNow < tender.SubmissionDeadline)
                 throw new InvalidOperationException("Bid contents remain sealed until the submission deadline has passed.");
             var schedule = await GetProcurementScheduleAsync(companyId, tenderNoticeId, ct)
