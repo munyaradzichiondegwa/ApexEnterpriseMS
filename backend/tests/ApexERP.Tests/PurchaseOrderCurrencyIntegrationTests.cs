@@ -209,4 +209,45 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
         Assert.Empty(await ctx.ApInvoices.ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task AP_capture_rejects_an_inactive_supplier()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, "USD");
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == seeded.SupplierId);
+        supplier.IsActive = false;
+        await ctx.SaveChangesAsync();
+
+        var service = CreateService(ctx);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(seeded.CompanyId, seeded.SupplierId,
+                new DateTime(2026, 12, 2), "USD", 1m,
+                new[] { new ApInvoiceLineRequest("Expense", 1m, 100m, null, Guid.NewGuid()) }));
+
+        Assert.Contains("inactive supplier", error.Message);
+        Assert.Empty(await ctx.ApInvoices.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task AP_capture_rejects_an_invalid_supplier_withholding_rate()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, "USD");
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var supplier = await ctx.Suppliers.SingleAsync(x => x.Id == seeded.SupplierId);
+        supplier.WhtApplicable = true;
+        supplier.WhtRate = 1.5m;
+        await ctx.SaveChangesAsync();
+
+        var service = CreateService(ctx);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(seeded.CompanyId, seeded.SupplierId,
+                new DateTime(2026, 12, 2), "USD", 1m,
+                new[] { new ApInvoiceLineRequest("Expense", 1m, 100m, null, Guid.NewGuid()) }));
+
+        Assert.Contains("withholding-tax rate must be between zero and one", error.Message);
+        Assert.Empty(await ctx.ApInvoices.ToListAsync());
+    }
+
 }
