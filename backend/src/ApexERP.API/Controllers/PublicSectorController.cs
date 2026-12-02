@@ -92,6 +92,12 @@ namespace ApexERP.API.Controllers
     public record SubmitTenderAwardApprovalRequest(Guid WinningVendorId);
     public record IssueProposedAwardNoticeRequest(Guid WinningBidId, string NoticeReference,
         IReadOnlyCollection<ProposedAwardRecipient> Recipients, string IdempotencyKey);
+    public record RecordStandstillInformationRequest(Guid RequestingVendorId, string RequestReference,
+        DateTime ReceivedAtUtc, string EvidenceReference, string IdempotencyKey);
+    public record DetermineStandstillInformationRequest(Guid RequestEventId, bool ExtendsStandstill,
+        string DeterminationReason, string AuthorityEvidenceReference, string IdempotencyKey);
+    public record RecordStandstillInformationResponse(Guid RequestEventId, DateTime SuppliedAtUtc,
+        string ResponseReference, string EvidenceReference, string IdempotencyKey);
     public record RecordScanRequest(string ScannedTagValue, string? ConditionNotes);
 
     [Route("api/v1/public-sector")]
@@ -1123,6 +1129,52 @@ namespace ApexERP.API.Controllers
             {
                 return Ok(await _procurementLifecycle.IssueProposedAwardNoticeAsync(CompanyId, id,
                     req.WinningBidId, req.NoticeReference, req.Recipients, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/standstill-information-requests")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordStandstillInformationRequest(Guid id,
+            RecordStandstillInformationRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordInformationRequestAsync(CompanyId, id,
+                    req.RequestingVendorId, req.RequestReference, req.ReceivedAtUtc,
+                    req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/standstill-information-requests/{requestEventId}/determine")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> DetermineStandstillInformationRequest(Guid id, Guid requestEventId,
+            DetermineStandstillInformationRequest req, CancellationToken ct)
+        {
+            if (req.RequestEventId != requestEventId)
+                return BadRequest(new { error = "The route and request event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.DetermineInformationRequestEffectAsync(CompanyId, id,
+                    requestEventId, req.ExtendsStandstill, req.DeterminationReason,
+                    req.AuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/standstill-information-requests/{requestEventId}/response-supplied")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordStandstillInformationResponse(Guid id, Guid requestEventId,
+            RecordStandstillInformationResponse req, CancellationToken ct)
+        {
+            if (req.RequestEventId != requestEventId)
+                return BadRequest(new { error = "The route and request event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordInformationResponseSuppliedAsync(CompanyId, id,
+                    requestEventId, req.SuppliedAtUtc, req.ResponseReference, req.EvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
