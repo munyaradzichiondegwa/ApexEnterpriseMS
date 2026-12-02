@@ -1179,6 +1179,14 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        [HttpGet("tenders/{id}/standstill-status")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetTenderStandstillStatus(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetStandstillStatusAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         [HttpGet("tenders/{id}/procurement-lifecycle")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
         public async Task<IActionResult> GetProcurementLifecycleEvents(Guid id, CancellationToken ct)
