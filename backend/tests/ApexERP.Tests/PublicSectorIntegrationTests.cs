@@ -2513,21 +2513,50 @@ namespace ApexERP.Tests
                     new DateTime(2026, 1, 4, 0, 0, 0, DateTimeKind.Utc),
                     CashFlowCategory.Operating, preparerId));
 
-            // A separate reversal remains Imported so the positive-actual guard is exercised
-            // before the row is independently excluded. This avoids reopening a terminal row.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateBudgetExecutionActualReversalAsync(companyId, certified.Id,
+                    "Reverse the external receipt without identifying its source reversal row.", Guid.NewGuid()));
+
+            // The second original cashbook transaction is captured as a payment actual.
+            // TX-4 is its separately imported, exact opposite-leg reversal row.
+            var paymentActual = await service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId,
+                budgetLineId, PublicSectorBudgetActualEventKind.CashPayment,
+                PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction,
+                (await ctx.ExternalCashbookImportedTransactions.SingleAsync(x =>
+                    x.CompanyId == companyId && x.ExternalTransactionId == "TX-2")).Id,
+                new DateTime(2026, 1, 3, 0, 0, 0, DateTimeKind.Utc),
+                CashFlowCategory.Operating, preparerId);
+            await service.SubmitBudgetExecutionActualAsync(companyId, paymentActual.Id, preparerId);
+            var certifiedPayment = await service.CertifyBudgetExecutionActualAsync(
+                companyId, paymentActual.Id, actualCertifierId);
+            Assert.Equal(PublicSectorBudgetActualStatus.Certified, certifiedPayment.Status);
+
             var importedReversal = await ctx.ExternalCashbookImportedTransactions
                 .SingleAsync(x => x.CompanyId == companyId && x.ExternalTransactionId == "TX-4");
+            var reversalInitiatorId = Guid.NewGuid();
+            var reversalCertifierId = Guid.NewGuid();
+
+            // A row that reverses TX-1 cannot be used to reverse the TX-2 payment actual.
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId, budgetLineId,
-                    PublicSectorBudgetActualEventKind.CashReceipt,
-                    PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction, importedReversal.Id,
-                    new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc),
-                    CashFlowCategory.Operating, preparerId));
-            importedReversal.Status = ExternalCashbookTransactionStatus.Excluded;
-            importedReversal.ExcludedBy = actualCertifierId;
-            importedReversal.ExcludedAt = DateTime.UtcNow;
-            importedReversal.ExclusionReason = "Reversal requires a signed reversal chain not yet supported by IPSAS 24 actuals";
-            await ctx.SaveChangesAsync();
+                service.CreateBudgetExecutionActualReversalAsync(companyId, certifiedPayment.Id,
+                    "Attempt to attach a reversal row for a different original transaction.",
+                    reversalInitiatorId, reversalId));
+
+            var sourceLinkedReversal = await service.CreateBudgetExecutionActualReversalAsync(
+                companyId, certifiedPayment.Id,
+                "Reverse the payment using the authenticated source cashbook reversal row.",
+                reversalInitiatorId, importedReversal.Id);
+            Assert.Equal(importedReversal.Id, sourceLinkedReversal.SourceRecordId);
+            Assert.Equal(certifiedPayment.Id, sourceLinkedReversal.ReversalOfId);
+            Assert.Equal(new DateTime(2026, 1, 5, 0, 0, 0, DateTimeKind.Utc),
+                sourceLinkedReversal.SourceDate);
+            await service.SubmitBudgetExecutionActualAsync(companyId, sourceLinkedReversal.Id, reversalInitiatorId);
+            var certifiedSourceLinkedReversal = await service.CertifyBudgetExecutionActualAsync(
+                companyId, sourceLinkedReversal.Id, reversalCertifierId);
+            Assert.Equal(PublicSectorBudgetActualStatus.Certified, certifiedSourceLinkedReversal.Status);
+            Assert.Equal(PublicSectorBudgetActualStatus.Reversed,
+                (await ctx.PublicSectorBudgetExecutionActuals.SingleAsync(x => x.Id == certifiedPayment.Id)).Status);
+            Assert.Equal(ExternalCashbookTransactionStatus.Imported, importedReversal.Status);
 
             var submission = await service.CreateCashSourceSubmissionAsync(companyId, registration.Id,
                 4, 110m, 100m, 130m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
