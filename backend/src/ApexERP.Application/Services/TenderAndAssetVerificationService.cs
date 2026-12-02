@@ -13,17 +13,83 @@ namespace ApexERP.Application.Services
     /// -- vendors here submit bids through the same authenticated app as internal users, which is
     /// functionally complete but not yet a distinct public portal experience.
     /// </summary>
+    public sealed record TenderProcurementScheduleDocument(
+        string ProcurementScope, DateOnly GazettePublicationDate, int MinimumWorkingDays,
+        DateOnly MinimumClosingDate, DateOnly ApprovedClosingDate, DateTimeOffset ApprovedClosingDateTime,
+        IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions, string RegulationReference,
+        DateTime RecordedAt, Guid RecordedBy);
+
     public class TenderService
     {
         private readonly ApexErpDbContext _db;
         private readonly ApprovalChainService _approvalChains;
         private readonly AuditService _audit;
+        private readonly ZimbabweProcurementCalendarService _procurementCalendar;
 
-        public TenderService(ApexErpDbContext db, ApprovalChainService approvalChains, AuditService? audit = null)
+        public TenderService(ApexErpDbContext db, ApprovalChainService approvalChains, AuditService? audit = null,
+            ZimbabweProcurementCalendarService? procurementCalendar = null)
         {
             _db = db;
             _approvalChains = approvalChains;
             _audit = audit ?? new AuditService(db);
+            _procurementCalendar = procurementCalendar ?? new ZimbabweProcurementCalendarService(db, _audit);
+        }
+
+        /// <summary>
+        /// Creates a regulated competitive tender using the Gazette publication date and the
+        /// latest approved holiday-calendar versions. The existing unregulated method remains
+        /// for legacy test/data migration paths; the public API uses this guarded method.
+        /// </summary>
+        public Task<TenderNotice> CreateRegulatedTenderAsync(Guid companyId, string title, string? specifications,
+            DateOnly gazettePublicationDate, string procurementScope, DateTimeOffset proposedClosingDateTime,
+            Guid actorId, CancellationToken ct = default)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                var calculation = await _procurementCalendar.CalculateCompetitiveBiddingDeadlineAsync(
+                    companyId, gazettePublicationDate, procurementScope, token);
+                var closingDate = DateOnly.FromDateTime(proposedClosingDateTime.DateTime);
+                if (closingDate < calculation.MinimumClosingDate)
+                    throw new InvalidOperationException($"The proposed closing date is too early. Regulation 19 requires at least {calculation.MinimumWorkingDays} working days; the minimum closing date is {calculation.MinimumClosingDate:yyyy-MM-dd}.");
+                await _procurementCalendar.EnsureWorkingClosingDateAsync(companyId, closingDate, token);
+                if (proposedClosingDateTime.Offset != TimeSpan.FromHours(2))
+                    throw new InvalidOperationException("The closing time must be supplied in Zimbabwe standard time (UTC+02:00).");
+
+                var prefix = $"TND-{DateTime.UtcNow:yyyy}-";
+                await _db.AcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", token);
+                var count = await _db.TenderNotices.IgnoreQueryFilters()
+                    .CountAsync(t => t.CompanyId == companyId && t.TenderNo.StartsWith(prefix), token);
+                var tender = new TenderNotice
+                {
+                    CompanyId = companyId, TenderNo = $"{prefix}{(count + 1):D5}",
+                    Title = title, Specifications = specifications,
+                    SubmissionDeadline = proposedClosingDateTime.UtcDateTime, Status = TenderStatus.Open
+                };
+                var schedule = new TenderProcurementScheduleDocument(
+                    procurementScope, gazettePublicationDate, calculation.MinimumWorkingDays,
+                    calculation.MinimumClosingDate, closingDate, proposedClosingDateTime,
+                    calculation.CalendarVersions, "S.I. 5 of 2018, regulation 19(1); PPDPA Act s.39; Interpretation Act s.33",
+                    DateTime.UtcNow, actorId);
+                _db.TenderNotices.Add(tender);
+                _db.CompanySettings.Add(new CompanySetting
+                {
+                    CompanyId = companyId, Key = $"procurement.tender.schedule:{tender.Id:N}",
+                    Value = JsonSerializer.Serialize(schedule), CreatedBy = actorId
+                });
+                _audit.Record(companyId, actorId, "Tender.CreatedWithStatutoryDeadline", "PublicSector",
+                    nameof(TenderNotice), tender.Id, null,
+                    new { tender.TenderNo, tender.Title, tender.SubmissionDeadline, Schedule = schedule });
+                await _db.SaveChangesAsync(token);
+                return tender;
+            }, ct);
+        }
+
+        public async Task<TenderProcurementScheduleDocument?> GetProcurementScheduleAsync(Guid companyId,
+            Guid tenderNoticeId, CancellationToken ct = default)
+        {
+            var row = await _db.CompanySettings.FirstOrDefaultAsync(x => x.CompanyId == companyId &&
+                x.Key == $"procurement.tender.schedule:{tenderNoticeId:N}", ct);
+            return row == null ? null : JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(row.Value);
         }
 
         public async Task<TenderNotice> CreateTenderAsync(Guid companyId, string title, string? specifications, DateTime submissionDeadline, CancellationToken ct = default)
