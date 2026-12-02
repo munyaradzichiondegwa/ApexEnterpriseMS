@@ -93,12 +93,13 @@ public sealed class ZimbabweProcurementCalendarService
                 SourceUrl = sourceUrl, CompletenessAttested = true, CreatedBy = actorId,
                 CreatedAt = DateTime.UtcNow, Holidays = holidays.OrderBy(x => x.Date).ToList()
             };
-            _db.CompanySettings.Add(new CompanySetting
+            var setting = new CompanySetting
             {
                 CompanyId = companyId, Key = key, Value = JsonSerializer.Serialize(calendar), CreatedBy = actorId
-            });
+            };
+            _db.CompanySettings.Add(setting);
             _audit.Record(companyId, actorId, "ProcurementCalendar.DraftCreated", "PublicSector",
-                nameof(CompanySetting), Guid.Empty, null,
+                nameof(CompanySetting), setting.Id, null,
                 new { calendar.Year, calendar.Version, calendar.SourceReference, HolidayCount = calendar.Holidays.Count });
             await _db.SaveChangesAsync(token);
             return calendar;
@@ -155,7 +156,7 @@ public sealed class ZimbabweProcurementCalendarService
             row.UpdatedBy = actorId;
             row.UpdatedAt = calendar.ApprovedAt;
             _audit.Record(companyId, actorId, "ProcurementCalendar.Approved", "PublicSector",
-                nameof(CompanySetting), Guid.Empty, new { Status = "Draft" },
+                nameof(CompanySetting), row.Id, new { Status = "Draft" },
                 new { calendar.Year, calendar.Version, calendar.Status, calendar.CreatedBy, calendar.ApprovedBy, calendar.ApprovedAt });
             await _db.SaveChangesAsync(token);
             return calendar;
