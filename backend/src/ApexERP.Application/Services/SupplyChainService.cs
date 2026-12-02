@@ -25,6 +25,17 @@ namespace ApexERP.Application.Services
         public async Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
             DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null, Guid? grantId = null, CancellationToken ct = default)
         {
+            var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == vendorId && v.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Vendor not found.");
+            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
+                ?? throw new InvalidOperationException("Company not found.");
+            var poCurrency = (vendor.Currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (poCurrency.Length != 3 || poCurrency.Any(ch => ch < 'A' || ch > 'Z'))
+                throw new InvalidOperationException("The vendor must have a valid three-letter ISO currency before a purchase order can be created.");
+            if (fundCentreId.HasValue && company.IsPublicSectorEntity &&
+                !string.Equals(poCurrency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("A public-sector purchase order linked to a fund centre must be denominated in the company's functional currency. Foreign-currency procurement requires an approved FX commitment workflow.");
+
             var lineEntities = lines.Select(l => new PurchaseOrderLine
             {
                 InventoryItemId = l.InventoryItemId,
@@ -44,6 +55,7 @@ namespace ApexERP.Application.Services
                 ExpectedDelivery = expectedDelivery,
                 Status = PurchaseOrderStatus.Draft,
                 Total = lineEntities.Sum(l => l.LineTotal),
+                Currency = poCurrency,
                 FundCentreId = fundCentreId,
                 GrantId = grantId,
                 Lines = lineEntities
@@ -59,6 +71,16 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("Purchase order not found.");
             if (po.Status != PurchaseOrderStatus.Submitted && po.Status != PurchaseOrderStatus.Draft)
                 throw new InvalidOperationException("Purchase order cannot be approved in its current status.");
+            if (string.IsNullOrWhiteSpace(po.Currency))
+                throw new InvalidOperationException("This legacy purchase order has no verified currency. Reconcile its contractual denomination before approval.");
+            if (po.FundCentreId.HasValue)
+            {
+                var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
+                    ?? throw new InvalidOperationException("Company not found.");
+                if (company.IsPublicSectorEntity &&
+                    !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("A public-sector budget commitment must be denominated in the company's functional currency.");
+            }
             po.Status = PurchaseOrderStatus.Approved;
             po.ApprovedBy = approvedBy;
             await _db.SaveChangesAsync(ct);
