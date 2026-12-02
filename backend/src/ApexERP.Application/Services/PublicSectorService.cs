@@ -1364,20 +1364,56 @@ namespace ApexERP.Application.Services
                     group.Sum(line => line.AllocatedAmount) != source.Amount)
                     return false;
 
-                foreach (var line in group)
+                if (source.ReversalActualId.HasValue)
                 {
+                    if (group.Count() != 1) return false;
+                    var line = group.Single();
                     var actual = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
                         x.Id == line.BudgetExecutionActualId!.Value && x.CompanyId == companyId, ct);
-                    if (actual == null || actual.Status != PublicSectorBudgetActualStatus.Certified ||
+                    if (actual == null || actual.Id != source.ReversalActualId.Value ||
+                        actual.Status != PublicSectorBudgetActualStatus.Certified ||
                         actual.BudgetVersionId != submission.BudgetVersionId ||
                         actual.SourceKind != expectedActualSourceKind.Value ||
-                        actual.SourceRecordId != group.Key || actual.SourceAmount != line.AllocatedAmount ||
-                        actual.SourceAmount <= 0m || actual.SourceDate.Date != source.EffectiveDate.Date ||
-                        actual.EffectiveDate.Date != source.EffectiveDate.Date ||
-                        !string.Equals(actual.SourceReference, source.Reference, StringComparison.Ordinal) ||
-                        !string.Equals(actual.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) ||
-                        !await IsCertifiedCashActualSourceValidAsync(companyId, actual, ct))
+                        actual.ReversalSourceRecordId != group.Key ||
+                        !actual.ReversalOfId.HasValue ||
+                        actual.SourceAmount != line.AllocatedAmount ||
+                        actual.SourceAmount <= 0m ||
+                        !string.Equals(actual.Currency, source.Currency, StringComparison.OrdinalIgnoreCase))
                         return false;
+                    var originalActual = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
+                        x.Id == actual.ReversalOfId.Value && x.CompanyId == companyId, ct);
+                    var reversalRow = await _db.ExternalCashbookImportedTransactions.FirstOrDefaultAsync(x =>
+                        x.Id == group.Key && x.CompanyId == companyId, ct);
+                    if (originalActual == null || reversalRow == null ||
+                        reversalRow.TransactionDate.Date != source.EffectiveDate.Date ||
+                        !string.Equals(GetExternalCashbookActualSourceReference(reversalRow), source.Reference, StringComparison.Ordinal))
+                        return false;
+                    await ValidateExternalCashbookBudgetActualReversalAsync(companyId, originalActual, actual, ct);
+                    if (!await IsCertifiedCashActualSourceValidAsync(companyId, actual, ct))
+                        return false;
+                }
+                else
+                {
+                    foreach (var line in group)
+                    {
+                        var actual = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
+                            x.Id == line.BudgetExecutionActualId!.Value && x.CompanyId == companyId, ct);
+                        var hasCertifiedCompensatingReversal = actual?.Status == PublicSectorBudgetActualStatus.Reversed &&
+                            await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
+                                x.CompanyId == companyId && x.ReversalOfId == actual.Id &&
+                                x.Status == PublicSectorBudgetActualStatus.Certified, ct);
+                        if (actual == null ||
+                            (actual.Status != PublicSectorBudgetActualStatus.Certified && !hasCertifiedCompensatingReversal) ||
+                            actual.BudgetVersionId != submission.BudgetVersionId ||
+                            actual.SourceKind != expectedActualSourceKind.Value ||
+                            actual.SourceRecordId != group.Key || actual.SourceAmount != line.AllocatedAmount ||
+                            actual.SourceAmount <= 0m || actual.SourceDate.Date != source.EffectiveDate.Date ||
+                            actual.EffectiveDate.Date != source.EffectiveDate.Date ||
+                            !string.Equals(actual.SourceReference, source.Reference, StringComparison.Ordinal) ||
+                            !string.Equals(actual.Currency, source.Currency, StringComparison.OrdinalIgnoreCase) ||
+                            !await IsCertifiedCashActualSourceValidAsync(companyId, actual, ct))
+                            return false;
+                    }
                 }
             }
             return true;
@@ -4724,17 +4760,30 @@ namespace ApexERP.Application.Services
                     var evidence = await GetAuthenticatedExternalCashbookActualSourceAsync(companyId, actual.BudgetVersionId, actual.SourceRecordId, ct);
                     var row = evidence.Transaction;
                     var batch = evidence.Batch;
-                    var receiptDirection = batch.CreditsIncreaseBalance ? row.Credit > 0m : row.Debit > 0m;
-                    var reference = string.IsNullOrWhiteSpace(row.SourceDocumentReference) ? row.ExternalTransactionId : row.SourceDocumentReference;
+                    if (actual.ReversalOfId.HasValue)
+                    {
+                        if (!actual.ReversalSourceRecordId.HasValue) return false;
+                        var originalActual = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
+                            x.Id == actual.ReversalOfId.Value && x.CompanyId == companyId, ct);
+                        if (originalActual == null) return false;
+                        await ValidateExternalCashbookBudgetActualReversalAsync(companyId, originalActual, actual, ct);
+                    }
+                    else
+                    {
+                        var receiptDirection = batch.CreditsIncreaseBalance ? row.Credit > 0m : row.Debit > 0m;
+                        if (Math.Max(row.Debit, row.Credit) != actual.SourceAmount || receiptDirection != isReceipt ||
+                            row.TransactionDate.Date != actual.SourceDate.Date || actual.EffectiveDate.Date != row.TransactionDate.Date)
+                            return false;
+                    }
+                    var reference = GetExternalCashbookActualSourceReference(row);
                     var mappedGlCode = await _db.GlAccounts.Where(x =>
                         x.Id == actual.GlAccountId && x.CompanyId == companyId && x.IsActive)
                         .Select(x => x.Code).SingleOrDefaultAsync(ct);
                     var matchingBudgetLines = await _db.PublicSectorBudgetVersionLines.Where(x =>
                         x.CompanyId == companyId && x.BudgetVersionId == actual.BudgetVersionId &&
                         x.GlAccountId == actual.GlAccountId).Select(x => x.Id).ToListAsync(ct);
-                    return Math.Max(row.Debit, row.Credit) == actual.SourceAmount && receiptDirection == isReceipt &&
+                    return Math.Max(row.Debit, row.Credit) == actual.SourceAmount &&
                         string.Equals(row.Currency, actual.Currency, StringComparison.OrdinalIgnoreCase) &&
-                        row.TransactionDate.Date == actual.SourceDate.Date && actual.EffectiveDate.Date == row.TransactionDate.Date &&
                         string.Equals(actual.SourceReference, reference, StringComparison.Ordinal) &&
                         string.Equals(row.ExternalAccountCode, mappedGlCode, StringComparison.Ordinal) &&
                         matchingBudgetLines.Count == 1 && matchingBudgetLines[0] == actual.BudgetVersionLineId;
