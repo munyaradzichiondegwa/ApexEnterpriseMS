@@ -3522,7 +3522,8 @@ namespace ApexERP.Application.Services
                     commitment.Status = CommitmentStatus.Released;
                     commitment.ReleasedDate = DateTime.UtcNow;
                 }
-                await AppendCommitmentLedgerEntryAsync(commitment, "Realised", 0m, realisedAmount,
+                var appliedRealisedAmount = commitment.RealisedAmount - previousRealisedAmount;
+                await AppendCommitmentLedgerEntryAsync(commitment, "Realised", 0m, appliedRealisedAmount,
                     commitment.Status == CommitmentStatus.Active ? commitment.Amount - commitment.RealisedAmount : 0m,
                     "Posted AP invoice realisation", commitment.PurchaseOrderId.ToString("D"), _db.CurrentUserId, token);
                 _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.Realised", "PublicSector",
