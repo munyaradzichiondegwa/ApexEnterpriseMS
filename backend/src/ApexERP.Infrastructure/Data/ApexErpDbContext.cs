@@ -1288,6 +1288,11 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<ProcurementLifecycleEvent>()
                 .HasIndex(x => new { x.CompanyId, x.TenderNoticeId, x.IdempotencyKey }).IsUnique()
                 .HasDatabaseName("UX_ProcurementLifecycleEvent_Idempotency");
+            modelBuilder.Entity<ProcurementLifecycleEvent>()
+                .HasOne<TenderNotice>().WithMany()
+                .HasForeignKey(x => x.TenderNoticeId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_ProcurementLifecycleEvents_TenderNotices");
             modelBuilder.Entity<ProcurementLifecycleEvent>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_ProcurementLifecycleEvent_Sequence", "\"Sequence\" > 0");
