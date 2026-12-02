@@ -187,7 +187,8 @@ public sealed class SupplyChainIntegrationTests
         seed.Vendors.Add(new Vendor
         {
             Id = vendorId, CompanyId = companyId,
-            Code = "V-GRN", Name = "GRN Supplier", IsApproved = true, Currency = "USD",\n            TaxClearanceValidTo = new DateTime(2027, 12, 31), RegistrationValidTo = new DateTime(2027, 12, 31)
+            Code = "V-GRN", Name = "GRN Supplier", IsApproved = true, Currency = "USD",
+            TaxClearanceValidTo = new DateTime(2027, 12, 31), RegistrationValidTo = new DateTime(2027, 12, 31)
         });
         seed.GlAccounts.AddRange(
             new GlAccount
