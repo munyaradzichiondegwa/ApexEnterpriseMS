@@ -12,8 +12,18 @@ namespace ApexERP.Application.Services
         private readonly ApexErpDbContext _db;
         public SettingsService(ApexErpDbContext db) { _db = db; }
 
-        public async Task<string?> GetAsync(Guid companyId, string key, CancellationToken ct = default) =>
-            (await _db.CompanySettings.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.Key == key, ct))?.Value;
+        public async Task<string?> GetAsync(Guid companyId, string key, CancellationToken ct = default)
+        {
+            if (IsProtectedRecordKey(key))
+                throw new InvalidOperationException("Controlled procurement and issued-statement records cannot be read through generic company settings.");
+            return (await _db.CompanySettings.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.Key == key, ct))?.Value;
+        }
+
+        private static bool IsProtectedRecordKey(string key) =>
+            key.StartsWith("ipsas24.statement.issue:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("procurement.calendar.zw:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("procurement.tender.schedule:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("procurement.tender.opening:", StringComparison.OrdinalIgnoreCase);
 
         public async Task<decimal> GetDecimalAsync(Guid companyId, string key, decimal fallback, CancellationToken ct = default) =>
             decimal.TryParse(await GetAsync(companyId, key, ct), NumberStyles.Number, CultureInfo.InvariantCulture, out var v) ? v : fallback;
