@@ -571,6 +571,43 @@ public sealed class ProcurementLifecycleService
     }
 
     /// <summary>
+    /// Captures the actual award decision as the first immutable lifecycle event. Called inside
+    /// the tender-award transaction so the tender status and section 68 clock anchor commit atomically.
+    /// </summary>
+    public Task<ProcurementLifecycleEvent> RecordTenderAwardFinalisedAsync(
+        Guid companyId, Guid tenderNoticeId, Guid winningBidId, Guid winningVendorId,
+        Guid approvalWorkflowId, string awardJustification, Guid actorId,
+        CancellationToken ct = default, DateTime? occurredAtUtc = null)
+    {
+        if (winningBidId == Guid.Empty || winningVendorId == Guid.Empty ||
+            approvalWorkflowId == Guid.Empty || actorId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(awardJustification))
+            throw new InvalidOperationException("Award decision, winning bid/vendor, approval workflow, justification and authenticated actor are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var existingEvents = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var idempotencyKey = $"tender-award-finalised:{winningBidId:N}";
+            if (existingEvents.Count > 0 &&
+                !existingEvents.Any(x => x.EventType == "TenderAwardFinalised" && x.IdempotencyKey == idempotencyKey))
+                throw new InvalidOperationException("Tender award finalisation must be the first procurement lifecycle event.");
+
+            var payload = new TenderAwardFinalisedPayload(1, winningBidId, winningVendorId,
+                approvalWorkflowId, awardJustification.Trim());
+            var row = await AppendEventAsync(companyId, tenderNoticeId, "TenderAwardFinalised",
+                payload, actorId, idempotencyKey, token,
+                occurredAtUtc.HasValue ? NormaliseUtc(occurredAtUtc.Value) : NormaliseUtc(_utcNow()));
+            if (existingEvents.Count == 0)
+                _audit.Record(companyId, actorId, "Procurement.TenderAwardFinalised", "PublicSector",
+                    nameof(TenderNotice), tenderNoticeId, null,
+                    new { row.Id, row.EventAtUtc, WinningBidId = winningBidId,
+                        WinningVendorId = winningVendorId, ApprovalWorkflowId = approvalWorkflowId });
+            return row;
+        }, ct);
+    }
+
+    /// <summary>
     /// Records both section 68 publication duties as one immutable evidence snapshot:
     /// publication in the same manner as the original procurement notice, and transmission
     /// of a copy to the Authority. The deadline is one calendar month after the recorded
@@ -789,6 +826,8 @@ public sealed class ProcurementLifecycleService
     private static bool IsSha256(string value) =>
         value != null && value.Length == 64 && value.All(Uri.IsHexDigit);
 
+    private sealed record TenderAwardFinalisedPayload(int SchemaVersion, Guid WinningBidId,
+        Guid WinningVendorId, Guid ApprovalWorkflowId, string AwardJustification);
     private sealed record AwardPublicationPayload(int SchemaVersion, Guid AwardEventId,
         DateTime AwardedAtUtc, DateOnly AwardDateZimbabwe, DateOnly PublicationDueDate,
         DateTime PublishedAtUtc, string PublicationChannel, string PublicationReference,
