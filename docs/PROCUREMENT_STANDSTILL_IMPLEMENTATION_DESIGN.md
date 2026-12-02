@@ -109,6 +109,19 @@ The original commitment amount and every prior adjustment must remain reconstruc
 8. Enforce idempotency by amendment event and payload fingerprint. A retry returns the original adjustment; a changed payload or a second application fails.
 9. Record a separate reconciliation exception if the PO/commitment is absent, closed, already fully realised, mismatched, or not safely adjustable. Do not mark the procurement amendment financially complete.
 
+
+### 4.2.1 Verified posting and release call-chain findings
+
+Further source inspection on the PR branch confirms the following implementation details:
+
+- `ApService.PostInvoiceAsync` (AP posting core) runs inside `_db.InTransactionAsync`. It validates the invoice's PO and commitment, performs three-way match where configured, posts the GL journal, marks the invoice Posted, saves, and then calls `PublicSectorService.RealiseCommitmentAsync` before the outer transaction completes. The realisation amount is `round(invoice.Subtotal * invoice.ExchangeRate, 2)` and is therefore a base-currency amount.
+- `PublicSectorService.RealiseCommitmentAsync` acquires the advisory lock `public-sector-commitment:{companyId}:{commitmentId}`, reloads the commitment, checks Active status and remaining amount, increments `RealisedAmount`, and closes the commitment when fully realised. The adjustment operation must acquire this exact same lock before reading or changing the commitment; a different lock namespace would not serialize against AP realisation.
+- PO-level release acquires `public-sector-po-commitment:{companyId}:{purchaseOrderId}` and then the commitment lock. Explicit release and cancellation also acquire the commitment lock. These existing release paths can release/cancel an active commitment even when `RealisedAmount` is non-zero. A contract amendment must not call these methods as a shortcut for a partial reduction; it must preserve realised AP amounts and calculate the remaining unspent balance itself.
+- The existing database constraint `CK_Commitments_RealisedAmount` requires `0 <= RealisedAmount <= Amount`. Any reduction must maintain this invariant; a reduction below realised expenditure must fail before any write. A positive increase or safe reduction must update the aggregate and append the immutable adjustment record in the same transaction.
+- `PurchaseOrder` currently has no currency or exchange-rate property. `CommitAsync` commits `PurchaseOrder.Total` directly, while AP realisation uses invoice base currency (`Subtotal * ExchangeRate`). Consequently, the implementation must not assume foreign-currency purchase orders are supported or perform an implicit FX conversion. First establish the PO amount's functional-currency contract from the PO creation/approval workflow; if it is not explicitly enforced, add a versioned currency/FX provenance model and reconcile existing data before enabling adjustments.
+
+These findings make the shared commitment lock, transaction nesting, release/cancellation paths, realised-amount check constraint and currency basis mandatory acceptance criteria for the implementation.
+
 ### Payment schedules and GL boundary
 
 The current procurement amendment payload does not contain payment milestones or schedule identifiers. Before changing payment schedules, identify the actual schedule entity/service and its approval, invoice-allocation and payment-run dependencies. Require a separately approved, versioned revised schedule linked to the executed amendment; preserve paid/posted amounts and prevent a schedule edit from changing an approved payment run. If no schedule exists for the linked contract, record that fact rather than inventing one.
