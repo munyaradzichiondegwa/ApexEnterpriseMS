@@ -2577,6 +2577,8 @@ namespace ApexERP.Application.Services
                                 {
                                     await ValidateExternalCashbookBudgetActualReversalAsync(
                                         companyId, reversalTarget, certifiedActual, ct);
+                                    if (!await IsCertifiedCashActualSourceValidAsync(companyId, certifiedActual, ct))
+                                        invalidCertifiedCashActuals++;
                                 }
                                 catch (InvalidOperationException)
                                 {
