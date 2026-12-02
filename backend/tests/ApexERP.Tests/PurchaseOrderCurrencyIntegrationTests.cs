@@ -50,6 +50,37 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Database_rejects_changes_to_a_recorded_purchase_order_currency()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, "USD");
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var po = await ctx.PurchaseOrders.SingleAsync(x => x.Id == seeded.PurchaseOrderId);
+        po.Currency = "ZWL";
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
+    }
+
+    [PostgresFact]
+    public async Task Legacy_purchase_order_currency_can_be_reconciled_once_then_becomes_immutable()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, null);
+        await using (var reconcile = db.NewContext(seeded.CompanyId))
+        {
+            var po = await reconcile.PurchaseOrders.SingleAsync(x => x.Id == seeded.PurchaseOrderId);
+            po.Currency = "USD";
+            await reconcile.SaveChangesAsync();
+        }
+
+        await using var verify = db.NewContext(seeded.CompanyId);
+        var reconciled = await verify.PurchaseOrders.SingleAsync(x => x.Id == seeded.PurchaseOrderId);
+        Assert.Equal("USD", reconciled.Currency);
+        reconciled.Currency = "ZWL";
+        await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
+    }
+
+    [PostgresFact]
     public async Task AP_capture_rejects_currency_that_differs_from_the_linked_purchase_order()
     {
         await using var db = await TestDb.CreateAsync();
