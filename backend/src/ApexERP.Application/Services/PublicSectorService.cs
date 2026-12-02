@@ -4135,13 +4135,58 @@ namespace ApexERP.Application.Services
             return actual;
         }
 
+        private async Task<(ExternalCashbookImportedTransaction Original, ExternalCashbookImportBatch OriginalBatch,
+            ExternalCashbookImportedTransaction Reversal, ExternalCashbookImportBatch ReversalBatch)>
+            GetAuthenticatedExternalCashbookReversalEvidenceAsync(Guid companyId, Guid budgetVersionId,
+                Guid originalSourceRecordId, Guid reversalSourceRecordId, Guid? ignoreActualId, CancellationToken ct)
+        {
+            if (originalSourceRecordId == reversalSourceRecordId)
+                throw new InvalidOperationException("A source-linked reversal must use a distinct imported cashbook reversal row.");
+
+            var originalEvidence = await GetAuthenticatedExternalCashbookActualSourceAsync(
+                companyId, budgetVersionId, originalSourceRecordId, ct);
+            var reversalEvidence = await GetAuthenticatedExternalCashbookActualSourceAsync(
+                companyId, budgetVersionId, reversalSourceRecordId, ct);
+            var original = originalEvidence.Transaction;
+            var originalBatch = originalEvidence.Batch;
+            var reversal = reversalEvidence.Transaction;
+            var reversalBatch = reversalEvidence.Batch;
+
+            if (original.IsReversal || !reversal.IsReversal ||
+                !string.Equals(reversal.OriginalTransactionId, original.ExternalTransactionId, StringComparison.Ordinal) ||
+                reversal.Debit != original.Credit || reversal.Credit != original.Debit ||
+                !string.Equals(reversal.Currency, original.Currency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(reversal.ExternalAccountCode, original.ExternalAccountCode, StringComparison.Ordinal) ||
+                originalBatch.SourceSystemCode != reversalBatch.SourceSystemCode ||
+                originalBatch.SourceLedgerIdentifier != reversalBatch.SourceLedgerIdentifier ||
+                originalBatch.SourceAccountCode != reversalBatch.SourceAccountCode ||
+                !string.Equals(originalBatch.Currency, reversalBatch.Currency, StringComparison.OrdinalIgnoreCase) ||
+                originalBatch.CreditsIncreaseBalance != reversalBatch.CreditsIncreaseBalance ||
+                string.IsNullOrWhiteSpace(originalBatch.IndependentEvidenceReference) ||
+                string.IsNullOrWhiteSpace(reversalBatch.IndependentEvidenceReference) ||
+                !originalBatch.IndependentlyReviewedBy.HasValue || !originalBatch.IndependentlyReviewedAt.HasValue ||
+                !reversalBatch.IndependentlyReviewedBy.HasValue || !reversalBatch.IndependentlyReviewedAt.HasValue)
+                throw new InvalidOperationException("The authenticated cashbook reversal row does not fully reverse the original transaction under the same independently reviewed source identity.");
+
+            if (await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
+                x.CompanyId == companyId &&
+                x.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
+                x.SourceRecordId == reversal.Id && (!ignoreActualId.HasValue || x.Id != ignoreActualId.Value), ct))
+                throw new InvalidOperationException("The cashbook reversal row has already been allocated to a budget actual.");
+
+            return (original, originalBatch, reversal, reversalBatch);
+        }
+
+        private static string GetExternalCashbookActualSourceReference(ExternalCashbookImportedTransaction row) =>
+            string.IsNullOrWhiteSpace(row.SourceDocumentReference) ? row.ExternalTransactionId : row.SourceDocumentReference;
+
         /// <summary>
         /// Initiates a compensating reversal for a certified cash actual. The original evidence
         /// remains immutable; the reversal is independently certified before the original is
         /// marked reversed and the compensating event affects the comparison.
         /// </summary>
         public async Task<PublicSectorBudgetExecutionActual> CreateBudgetExecutionActualReversalAsync(
-            Guid companyId, Guid originalActualId, string reason, Guid actorId, CancellationToken ct = default)
+            Guid companyId, Guid originalActualId, string reason, Guid actorId, Guid? externalCashbookReversalTransactionId = null, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 10 || reason.Trim().Length > 2000)
                 throw new InvalidOperationException("A reversal reason of between 10 and 2,000 characters is required.");
@@ -4159,6 +4204,42 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.ReversalOfId == original.Id, token))
                     throw new InvalidOperationException("This actual already has a reversal. Chained or duplicate reversals are prohibited.");
 
+                var reversalSourceRecordId = original.SourceRecordId;
+                var reversalSourceReference = original.SourceReference;
+                var reversalSourceDate = original.SourceDate;
+                var reversalEffectiveDate = original.EffectiveDate;
+                if (original.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
+                    !externalCashbookReversalTransactionId.HasValue)
+                    throw new InvalidOperationException("An external cashbook actual must be reversed against its distinct authenticated source reversal row.");
+
+                if (externalCashbookReversalTransactionId.HasValue)
+                {
+                    if (original.SourceKind != PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction)
+                        throw new InvalidOperationException("A cashbook reversal row can only reverse an external cashbook budget actual.");
+                    var evidence = await GetAuthenticatedExternalCashbookReversalEvidenceAsync(
+                        companyId, original.BudgetVersionId, original.SourceRecordId,
+                        externalCashbookReversalTransactionId.Value, null, token);
+                    var originalRow = evidence.Original;
+                    var reversalRow = evidence.Reversal;
+                    var originalReceipt = evidence.OriginalBatch.CreditsIncreaseBalance
+                        ? originalRow.Credit > 0m : originalRow.Debit > 0m;
+                    var reversalReceipt = evidence.ReversalBatch.CreditsIncreaseBalance
+                        ? reversalRow.Credit > 0m : reversalRow.Debit > 0m;
+                    if (original.SourceAmount != Math.Max(originalRow.Debit, originalRow.Credit) ||
+                        !string.Equals(original.Currency, originalRow.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        original.SourceDate != originalRow.TransactionDate ||
+                        original.SourceReference != GetExternalCashbookActualSourceReference(originalRow) ||
+                        original.EventKind != (originalReceipt
+                            ? PublicSectorBudgetActualEventKind.CashReceipt
+                            : PublicSectorBudgetActualEventKind.CashPayment) ||
+                        reversalReceipt == originalReceipt)
+                        throw new InvalidOperationException("The certified original actual no longer agrees with its authenticated cashbook source row.");
+                    reversalSourceRecordId = reversalRow.Id;
+                    reversalSourceReference = GetExternalCashbookActualSourceReference(reversalRow);
+                    reversalSourceDate = reversalRow.TransactionDate;
+                    reversalEffectiveDate = reversalRow.TransactionDate;
+                }
+
                 var reversal = new PublicSectorBudgetExecutionActual
                 {
                     CompanyId = companyId,
@@ -4172,10 +4253,10 @@ namespace ApexERP.Application.Services
                         ? PublicSectorBudgetActualEventKind.CashPayment
                         : PublicSectorBudgetActualEventKind.CashReceipt,
                     SourceKind = original.SourceKind,
-                    SourceRecordId = original.SourceRecordId,
-                    SourceReference = original.SourceReference,
-                    SourceDate = original.SourceDate,
-                    EffectiveDate = original.EffectiveDate,
+                    SourceRecordId = reversalSourceRecordId,
+                    SourceReference = reversalSourceReference,
+                    SourceDate = reversalSourceDate,
+                    EffectiveDate = reversalEffectiveDate,
                     Currency = original.Currency,
                     SourceAmount = original.SourceAmount,
                     Amount = original.Amount,
@@ -4195,8 +4276,8 @@ namespace ApexERP.Application.Services
                 _db.PublicSectorBudgetExecutionActuals.Add(reversal);
                 _audit.Record(companyId, actorId, "PublicSectorBudgetExecutionActual.ReversalCreated", "PublicSector",
                     nameof(PublicSectorBudgetExecutionActual), reversal.Id, null,
-                    new { OriginalActualId = original.Id, original.SourceKind, original.SourceRecordId,
-                        original.Currency, original.SourceAmount, original.Amount,
+                    new { OriginalActualId = original.Id, original.SourceKind, OriginalSourceRecordId = original.SourceRecordId,
+                        ReversalSourceRecordId = reversal.SourceRecordId, original.Currency, original.SourceAmount, original.Amount,
                         original.ExchangeRateToBudgetCurrency, original.ExchangeRateDate,
                         original.ExchangeRateSource, original.ExchangeRateSourceReference,
                         original.ExchangeRateIsInverse, original.ExchangeRateApprovedBy,
@@ -4223,6 +4304,38 @@ namespace ApexERP.Application.Services
             return actual;
         }
 
+        private async Task ValidateExternalCashbookBudgetActualReversalAsync(
+            Guid companyId, PublicSectorBudgetExecutionActual originalActual,
+            PublicSectorBudgetExecutionActual reversalActual, CancellationToken ct)
+        {
+            var evidence = await GetAuthenticatedExternalCashbookReversalEvidenceAsync(
+                companyId, originalActual.BudgetVersionId, originalActual.SourceRecordId,
+                reversalActual.SourceRecordId, reversalActual.Id, ct);
+            var originalRow = evidence.Original;
+            var reversalRow = evidence.Reversal;
+            var originalReceipt = evidence.OriginalBatch.CreditsIncreaseBalance
+                ? originalRow.Credit > 0m : originalRow.Debit > 0m;
+            var reversalReceipt = evidence.ReversalBatch.CreditsIncreaseBalance
+                ? reversalRow.Credit > 0m : reversalRow.Debit > 0m;
+            if (originalActual.SourceAmount != Math.Max(originalRow.Debit, originalRow.Credit) ||
+                reversalActual.SourceAmount != Math.Max(reversalRow.Debit, reversalRow.Credit) ||
+                !string.Equals(originalActual.Currency, originalRow.Currency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(reversalActual.Currency, reversalRow.Currency, StringComparison.OrdinalIgnoreCase) ||
+                originalActual.SourceDate != originalRow.TransactionDate ||
+                originalActual.SourceReference != GetExternalCashbookActualSourceReference(originalRow) ||
+                reversalActual.SourceDate != reversalRow.TransactionDate ||
+                reversalActual.EffectiveDate != reversalRow.TransactionDate ||
+                reversalActual.SourceReference != GetExternalCashbookActualSourceReference(reversalRow) ||
+                originalActual.EventKind != (originalReceipt
+                    ? PublicSectorBudgetActualEventKind.CashReceipt
+                    : PublicSectorBudgetActualEventKind.CashPayment) ||
+                reversalActual.EventKind != (reversalReceipt
+                    ? PublicSectorBudgetActualEventKind.CashReceipt
+                    : PublicSectorBudgetActualEventKind.CashPayment) ||
+                originalReceipt == reversalReceipt)
+                throw new InvalidOperationException("The source-linked reversal actual no longer agrees with the authenticated original and reversing cashbook rows.");
+        }
+
         public async Task<PublicSectorBudgetExecutionActual> CertifyBudgetExecutionActualAsync(
             Guid companyId, Guid actualId, Guid certifierId, CancellationToken ct = default)
         {
@@ -4236,6 +4349,7 @@ namespace ApexERP.Application.Services
                 if (actual.CreatedBy == certifierId)
                     throw new InvalidOperationException("The person who captured the budget actual cannot certify it.");
                 PublicSectorBudgetExecutionActual? reversalOriginal = null;
+                var sourceLinkedCashbookReversal = false;
                 if (actual.ReversalOfId.HasValue)
                 {
                     reversalOriginal = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
@@ -4255,17 +4369,29 @@ namespace ApexERP.Application.Services
                         reversalOriginal.ExchangeRateIsInverse != actual.ExchangeRateIsInverse ||
                         reversalOriginal.ExchangeRateApprovedBy != actual.ExchangeRateApprovedBy ||
                         reversalOriginal.ExchangeRateApprovedAt != actual.ExchangeRateApprovedAt ||
-                        reversalOriginal.SourceDate != actual.SourceDate ||
-                        reversalOriginal.EffectiveDate != actual.EffectiveDate ||
-                        reversalOriginal.SourceReference != actual.SourceReference ||
                         reversalOriginal.CashFlowSection != actual.CashFlowSection ||
                         reversalOriginal.SourceKind != actual.SourceKind ||
-                        reversalOriginal.SourceRecordId != actual.SourceRecordId ||
                         reversalOriginal.BudgetVersionId != actual.BudgetVersionId ||
                         reversalOriginal.BudgetVersionLineId != actual.BudgetVersionLineId ||
                         reversalOriginal.EventKind == actual.EventKind ||
                         string.IsNullOrWhiteSpace(actual.ReversalReason))
                         throw new InvalidOperationException("The reversal no longer matches an independently certifiable original actual.");
+
+                    sourceLinkedCashbookReversal =
+                        reversalOriginal.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
+                        actual.SourceKind == PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction &&
+                        reversalOriginal.SourceRecordId != actual.SourceRecordId;
+                    if (!sourceLinkedCashbookReversal &&
+                        (reversalOriginal.SourceDate != actual.SourceDate ||
+                         reversalOriginal.EffectiveDate != actual.EffectiveDate ||
+                         reversalOriginal.SourceReference != actual.SourceReference ||
+                         reversalOriginal.SourceRecordId != actual.SourceRecordId))
+                        throw new InvalidOperationException("A non-cashbook reversal must retain the original source identity and dates.");
+
+                    if (sourceLinkedCashbookReversal)
+                        await ValidateExternalCashbookBudgetActualReversalAsync(
+                            companyId, reversalOriginal, actual, token);
+
                     if (await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
                         x.CompanyId == companyId && x.ReversalOfId == reversalOriginal.Id &&
                         x.Id != actual.Id, token))
