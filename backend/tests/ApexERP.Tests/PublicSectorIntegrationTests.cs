@@ -3628,8 +3628,21 @@ namespace ApexERP.Tests
                     "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
                     "SIGNATORY-AUTHORITY-001", Guid.NewGuid(), "contract-execute-blocked-001"));
 
+            var afterStandstill = new ProcurementLifecycleService(ctx, calendar,
+                utcNow: () => new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
+            var executedContract = await afterStandstill.ExecuteContractAsync(companyId, tenderId,
+                contractDraft.Id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
+                "SIGNATORY-AUTHORITY-001", Guid.NewGuid(), "contract-execute-001");
+            Assert.Equal("ProcurementContractExecuted", executedContract.EventType);
+            var executionRetry = await afterStandstill.ExecuteContractAsync(companyId, tenderId,
+                contractDraft.Id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
+                "SIGNATORY-AUTHORITY-001", executedContract.ActorId, "contract-execute-001");
+            Assert.Equal(executedContract.Id, executionRetry.Id);
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(10, events.Count);
+            Assert.Equal(11, events.Count);
             Assert.Equal("ProposedAwardNoticeIssued", events[0].EventType);
             Assert.Equal("StandstillStarted", events[1].EventType);
             Assert.Equal("StandstillInformationRequestReceived", events[2].EventType);
@@ -3640,6 +3653,7 @@ namespace ApexERP.Tests
             Assert.Equal("ProcurementChallengeHoldLifted", events[7].EventType);
             Assert.Equal("ProcurementContractDraftRecorded", events[8].EventType);
             Assert.Equal("PerformanceSecurityVerified", events[9].EventType);
+            Assert.Equal("ProcurementContractExecuted", events[10].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
