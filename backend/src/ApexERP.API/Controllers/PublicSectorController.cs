@@ -52,7 +52,7 @@ namespace ApexERP.API.Controllers
         string? PublicationReference = null, string? PublisherNote = null);
     public record CreateAutomaticCashFlowBudgetReconciliationRequest(int FinancialYear, Guid BudgetVersionId,
         string StatementSection, string SupportingReference);
-    public record CreateBudgetExecutionActualReversalRequest(string Reason);
+    public record CreateBudgetExecutionActualReversalRequest(string Reason, Guid? ExternalCashbookReversalTransactionId = null);
     public record CreateBudgetExecutionActualRequest(Guid BudgetVersionId, Guid BudgetVersionLineId,
         PublicSectorBudgetActualEventKind EventKind, PublicSectorBudgetActualSourceKind SourceKind,
         Guid SourceRecordId, DateTime EffectiveDate, CashFlowCategory CashFlowSection);
@@ -1542,7 +1542,7 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.PublicSectorBudgetOverride)]
         public async Task<IActionResult> ReverseBudgetExecutionActual(Guid id, CreateBudgetExecutionActualReversalRequest req, CancellationToken ct)
         {
-            try { return Ok(await _publicSector.CreateBudgetExecutionActualReversalAsync(CompanyId, id, req.Reason, UserId, ct)); }
+            try { return Ok(await _publicSector.CreateBudgetExecutionActualReversalAsync(CompanyId, id, req.Reason, UserId, req.ExternalCashbookReversalTransactionId, ct)); }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
