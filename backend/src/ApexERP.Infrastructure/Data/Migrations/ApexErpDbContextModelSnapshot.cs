@@ -4530,6 +4530,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<int>("CashFlowSection").HasColumnType("integer");
                     b.Property<int>("Status").HasColumnType("integer");
                     b.Property<Guid?>("ReversalOfId").HasColumnType("uuid");
+                    b.Property<Guid?>("ReversalSourceRecordId").HasColumnType("uuid");
                     b.Property<string>("ReversalReason").HasMaxLength(2000).HasColumnType("character varying(2000)");
                     b.Property<Guid?>("CertifiedBy").HasColumnType("uuid");
                     b.Property<DateTime?>("CertifiedAt").HasColumnType("timestamp with time zone");
@@ -4547,6 +4548,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("ReversalOfId").IsUnique()
                         .HasFilter("\"ReversalOfId\" IS NOT NULL")
                         .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_OneReversal");
+                    b.HasIndex("CompanyId", "ReversalSourceRecordId").IsUnique()
+                        .HasFilter("\"ReversalSourceRecordId\" IS NOT NULL")
+                        .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_ReversalSource");
                     b.HasIndex("BudgetVersionId", "EffectiveDate");
                     b.ToTable("PublicSectorBudgetExecutionActuals", t =>
                         {
@@ -8499,6 +8503,12 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
             modelBuilder.Entity("ApexERP.Domain.Entities.WorkflowApproval", b =>
                 {
+                    b.HasOne("ApexERP.Domain.Entities.ExternalCashbookImportedTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("ReversalSourceRecordId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_PublicSectorBudgetExecutionActual_ReversalCashbookSource");
+
                     b.HasOne("ApexERP.Domain.Entities.Company", null)
                         .WithMany()
                         .HasForeignKey("CompanyId")
