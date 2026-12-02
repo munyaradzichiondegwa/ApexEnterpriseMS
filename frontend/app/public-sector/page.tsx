@@ -667,8 +667,8 @@ export default function PublicSectorPage() {
           bidId: bid.bidId, readOutAmount: bid.priceAmount, currency: "",
           discountsOrAlternatives: null, bidSecurityProvided: false, bidSecurityForm: null,
           bidSecurityCurrency: null, bidSecurityAmount: null, copiesSubmitted: 0,
-          essentialSupportingDocuments: [], otherParticulars: null, readAloud: false,
-          sealedAndIntactConfirmed: false,
+          essentialSupportingDocuments: [], otherParticulars: null, integrityEvidenceReference: null,
+          readAloud: false, sealedAndIntactConfirmed: false,
         })), null, 2),
         minutes: "", minutesEvidenceReference: "", publicOpeningConfirmed: false,
         noDisqualificationDecisionMade: false, minutesAvailableOnRequest: false,
@@ -683,7 +683,7 @@ export default function PublicSectorPage() {
     try {
       const request = {
         ...openingForm,
-        openedAt: openingForm.openedAt,
+        openedAt: `${openingForm.openedAt}:00+02:00`,
         witnesses: JSON.parse(openingForm.witnessesJson),
         attendees: JSON.parse(openingForm.attendeesJson),
         bidEntries: JSON.parse(openingForm.bidEntriesJson),
@@ -862,7 +862,7 @@ export default function PublicSectorPage() {
                 <div><label className="label">Witnesses (JSON array: fullName, appointmentEvidenceReference)</label><textarea className="input min-h-20 font-mono text-xs" required value={openingForm.witnessesJson} onChange={(e) => setOpeningForm({ ...openingForm, witnessesJson: e.target.value })} /></div>
                 <div><label className="label">Bidder representatives present (JSON array: bidderName, representativeName, identityParticulars, attendanceRegisterSigned, signatureEvidenceReference)</label><textarea className="input min-h-20 font-mono text-xs" required value={openingForm.attendeesJson} onChange={(e) => setOpeningForm({ ...openingForm, attendeesJson: e.target.value })} /></div>
               </div>
-              <div><label className="label">Bid opening register (JSON array — one entry per timely bid; preserve the read-out amount and all particulars)</label><textarea className="input min-h-56 font-mono text-xs" required value={openingForm.bidEntriesJson} onChange={(e) => setOpeningForm({ ...openingForm, bidEntriesJson: e.target.value })} /></div>
+              <div><label className="label">Bid opening register (JSON array — one entry per timely bid; for Physical, confirm sealed/intact; for Electronic, provide integrityEvidenceReference)</label><textarea className="input min-h-56 font-mono text-xs" required value={openingForm.bidEntriesJson} onChange={(e) => setOpeningForm({ ...openingForm, bidEntriesJson: e.target.value })} /></div>
               <div><label className="label">Opening minutes</label><textarea className="input min-h-24" required value={openingForm.minutes} onChange={(e) => setOpeningForm({ ...openingForm, minutes: e.target.value })} /></div>
               <div><label className="label">Minutes evidence / retained record reference</label><input className="input" required value={openingForm.minutesEvidenceReference} onChange={(e) => setOpeningForm({ ...openingForm, minutesEvidenceReference: e.target.value })} /></div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
