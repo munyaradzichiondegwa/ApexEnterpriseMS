@@ -24,7 +24,7 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
         seed.Vendors.Add(new Vendor
         {
             Id = vendorId, CompanyId = companyId, Code = "PO-CUR-V",
-            Name = "PO Currency Vendor", Currency = "USD"
+            Name = "PO Currency Vendor", Currency = "USD", IsApproved = true,\n            TaxClearanceValidTo = new DateTime(2027, 12, 31), RegistrationValidTo = new DateTime(2027, 12, 31)
         });
         seed.Suppliers.Add(new Supplier
         {
@@ -171,6 +171,40 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
                 Array.Empty<ApInvoiceLineRequest>()));
 
         Assert.Contains("greater than zero", error.Message);
+        Assert.Empty(await ctx.ApInvoices.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task AP_capture_rejects_an_empty_invoice()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, "USD");
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var service = CreateService(ctx);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(seeded.CompanyId, seeded.SupplierId,
+                new DateTime(2026, 12, 2), "USD", 1m,
+                Array.Empty<ApInvoiceLineRequest>()));
+
+        Assert.Contains("must contain at least one line", error.Message);
+        Assert.Empty(await ctx.ApInvoices.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task AP_capture_rejects_negative_invoice_line_values()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, "USD");
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var service = CreateService(ctx);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(seeded.CompanyId, seeded.SupplierId,
+                new DateTime(2026, 12, 2), "USD", 1m,
+                new[] { new ApInvoiceLineRequest("Invalid expense", -1m, 100m, null, Guid.NewGuid()) }));
+
+        Assert.Contains("positive quantity", error.Message);
         Assert.Empty(await ctx.ApInvoices.ToListAsync());
     }
 
