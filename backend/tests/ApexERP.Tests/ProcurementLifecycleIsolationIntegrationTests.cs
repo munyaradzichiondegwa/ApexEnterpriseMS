@@ -51,14 +51,18 @@ public sealed class ProcurementLifecycleIsolationIntegrationTests
         {
             seed.CustomerOrganisations.AddRange(tenantA, tenantB);
             seed.Companies.AddRange(companyA, companyB);
-            seed.TenderNotices.Add(new TenderNotice
+            await seed.SaveChangesAsync();
+        }
+        await using (var seedB = db.NewContext(companyB.Id, actorBId, tenantB.Id))
+        {
+            seedB.TenderNotices.Add(new TenderNotice
             {
                 Id = tenderBId, CompanyId = companyB.Id, TenderNo = "TENANT-B-001",
                 Title = "Tenant B confidential tender", SubmissionDeadline = awardAtUtc.AddDays(-1),
                 Status = ApexERP.Domain.Common.TenderStatus.Awarded,
                 AwardedVendorId = winningVendorBId, AwardJustification = "Approved"
             });
-            seed.ProcurementLifecycleEvents.Add(new ProcurementLifecycleEvent
+            seedB.ProcurementLifecycleEvents.Add(new ProcurementLifecycleEvent
             {
                 CompanyId = companyB.Id, TenderNoticeId = tenderBId, Sequence = 1,
                 EventType = "TenderAwardFinalised", EventAtUtc = awardAtUtc,
@@ -66,7 +70,7 @@ public sealed class ProcurementLifecycleIsolationIntegrationTests
                 PayloadJson = awardPayload, PreviousEventHash = string.Empty,
                 EventHash = awardHash, CreatedBy = actorBId
             });
-            await seed.SaveChangesAsync();
+            await seedB.SaveChangesAsync();
         }
 
         await using var tenantAContext = db.NewContext(companyA.Id, Guid.NewGuid(), tenantA.Id);
