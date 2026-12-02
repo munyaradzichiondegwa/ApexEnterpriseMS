@@ -682,11 +682,20 @@ export default function PublicSectorPage() {
     setError(null);
     try {
       const request = {
-        ...openingForm,
         openedAt: `${openingForm.openedAt}:00+02:00`,
+        openingLocation: openingForm.openingLocation,
+        biddingDocumentsOpeningClauseReference: openingForm.biddingDocumentsOpeningClauseReference,
+        openingMethod: openingForm.openingMethod,
+        authorityProcedureReference: openingForm.authorityProcedureReference || null,
+        openingOfficerName: openingForm.openingOfficerName,
         witnesses: JSON.parse(openingForm.witnessesJson),
         attendees: JSON.parse(openingForm.attendeesJson),
         bidEntries: JSON.parse(openingForm.bidEntriesJson),
+        minutes: openingForm.minutes,
+        minutesEvidenceReference: openingForm.minutesEvidenceReference,
+        publicOpeningConfirmed: openingForm.publicOpeningConfirmed,
+        noDisqualificationDecisionMade: openingForm.noDisqualificationDecisionMade,
+        minutesAvailableOnRequest: openingForm.minutesAvailableOnRequest,
       };
       await api.post(`/public-sector/tenders/${openingTender.id}/opening`, request);
       setMsg("Public bid-opening record saved. Starting evaluation.");
