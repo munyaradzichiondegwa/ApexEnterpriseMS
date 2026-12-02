@@ -451,7 +451,7 @@ public sealed class ProcurementLifecycleService
         foreach (var challenge in challenges)
         {
             var determination = challengeDeterminations.SingleOrDefault(x => x.Payload!.ChallengeEventId == challenge.Id);
-            if (determination == null)
+            if (determination.Payload == null)
             {
                 unresolvedChallengeDeterminations++;
                 blockers.Add($"Challenge {challenge.Id} has no authorised determination of its suspensive effect.");
