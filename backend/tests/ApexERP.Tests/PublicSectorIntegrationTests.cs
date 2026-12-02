@@ -3796,5 +3796,80 @@ namespace ApexERP.Tests
             Assert.IsType<PostgresException>(tamperFailure.InnerException);
         }
 
+        [PostgresFact]
+        public async Task Commitment_movements_are_recorded_in_an_append_only_sequenced_ledger()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var purchaseOrderId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Commitment Ledger MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "LEDGER-V",
+                    Name = "Ledger Vendor", IsApproved = true
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "LEDGER-VOTE",
+                    Name = "Ledger Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
+                    PoNo = "PO-LEDGER-001", IssueDate = new DateTime(2026, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 100m,
+                    FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid commitmentId;
+            await using (var ctx = db.NewContext(companyId))
+            {
+                var service = new PublicSectorService(ctx, new AuditService(ctx));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, purchaseOrderId,
+                    100m, false, null, Guid.NewGuid());
+                commitmentId = commitment.Id;
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 35m);
+            }
+
+            await using (var ctx = db.NewContext(companyId))
+            {
+                var service = new PublicSectorService(ctx, new AuditService(ctx));
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 65m);
+            }
+
+            await using (var verify = db.NewContext(companyId))
+            {
+                var entries = await verify.CommitmentLedgerEntries
+                    .Where(x => x.CommitmentId == commitmentId)
+                    .OrderBy(x => x.Sequence).ToListAsync();
+                Assert.Equal(3, entries.Count);
+                Assert.Equal(new long[] { 1, 2, 3 }, entries.Select(x => x.Sequence));
+                Assert.Equal(new[] { "Created", "Realised", "Realised" }, entries.Select(x => x.EventType));
+                Assert.Equal(100m, entries[0].AmountDelta);
+                Assert.Equal(35m, entries[1].RealisedAmountDelta);
+                Assert.Equal(65m, entries[2].RealisedAmountDelta);
+                Assert.Equal(65m, entries[1].OutstandingAmount);
+                Assert.Equal(0m, entries[2].OutstandingAmount);
+
+                var tamper = entries[0];
+                tamper.Reason = "tampered";
+                var failure = await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
+                Assert.IsType<PostgresException>(failure.InnerException);
+            }
+        }
+
+
     }
 }
