@@ -81,7 +81,8 @@ namespace ApexERP.API.Controllers
     public record CommitRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, bool AllowOverride, string? OverrideReason = null);
     public record SubmitBudgetOverrideApprovalRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, string Reason);
     public record CreateTenderRequest(string Title, string? Specifications, DateTime SubmissionDeadline,
-        DateOnly GazettePublicationDate, string ProcurementScope);
+        DateOnly GazettePublicationDate, string ProcurementScope, DateTime OpeningDateTime,
+        string OpeningLocation, string BiddingDocumentsOpeningClauseReference);
     public record CreateProcurementCalendarDraftRequest(int Year, int Version, string SourceReference,
         string SourceUrl, bool CompletenessAttested, IReadOnlyList<ZimbabwePublicHoliday> Holidays);
     public record CalculatePrequalificationDeadlineRequest(DateOnly GazettePublicationDate);
@@ -1023,7 +1024,31 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpGet("tenders")]
-        public async Task<IActionResult> GetTenders() => Ok(await _db.TenderNotices.Include(t => t.Bids).Where(t => t.CompanyId == CompanyId).ToListAsync());
+        public async Task<IActionResult> GetTenders() => Ok(await _tender.GetTenderListAsync(CompanyId));
+
+        [HttpGet("tenders/{id}/opening-preparation")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetTenderOpeningPreparation(Guid id)
+        {
+            try { return Ok(await _tender.GetOpeningPreparationAsync(CompanyId, id, UserId)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/opening")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordTenderPublicOpening(Guid id, TenderBidOpeningRequest req)
+        {
+            try { return Ok(await _tender.RecordPublicBidOpeningAsync(CompanyId, id, req, UserId)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/opening-record")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetTenderPublicOpeningRecord(Guid id)
+        {
+            var record = await _tender.GetPublicBidOpeningAsync(CompanyId, id);
+            return record == null ? NotFound() : Ok(record);
+        }
 
         [HttpGet("tenders/{id}/procurement-schedule")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
@@ -1038,8 +1063,11 @@ namespace ApexERP.API.Controllers
             {
                 var localClosing = DateTime.SpecifyKind(req.SubmissionDeadline, DateTimeKind.Unspecified);
                 var closingAtZimbabweTime = new DateTimeOffset(localClosing, TimeSpan.FromHours(2));
+                var localOpening = DateTime.SpecifyKind(req.OpeningDateTime, DateTimeKind.Unspecified);
+                var openingAtZimbabweTime = new DateTimeOffset(localOpening, TimeSpan.FromHours(2));
                 return Ok(await _tender.CreateRegulatedTenderAsync(CompanyId, req.Title, req.Specifications,
-                    req.GazettePublicationDate, req.ProcurementScope, closingAtZimbabweTime, UserId));
+                    req.GazettePublicationDate, req.ProcurementScope, closingAtZimbabweTime,
+                    openingAtZimbabweTime, req.OpeningLocation, req.BiddingDocumentsOpeningClauseReference, UserId));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
