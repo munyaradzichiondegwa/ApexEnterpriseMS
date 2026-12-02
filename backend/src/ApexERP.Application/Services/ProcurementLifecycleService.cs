@@ -777,6 +777,12 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The original contract draft event is missing.");
             var draft = JsonSerializer.Deserialize<ContractDraftPayload>(draftEvent.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The original contract draft snapshot is invalid.");
+            var latestAmendment = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.OriginalContractExecutionEventId == contractExecutionEventId)
+                .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+            var currentContractValue = latestAmendment.Payload?.RevisedContractValue ?? executed.ContractValue;
+            var currentContractCurrency = latestAmendment.Payload?.Currency ?? executed.Currency;
 
             var po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
                 x.Id == purchaseOrderId && x.CompanyId == companyId, token)
@@ -788,8 +794,10 @@ public sealed class ProcurementLifecycleService
             if (string.IsNullOrWhiteSpace(po.Currency) ||
                 !string.Equals(po.Currency, executed.Currency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The purchase-order currency does not match the executed contract currency.");
-            if (po.Total != executed.ContractValue || po.Total != draft.ContractValue)
-                throw new InvalidOperationException("This linkage currently supports one purchase order only; its approved total must equal the executed contract value.");
+            if (po.Total != currentContractValue)
+                throw new InvalidOperationException("This linkage currently supports one purchase order only; its approved total must equal the latest executed contract value after amendments.");
+            if (!await _db.Vendors.AnyAsync(x => x.Id == po.VendorId && x.CompanyId == companyId, token))
+                throw new InvalidOperationException("The purchase-order vendor is not registered to this company.");
             var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.PurchaseOrderId == po.Id, token)
                 ?? throw new InvalidOperationException("The approved purchase order has no company-scoped budget commitment.");
@@ -812,8 +820,8 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("This purchase order is already reserved by another contract-link proposal.");
 
             var payload = new ContractPurchaseOrderLinkProposalPayload(1, contractExecutionEventId,
-                purchaseOrderId, commitment.Id, draft.WinningVendorId, commitment.FundCentreId,
-                executed.ContractValue, executed.Currency, po.Total, po.Currency,
+                latestAmendment.Event?.Id, purchaseOrderId, commitment.Id, draft.WinningVendorId, commitment.FundCentreId,
+                currentContractValue, currentContractCurrency, po.Total, po.Currency,
                 approvalAuthorityEvidenceReference.Trim());
             var row = await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementContractPurchaseOrderLinkProposed", payload, proposerId, idempotencyKey, token);
@@ -853,6 +861,21 @@ public sealed class ProcurementLifecycleService
             if (priorReview != null && priorReview.IdempotencyKey != idempotencyKey)
                 throw new InvalidOperationException("This financial linkage already has an independent decision.");
 
+            var contractExecution = events.SingleOrDefault(x =>
+                x.Id == proposal.ContractExecutionEventId && x.EventType == "ProcurementContractExecuted");
+            var latestAmendment = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.OriginalContractExecutionEventId == proposal.ContractExecutionEventId)
+                .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+            var currentValue = latestAmendment.Payload?.RevisedContractValue;
+            var currentCurrency = latestAmendment.Payload?.Currency;
+            if (contractExecution == null ||
+                (latestAmendment.Event?.Id ?? (Guid?)null) != proposal.LatestAmendmentExecutionEventId ||
+                (currentValue ?? JsonSerializer.Deserialize<ContractExecutedPayload>(contractExecution.PayloadJson, JsonOptions)!.ContractValue) != proposal.ContractValue ||
+                !string.Equals(currentCurrency ?? JsonSerializer.Deserialize<ContractExecutedPayload>(contractExecution.PayloadJson, JsonOptions)!.Currency,
+                    proposal.ContractCurrency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The executed contract changed after linkage proposal; re-propose against the latest executed amendment.");
+
             var po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
                 x.Id == proposal.PurchaseOrderId && x.CompanyId == companyId, token);
             var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
@@ -866,7 +889,8 @@ public sealed class ProcurementLifecycleService
                 commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != proposal.FundCentreId ||
                 commitment.Amount != proposal.PurchaseOrderTotal ||
                 commitment.Status != CommitmentStatus.Active ||
-                commitment.RealisedAmount > commitment.Amount)
+                commitment.RealisedAmount > commitment.Amount ||
+                !await _db.Vendors.AnyAsync(x => x.Id == proposal.WinningVendorId && x.CompanyId == companyId, token))
                 throw new InvalidOperationException("The purchase order or commitment changed after proposal; the financial linkage must be re-proposed against current approved records.");
 
             var payload = new ContractPurchaseOrderLinkReviewPayload(1, proposalEventId, accepted,
@@ -1158,7 +1182,7 @@ public sealed class ProcurementLifecycleService
     private sealed record ContractAmendmentReviewPayload(int SchemaVersion, Guid ProposalEventId,
         bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
     private sealed record ContractPurchaseOrderLinkProposalPayload(int SchemaVersion,
-        Guid ContractExecutionEventId, Guid PurchaseOrderId, Guid CommitmentId, Guid WinningVendorId,
+        Guid ContractExecutionEventId, Guid? LatestAmendmentExecutionEventId, Guid PurchaseOrderId, Guid CommitmentId, Guid WinningVendorId,
         Guid FundCentreId, decimal ContractValue, string ContractCurrency, decimal PurchaseOrderTotal,
         string PurchaseOrderCurrency, string ApprovalAuthorityEvidenceReference);
     private sealed record ContractPurchaseOrderLinkReviewPayload(int SchemaVersion,
