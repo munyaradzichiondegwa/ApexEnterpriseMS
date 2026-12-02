@@ -63,6 +63,11 @@ export default function PublicSectorPage() {
   });
   const [procurementCalendars, setProcurementCalendars] = useState<any[]>([]);
   const [calendarDraft, setCalendarDraft] = useState({ year: year + 1, version: 1, sourceReference: "", sourceUrl: "", holidaysJson: "[]", completenessAttested: false });
+  const [selectedLifecycleTenderId, setSelectedLifecycleTenderId] = useState("");
+  const [lifecycleEvents, setLifecycleEvents] = useState<any[]>([]);
+  const [standstillStatus, setStandstillStatus] = useState<any | null>(null);
+  const [publicationStatus, setPublicationStatus] = useState<any | null>(null);
+  const [lifecycleLoading, setLifecycleLoading] = useState(false);
 
   function load() {
     api.get(`/public-sector/fund-centres?year=${year}`).then((r) => setFundCentres(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -73,6 +78,29 @@ export default function PublicSectorPage() {
     api.get("/public-sector/asset-verification/batches").then((r) => setBatches(r.data)).catch(() => {});
   }
   useEffect(load, []);
+
+  async function loadProcurementLifecycle(tenderId: string) {
+    if (!tenderId) return;
+    setLifecycleLoading(true);
+    setError(null);
+    try {
+      const [eventsResult, standstillResult, publicationResult] = await Promise.allSettled([
+        api.get(`/public-sector/tenders/${tenderId}/procurement-lifecycle`),
+        api.get(`/public-sector/tenders/${tenderId}/standstill-status`),
+        api.get(`/public-sector/tenders/${tenderId}/award-publication-status`),
+      ]);
+      setLifecycleEvents(eventsResult.status === "fulfilled" ? eventsResult.value.data : []);
+      setStandstillStatus(standstillResult.status === "fulfilled" ? standstillResult.value.data : null);
+      setPublicationStatus(publicationResult.status === "fulfilled" ? publicationResult.value.data : null);
+      const failures = [eventsResult, standstillResult, publicationResult]
+        .filter((result) => result.status === "rejected") as PromiseRejectedResult[];
+      if (failures.length === 3) {
+        setError("The lifecycle register could not be loaded. Confirm that the tender is awarded and that you have procurement-award access.");
+      }
+    } finally {
+      setLifecycleLoading(false);
+    }
+  }
 
   async function createFund(e: React.FormEvent) {
     e.preventDefault();
@@ -832,6 +860,85 @@ export default function PublicSectorPage() {
               </form>
             </div>
             <p className="text-xs text-slate-500">No calendar is automatically assumed for 2027 or later. Add the complete dates from the relevant Government Gazette and statutory instruments, with their source references, then obtain independent approval. If a deadline crosses into a year without an approved calendar, creation is blocked.</p>
+          </section>
+          <section className="card space-y-4">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h2 className="font-semibold">Procurement lifecycle register</h2>
+                <p className="text-xs text-slate-500">Review immutable award, standstill, contract and publication events for an awarded tender. This panel reads the evidence register; it does not certify statutory compliance.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  className="input min-w-64"
+                  aria-label="Select awarded tender for lifecycle review"
+                  value={selectedLifecycleTenderId}
+                  onChange={(e) => {
+                    const tenderId = e.target.value;
+                    setSelectedLifecycleTenderId(tenderId);
+                    setLifecycleEvents([]);
+                    setStandstillStatus(null);
+                    setPublicationStatus(null);
+                    if (tenderId) void loadProcurementLifecycle(tenderId);
+                  }}
+                >
+                  <option value="">Select an awarded tender</option>
+                  {tenders.filter((t: any) => t.status === "Awarded").map((t: any) => (
+                    <option key={t.id} value={t.id}>{t.tenderNo} — {t.title}</option>
+                  ))}
+                </select>
+                <button type="button" className="btn-secondary" disabled={!selectedLifecycleTenderId || lifecycleLoading}
+                  onClick={() => void loadProcurementLifecycle(selectedLifecycleTenderId)}>
+                  {lifecycleLoading ? "Refreshing…" : "Refresh"}
+                </button>
+              </div>
+            </div>
+            {selectedLifecycleTenderId && (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="rounded-lg border p-3 space-y-1">
+                    <h3 className="text-sm font-medium">Standstill assessment</h3>
+                    {standstillStatus ? (
+                      <>
+                        <p className="text-sm">Minimum expiry: <strong>{standstillStatus.minimumExpiryDate ?? "—"}</strong></p>
+                        <p className="text-sm">Effective expiry: <strong>{standstillStatus.effectiveExpiryDate ?? "—"}</strong></p>
+                        <p className="text-sm">Status: <strong>{standstillStatus.isExpired ? "Expired" : "Active / unresolved"}</strong></p>
+                        {(standstillStatus.blockers ?? []).length > 0 && <ul className="list-disc pl-5 text-xs text-amber-700">{standstillStatus.blockers.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul>}
+                      </>
+                    ) : <p className="text-xs text-slate-500">No standstill assessment is available. The proposed-award notice may not yet have been recorded.</p>}
+                  </div>
+                  <div className="rounded-lg border p-3 space-y-1">
+                    <h3 className="text-sm font-medium">Section 68 award publication</h3>
+                    {publicationStatus ? (
+                      <>
+                        <p className="text-sm">Award date: <strong>{publicationStatus.awardDateZimbabwe ?? "—"}</strong></p>
+                        <p className="text-sm">Publication due: <strong>{publicationStatus.publicationDueDate ?? "—"}</strong></p>
+                        <p className="text-sm">Evidence: <strong>{publicationStatus.isComplete ? "Independently accepted" : publicationStatus.isLate ? "Recorded late" : publicationStatus.isOverdue ? "Overdue" : "Incomplete / awaiting review"}</strong></p>
+                        {(publicationStatus.blockers ?? []).length > 0 && <ul className="list-disc pl-5 text-xs text-amber-700">{publicationStatus.blockers.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul>}
+                      </>
+                    ) : <p className="text-xs text-slate-500">No award-publication assessment is available for this tender.</p>}
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <h3 className="font-medium text-sm mb-2">Immutable event history ({lifecycleEvents.length})</h3>
+                  <table className="table-base">
+                    <thead><tr><th>Sequence</th><th>Event</th><th>Recorded (UTC)</th><th>Actor</th><th>Hash</th></tr></thead>
+                    <tbody>
+                      {lifecycleEvents.map((event: any) => (
+                        <tr key={event.id}>
+                          <td className="font-mono">{event.sequence}</td>
+                          <td>{event.eventType}</td>
+                          <td className="whitespace-nowrap">{event.eventAtUtc ? new Date(event.eventAtUtc).toLocaleString() : "—"}</td>
+                          <td className="font-mono text-xs">{event.actorId}</td>
+                          <td className="font-mono text-xs" title={event.eventHash}>{event.eventHash ? `${event.eventHash.slice(0, 12)}…` : "—"}</td>
+                        </tr>
+                      ))}
+                      {lifecycleEvents.length === 0 && <tr><td colSpan={5} className="text-sm text-slate-500">No lifecycle events were returned.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-xs text-slate-500">Evidence references are recorded as submitted by authorised users. Manual references are not independent confirmation from PRAZ/e-GP, banks, notification providers or electronic-signature services. Statutory interpretation remains subject to written legal/PRAZ validation.</p>
+              </>
+            )}
           </section>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 card overflow-x-auto">
