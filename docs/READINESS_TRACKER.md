@@ -1,3 +1,13 @@
+## Commitment posting and release call-chain verification — 2 December 2026
+
+- Traced `ApService` posting: the GL journal, invoice Posted state and commitment realisation execute inside the invoice posting transaction. AP realisation uses `Subtotal × ExchangeRate` rounded to base currency.
+- Traced `PublicSectorService.RealiseCommitmentAsync`: the existing advisory lock key is `public-sector-commitment:{companyId}:{commitmentId}`. Amendment application must acquire this same lock inside its transaction to serialize against AP posting.
+- Traced PO release, explicit release and cancellation. These methods can release/cancel active commitments with non-zero realised amounts; they are not safe substitutes for amendment-specific partial decommitment.
+- Confirmed `CK_Commitments_RealisedAmount` enforces `0 <= RealisedAmount <= Amount`; reductions below realised expenditure must fail closed.
+- Identified a currency-basis gap requiring inspection of PO creation/approval: PurchaseOrder has no currency/FX fields, `CommitAsync` commits `PurchaseOrder.Total`, while AP realisation is base currency. No implicit foreign-currency amendment conversion is permitted.
+- These are source-inspection findings, not a financial-adjustment implementation. Adjustment ledger, contract-to-PO link, same-lock transactional application, migration, PostgreSQL tests and payment-schedule integration remain outstanding.
+
+---
 ## Contract amendment financial integration — 2 December 2026
 
 - Inspected the existing public-sector budget-control service. Approved POs already create a `Commitment` through `PublicSectorService.CommitAsync`; posted AP invoices realise that commitment through `RealiseCommitmentAsync`. This is the existing encumbrance ledger and must be reused rather than duplicated.
