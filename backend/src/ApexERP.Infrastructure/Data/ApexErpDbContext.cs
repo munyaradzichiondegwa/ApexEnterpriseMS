@@ -192,6 +192,7 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<PublicSectorTaxBudgetPolicy> PublicSectorTaxBudgetPolicies => Set<PublicSectorTaxBudgetPolicy>();
         public DbSet<SettlementComponentAllocation> SettlementComponentAllocations => Set<SettlementComponentAllocation>();
         public DbSet<Commitment> Commitments => Set<Commitment>();
+        public DbSet<CommitmentLedgerEntry> CommitmentLedgerEntries => Set<CommitmentLedgerEntry>();
         public DbSet<ModifiedCashRecognitionPolicy> ModifiedCashRecognitionPolicies => Set<ModifiedCashRecognitionPolicy>();
         public DbSet<ModifiedCashRecognitionMapping> ModifiedCashRecognitionMappings => Set<ModifiedCashRecognitionMapping>();
         public DbSet<ModifiedCashRecognitionLedgerEvent> ModifiedCashRecognitionLedgerEvents => Set<ModifiedCashRecognitionLedgerEvent>();
@@ -711,6 +712,16 @@ namespace ApexERP.Infrastructure.Data
             {
                 t.HasCheckConstraint("CK_Commitments_RealisedAmount", "\"RealisedAmount\" >= 0 AND \"RealisedAmount\" <= \"Amount\"");
             });
+            modelBuilder.Entity<CommitmentLedgerEntry>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"AmountDelta\" >= 0 AND \"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
+            });
+            modelBuilder.Entity<CommitmentLedgerEntry>()
+                .HasIndex(x => new { x.CompanyId, x.CommitmentId, x.Sequence }).IsUnique()
+                .HasDatabaseName("UX_CommitmentLedgerEntry_Sequence");
+            modelBuilder.Entity<CommitmentLedgerEntry>()
+                .HasOne<Commitment>().WithMany().HasForeignKey(x => x.CommitmentId)
+                .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_CommitmentLedgerEntry_Commitment");
             modelBuilder.Entity<JournalLine>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_JournalLines_Amounts",
@@ -883,6 +894,7 @@ namespace ApexERP.Infrastructure.Data
             ApplyTenantFilter<PublicSectorTaxBudgetPolicy>(modelBuilder);
             ApplyTenantFilter<SettlementComponentAllocation>(modelBuilder);
             ApplyTenantFilter<Commitment>(modelBuilder);
+            ApplyTenantFilter<CommitmentLedgerEntry>(modelBuilder);
             ApplyTenantFilter<ModifiedCashRecognitionPolicy>(modelBuilder);
             ApplyTenantFilter<ModifiedCashRecognitionMapping>(modelBuilder);
             ApplyTenantFilter<ModifiedCashRecognitionLedgerEvent>(modelBuilder);
