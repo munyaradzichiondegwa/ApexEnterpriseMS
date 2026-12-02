@@ -450,7 +450,8 @@ namespace ApexERP.Application.Services
             var actuals = await _db.PublicSectorBudgetExecutionActuals.Where(x =>
                 x.CompanyId == companyId && x.BudgetVersionId == version.Id &&
                 x.EffectiveDate >= version.PeriodStart && x.EffectiveDate < version.PeriodEnd &&
-                x.Status == PublicSectorBudgetActualStatus.Certified).ToListAsync(ct);
+                (x.Status == PublicSectorBudgetActualStatus.Certified ||
+                 x.Status == PublicSectorBudgetActualStatus.Reversed)).ToListAsync(ct);
             foreach (var actual in actuals)
             {
                 if (actual.CashFlowSection is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing))
@@ -2553,7 +2554,9 @@ namespace ApexERP.Application.Services
                 if (invalidModifiedCashEvents > 0)
                     comparabilityIssues.Add($"Modified-cash recognition evidence is stale or invalid for {invalidModifiedCashEvents} certified ledger events.");
 
-                var certifiedActuals = cashActuals.Where(x => x.Status == PublicSectorBudgetActualStatus.Certified).ToList();
+                var certifiedActuals = cashActuals.Where(x =>
+                    x.Status == PublicSectorBudgetActualStatus.Certified ||
+                    x.Status == PublicSectorBudgetActualStatus.Reversed).ToList();
                 var invalidCertifiedCashActuals = 0;
                 foreach (var certifiedActual in certifiedActuals)
                 {
