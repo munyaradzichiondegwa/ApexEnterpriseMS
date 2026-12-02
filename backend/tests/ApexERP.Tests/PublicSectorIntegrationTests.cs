@@ -3868,6 +3868,13 @@ namespace ApexERP.Tests
                 var failure = await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
                 Assert.IsType<PostgresException>(failure.InnerException);
             }
+
+            await using (var truncate = db.NewContext(companyId))
+            {
+                var truncateFailure = await Assert.ThrowsAsync<PostgresException>(() =>
+                    truncate.Database.ExecuteSqlRawAsync("TRUNCATE TABLE \"CommitmentLedgerEntries\""));
+                Assert.Contains("append-only", truncateFailure.Message, StringComparison.OrdinalIgnoreCase);
+            }
         }
 
 
