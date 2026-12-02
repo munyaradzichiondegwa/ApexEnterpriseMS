@@ -39,6 +39,10 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The linked purchase order was not found in this company.");
                 if (purchaseOrder.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled))
                     throw new InvalidOperationException("An AP invoice can only be linked to an approved, partially received or fulfilled purchase order.");
+                if (string.IsNullOrWhiteSpace(purchaseOrder.Currency))
+                    throw new InvalidOperationException("The linked legacy purchase order has no verified currency. Reconcile its contractual denomination before capturing an invoice.");
+                if (!string.Equals(currency?.Trim(), purchaseOrder.Currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The AP invoice currency must match the immutable purchase-order currency. Record any FX difference through an approved variance process.");
                 if (fundCentreId.HasValue && fundCentreId != purchaseOrder.FundCentreId)
                     throw new InvalidOperationException("The invoice fund centre does not match its purchase order.");
                 if (grantId.HasValue && grantId != purchaseOrder.GrantId)
