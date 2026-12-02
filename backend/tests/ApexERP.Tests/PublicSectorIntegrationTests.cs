@@ -3292,7 +3292,7 @@ namespace ApexERP.Tests
             var audit = new AuditService(ctx);
             var cashFlow = new CashFlowStatementService(ctx, new ReportingService(ctx));
             var publicSector = new PublicSectorService(ctx, audit, cashFlow);
-            var controller = new PublicSectorController(ctx, publicSector, null!, null!, null!, cashFlow, audit);
+            var controller = new PublicSectorController(ctx, publicSector, null!, null!, null!, null!, cashFlow, audit);
             void SetActor(Guid actorId)
             {
                 var http = new DefaultHttpContext();
