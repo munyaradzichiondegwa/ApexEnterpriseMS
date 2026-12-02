@@ -4169,6 +4169,15 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.CommitmentLedgerEntry", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.Commitment", null)
+                        .WithMany().HasForeignKey("CommitmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_CommitmentLedgerEntry_Commitment")
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.ModifiedCashRecognitionPolicy", b =>
                 {
                     b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
