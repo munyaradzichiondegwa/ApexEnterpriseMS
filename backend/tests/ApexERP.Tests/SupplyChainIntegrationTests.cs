@@ -513,4 +513,76 @@ public sealed class SupplyChainIntegrationTests
         Assert.Empty(await ctx.InventoryMovements.ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Purchase_order_creation_rejects_a_blacklisted_vendor()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var vendor = await ctx.Vendors.SingleAsync(x => x.Id == seeded.VendorId);
+        vendor.IsBlacklisted = true;
+        vendor.BlacklistedReason = "Compliance investigation";
+        await ctx.SaveChangesAsync();
+
+        var service = CreateSupplyChainService(ctx);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 12, 1), null,
+                new[] { new PoLineRequest(seeded.ItemId, 1m, 10m) }));
+
+        Assert.Contains("approved, non-blacklisted vendors", error.Message);
+        Assert.Empty(await ctx.PurchaseOrders.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Purchase_order_approval_rechecks_vendor_document_validity()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        Guid poId;
+        await using (var create = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(create);
+            var po = await service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 12, 1), null,
+                new[] { new PoLineRequest(seeded.ItemId, 1m, 10m) });
+            poId = po.Id;
+            var vendor = await create.Vendors.SingleAsync(x => x.Id == seeded.VendorId);
+            vendor.TaxClearanceValidTo = new DateTime(2026, 11, 30);
+            await create.SaveChangesAsync();
+        }
+
+        await using var approve = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var serviceToApprove = CreateSupplyChainService(approve);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            serviceToApprove.ApproveAsync(companyId, poId, Guid.NewGuid()));
+
+        Assert.Contains("document-compliant at purchase-order approval", error.Message);
+        Assert.Equal(PurchaseOrderStatus.Draft,
+            (await approve.PurchaseOrders.SingleAsync(x => x.Id == poId)).Status);
+    }
+
+    [PostgresFact]
+    public async Task Goods_receipt_rejects_a_warehouse_outside_the_company()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+
+        await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var service = CreateSupplyChainService(ctx);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReceiveGoodsAsync(companyId, po.Id, new DateTime(2026, 11, 28),
+                Guid.NewGuid(),
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 1m, 5m) }));
+
+        Assert.Contains("warehouse is not active in this company", error.Message);
+        Assert.Empty(await ctx.GoodsReceipts.ToListAsync());
+        Assert.Empty(await ctx.InventoryMovements.ToListAsync());
+    }
+
 }
