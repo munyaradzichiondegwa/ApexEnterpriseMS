@@ -4453,7 +4453,7 @@ namespace ApexERP.Application.Services
                 evidence.OriginalBatch.UploadedBy, evidence.OriginalBatch.IndependentlyReviewedBy!.Value,
                 evidence.ReversalBatch.UploadedBy, evidence.ReversalBatch.IndependentlyReviewedBy!.Value
             };
-            if (sourceActors.Contains(reversalActual.CreatedBy) ||
+            if ((reversalActual.CreatedBy.HasValue && sourceActors.Contains(reversalActual.CreatedBy.Value)) ||
                 (reversalActual.CertifiedBy.HasValue && sourceActors.Contains(reversalActual.CertifiedBy.Value)) ||
                 (certifierId.HasValue && sourceActors.Contains(certifierId.Value)))
                 throw new InvalidOperationException("The cashbook uploader or independent source authenticator cannot initiate or certify the compensating budget actual.");
