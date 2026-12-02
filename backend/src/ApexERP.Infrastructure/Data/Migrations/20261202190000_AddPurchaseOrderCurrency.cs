@@ -12,8 +12,7 @@ public sealed class AddPurchaseOrderCurrency : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        // Existing rows deliberately remain NULL: the historical contract denomination
-        // cannot be reconstructed safely from a vendor's current master-data currency.
+        // Historical contract denomination cannot safely be reconstructed from current vendor master data.
         migrationBuilder.AddColumn<string>(
             name: "Currency",
             table: "PurchaseOrders",
@@ -25,18 +24,10 @@ public sealed class AddPurchaseOrderCurrency : Migration
             CREATE OR REPLACE FUNCTION fn_guard_purchase_order_currency()
             RETURNS trigger
             LANGUAGE plpgsql
-            AS $
+            AS $proc$
             BEGIN
-                IF NEW."Currency" IS NOT NULL AND NEW."Currency" !~ '^[A-Z]{3}(MigrationBuilder migrationBuilder)
-    {
-        migrationBuilder.Sql("""
-            DROP TRIGGER IF EXISTS "TR_PurchaseOrders_CurrencyImmutable" ON "PurchaseOrders";
-            DROP FUNCTION IF EXISTS fn_guard_purchase_order_currency();
-            """);
-        migrationBuilder.DropColumn(name: "Currency", table: "PurchaseOrders");
-    }
-}
- THEN
+                IF NEW."Currency" IS NOT NULL
+                   AND NEW."Currency" !~ '^[A-Z][A-Z][A-Z]$' THEN
                     RAISE EXCEPTION 'Purchase order currency must be an uppercase three-letter ISO code.';
                 END IF;
 
@@ -48,7 +39,7 @@ public sealed class AddPurchaseOrderCurrency : Migration
 
                 RETURN NEW;
             END;
-            $;
+            $proc$;
 
             CREATE TRIGGER "TR_PurchaseOrders_CurrencyImmutable"
             BEFORE INSERT OR UPDATE ON "PurchaseOrders"
@@ -58,6 +49,10 @@ public sealed class AddPurchaseOrderCurrency : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS "TR_PurchaseOrders_CurrencyImmutable" ON "PurchaseOrders";
+            DROP FUNCTION IF EXISTS fn_guard_purchase_order_currency();
+            """);
         migrationBuilder.DropColumn(name: "Currency", table: "PurchaseOrders");
     }
 }
