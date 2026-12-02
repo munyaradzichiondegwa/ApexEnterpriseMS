@@ -533,16 +533,20 @@ public sealed class ProcurementLifecycleService
             if (security.Payload == null || security.Event.ActorId == actorId ||
                 security.Event.ActorId == draftEvent.ActorId)
                 throw new InvalidOperationException("Independently verified performance security is required; the preparer, verifier and executing officer must be separate actors.");
-            var existingExecution = events.Where(x => x.EventType == "ProcurementContractExecuted")
-                .Select(x => JsonSerializer.Deserialize<ContractExecutedPayload>(x.PayloadJson, JsonOptions))
-                .Any(x => x?.ContractDraftEventId == contractDraftEventId);
-            if (existingExecution)
-                throw new InvalidOperationException("This contract version has already been executed.");
             var payload = new ContractExecutedPayload(1, contractDraftEventId,
                 draft.ContractReference, draft.ContractVersion, draft.WinningBidId, draft.WinningVendorId,
                 executedDocumentSha256.Trim().ToLowerInvariant(), signedContractEvidenceReference.Trim(),
                 signatoryName.Trim(), signatoryRole.Trim(), signatoryAuthorityEvidenceReference.Trim(),
                 security.Event.Id, draft.ContractValue, draft.Currency, draft.ContractStartDate, draft.ContractEndDate);
+            var existingExecution = events.FirstOrDefault(x => x.EventType == "ProcurementContractExecuted" &&
+                JsonSerializer.Deserialize<ContractExecutedPayload>(x.PayloadJson, JsonOptions)?.ContractDraftEventId == contractDraftEventId);
+            if (existingExecution != null)
+            {
+                if (existingExecution.IdempotencyKey == idempotencyKey)
+                    return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementContractExecuted",
+                        payload, actorId, idempotencyKey, token);
+                throw new InvalidOperationException("This contract version has already been executed.");
+            }
             var executed = await AppendEventAsync(companyId, tenderNoticeId, "ProcurementContractExecuted",
                 payload, actorId, idempotencyKey, token);
             _audit.Record(companyId, actorId, "Procurement.ContractExecuted", "PublicSector",
