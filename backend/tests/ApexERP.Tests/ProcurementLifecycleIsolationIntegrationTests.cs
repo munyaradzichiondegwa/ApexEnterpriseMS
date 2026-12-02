@@ -33,20 +33,6 @@ public sealed class ProcurementLifecycleIsolationIntegrationTests
         var actorBId = Guid.NewGuid();
         var awardAtUtc = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
         var awardIdempotencyKey = $"tender-award-finalised:{winningBidBId:N}";
-        var awardPayload = JsonSerializer.Serialize(new
-        {
-            SchemaVersion = 1,
-            WinningBidId = winningBidBId,
-            WinningVendorId = winningVendorBId,
-            ApprovalWorkflowId = Guid.NewGuid(),
-            AwardJustification = "Approved highest-ranked bid"
-        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        var canonical = string.Join("|", companyB.Id.ToString("N"), tenderBId.ToString("N"),
-            "1", "TenderAwardFinalised",
-            awardAtUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-            actorBId.ToString("N"), awardIdempotencyKey, awardPayload, string.Empty);
-        var awardHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
-
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.AddRange(tenantA, tenantB);
@@ -62,15 +48,16 @@ public sealed class ProcurementLifecycleIsolationIntegrationTests
                 Status = ApexERP.Domain.Common.TenderStatus.Awarded,
                 AwardedVendorId = winningVendorBId, AwardJustification = "Approved"
             });
-            seedB.ProcurementLifecycleEvents.Add(new ProcurementLifecycleEvent
-            {
-                CompanyId = companyB.Id, TenderNoticeId = tenderBId, Sequence = 1,
-                EventType = "TenderAwardFinalised", EventAtUtc = awardAtUtc,
-                ActorId = actorBId, IdempotencyKey = awardIdempotencyKey,
-                PayloadJson = awardPayload, PreviousEventHash = string.Empty,
-                EventHash = awardHash, CreatedBy = actorBId
-            });
             await seedB.SaveChangesAsync();
+        }
+
+        await using (var awardContext = db.NewContext(companyB.Id, actorBId, tenantB.Id))
+        {
+            var awardLifecycle = new ProcurementLifecycleService(awardContext,
+                new ZimbabweProcurementCalendarService(awardContext));
+            await awardLifecycle.RecordTenderAwardFinalisedAsync(companyB.Id, tenderBId,
+                winningBidBId, winningVendorBId, Guid.NewGuid(), "Approved highest-ranked bid",
+                actorBId, occurredAtUtc: awardAtUtc);
         }
 
         await using var tenantAContext = db.NewContext(companyA.Id, Guid.NewGuid(), tenantA.Id);
