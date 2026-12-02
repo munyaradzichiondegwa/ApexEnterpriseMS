@@ -52,7 +52,7 @@ namespace ApexERP.API.Controllers
         string? PublicationReference = null, string? PublisherNote = null);
     public record CreateAutomaticCashFlowBudgetReconciliationRequest(int FinancialYear, Guid BudgetVersionId,
         string StatementSection, string SupportingReference);
-    public record CreateBudgetExecutionActualReversalRequest(string Reason);
+    public record CreateBudgetExecutionActualReversalRequest(string Reason, Guid? ExternalCashbookReversalTransactionId = null);
     public record CreateBudgetExecutionActualRequest(Guid BudgetVersionId, Guid BudgetVersionLineId,
         PublicSectorBudgetActualEventKind EventKind, PublicSectorBudgetActualSourceKind SourceKind,
         Guid SourceRecordId, DateTime EffectiveDate, CashFlowCategory CashFlowSection);
@@ -1281,17 +1281,26 @@ namespace ApexERP.API.Controllers
                     j.CompanyId == CompanyId && j.Status == JournalStatus.Posted) ||
                 (!capturedBankSourceIds.Contains(x.Id) && !excludedBankSourceIds.Contains(x.Id) &&
                  !capturedSettlementJournalIds.Contains(x.JournalEntryId.Value)), ct);
-            var pendingActuals = actuals.Count(x => x.Status != PublicSectorBudgetActualStatus.Certified);
-            var unclassifiedCashActuals = actuals.Count(x => x.Status == PublicSectorBudgetActualStatus.Certified &&
+            var pendingActuals = actuals.Count(x =>
+                x.Status == PublicSectorBudgetActualStatus.Draft ||
+                x.Status == PublicSectorBudgetActualStatus.PendingCertification ||
+                x.Status == PublicSectorBudgetActualStatus.Rejected);
+            var unclassifiedCashActuals = actuals.Count(x =>
+                (x.Status == PublicSectorBudgetActualStatus.Certified ||
+                 x.Status == PublicSectorBudgetActualStatus.Reversed) &&
                 x.CashFlowSection is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing));
-            var certifiedActualsForValidation = actuals.Where(x => x.Status == PublicSectorBudgetActualStatus.Certified).ToList();
+            var certifiedActualsForValidation = actuals.Where(x =>
+                x.Status == PublicSectorBudgetActualStatus.Certified ||
+                x.Status == PublicSectorBudgetActualStatus.Reversed).ToList();
             var invalidCertifiedActuals = 0;
             foreach (var actual in certifiedActualsForValidation)
             {
                 if (!await _publicSector.IsCertifiedCashActualSourceValidAsync(CompanyId, actual, ct))
                     invalidCertifiedActuals++;
             }
-            var certified = actuals.Where(x => x.Status == PublicSectorBudgetActualStatus.Certified).ToList();
+            var certified = actuals.Where(x =>
+                x.Status == PublicSectorBudgetActualStatus.Certified ||
+                x.Status == PublicSectorBudgetActualStatus.Reversed).ToList();
             decimal Actual(CashFlowCategory section) => certified.Where(x => x.CashFlowSection == section)
                 .Sum(x => x.EventKind == PublicSectorBudgetActualEventKind.CashReceipt ? x.Amount : -x.Amount);
 
@@ -1542,7 +1551,7 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.PublicSectorBudgetOverride)]
         public async Task<IActionResult> ReverseBudgetExecutionActual(Guid id, CreateBudgetExecutionActualReversalRequest req, CancellationToken ct)
         {
-            try { return Ok(await _publicSector.CreateBudgetExecutionActualReversalAsync(CompanyId, id, req.Reason, UserId, ct)); }
+            try { return Ok(await _publicSector.CreateBudgetExecutionActualReversalAsync(CompanyId, id, req.Reason, UserId, req.ExternalCashbookReversalTransactionId, ct)); }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 

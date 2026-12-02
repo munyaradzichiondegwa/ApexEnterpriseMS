@@ -1198,6 +1198,15 @@ namespace ApexERP.Infrastructure.Data
                 .HasFilter("\"ReversalOfId\" IS NOT NULL")
                 .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_OneReversal");
             modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
+                .HasIndex(x => x.ReversalSourceRecordId).IsUnique()
+                .HasFilter("\"ReversalSourceRecordId\" IS NOT NULL")
+                .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_ReversalSource");
+            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
+                .HasOne<ExternalCashbookImportedTransaction>().WithMany()
+                .HasForeignKey(x => x.ReversalSourceRecordId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_PublicSectorBudgetExecutionActual_ReversalCashbookSource");
+            modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
                 .HasIndex(x => new { x.BudgetVersionId, x.EffectiveDate });
             modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
                 .HasCheckConstraint("CK_PublicSectorBudgetExecutionActual_Amount", "\"Amount\" > 0");
