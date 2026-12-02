@@ -425,7 +425,8 @@ The integration tests create a throw-away database per test and apply the real m
 - NSSA contributions (3% employee / 3% employer)
 - AIDS Levy (3% of PAYE)
 - VAT and Withholding Tax with configurable tax codes
-- Digital Services Tax (DST)
+- Electronic Commerce Operators' Tax (ECOT/DST): 5% foreign-operator register and manual quarterly filing/payment evidence; not a customer surcharge.
+- Digital Services Withholding Tax (DSWT): separate intermediary-withholding register with AP/bank reconciliation and manual TaRMS evidence.
 - ZIMRA FDMS fiscalisation: NIST P-256 ECDSA invoice signing, the 16-character MD5 QR digest ZIMRA's specification requires, and a 72-hour offline retry queue
 
 ---
