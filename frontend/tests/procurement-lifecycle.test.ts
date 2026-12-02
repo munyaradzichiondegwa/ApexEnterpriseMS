@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildLifecycleActionRequest,
+  getLifecycleActionSourceEventType,
+  procurementLifecycleActions,
+} from "../lib/procurement-lifecycle";
+
+describe("procurement lifecycle action definitions", () => {
+  it("exposes every implemented lifecycle command", () => {
+    expect(Object.keys(procurementLifecycleActions)).toEqual([
+      "proposedAward", "informationRequest", "informationDetermination", "informationResponse",
+      "challenge", "challengeDetermination", "liftChallengeHold", "contractDraft",
+      "performanceSecurity", "executeContract", "awardPublication", "publicationReview",
+    ]);
+  });
+
+  it("binds event-dependent commands to the correct immutable event type", () => {
+    expect(getLifecycleActionSourceEventType("informationDetermination")).toBe("StandstillInformationRequestReceived");
+    expect(getLifecycleActionSourceEventType("informationResponse")).toBe("StandstillInformationRequestReceived");
+    expect(getLifecycleActionSourceEventType("challengeDetermination")).toBe("ProcurementChallengeFiled");
+    expect(getLifecycleActionSourceEventType("liftChallengeHold")).toBe("ProcurementChallengeFiled");
+    expect(getLifecycleActionSourceEventType("performanceSecurity")).toBe("ProcurementContractDraftRecorded");
+    expect(getLifecycleActionSourceEventType("executeContract")).toBe("ProcurementContractDraftRecorded");
+    expect(getLifecycleActionSourceEventType("publicationReview")).toBe("ProcurementAwardPublicationRecorded");
+  });
+
+  it("does not require a related event for initial lifecycle commands", () => {
+    expect(getLifecycleActionSourceEventType("proposedAward")).toBeNull();
+    expect(getLifecycleActionSourceEventType("informationRequest")).toBeNull();
+    expect(getLifecycleActionSourceEventType("challenge")).toBeNull();
+    expect(getLifecycleActionSourceEventType("contractDraft")).toBeNull();
+    expect(getLifecycleActionSourceEventType("awardPublication")).toBeNull();
+  });
+});
+
+describe("buildLifecycleActionRequest", () => {
+  it("generates and returns an idempotency key with the request", () => {
+    const result = buildLifecycleActionRequest("proposedAward", '{"noticeReference":"N-1"}', "", "retry-key");
+    expect(result.endpoint).toBe("proposed-award-notice");
+    expect(result.payload).toMatchObject({ noticeReference: "N-1", idempotencyKey: "retry-key" });
+  });
+
+  it("preserves a caller-supplied idempotency key", () => {
+    const result = buildLifecycleActionRequest("challenge", '{"idempotencyKey":"existing-key"}', "", "new-key");
+    expect(result.payload.idempotencyKey).toBe("existing-key");
+  });
+
+  it("binds selected source event identifiers to both route and body", () => {
+    const result = buildLifecycleActionRequest("informationDetermination", '{"extendsStandstill":true}', "event/123", "key");
+    expect(result.endpoint).toBe("standstill-information-requests/event%2F123/determine");
+    expect(result.payload.requestEventId).toBe("event/123");
+  });
+
+  it("requires a source event for dependent commands", () => {
+    expect(() => buildLifecycleActionRequest("publicationReview", '{"accepted":true}', "", "key"))
+      .toThrow("Select the related lifecycle event");
+  });
+
+  it("rejects non-object JSON bodies", () => {
+    expect(() => buildLifecycleActionRequest("challenge", "[]", "", "key"))
+      .toThrow("must be a JSON object");
+  });
+});
