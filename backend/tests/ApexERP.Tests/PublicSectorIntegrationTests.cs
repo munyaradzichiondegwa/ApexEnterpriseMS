@@ -3449,5 +3449,91 @@ namespace ApexERP.Tests
             Assert.True(approved.ExternalCreditsIncreaseBalance);
         }
 
+        [PostgresFact]
+        public async Task Proposed_award_notice_requires_delivery_to_every_eligible_bidder_and_starts_a_hash_chained_standstill()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var makerId = Guid.NewGuid();
+            var reviewerId = Guid.NewGuid();
+            var winningVendorId = Guid.NewGuid();
+            var otherVendorId = Guid.NewGuid();
+            var tenderId = Guid.NewGuid();
+            var winningBidId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Standstill Test MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.AddRange(
+                    new Vendor { Id = winningVendorId, CompanyId = companyId, Code = "ST-001",
+                        Name = "Winning Supplier", IsApproved = true,
+                        TaxClearanceValidTo = DateTime.UtcNow.AddDays(60), RegistrationValidTo = DateTime.UtcNow.AddDays(60) },
+                    new Vendor { Id = otherVendorId, CompanyId = companyId, Code = "ST-002",
+                        Name = "Unsuccessful Supplier", IsApproved = true,
+                        TaxClearanceValidTo = DateTime.UtcNow.AddDays(60), RegistrationValidTo = DateTime.UtcNow.AddDays(60) });
+                seed.TenderNotices.Add(new TenderNotice
+                {
+                    Id = tenderId, CompanyId = companyId, TenderNo = "ST-2026-001",
+                    Title = "Standstill acceptance test", SubmissionDeadline = DateTime.UtcNow.AddDays(-10),
+                    Status = TenderStatus.Awarded, AwardedVendorId = winningVendorId,
+                    AwardJustification = "Approved highest-ranked bid"
+                });
+                seed.TenderBids.AddRange(
+                    new TenderBid { Id = winningBidId, CompanyId = companyId, TenderNoticeId = tenderId,
+                        VendorId = winningVendorId, PriceAmount = 1000m, TotalScore = 90m },
+                    new TenderBid { CompanyId = companyId, TenderNoticeId = tenderId,
+                        VendorId = otherVendorId, PriceAmount = 1100m, TotalScore = 80m });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId);
+            var calendar = new ZimbabweProcurementCalendarService(ctx);
+            await calendar.Create2026DraftAsync(companyId, makerId);
+            await calendar.ApproveAsync(companyId, 2026, 1, reviewerId);
+            var lifecycle = new ProcurementLifecycleService(ctx, calendar);
+            var incompleteRecipients = new[]
+            {
+                new ProposedAwardRecipient(winningVendorId, "winning@example.invalid",
+                    "DELIVERY-WIN-001", "Delivered")
+            };
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
+                    "NOTICE-ST-001", incompleteRecipients, makerId, "standstill-test-incomplete"));
+
+            var recipients = new[]
+            {
+                new ProposedAwardRecipient(winningVendorId, "winning@example.invalid",
+                    "DELIVERY-WIN-001", "Delivered"),
+                new ProposedAwardRecipient(otherVendorId, "unsuccessful@example.invalid",
+                    "DELIVERY-UNSUCCESSFUL-001", "Delivered")
+            };
+            var issued = await lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId,
+                winningBidId, "NOTICE-ST-001", recipients, makerId, "standstill-test-001");
+
+            Assert.Equal(14, issued.MinimumWorkingDays);
+            Assert.Equal(2, issued.RecipientCount);
+            Assert.Equal(new DateOnly(2026, 12, 23), issued.MinimumStandstillExpiryDate);
+            Assert.Contains(issued.CalendarVersions, x => x.Year == 2026 && x.Version == 1);
+
+            var retry = await lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId,
+                winningBidId, "NOTICE-ST-001", recipients, makerId, "standstill-test-001");
+            Assert.Equal(issued.NoticeEventId, retry.NoticeEventId);
+            Assert.Equal(issued.StandstillEventId, retry.StandstillEventId);
+
+            var events = await lifecycle.GetEventsAsync(companyId, tenderId);
+            Assert.Equal(2, events.Count);
+            Assert.Equal("ProposedAwardNoticeIssued", events[0].EventType);
+            Assert.Equal("StandstillStarted", events[1].EventType);
+            Assert.Equal(1, events[0].Sequence);
+            Assert.Equal(2, events[1].Sequence);
+            Assert.Equal(string.Empty, events[0].PreviousEventHash);
+            Assert.Equal(events[0].EventHash, events[1].PreviousEventHash);
+            Assert.All(events, e => Assert.Equal(64, e.EventHash.Length));
+        }
+
     }
 }
