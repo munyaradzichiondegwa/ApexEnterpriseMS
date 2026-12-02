@@ -797,7 +797,7 @@ public sealed class ProcurementLifecycleService
             if (po.VendorId != draft.WinningVendorId)
                 throw new InvalidOperationException("The purchase-order vendor does not match the executed contract's awarded vendor.");
             if (string.IsNullOrWhiteSpace(po.Currency) ||
-                !string.Equals(po.Currency, executed.Currency, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(po.Currency, currentContractCurrency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The purchase-order currency does not match the executed contract currency.");
             if (po.Total != currentContractValue)
                 throw new InvalidOperationException("This linkage currently supports one purchase order only; its approved total must equal the latest executed contract value after amendments.");
@@ -838,7 +838,7 @@ public sealed class ProcurementLifecycleService
             var reservedByOtherContract = otherTenderLinkEvents
                 .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
-                .Where(x => x.Payload?.PurchaseOrderId == purchaseOrderId && x.Event.TenderNoticeId != tenderNoticeId)
+                .Where(x => x.Payload?.PurchaseOrderId == purchaseOrderId)
                 .Any(x =>
                 {
                     var decision = otherTenderLinkEvents.FirstOrDefault(y =>
