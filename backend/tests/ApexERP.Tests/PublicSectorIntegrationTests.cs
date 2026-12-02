@@ -2476,14 +2476,8 @@ namespace ApexERP.Tests
                         ExternalAccountCode = row.ExternalAccountCode, IsReversal = row.IsReversal,
                         OriginalTransactionId = row.OriginalTransactionId, SourceLineNumber = row.SourceLineNumber,
                         TransactionFingerprint = row.TransactionFingerprint,
-                        Status = row.ExternalTransactionId == "TX-3"
-                            ? ExternalCashbookTransactionStatus.Excluded
-                            : ExternalCashbookTransactionStatus.Imported,
-                        ExcludedBy = row.ExternalTransactionId == "TX-3" ? actualCertifierId : null,
-                        ExcludedAt = row.ExternalTransactionId == "TX-3" ? DateTime.UtcNow : null,
-                        ExclusionReason = row.ExternalTransactionId == "TX-3"
-                            ? "Reversal requires a signed reversal chain not yet supported by IPSAS 24 actuals"
-                            : null,
+                        Status = ExternalCashbookTransactionStatus.Imported,
+                        ExcludedBy = null, ExcludedAt = null, ExclusionReason = null,
                         CreatedBy = preparerId
                     }));
                 await import.SaveChangesAsync();
@@ -2517,6 +2511,32 @@ namespace ApexERP.Tests
                 service.CreateBudgetExecutionActualReversalAsync(companyId, certified.Id,
                     "Reverse the external receipt without identifying its source reversal row.", Guid.NewGuid()));
 
+            var receiptReversalInitiatorId = Guid.NewGuid();
+            var receiptReversalCertifierId = Guid.NewGuid();
+            var importedReceiptReversal = await ctx.ExternalCashbookImportedTransactions
+                .SingleAsync(x => x.CompanyId == companyId && x.ExternalTransactionId == "TX-3");
+            var importedPaymentReversal = await ctx.ExternalCashbookImportedTransactions
+                .SingleAsync(x => x.CompanyId == companyId && x.ExternalTransactionId == "TX-4");
+
+            // TX-4 reverses TX-2, so it must not be accepted as evidence for TX-1.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CreateBudgetExecutionActualReversalAsync(companyId, certified.Id,
+                    "Attempt to attach a reversal row for a different original transaction.",
+                    receiptReversalInitiatorId, importedPaymentReversal.Id));
+
+            var receiptSourceLinkedReversal = await service.CreateBudgetExecutionActualReversalAsync(
+                companyId, certified.Id,
+                "Reverse the receipt using its authenticated source cashbook reversal row.",
+                receiptReversalInitiatorId, importedReceiptReversal.Id);
+            Assert.Equal(certified.SourceRecordId, receiptSourceLinkedReversal.SourceRecordId);
+            Assert.Equal(importedReceiptReversal.Id, receiptSourceLinkedReversal.ReversalSourceRecordId);
+            await service.SubmitBudgetExecutionActualAsync(companyId, receiptSourceLinkedReversal.Id, receiptReversalInitiatorId);
+            var certifiedReceiptReversal = await service.CertifyBudgetExecutionActualAsync(
+                companyId, receiptSourceLinkedReversal.Id, receiptReversalCertifierId);
+            Assert.Equal(PublicSectorBudgetActualStatus.Certified, certifiedReceiptReversal.Status);
+            Assert.Equal(PublicSectorBudgetActualStatus.Reversed,
+                (await ctx.PublicSectorBudgetExecutionActuals.SingleAsync(x => x.Id == certified.Id)).Status);
+
             // The second original cashbook transaction is captured as a payment actual.
             // TX-4 is its separately imported, exact opposite-leg reversal row.
             var paymentActual = await service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId,
@@ -2531,15 +2551,14 @@ namespace ApexERP.Tests
                 companyId, paymentActual.Id, actualCertifierId);
             Assert.Equal(PublicSectorBudgetActualStatus.Certified, certifiedPayment.Status);
 
-            var importedReversal = await ctx.ExternalCashbookImportedTransactions
-                .SingleAsync(x => x.CompanyId == companyId && x.ExternalTransactionId == "TX-4");
+            var importedReversal = importedPaymentReversal;
             var reversalInitiatorId = Guid.NewGuid();
             var reversalCertifierId = Guid.NewGuid();
 
-            // A row that reverses TX-1 cannot be used to reverse the TX-2 payment actual.
+            // The already-linked TX-3 reversal cannot be reused for TX-2.
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateBudgetExecutionActualReversalAsync(companyId, certifiedPayment.Id,
-                    "Attempt to attach a reversal row for a different original transaction.",
+                    "Attempt to reuse a reversal row already linked to another actual.",
                     reversalInitiatorId, reversalId));
 
             var sourceLinkedReversal = await service.CreateBudgetExecutionActualReversalAsync(
