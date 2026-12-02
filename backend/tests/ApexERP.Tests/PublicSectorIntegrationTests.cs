@@ -3973,5 +3973,83 @@ namespace ApexERP.Tests
         }
 
 
+        [PostgresFact]
+        public async Task Commitment_ledger_records_explicit_release_and_purchase_order_cancellation()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var releasePoId = Guid.NewGuid();
+            var cancelPoId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Commitment Closure MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "CLOSE-V",
+                    Name = "Closure Vendor"
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "CLOSE-VOTE",
+                    Name = "Closure Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.AddRange(
+                    new PurchaseOrder
+                    {
+                        Id = releasePoId, CompanyId = companyId, VendorId = vendorId,
+                        PoNo = "PO-RELEASE-001", IssueDate = new DateTime(2026, 1, 1),
+                        Status = PurchaseOrderStatus.Approved, Total = 100m,
+                        Currency = "USD", FundCentreId = fundCentreId
+                    },
+                    new PurchaseOrder
+                    {
+                        Id = cancelPoId, CompanyId = companyId, VendorId = vendorId,
+                        PoNo = "PO-CANCEL-001", IssueDate = new DateTime(2026, 1, 1),
+                        Status = PurchaseOrderStatus.Approved, Total = 150m,
+                        Currency = "USD", FundCentreId = fundCentreId
+                    });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid releaseCommitmentId;
+            await using (var ctx = db.NewContext(companyId))
+            {
+                var service = new PublicSectorService(ctx, new AuditService(ctx));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, releasePoId,
+                    100m, false, null, Guid.NewGuid());
+                releaseCommitmentId = commitment.Id;
+                await service.ReleaseCommitmentAsync(companyId, commitment.Id);
+            }
+
+            Guid cancelCommitmentId;
+            await using (var ctx = db.NewContext(companyId))
+            {
+                var service = new PublicSectorService(ctx, new AuditService(ctx));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, cancelPoId,
+                    150m, false, null, Guid.NewGuid());
+                cancelCommitmentId = commitment.Id;
+                await service.CancelCommitmentForPoAsync(companyId, cancelPoId);
+            }
+
+            await using var verify = db.NewContext(companyId);
+            var releaseEvents = await verify.CommitmentLedgerEntries
+                .Where(x => x.CommitmentId == releaseCommitmentId)
+                .OrderBy(x => x.Sequence).Select(x => x.EventType).ToListAsync();
+            var cancelEvents = await verify.CommitmentLedgerEntries
+                .Where(x => x.CommitmentId == cancelCommitmentId)
+                .OrderBy(x => x.Sequence).Select(x => x.EventType).ToListAsync();
+            Assert.Equal(new[] { "Created", "Released" }, releaseEvents);
+            Assert.Equal(new[] { "Created", "Cancelled" }, cancelEvents);
+        }
+
+
     }
 }
