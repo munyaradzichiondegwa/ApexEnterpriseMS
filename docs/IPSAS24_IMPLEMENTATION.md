@@ -32,7 +32,7 @@ At the time of this registration increment, the live external cashbook adapter h
 
 ## Current implementation status — 28 November 2026
 
-**This section supersedes older phase-status statements later in this document.** The feature branch now contains a broader IPSAS 24 implementation than the historical notes below describe. It is not yet a complete statutory-release certification.
+**This section supersedes older phase-status statements later in this document.** The mainline now contains a broader IPSAS 24 implementation than the historical notes below describe. It is not yet a complete statutory-release certification.
 
 ### Implemented controls
 
@@ -60,7 +60,7 @@ Historical PR #17-era verification entry: commit `d303a2b7b3ea5db99af76ceca645a9
 - Frontend type-check, tests and production build.
 - EF Core migration drift check, clean PostgreSQL installation, hardening scripts (including repeat execution), least-privilege runtime role, API boot with RLS, backup/restore round-trip and RLS rollback verification.
 
-The 342-test suite includes the IPSAS 24 source-population and register-completeness controls, certified actual reversal/replacement, approved FX-rate provenance and stale-rate invalidation, AR/AP tax posting and settlement-component evidence, WHT remittance controls, AR/AP opening/closing control-balance reconciliation, automatic basis/timing/entity/presentation candidate creation, independent reconciliation approval and stale-source invalidation. The migration job confirms the model snapshot and migrations agree on this head. This is CI verification of the feature branch, not a production migration, statutory approval or audit opinion.
+Historical PR #17-era verification: the 342-test suite included the IPSAS 24 source-population and register-completeness controls, certified actual reversal/replacement, approved FX-rate provenance and stale-rate invalidation, AR/AP tax posting and settlement-component evidence, WHT remittance controls, AR/AP opening/closing control-balance reconciliation, automatic basis/timing/entity/presentation candidate creation, independent reconciliation approval and stale-source invalidation. That historical migration job confirmed the model snapshot and migrations agreed at the time. Current mainline verification is workflow #46879204036 (454 backend tests plus frontend and migration jobs). Neither run is a production migration, statutory approval or audit opinion.
 
 The prior 338/338 run `#46138757689` is superseded by this current-head result.
 
