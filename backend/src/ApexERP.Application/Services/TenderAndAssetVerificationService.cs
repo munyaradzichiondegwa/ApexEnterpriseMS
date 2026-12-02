@@ -16,8 +16,43 @@ namespace ApexERP.Application.Services
     public sealed record TenderProcurementScheduleDocument(
         string ProcurementScope, DateOnly GazettePublicationDate, int MinimumWorkingDays,
         DateOnly MinimumClosingDate, DateOnly ProposedClosingDate, DateTimeOffset ProposedClosingDateTime,
+        DateTimeOffset ScheduledOpeningDateTime, string ScheduledOpeningLocation,
+        string BiddingDocumentsOpeningClauseReference,
         IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions, string RegulationReference,
         DateTime RecordedAt, Guid RecordedBy);
+
+    public sealed record TenderBidOpeningWitness(string FullName, string AppointmentEvidenceReference);
+    public sealed record TenderBidOpeningAttendee(string BidderName, string RepresentativeName,
+        string IdentityParticulars, bool AttendanceRegisterSigned, string SignatureEvidenceReference);
+    public sealed record TenderBidOpeningEntryRequest(Guid BidId, decimal ReadOutAmount, string Currency,
+        string? DiscountsOrAlternatives, bool BidSecurityProvided, string? BidSecurityForm,
+        string? BidSecurityCurrency, decimal? BidSecurityAmount, int CopiesSubmitted,
+        IReadOnlyList<string> EssentialSupportingDocuments, string? OtherParticulars,
+        bool ReadAloud, bool SealedAndIntactConfirmed);
+    public sealed record TenderBidOpeningEntry(Guid BidId, Guid VendorId, string VendorName,
+        decimal ReadOutAmount, string Currency, string? DiscountsOrAlternatives, bool BidSecurityProvided,
+        string? BidSecurityForm, string? BidSecurityCurrency, decimal? BidSecurityAmount,
+        int CopiesSubmitted, IReadOnlyList<string> EssentialSupportingDocuments, string? OtherParticulars);
+    public sealed record TenderBidOpeningRequest(DateTimeOffset OpenedAt, string OpeningLocation,
+        string BiddingDocumentsOpeningClauseReference, string OpeningMethod, string? AuthorityProcedureReference,
+        string OpeningOfficerName, IReadOnlyList<TenderBidOpeningWitness> Witnesses,
+        IReadOnlyList<TenderBidOpeningAttendee> Attendees, IReadOnlyList<TenderBidOpeningEntryRequest> BidEntries,
+        string Minutes, string MinutesEvidenceReference, bool PublicOpeningConfirmed,
+        bool NoDisqualificationDecisionMade, bool MinutesAvailableOnRequest);
+    public sealed record TenderBidOpeningDocument(Guid TenderNoticeId, DateTimeOffset OpenedAt,
+        string OpeningLocation, string BiddingDocumentsOpeningClauseReference, string OpeningMethod,
+        string? AuthorityProcedureReference, string OpeningOfficerName, Guid OpeningOfficerUserId,
+        IReadOnlyList<TenderBidOpeningWitness> Witnesses, IReadOnlyList<TenderBidOpeningAttendee> Attendees,
+        IReadOnlyList<TenderBidOpeningEntry> BidEntries, string Minutes, string MinutesEvidenceReference,
+        bool PublicOpeningConfirmed, bool NoDisqualificationDecisionMade, bool MinutesAvailableOnRequest,
+        DateTime RecordedAt, Guid RecordedBy);
+    public sealed record TenderOpeningPreparationBid(Guid BidId, Guid VendorId, string VendorName,
+        decimal PriceAmount, DateTime SubmittedAt);
+    public sealed record TenderOpeningPreparation(Guid TenderNoticeId, DateTimeOffset ScheduledOpeningDateTime,
+        string OpeningLocation, string BiddingDocumentsOpeningClauseReference,
+        IReadOnlyList<TenderOpeningPreparationBid> Bids);
+    public sealed record TenderListItem(Guid Id, string TenderNo, string Title, DateTime SubmissionDeadline,
+        TenderStatus Status, int? BidCount, bool OpeningRecorded, DateTimeOffset? ScheduledOpeningDateTime);
 
     public class TenderService
     {
@@ -42,7 +77,8 @@ namespace ApexERP.Application.Services
         /// </summary>
         public Task<TenderNotice> CreateRegulatedTenderAsync(Guid companyId, string title, string? specifications,
             DateOnly gazettePublicationDate, string procurementScope, DateTimeOffset proposedClosingDateTime,
-            Guid actorId, CancellationToken ct = default)
+            DateTimeOffset scheduledOpeningDateTime, string scheduledOpeningLocation,
+            string biddingDocumentsOpeningClauseReference, Guid actorId, CancellationToken ct = default)
         {
             return _db.InTransactionAsync(async token =>
             {
@@ -54,6 +90,12 @@ namespace ApexERP.Application.Services
                 await _procurementCalendar.EnsureWorkingClosingDateAsync(companyId, closingDate, token);
                 if (proposedClosingDateTime.Offset != TimeSpan.FromHours(2))
                     throw new InvalidOperationException("The closing time must be supplied in Zimbabwe standard time (UTC+02:00).");
+                if (scheduledOpeningDateTime.Offset != TimeSpan.FromHours(2))
+                    throw new InvalidOperationException("The public opening time must be supplied in Zimbabwe standard time (UTC+02:00).");
+                if (scheduledOpeningDateTime < proposedClosingDateTime)
+                    throw new InvalidOperationException("The scheduled public opening cannot be earlier than the bid submission deadline.");
+                if (string.IsNullOrWhiteSpace(scheduledOpeningLocation) || string.IsNullOrWhiteSpace(biddingDocumentsOpeningClauseReference))
+                    throw new InvalidOperationException("The public opening place and the bidding-document clause specifying the opening arrangements are required.");
 
                 var prefix = $"TND-{DateTime.UtcNow:yyyy}-";
                 await _db.AcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", token);
@@ -68,7 +110,8 @@ namespace ApexERP.Application.Services
                 var schedule = new TenderProcurementScheduleDocument(
                     procurementScope, gazettePublicationDate, calculation.MinimumWorkingDays,
                     calculation.MinimumClosingDate, closingDate, proposedClosingDateTime,
-                    calculation.CalendarVersions, "S.I. 5 of 2018, regulation 19(1); PPDPA Act s.39; Interpretation Act s.33",
+                    scheduledOpeningDateTime, scheduledOpeningLocation.Trim(), biddingDocumentsOpeningClauseReference.Trim(),
+                    calculation.CalendarVersions, "S.I. 5 of 2018, regulation 19(1); PPDPA Act ss.39 and 46; Interpretation Act s.33",
                     DateTime.UtcNow, actorId);
                 _db.TenderNotices.Add(tender);
                 _db.CompanySettings.Add(new CompanySetting
