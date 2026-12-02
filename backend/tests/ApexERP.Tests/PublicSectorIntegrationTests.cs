@@ -446,6 +446,60 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Regulated_tender_requires_an_independently_approved_calendar_and_enforces_minimum_working_days()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var makerId = Guid.NewGuid();
+            var approverId = Guid.NewGuid();
+            var roleId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Procurement Calendar MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Procurement Officer", PermissionsJson = "[]" });
+                seed.Users.AddRange(
+                    new User { Id = makerId, CompanyId = companyId, Email = "calendar.maker@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = approverId, CompanyId = companyId, Email = "calendar.approver@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId);
+            var calendars = new ZimbabweProcurementCalendarService(ctx);
+            var draft = await calendars.Create2026DraftAsync(companyId, makerId);
+            Assert.Equal("Draft", draft.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                calendars.ApproveAsync(companyId, 2026, 1, makerId));
+            var approved = await calendars.ApproveAsync(companyId, 2026, 1, approverId);
+            Assert.Equal("Approved", approved.Status);
+            Assert.Equal(15, approved.Holidays.Count);
+
+            var tenderService = new TenderService(ctx, new ApprovalChainService(ctx),
+                new AuditService(ctx), calendars);
+            var closing = new DateTimeOffset(2026, 10, 9, 10, 0, 0, TimeSpan.FromHours(2));
+            var tender = await tenderService.CreateRegulatedTenderAsync(companyId, "National competitive tender",
+                "Test specifications", new DateOnly(2026, 9, 10), "NationalOnly", closing, makerId);
+            Assert.Equal(closing.UtcDateTime, tender.SubmissionDeadline);
+            var schedule = await tenderService.GetProcurementScheduleAsync(companyId, tender.Id);
+            Assert.NotNull(schedule);
+            Assert.Equal(20, schedule!.MinimumWorkingDays);
+            Assert.Equal(new DateOnly(2026, 10, 9), schedule.MinimumClosingDate);
+            Assert.Contains(schedule.CalendarVersions, x => x.Year == 2026 && x.Version == 1);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.CreateRegulatedTenderAsync(companyId, "Too-short tender", null,
+                    new DateOnly(2026, 9, 10), "NationalOnly",
+                    new DateTimeOffset(2026, 10, 8, 10, 0, 0, TimeSpan.FromHours(2)), makerId));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                calendars.CalculateCompetitiveBiddingDeadlineAsync(companyId,
+                    new DateOnly(2026, 12, 15), "NationalAndInternational"));
+        }
+
+        [PostgresFact]
         public async Task Tender_service_rejects_late_bids_from_evaluation()
         {
             await using var db = await TestDb.CreateAsync();
