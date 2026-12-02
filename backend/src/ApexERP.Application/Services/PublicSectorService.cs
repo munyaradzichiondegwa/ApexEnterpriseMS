@@ -3386,6 +3386,16 @@ namespace ApexERP.Application.Services
             return fc;
         }
 
+        public async Task<IReadOnlyList<CommitmentLedgerEntry>> GetCommitmentLedgerAsync(
+            Guid companyId, Guid commitmentId, CancellationToken ct = default)
+        {
+            var exists = await _db.Commitments.AnyAsync(x => x.CompanyId == companyId && x.Id == commitmentId, ct);
+            if (!exists) throw new InvalidOperationException("Commitment not found in this company.");
+            return await _db.CommitmentLedgerEntries.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.CommitmentId == commitmentId)
+                .OrderBy(x => x.Sequence).ToListAsync(ct);
+        }
+
         private async Task AppendCommitmentLedgerEntryAsync(Commitment commitment, string eventType,
             decimal amountDelta, decimal realisedAmountDelta, decimal outstandingAmount,
             string reason, string sourceReference, Guid actorId, CancellationToken ct)
