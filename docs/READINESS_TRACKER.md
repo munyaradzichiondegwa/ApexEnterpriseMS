@@ -1,3 +1,12 @@
+## Contract amendment financial integration — 2 December 2026
+
+- Inspected the existing public-sector budget-control service. Approved POs already create a `Commitment` through `PublicSectorService.CommitAsync`; posted AP invoices realise that commitment through `RealiseCommitmentAsync`. This is the existing encumbrance ledger and must be reused rather than duplicated.
+- PR #28's procurement amendment events still do not identify a PO, commitment, budget allocation, payment schedule or GL source. No automatic financial effect is currently claimed.
+- Added the financial-integration specification to `docs/PROCUREMENT_STANDSTILL_IMPLEMENTATION_DESIGN.md`: explicit executed-contract-to-PO linkage, append-only signed commitment adjustments, independent approval, budget revalidation, reduction floors against realised AP, FX provenance, idempotency/concurrency, payment-schedule safeguards and the GL/encumbrance boundary.
+- **Still outstanding / not implemented:** inspect the actual commitment entity and persistence guards; implement and migrate the append-only adjustment mechanism (or extend an existing commitment ledger if repository inspection confirms one); expose controlled application API; integrate approved payment-schedule changes where a real schedule model exists; add PostgreSQL, concurrency, RLS and rollback tests. Legal variation grounds, delegated authority and security issuer validation remain separate gates.
+- Do not treat amendment financial integration as complete and do not merge PR #28 on the strength of this design/documentation increment.
+
+---
 # ApexERP readiness tracker
 
 > **Mainline status correction — 2 December 2026:** PRs #17–#21 are merged. Main is `d5ef6eab027c61b632718fa2c92bbee5570fb3b7`. CI run [#46879204036](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46879204036) passed all three jobs, including **454 backend tests**, frontend checks/build and migration drift/clean-install/hardening/boot checks. IPSAS 24 transfer pairing and same-period source-linked reversal accounting are implemented. Provider-grade bank signature verification, cross-period reversal treatment, Treasury configuration and independent assurance remain open. This is not statutory release certification.
