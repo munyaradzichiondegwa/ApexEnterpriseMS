@@ -51,7 +51,16 @@ export default function PublicSectorPage() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [newFund, setNewFund] = useState({ code: "", name: "", level: "Vote", financialYear: year, appropriationAmount: 0, carriedForward: 0 });
-  const [newTender, setNewTender] = useState({ title: "", specifications: "", submissionDeadline: "", gazettePublicationDate: "", procurementScope: "NationalOnly" });
+  const [newTender, setNewTender] = useState({ title: "", specifications: "", submissionDeadline: "", gazettePublicationDate: "", procurementScope: "NationalOnly", openingDateTime: "", openingLocation: "", biddingDocumentsOpeningClauseReference: "" });
+  const [openingTender, setOpeningTender] = useState<any | null>(null);
+  const [openingPreparation, setOpeningPreparation] = useState<any | null>(null);
+  const [openingForm, setOpeningForm] = useState({
+    openedAt: "", openingLocation: "", biddingDocumentsOpeningClauseReference: "",
+    openingMethod: "Physical", authorityProcedureReference: "", openingOfficerName: "",
+    witnessesJson: "[]", attendeesJson: "[]", bidEntriesJson: "[]", minutes: "",
+    minutesEvidenceReference: "", publicOpeningConfirmed: false,
+    noDisqualificationDecisionMade: false, minutesAvailableOnRequest: false,
+  });
   const [procurementCalendars, setProcurementCalendars] = useState<any[]>([]);
   const [calendarDraft, setCalendarDraft] = useState({ year: year + 1, version: 1, sourceReference: "", sourceUrl: "", holidaysJson: "[]", completenessAttested: false });
 
@@ -641,6 +650,67 @@ export default function PublicSectorPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function prepareTenderOpening(tender: any) {
+    setError(null);
+    try {
+      const response = await api.get(`/public-sector/tenders/${tender.id}/opening-preparation`);
+      const preparation = response.data;
+      setOpeningTender(tender);
+      setOpeningPreparation(preparation);
+      setOpeningForm({
+        openedAt: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString().slice(0, 16),
+        openingLocation: preparation.openingLocation,
+        biddingDocumentsOpeningClauseReference: preparation.biddingDocumentsOpeningClauseReference,
+        openingMethod: "Physical", authorityProcedureReference: "", openingOfficerName: "",
+        witnessesJson: "[]", attendeesJson: "[]",
+        bidEntriesJson: JSON.stringify(preparation.bids.map((bid: any) => ({
+          bidId: bid.bidId, readOutAmount: bid.priceAmount, currency: "",
+          discountsOrAlternatives: null, bidSecurityProvided: false, bidSecurityForm: null,
+          bidSecurityCurrency: null, bidSecurityAmount: null, copiesSubmitted: 0,
+          essentialSupportingDocuments: [], otherParticulars: null, readAloud: false,
+          sealedAndIntactConfirmed: false,
+        })), null, 2),
+        minutes: "", minutesEvidenceReference: "", publicOpeningConfirmed: false,
+        noDisqualificationDecisionMade: false, minutesAvailableOnRequest: false,
+      });
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function recordTenderOpening(e: React.FormEvent) {
+    e.preventDefault();
+    if (!openingTender) return;
+    setError(null);
+    try {
+      const request = {
+        ...openingForm,
+        openedAt: openingForm.openedAt,
+        witnesses: JSON.parse(openingForm.witnessesJson),
+        attendees: JSON.parse(openingForm.attendeesJson),
+        bidEntries: JSON.parse(openingForm.bidEntriesJson),
+      };
+      await api.post(`/public-sector/tenders/${openingTender.id}/opening`, request);
+      setMsg("Public bid-opening record saved. Starting evaluation.");
+      try {
+        await api.post(`/public-sector/tenders/${openingTender.id}/evaluation`);
+        setMsg("Public opening recorded and tender moved to evaluation.");
+      } catch (evaluationError) {
+        setError("Opening record was saved, but evaluation did not start: " + extractErrorMessage(evaluationError));
+      }
+      setOpeningTender(null);
+      setOpeningPreparation(null);
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function beginTenderEvaluation(tenderId: string) {
+    setError(null);
+    try {
+      await api.post(`/public-sector/tenders/${tenderId}/evaluation`);
+      setMsg("Tender moved to evaluation.");
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
 
 
   const requiresZfrmClassification = budgetDraft.classificationBasis.toLowerCase().includes("zfrm") ||
@@ -757,7 +827,7 @@ export default function PublicSectorPage() {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 card overflow-x-auto">
               <table className="table-base">
-                <thead><tr><th>Tender #</th><th>Title</th><th>Deadline</th><th>Status</th><th>Bids</th></tr></thead>
+                <thead><tr><th>Tender #</th><th>Title</th><th>Deadline</th><th>Status</th><th>Bids</th><th>Action</th></tr></thead>
                 <tbody>{tenders.map((t: any) => (<tr key={t.id}><td className="font-mono">{t.tenderNo}</td><td>{t.title}</td><td>{new Date(t.submissionDeadline).toLocaleString()}</td><td>{t.status}</td><td>{t.bids?.length ?? 0}</td></tr>))}</tbody>
               </table>
             </div>
@@ -768,10 +838,41 @@ export default function PublicSectorPage() {
               <div><label className="label">Procurement scope</label><select className="input" value={newTender.procurementScope} onChange={(e) => setNewTender({ ...newTender, procurementScope: e.target.value })}><option value="NationalOnly">National bidders (20 working days)</option><option value="NationalAndInternational">National and international bidders (40 working days)</option></select></div>
               <div><label className="label">Gazette publication date</label><input className="input" type="date" required value={newTender.gazettePublicationDate} onChange={(e) => setNewTender({ ...newTender, gazettePublicationDate: e.target.value })} /></div>
               <div><label className="label">Proposed closing date and time (Zimbabwe time, UTC+02:00)</label><input className="input" type="datetime-local" required value={newTender.submissionDeadline} onChange={(e) => setNewTender({ ...newTender, submissionDeadline: e.target.value })} /></div>
+              <div><label className="label">Public opening date and time (Zimbabwe time, UTC+02:00)</label><input className="input" type="datetime-local" required value={newTender.openingDateTime} onChange={(e) => setNewTender({ ...newTender, openingDateTime: e.target.value })} /></div>
+              <div><label className="label">Public opening venue</label><input className="input" required value={newTender.openingLocation} onChange={(e) => setNewTender({ ...newTender, openingLocation: e.target.value })} /></div>
+              <div><label className="label">Bidding-document opening clause reference</label><input className="input" required value={newTender.biddingDocumentsOpeningClauseReference} onChange={(e) => setNewTender({ ...newTender, biddingDocumentsOpeningClauseReference: e.target.value })} /></div>
               <button className="btn-primary w-full">Publish Tender</button>
               <p className="text-xs text-slate-500">The server calculates the minimum closing date from the Gazette publication date and approved calendar versions. Weekends and gazetted public holidays are excluded; a missing future-year calendar blocks creation.</p>
             </form>
           </div>
+                    {openingTender && openingPreparation && (
+            <form onSubmit={recordTenderOpening} className="card space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-semibold">Public bid opening — {openingTender.tenderNo}</h2>
+                <button type="button" className="btn-secondary" onClick={() => { setOpeningTender(null); setOpeningPreparation(null); }}>Close</button>
+              </div>
+              <p className="text-xs text-slate-500">Bid contents are disclosed here only after the deadline and the scheduled public-opening time. Reconcile every timely bid. Late bids are excluded. Do not make rejection or disqualification decisions at the opening.</p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div><label className="label">Actual opening time (Zimbabwe time)</label><input className="input" type="datetime-local" required value={openingForm.openedAt} onChange={(e) => setOpeningForm({ ...openingForm, openedAt: e.target.value })} /></div>
+                <div><label className="label">Opening method</label><select className="input" value={openingForm.openingMethod} onChange={(e) => setOpeningForm({ ...openingForm, openingMethod: e.target.value })}><option value="Physical">Physical public opening</option><option value="Electronic">Electronic opening (Authority procedure required)</option></select></div>
+                <div><label className="label">Opening officer</label><input className="input" required value={openingForm.openingOfficerName} onChange={(e) => setOpeningForm({ ...openingForm, openingOfficerName: e.target.value })} /></div>
+              </div>
+              <div><label className="label">Authority procedure reference (required for electronic opening)</label><input className="input" value={openingForm.authorityProcedureReference} onChange={(e) => setOpeningForm({ ...openingForm, authorityProcedureReference: e.target.value })} /></div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div><label className="label">Witnesses (JSON array: fullName, appointmentEvidenceReference)</label><textarea className="input min-h-20 font-mono text-xs" required value={openingForm.witnessesJson} onChange={(e) => setOpeningForm({ ...openingForm, witnessesJson: e.target.value })} /></div>
+                <div><label className="label">Bidder representatives present (JSON array: bidderName, representativeName, identityParticulars, attendanceRegisterSigned, signatureEvidenceReference)</label><textarea className="input min-h-20 font-mono text-xs" required value={openingForm.attendeesJson} onChange={(e) => setOpeningForm({ ...openingForm, attendeesJson: e.target.value })} /></div>
+              </div>
+              <div><label className="label">Bid opening register (JSON array — one entry per timely bid; preserve the read-out amount and all particulars)</label><textarea className="input min-h-56 font-mono text-xs" required value={openingForm.bidEntriesJson} onChange={(e) => setOpeningForm({ ...openingForm, bidEntriesJson: e.target.value })} /></div>
+              <div><label className="label">Opening minutes</label><textarea className="input min-h-24" required value={openingForm.minutes} onChange={(e) => setOpeningForm({ ...openingForm, minutes: e.target.value })} /></div>
+              <div><label className="label">Minutes evidence / retained record reference</label><input className="input" required value={openingForm.minutesEvidenceReference} onChange={(e) => setOpeningForm({ ...openingForm, minutesEvidenceReference: e.target.value })} /></div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+                <label className="flex items-start gap-2"><input type="checkbox" required checked={openingForm.publicOpeningConfirmed} onChange={(e) => setOpeningForm({ ...openingForm, publicOpeningConfirmed: e.target.checked })} /> Opening was conducted in public and bidders were invited.</label>
+                <label className="flex items-start gap-2"><input type="checkbox" required checked={openingForm.noDisqualificationDecisionMade} onChange={(e) => setOpeningForm({ ...openingForm, noDisqualificationDecisionMade: e.target.checked })} /> No disqualification/rejection decision was made at opening.</label>
+                <label className="flex items-start gap-2"><input type="checkbox" required checked={openingForm.minutesAvailableOnRequest} onChange={(e) => setOpeningForm({ ...openingForm, minutesAvailableOnRequest: e.target.checked })} /> Minutes will be made available to any bidder requesting them.</label>
+              </div>
+              <button className="btn-primary">Record opening and begin evaluation</button>
+            </form>
+          )}
         </div>
       )}
 
