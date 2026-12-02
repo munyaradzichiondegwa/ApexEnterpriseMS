@@ -23,6 +23,18 @@ public sealed record ProposedAwardNoticeResult(
     int MinimumWorkingDays,
     IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions,
     int RecipientCount);
+public sealed record ProcurementStandstillStatus(
+    Guid TenderNoticeId,
+    DateOnly NoticeIssuedDateZimbabwe,
+    DateOnly MinimumExpiryDate,
+    DateOnly EffectiveExpiryDate,
+    int MinimumWorkingDays,
+    int InformationRequestCount,
+    int UnresolvedDeterminationCount,
+    int UnansweredExtendingRequestCount,
+    bool StandstillPeriodExpired,
+    IReadOnlyList<string> Blockers,
+    IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions);
 
 public sealed class ProcurementLifecycleService
 {
@@ -263,6 +275,66 @@ public sealed class ProcurementLifecycleService
             return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationResponseSupplied",
                 payload, actorId, idempotencyKey, token);
         }, ct);
+    }
+
+    /// <summary>Calculates the current standstill state from the immutable event history.
+    /// This is a standstill assessment only, not a complete contract-execution authorisation.</summary>
+    public async Task<ProcurementStandstillStatus> GetStandstillStatusAsync(
+        Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var noticeEvent = events.LastOrDefault(x => x.EventType == "ProposedAwardNoticeIssued")
+            ?? throw new InvalidOperationException("No proposed-award notice has been issued for this tender.");
+        var notice = JsonSerializer.Deserialize<NoticePayload>(noticeEvent.PayloadJson, JsonOptions)
+            ?? throw new InvalidOperationException("The proposed-award notice event is invalid.");
+        var standstillEvent = events.LastOrDefault(x => x.EventType == "StandstillStarted")
+            ?? throw new InvalidOperationException("The standstill commencement event is missing.");
+        var standstill = JsonSerializer.Deserialize<StandstillPayload>(standstillEvent.PayloadJson, JsonOptions)
+            ?? throw new InvalidOperationException("The standstill commencement event is invalid.");
+
+        var requests = events.Where(x => x.EventType == "StandstillInformationRequestReceived")
+            .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<InformationRequestPayload>(x.PayloadJson, JsonOptions)))
+            .Where(x => x.Payload != null).ToList();
+        var determinations = events.Where(x => x.EventType == "StandstillInformationRequestDetermined")
+            .Select(x => JsonSerializer.Deserialize<InformationRequestDeterminationPayload>(x.PayloadJson, JsonOptions))
+            .Where(x => x != null).ToList();
+        var responses = events.Where(x => x.EventType == "StandstillInformationResponseSupplied")
+            .Select(x => JsonSerializer.Deserialize<InformationResponsePayload>(x.PayloadJson, JsonOptions))
+            .Where(x => x != null).ToList();
+
+        var blockers = new List<string>();
+        var unresolvedDeterminations = 0;
+        var unansweredExtensions = 0;
+        var effectiveExpiry = standstill.MinimumExpiryDate;
+        foreach (var request in requests)
+        {
+            var determination = determinations.SingleOrDefault(x => x!.RequestEventId == request.Event.Id);
+            if (determination == null)
+            {
+                unresolvedDeterminations++;
+                blockers.Add($"Information request {request.Payload!.RequestReference} has no authorised legal-effect determination.");
+                continue;
+            }
+            if (!determination.ExtendsStandstill) continue;
+            var response = responses.SingleOrDefault(x => x!.RequestEventId == request.Event.Id);
+            if (response == null)
+            {
+                unansweredExtensions++;
+                blockers.Add($"Information request {request.Payload!.RequestReference} extends the standstill and has no recorded response-supply evidence.");
+                continue;
+            }
+            var suppliedDateZimbabwe = DateOnly.FromDateTime(NormaliseUtc(response.SuppliedAtUtc).AddHours(2));
+            if (suppliedDateZimbabwe > effectiveExpiry) effectiveExpiry = suppliedDateZimbabwe;
+        }
+
+        var todayZimbabwe = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+        var expired = todayZimbabwe > effectiveExpiry && unresolvedDeterminations == 0 && unansweredExtensions == 0;
+        if (!expired && unresolvedDeterminations == 0 && unansweredExtensions == 0)
+            blockers.Add($"The standstill remains in force through {effectiveExpiry:yyyy-MM-dd} Zimbabwe time.");
+        return new ProcurementStandstillStatus(tenderNoticeId, notice.IssuedDateZimbabwe,
+            standstill.MinimumExpiryDate, effectiveExpiry, standstill.MinimumWorkingDays,
+            requests.Count, unresolvedDeterminations, unansweredExtensions, expired,
+            blockers, standstill.CalendarVersions);
     }
 
     private static DateTime NormaliseUtc(DateTime value) =>
