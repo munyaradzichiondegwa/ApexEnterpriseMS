@@ -1,13 +1,16 @@
 # Zimbabwe public procurement requirements
 
-**Research baseline:** 28 November 2026  
+**Research baseline:** 2 December 2026  
 **Scope:** Map the Public Procurement and Disposal of Public Assets Act [Chapter 22:23] and PRAZ tendering guidance to ApexERP's existing public-sector procurement module. This is a product-control mapping, not a legal opinion.
 
 ## Authoritative sources
 
 1. [Public Procurement and Disposal of Public Assets Act [Chapter 22:23] — current ZimLII text](https://zimlii.org/akn/zw/act/2017/5/eng%402020-02-07). Relevant provisions include procurement planning and evaluation committee requirements (sections 17–20), bidding documents (section 40), bid submission and deadline handling (section 43), public bid opening and opening records (section 46), qualification/responsiveness review (section 47), evaluation criteria and currency conversion (section 50), proposed award notification and the 14-day standstill before contract signing (section 55), award publication within one month (section 68), and procurement records (section 69). The Act defines a “day” as a day other than Saturday, Sunday or a public holiday.
-2. [PRAZ — Tendering procedures](https://www.praz.org.zw/tendering/). PRAZ describes the sequence from accounting-officer requirement identification and budgeting through specifications, advertising, bid receipt, evaluation, award, contract signature and implementation. It states minimum advertised periods of 20 days for national tenders and 40 days for international tenders, referring to section 19(1) of the Procurement Regulations.
-3. [PRAZ — e-GP portal](https://egp.praz.org.zw/) is the relevant external platform to assess for any required electronic procurement workflow. ApexERP's internal tender workflow is not itself proof of PRAZ e-GP integration.
+2. [S.I. 5 of 2018 — Public Procurement and Disposal of Public Assets (General) Regulations](https://www.zimra.co.zw/downloads/category/26-2018?download=316%3As-i-5-2018-procurement-regulations). Regulation 19(1) prescribes at least 20 days for competitive bidding from national bidders and 40 days where national and international bidders are solicited. Regulation 19(2) prescribes at least 15 days for pre-qualification applications after Gazette publication.
+3. [PRAZ — Zimbabwe Procurement Manual](https://www.praz.org.zw/wp-content/uploads/2024/07/Zimbabwe_Procurement_Manual.pdf). Table 6 describes these as working days and also gives guidance for RFPs, RFQs, restricted bidding and direct procurement. It is PRAZ guidance issued in 2019, so it must be read with subsequent legislation and current Authority directions.
+4. [S.I. 9 of 2026 — Public Procurement and Disposal of Public Assets (General) (Amendment) Regulations, 2026 (No. 5)](https://www.praz.org.zw/wp-content/uploads/2026/02/S.I.-9-of-2026-Public-Procurement-and-Disposal-of-Public-Assets-General-ORD.pdf). Published 12 January 2026. It repeals S.I. 49 of 2020 and S.I. 299 of 2021 and substitutes the Fifth Schedule (fees) of the principal 2018 Regulations. Its text does not amend regulation 19's bidding-period minima; it does change fee schedules, bidder registration and other fee amounts. Any fee implementation must therefore use the 2026 schedule rather than old embedded amounts.
+5. [PRAZ — Tendering procedures](https://www.praz.org.zw/tendering/). PRAZ describes the sequence from accounting-officer requirement identification and budgeting through specifications, advertising, bid receipt, evaluation, award, contract signature and implementation. Its public page states 20/40-day minimum periods and refers to regulation 19(1); the more detailed Procurement Manual identifies them as working days.
+6. [PRAZ — e-GP portal](https://egp.praz.org.zw/) is the relevant external platform to assess for any required electronic procurement workflow. ApexERP's internal tender workflow is not itself proof of PRAZ e-GP integration.
 
 ## Existing ApexERP controls
 
@@ -35,9 +38,12 @@
 
 ## Implementation boundaries
 
-- The statutory 14-day standstill is before contract signing; do not conflate it with the tender's bid-submission period or silently treat an internal award status as proof that a contract may be signed.
-- The Act's definition of “day” excludes weekends and public holidays. A 20/40-day validation cannot be safely implemented as simple calendar-day arithmetic without an approved Zimbabwe holiday calendar and the current applicable regulations.
-- PRAZ's advertised 20/40-day periods are presented on its guidance page with reference to Procurement Regulations section 19(1); validate the current regulation and any category-specific exceptions before hard enforcement.
+- The Act's definition of “day” excludes Saturdays, Sundays and public holidays. Section 55(2)'s 14-day standstill is therefore a 14-working-day period, not 14 calendar days. A contract-signing gate must also account for a bidder's timely request for information under section 67(2), which extends the period until the information is supplied.
+- Section 39(1) of the Act starts the bidding period on publication of the bidding document in the Gazette. A tender's internal creation date, website posting date or data-entry date must not be substituted for the legally relevant publication date without an approved legal basis.
+- Regulation 19(1) in S.I. 5 of 2018 sets the 20/40 minima for competitive bidding. PRAZ's Procurement Manual Table 6 expresses these and other method-specific periods in working days. The Manual is guidance and predates S.I. 9 of 2026; do not silently treat its entire table as the current text of a regulation.
+- S.I. 9 of 2026 changes the Fifth Schedule fee regime and repeals S.I. 49 of 2020 and S.I. 299 of 2021. It does not, on its face, replace regulation 19's 20/40 competitive-bidding minima. The revised fees, registration charges and bid-security administration charges need a separately versioned fee schedule; do not hard-code old fees.
+- A Zimbabwe holiday calendar must be versioned, sourced and approved, with effective dates and a complete audit trail. If the relevant calendar year is incomplete or unapproved, the application must not silently calculate a legally binding deadline; require authorised override and record the basis.
+- The current source set is a product-control baseline, not legal advice. Obtain PRAZ/legal confirmation of any later circulars, category-specific directions, transitional rules and interpretation before enforcing statutory deadlines in production.
 - The internal application does not replace procurement-authority approvals, required PRAZ standard documents, statutory publication or the external e-GP platform.
 - No live PRAZ connection, notification delivery, legal sign-off or public portal should be marked complete until independently tested.
 
