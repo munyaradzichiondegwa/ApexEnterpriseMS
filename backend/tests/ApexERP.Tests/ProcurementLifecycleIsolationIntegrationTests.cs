@@ -55,6 +55,13 @@ public sealed class ProcurementLifecycleIsolationIntegrationTests
             await awardLifecycle.RecordTenderAwardFinalisedAsync(companyB.Id, tenderBId,
                 winningBidBId, winningVendorBId, Guid.NewGuid(), "Approved highest-ranked bid",
                 actorBId, occurredAtUtc: awardAtUtc);
+
+            // A tender-award event alone is not a contract execution and cannot establish
+            // a financial PO/commitment relationship.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                awardLifecycle.ProposeContractPurchaseOrderLinkAsync(companyB.Id, tenderBId,
+                    winningBidBId, Guid.NewGuid(), "AUTHORITY-LINK-APPROVAL",
+                    actorBId, "contract-po-link-before-execution"));
         }
 
         await using var tenantAContext = db.NewContext(companyA.Id, Guid.NewGuid(), tenantA.Id);
@@ -66,6 +73,10 @@ public sealed class ProcurementLifecycleIsolationIntegrationTests
             tenantAService.GetEventsAsync(companyA.Id, tenderBId));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             tenantAService.GetAwardPublicationStatusAsync(companyA.Id, tenderBId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tenantAService.ProposeContractPurchaseOrderLinkAsync(companyA.Id, tenderBId,
+                Guid.NewGuid(), Guid.NewGuid(), "FOREIGN-LINK-AUTHORITY",
+                Guid.NewGuid(), "foreign-contract-po-link"));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             tenantAService.RecordAwardPublicationAsync(companyA.Id, tenderBId,
                 new DateTime(2026, 12, 2, 8, 0, 0, DateTimeKind.Utc), "Gazette",
