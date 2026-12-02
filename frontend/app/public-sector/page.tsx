@@ -855,6 +855,13 @@ export default function PublicSectorPage() {
                 <button type="button" className="btn-secondary" onClick={() => { setOpeningTender(null); setOpeningPreparation(null); }}>Close</button>
               </div>
               <p className="text-xs text-slate-500">Bid contents are disclosed here only after the deadline and the scheduled public-opening time. Reconcile every timely bid. Late bids are excluded. Do not make rejection or disqualification decisions at the opening.</p>
+              <div className="rounded-lg border p-3 text-sm space-y-1">
+                <p><strong>Scheduled opening:</strong> {new Date(openingPreparation.scheduledOpeningDateTime).toLocaleString()}</p>
+                <p><strong>Venue:</strong> {openingPreparation.openingLocation}</p>
+                <p><strong>Bidding-document clause:</strong> {openingPreparation.biddingDocumentsOpeningClauseReference}</p>
+                <p><strong>Timely bids to reconcile:</strong> {openingPreparation.bids.length}</p>
+                <ul className="list-disc pl-5">{openingPreparation.bids.map((bid: any) => <li key={bid.bidId}>{bid.vendorName} — {bid.priceAmount}</li>)}</ul>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div><label className="label">Actual opening time (Zimbabwe time)</label><input className="input" type="datetime-local" required value={openingForm.openedAt} onChange={(e) => setOpeningForm({ ...openingForm, openedAt: e.target.value })} /></div>
                 <div><label className="label">Opening method</label><select className="input" value={openingForm.openingMethod} onChange={(e) => setOpeningForm({ ...openingForm, openingMethod: e.target.value })}><option value="Physical">Physical public opening</option><option value="Electronic">Electronic opening (Authority procedure required)</option></select></div>
