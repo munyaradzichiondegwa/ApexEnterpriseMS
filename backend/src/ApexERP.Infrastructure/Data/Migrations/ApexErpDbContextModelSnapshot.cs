@@ -7772,6 +7772,37 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("TenderBids");
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.ProcurementLifecycleEvent", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("TenderNoticeId").HasColumnType("uuid");
+                    b.Property<long>("Sequence").HasColumnType("bigint");
+                    b.Property<string>("EventType").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("EventAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("ActorId").HasColumnType("uuid");
+                    b.Property<string>("IdempotencyKey").IsRequired().HasColumnType("text");
+                    b.Property<string>("PayloadJson").IsRequired().HasColumnType("text");
+                    b.Property<string>("PreviousEventHash").IsRequired().HasColumnType("text");
+                    b.Property<string>("EventHash").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("TenderNoticeId");
+                    b.HasIndex("CompanyId", "TenderNoticeId", "Sequence").IsUnique()
+                        .HasDatabaseName("UX_ProcurementLifecycleEvent_TenderSequence");
+                    b.HasIndex("CompanyId", "TenderNoticeId", "IdempotencyKey").IsUnique()
+                        .HasDatabaseName("UX_ProcurementLifecycleEvent_Idempotency");
+                    b.ToTable("ProcurementLifecycleEvents", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProcurementLifecycleEvent_Sequence", "\"Sequence\" > 0");
+                            t.HasCheckConstraint("CK_ProcurementLifecycleEvent_Identity",
+                                "length(trim(\"EventType\")) > 0 AND length(trim(\"IdempotencyKey\")) > 0 AND length(\"EventHash\") = 64 AND (length(\"PreviousEventHash\") = 0 OR length(\"PreviousEventHash\") = 64)");
+                        });
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.TenderNotice", b =>
                 {
                     b.Property<Guid>("Id")
