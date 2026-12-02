@@ -520,23 +520,23 @@ namespace ApexERP.Tests
 
             var tenderService = new TenderService(ctx, new ApprovalChainService(ctx),
                 new AuditService(ctx), calendars);
-            var closing = new DateTimeOffset(2026, 10, 9, 10, 0, 0, TimeSpan.FromHours(2));
-            var opening = new DateTimeOffset(2026, 10, 9, 11, 0, 0, TimeSpan.FromHours(2));
+            var closing = new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.FromHours(2));
+            var opening = new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2));
             var tender = await tenderService.CreateRegulatedTenderAsync(companyId, "National competitive tender",
-                "Test specifications", new DateOnly(2026, 9, 10), "NationalOnly", closing,
+                "Test specifications", new DateOnly(2026, 11, 27), "NationalOnly", closing,
                 opening, "PRAZ Conference Hall", "Bidding document clause 4.2", makerId);
             Assert.Equal(closing.UtcDateTime, tender.SubmissionDeadline);
             var schedule = await tenderService.GetProcurementScheduleAsync(companyId, tender.Id);
             Assert.NotNull(schedule);
             Assert.Equal(20, schedule!.MinimumWorkingDays);
-            Assert.Equal(new DateOnly(2026, 10, 9), schedule.MinimumClosingDate);
+            Assert.Equal(new DateOnly(2026, 12, 29), schedule.MinimumClosingDate);
             Assert.Contains(schedule.CalendarVersions, x => x.Year == 2026 && x.Version == 1);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 tenderService.CreateRegulatedTenderAsync(companyId, "Too-short tender", null,
-                    new DateOnly(2026, 9, 10), "NationalOnly",
-                    new DateTimeOffset(2026, 10, 8, 10, 0, 0, TimeSpan.FromHours(2)),
-                    new DateTimeOffset(2026, 10, 9, 11, 0, 0, TimeSpan.FromHours(2)),
+                    new DateOnly(2026, 11, 27), "NationalOnly",
+                    new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.FromHours(2)),
+                    new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2)),
                     "PRAZ Conference Hall", "Bidding document clause 4.2", makerId));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
