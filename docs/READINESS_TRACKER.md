@@ -1,3 +1,12 @@
+## Purchase-order approval and payment-schedule inspection — 2 December 2026
+
+- Confirmed `SupplyChainController.ApprovePo` transactionally approves the PO and creates its budget commitment against `approved.Total` and the PO's fund centre.
+- Confirmed goods receipt intentionally does not release commitment; AP posting is the realisation point.
+- Flagged existing PO cancellation endpoint for a separate atomicity review: PO status mutation and commitment cancellation are not visibly wrapped in one explicit outer transaction in the controller.
+- Repository search found prepayment amortisation schedules but no contract payment-milestone schedule or amendment-aware payment-run linkage. Do not repurpose `PrepaymentSchedule` for procurement contracts.
+- Contract payment schedule integration therefore requires a separately designed entity/workflow, not a speculative update to an unrelated prepayment schedule.
+
+---
 ## Commitment posting and release call-chain verification — 2 December 2026
 
 - Traced `ApService` posting: the GL journal, invoice Posted state and commitment realisation execute inside the invoice posting transaction. AP realisation uses `Subtotal × ExchangeRate` rounded to base currency.
