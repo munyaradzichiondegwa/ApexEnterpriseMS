@@ -1,11 +1,15 @@
 using System;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using ApexERP.Infrastructure.Data;
 
 #nullable disable
 
 namespace ApexERP.Infrastructure.Data.Migrations
 {
     /// <inheritdoc />
+    [DbContext(typeof(ApexErpDbContext))]
+    [Migration("20261202170000_ProcurementLifecycleEvents")]
     public partial class ProcurementLifecycleEvents : Migration
     {
         /// <inheritdoc />
