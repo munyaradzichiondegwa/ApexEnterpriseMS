@@ -104,9 +104,15 @@ public sealed class AddCommitmentLedgerEntries : Migration
                             ELSE 0 END THEN
                         RAISE EXCEPTION 'Commitment realisation ledger movement does not reconcile to the commitment.';
                     END IF;
-                ELSIF NEW."EventType" IN ('Released', 'Cancelled') THEN
-                    IF NEW."RealisedAmountDelta" <> 0 OR NEW."OutstandingAmount" <> 0 THEN
-                        RAISE EXCEPTION 'Commitment release or cancellation must close the outstanding balance without changing realised value.';
+                ELSIF NEW."EventType" = 'Released' THEN
+                    IF NEW."RealisedAmountDelta" <> 0 OR NEW."OutstandingAmount" <> 0
+                       OR v_commitment."Status" <> 1 THEN
+                        RAISE EXCEPTION 'Commitment release must close the outstanding balance and match the released aggregate status.';
+                    END IF;
+                ELSIF NEW."EventType" = 'Cancelled' THEN
+                    IF NEW."RealisedAmountDelta" <> 0 OR NEW."OutstandingAmount" <> 0
+                       OR v_commitment."Status" <> 2 THEN
+                        RAISE EXCEPTION 'Commitment cancellation must close the outstanding balance and match the cancelled aggregate status.';
                     END IF;
                 ELSE
                     RAISE EXCEPTION 'Unsupported commitment ledger event type: %', NEW."EventType";
