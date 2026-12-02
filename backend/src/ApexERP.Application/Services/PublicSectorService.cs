@@ -3387,13 +3387,22 @@ namespace ApexERP.Application.Services
         }
 
         public async Task<IReadOnlyList<CommitmentLedgerEntry>> GetCommitmentLedgerAsync(
-            Guid companyId, Guid commitmentId, CancellationToken ct = default)
+            Guid companyId, Guid commitmentId, CancellationToken ct = default, int page = 1, int pageSize = 100)
         {
+            if (page < 1) throw new InvalidOperationException("Ledger page must be at least 1.");
+            if (pageSize < 1 || pageSize > 500)
+                throw new InvalidOperationException("Ledger page size must be between 1 and 500.");
+            int skip;
+            try { skip = checked((page - 1) * pageSize); }
+            catch (OverflowException) { throw new InvalidOperationException("Ledger page is outside the supported range."); }
+
             var exists = await _db.Commitments.AnyAsync(x => x.CompanyId == companyId && x.Id == commitmentId, ct);
             if (!exists) throw new InvalidOperationException("Commitment not found in this company.");
             return await _db.CommitmentLedgerEntries.AsNoTracking()
                 .Where(x => x.CompanyId == companyId && x.CommitmentId == commitmentId)
-                .OrderBy(x => x.Sequence).ToListAsync(ct);
+                .OrderByDescending(x => x.Sequence)
+                .Skip(skip).Take(pageSize)
+                .ToListAsync(ct);
         }
 
         private async Task AppendCommitmentLedgerEntryAsync(Commitment commitment, string eventType,
