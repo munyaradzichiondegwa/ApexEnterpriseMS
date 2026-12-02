@@ -3482,31 +3482,6 @@ namespace ApexERP.Tests
                     Status = TenderStatus.Awarded, AwardedVendorId = winningVendorId,
                     AwardJustification = "Approved highest-ranked bid"
                 });
-                var awardAtUtc = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
-                var awardActorId = makerId;
-                var awardIdempotencyKey = $"tender-award-finalised:{winningBidId:N}";
-                var awardPayload = JsonSerializer.Serialize(new
-                {
-                    SchemaVersion = 1,
-                    WinningBidId = winningBidId,
-                    WinningVendorId = winningVendorId,
-                    ApprovalWorkflowId = Guid.NewGuid(),
-                    AwardJustification = "Approved highest-ranked bid"
-                }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-                var awardCanonical = string.Join("|", companyId.ToString("N"), tenderId.ToString("N"),
-                    "1", "TenderAwardFinalised",
-                    awardAtUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-                    awardActorId.ToString("N"), awardIdempotencyKey, awardPayload, string.Empty);
-                var awardHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(awardCanonical))).ToLowerInvariant();
-                seed.ProcurementLifecycleEvents.Add(new ProcurementLifecycleEvent
-                {
-                    Id = Guid.NewGuid(), CompanyId = companyId, TenderNoticeId = tenderId,
-                    Sequence = 1, EventType = "TenderAwardFinalised", EventAtUtc = awardAtUtc,
-                    ActorId = awardActorId, IdempotencyKey = awardIdempotencyKey,
-                    PayloadJson = awardPayload, PreviousEventHash = string.Empty,
-                    EventHash = awardHash, CreatedBy = awardActorId
-                });
-
                 seed.TenderBids.AddRange(
                     new TenderBid { Id = winningBidId, CompanyId = companyId, TenderNoticeId = tenderId,
                         VendorId = winningVendorId, PriceAmount = 1000m, TotalScore = 90m },
@@ -3520,6 +3495,10 @@ namespace ApexERP.Tests
             await calendar.Create2026DraftAsync(companyId, makerId);
             await calendar.ApproveAsync(companyId, 2026, 1, reviewerId);
             var lifecycle = new ProcurementLifecycleService(ctx, calendar);
+            var awardAtUtc = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
+            await lifecycle.RecordTenderAwardFinalisedAsync(companyId, tenderId, winningBidId,
+                winningVendorId, Guid.NewGuid(), "Approved highest-ranked bid", makerId,
+                occurredAtUtc: awardAtUtc);
             var incompleteRecipients = new[]
             {
                 new ProposedAwardRecipient(winningVendorId, "winning@example.invalid",
