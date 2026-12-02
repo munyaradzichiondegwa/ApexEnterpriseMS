@@ -45,13 +45,16 @@ public sealed class ProcurementLifecycleService
     private readonly ApexErpDbContext _db;
     private readonly ZimbabweProcurementCalendarService _calendar;
     private readonly AuditService _audit;
+    private readonly Func<DateTime> _utcNow;
 
     public ProcurementLifecycleService(ApexErpDbContext db,
-        ZimbabweProcurementCalendarService calendar, AuditService? audit = null)
+        ZimbabweProcurementCalendarService calendar, AuditService? audit = null,
+        Func<DateTime>? utcNow = null)
     {
         _db = db;
         _calendar = calendar;
         _audit = audit ?? new AuditService(db);
+        _utcNow = utcNow ?? (() => DateTime.UtcNow);
     }
 
     /// <summary>
@@ -388,6 +391,183 @@ public sealed class ProcurementLifecycleService
                 payload, actorId, idempotencyKey, token);
         }, ct);
     }
+
+    /// <summary>Records the approved contract draft as an immutable event snapshot.
+    /// The required performance-security amount must come from the approved tender conditions.</summary>
+    public Task<ProcurementLifecycleEvent> RecordContractDraftAsync(
+        Guid companyId, Guid tenderNoticeId, Guid winningBidId, string contractReference,
+        int contractVersion, string documentSha256, decimal contractValue, string currency,
+        DateOnly contractStartDate, DateOnly contractEndDate, decimal requiredSecurityAmount,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(contractReference) || contractVersion < 1 ||
+            !IsSha256(documentSha256) || contractValue <= 0 || string.IsNullOrWhiteSpace(currency) ||
+            contractStartDate == default || contractEndDate < contractStartDate ||
+            requiredSecurityAmount < 0 || requiredSecurityAmount > contractValue ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A valid contract reference/version, SHA-256 document digest, positive value, currency, contract dates and non-negative security requirement are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var noticeEvent = events.LastOrDefault(x => x.EventType == "ProposedAwardNoticeIssued")
+                ?? throw new InvalidOperationException("A proposed-award notice must exist before a contract draft can be registered.");
+            var notice = JsonSerializer.Deserialize<NoticePayload>(noticeEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The proposed-award notice event is invalid.");
+            var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (tender.Status != ApexERP.Domain.Common.TenderStatus.Awarded ||
+                tender.AwardedVendorId != notice.WinningVendorId)
+                throw new InvalidOperationException("The approved tender award no longer matches the proposed-award notice.");
+            if (!await _db.TenderBids.AnyAsync(x => x.CompanyId == companyId &&
+                x.TenderNoticeId == tenderNoticeId && x.Id == winningBidId &&
+                x.VendorId == notice.WinningVendorId && !x.IsLateRejected, token) ||
+                winningBidId != notice.WinningBidId)
+                throw new InvalidOperationException("The contract draft must identify the exact winning bid in the proposed-award notice.");
+            var payload = new ContractDraftPayload(1, winningBidId, notice.WinningVendorId,
+                contractReference.Trim(), contractVersion, documentSha256.Trim().ToLowerInvariant(),
+                contractValue, currency.Trim().ToUpperInvariant(), contractStartDate, contractEndDate,
+                requiredSecurityAmount);
+            var existing = events.Where(x => x.EventType == "ProcurementContractDraftRecorded")
+                .Select(x => JsonSerializer.Deserialize<ContractDraftPayload>(x.PayloadJson, JsonOptions))
+                .FirstOrDefault(x => x?.ContractReference == payload.ContractReference &&
+                    x.ContractVersion == payload.ContractVersion);
+            if (existing != null)
+                throw new InvalidOperationException("This contract reference/version is already registered; corrections require a new version and a separately evidenced event.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementContractDraftRecorded",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records independent verification of performance security against the
+    /// approved contract draft. It is a manual evidence attestation until issuer verification is integrated.</summary>
+    public Task<ProcurementLifecycleEvent> VerifyPerformanceSecurityAsync(
+        Guid companyId, Guid tenderNoticeId, Guid contractDraftEventId, string instrumentType,
+        string instrumentReference, string issuingInstitution, decimal securedAmount, string currency,
+        DateOnly expiryDate, string evidenceReference, Guid verifierId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (contractDraftEventId == Guid.Empty || string.IsNullOrWhiteSpace(instrumentType) ||
+            string.IsNullOrWhiteSpace(instrumentReference) || string.IsNullOrWhiteSpace(issuingInstitution) ||
+            securedAmount <= 0 || string.IsNullOrWhiteSpace(currency) || expiryDate == default ||
+            string.IsNullOrWhiteSpace(evidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("Complete performance-security instrument, issuer, amount, currency, expiry and verification evidence are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var draftEvent = events.SingleOrDefault(x =>
+                x.Id == contractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
+                ?? throw new InvalidOperationException("The contract draft event was not found.");
+            if (draftEvent.ActorId == verifierId)
+                throw new InvalidOperationException("The contract preparer cannot independently verify its performance security.");
+            var draft = JsonSerializer.Deserialize<ContractDraftPayload>(draftEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The contract draft event is invalid.");
+            if (securedAmount < draft.RequiredSecurityAmount ||
+                !string.Equals(currency.Trim(), draft.Currency, StringComparison.OrdinalIgnoreCase) ||
+                expiryDate < draft.ContractEndDate)
+                throw new InvalidOperationException("Performance security must meet the approved minimum amount and currency and remain valid through the contract end date.");
+            if (events.Any(x => x.EventType == "PerformanceSecurityVerified" &&
+                JsonSerializer.Deserialize<PerformanceSecurityPayload>(x.PayloadJson, JsonOptions)?.ContractDraftEventId == contractDraftEventId))
+                throw new InvalidOperationException("Performance security has already been verified for this contract version; replacement requires a separately reviewed replacement event.");
+            var payload = new PerformanceSecurityPayload(1, contractDraftEventId,
+                instrumentType.Trim(), instrumentReference.Trim(), issuingInstitution.Trim(),
+                securedAmount, currency.Trim().ToUpperInvariant(), expiryDate, evidenceReference.Trim());
+            return await AppendEventAsync(companyId, tenderNoticeId, "PerformanceSecurityVerified",
+                payload, verifierId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Executes a contract only after every lifecycle gate has been re-read in the
+    /// same transaction. Signatory and provider evidence are recorded attestations, not a
+    /// claim that a legally binding electronic-signature integration exists.</summary>
+    public Task<ProcurementLifecycleEvent> ExecuteContractAsync(
+        Guid companyId, Guid tenderNoticeId, Guid contractDraftEventId,
+        string executedDocumentSha256, string signedContractEvidenceReference,
+        string signatoryName, string signatoryRole, string signatoryAuthorityEvidenceReference,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (contractDraftEventId == Guid.Empty || !IsSha256(executedDocumentSha256) ||
+            string.IsNullOrWhiteSpace(signedContractEvidenceReference) ||
+            string.IsNullOrWhiteSpace(signatoryName) || string.IsNullOrWhiteSpace(signatoryRole) ||
+            string.IsNullOrWhiteSpace(signatoryAuthorityEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The executed contract digest, signed-document evidence, signatory identity, role, authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var draftEvent = events.SingleOrDefault(x =>
+                x.Id == contractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
+                ?? throw new InvalidOperationException("The contract draft event was not found.");
+            var draft = JsonSerializer.Deserialize<ContractDraftPayload>(draftEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The contract draft event is invalid.");
+            if (draftEvent.ActorId == actorId)
+                throw new InvalidOperationException("The contract preparer cannot execute the contract.");
+            if (!string.Equals(draft.DocumentSha256, executedDocumentSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The executed contract document digest does not match the approved contract draft.");
+            var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (tender.Status != ApexERP.Domain.Common.TenderStatus.Awarded ||
+                tender.AwardedVendorId != draft.WinningVendorId ||
+                !await _db.TenderBids.AnyAsync(x => x.CompanyId == companyId &&
+                    x.TenderNoticeId == tenderNoticeId && x.Id == draft.WinningBidId &&
+                    x.VendorId == draft.WinningVendorId && !x.IsLateRejected, token))
+                throw new InvalidOperationException("The tender award or winning bid no longer matches the contract draft.");
+
+            var standstill = await GetStandstillStatusAsync(companyId, tenderNoticeId, token);
+            if (!standstill.StandstillPeriodExpired || standstill.UnresolvedDeterminationCount > 0 ||
+                standstill.UnansweredExtendingRequestCount > 0 ||
+                standstill.UnresolvedChallengeDeterminationCount > 0 ||
+                standstill.ActiveChallengeHoldCount > 0)
+                throw new InvalidOperationException("Contract execution is blocked: the standstill has not expired or an information-request/challenge/legal-hold blocker remains.");
+
+            var security = events.Where(x => x.EventType == "PerformanceSecurityVerified")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PerformanceSecurityPayload>(x.PayloadJson, JsonOptions)))
+                .FirstOrDefault(x => x.Payload?.ContractDraftEventId == contractDraftEventId);
+            if (security.Payload == null || security.Event.ActorId == actorId ||
+                security.Event.ActorId == draftEvent.ActorId)
+                throw new InvalidOperationException("Independently verified performance security is required; the preparer, verifier and executing officer must be separate actors.");
+            var existingExecution = events.Where(x => x.EventType == "ProcurementContractExecuted")
+                .Select(x => JsonSerializer.Deserialize<ContractExecutedPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.ContractDraftEventId == contractDraftEventId);
+            if (existingExecution)
+                throw new InvalidOperationException("This contract version has already been executed.");
+            var payload = new ContractExecutedPayload(1, contractDraftEventId,
+                draft.ContractReference, draft.ContractVersion, draft.WinningBidId, draft.WinningVendorId,
+                executedDocumentSha256.Trim().ToLowerInvariant(), signedContractEvidenceReference.Trim(),
+                signatoryName.Trim(), signatoryRole.Trim(), signatoryAuthorityEvidenceReference.Trim(),
+                security.Event.Id, draft.ContractValue, draft.Currency, draft.ContractStartDate, draft.ContractEndDate);
+            var executed = await AppendEventAsync(companyId, tenderNoticeId, "ProcurementContractExecuted",
+                payload, actorId, idempotencyKey, token);
+            _audit.Record(companyId, actorId, "Procurement.ContractExecuted", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { executed.Id, draft.ContractReference, draft.ContractVersion, draft.WinningVendorId,
+                    draft.ContractValue, draft.Currency, PerformanceSecurityEventId = security.Event.Id });
+            await _db.SaveChangesAsync(token);
+            return executed;
+        }, ct);
+    }
+
+    private static bool IsSha256(string value) =>
+        value != null && value.Length == 64 && value.All(Uri.IsHexDigit);
+
+    private sealed record ContractDraftPayload(int SchemaVersion, Guid WinningBidId, Guid WinningVendorId,
+        string ContractReference, int ContractVersion, string DocumentSha256, decimal ContractValue,
+        string Currency, DateOnly ContractStartDate, DateOnly ContractEndDate, decimal RequiredSecurityAmount);
+    private sealed record PerformanceSecurityPayload(int SchemaVersion, Guid ContractDraftEventId,
+        string InstrumentType, string InstrumentReference, string IssuingInstitution, decimal SecuredAmount,
+        string Currency, DateOnly ExpiryDate, string EvidenceReference);
+    private sealed record ContractExecutedPayload(int SchemaVersion, Guid ContractDraftEventId,
+        string ContractReference, int ContractVersion, Guid WinningBidId, Guid WinningVendorId,
+        string ExecutedDocumentSha256, string SignedContractEvidenceReference, string SignatoryName,
+        string SignatoryRole, string SignatoryAuthorityEvidenceReference, Guid PerformanceSecurityEventId,
+        decimal ContractValue, string Currency, DateOnly ContractStartDate, DateOnly ContractEndDate);
 
     /// <summary>Calculates the current standstill state from the immutable event history.
     /// This is a standstill assessment only, not a complete contract-execution authorisation.</summary>
