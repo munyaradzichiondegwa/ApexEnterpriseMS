@@ -3643,17 +3643,29 @@ namespace ApexERP.Tests
                     "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
                     "SIGNATORY-AUTHORITY-001", Guid.NewGuid(), "contract-execute-blocked-001"));
 
-            var afterStandstill = new ProcurementLifecycleService(ctx, calendar,
+            var executionActorId = Guid.NewGuid();
+            await using var executionContext1 = db.NewContext(companyId, executionActorId);
+            await using var executionContext2 = db.NewContext(companyId, executionActorId);
+            var executionService1 = new ProcurementLifecycleService(executionContext1,
+                new ZimbabweProcurementCalendarService(executionContext1),
                 utcNow: () => new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
-            var executedContract = await afterStandstill.ExecuteContractAsync(companyId, tenderId,
-                contractDraft.Id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
-                "SIGNATORY-AUTHORITY-001", Guid.NewGuid(), "contract-execute-001");
+            var executionService2 = new ProcurementLifecycleService(executionContext2,
+                new ZimbabweProcurementCalendarService(executionContext2),
+                utcNow: () => new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
+            async Task<ProcurementLifecycleEvent> Execute(ProcurementLifecycleService service) =>
+                await service.ExecuteContractAsync(companyId, tenderId, contractDraft.Id,
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
+                    "SIGNATORY-AUTHORITY-001", executionActorId, "contract-execute-001");
+            var concurrentExecutions = await Task.WhenAll(
+                Execute(executionService1), Execute(executionService2));
+            var executedContract = concurrentExecutions[0];
             Assert.Equal("ProcurementContractExecuted", executedContract.EventType);
-            var executionRetry = await afterStandstill.ExecuteContractAsync(companyId, tenderId,
+            Assert.Equal(executedContract.Id, concurrentExecutions[1].Id);
+            var executionRetry = await executionService1.ExecuteContractAsync(companyId, tenderId,
                 contractDraft.Id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
-                "SIGNATORY-AUTHORITY-001", executedContract.ActorId, "contract-execute-001");
+                "SIGNATORY-AUTHORITY-001", executionActorId, "contract-execute-001");
             Assert.Equal(executedContract.Id, executionRetry.Id);
 
             var publicationService = new ProcurementLifecycleService(ctx, calendar,
