@@ -1398,7 +1398,8 @@ namespace ApexERP.Application.Services
                     {
                         var actual = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
                             x.Id == line.BudgetExecutionActualId!.Value && x.CompanyId == companyId, ct);
-                        var hasCertifiedCompensatingReversal = actual?.Status == PublicSectorBudgetActualStatus.Reversed &&
+                        var hasCertifiedCompensatingReversal = actual != null &&
+                            actual.Status == PublicSectorBudgetActualStatus.Reversed &&
                             await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
                                 x.CompanyId == companyId && x.ReversalOfId == actual.Id &&
                                 x.Status == PublicSectorBudgetActualStatus.Certified, ct);
@@ -1949,7 +1950,16 @@ namespace ApexERP.Application.Services
                     var originalActual = await _db.PublicSectorBudgetExecutionActuals.FirstOrDefaultAsync(x =>
                         x.Id == actual.ReversalOfId.Value && x.CompanyId == companyId, ct)
                         ?? throw new InvalidOperationException("The original budget actual for this cashbook reversal could not be found.");
+                    var linkedReversalRow = await _db.ExternalCashbookImportedTransactions.FirstOrDefaultAsync(x =>
+                        x.Id == sourceRecordId && x.CompanyId == companyId && x.IsReversal, ct);
+                    if (linkedReversalRow == null ||
+                        linkedReversalRow.TransactionDate != sourceDate ||
+                        !string.Equals(GetExternalCashbookActualSourceReference(linkedReversalRow),
+                            sourceReference.Trim(), StringComparison.Ordinal))
+                        throw new InvalidOperationException("The source reconciliation reference or date does not match the authenticated reversal row.");
                     await ValidateExternalCashbookBudgetActualReversalAsync(companyId, originalActual, actual, ct);
+                    if (!await IsCertifiedCashActualSourceValidAsync(companyId, actual, ct))
+                        throw new InvalidOperationException("The source-linked reversal actual is no longer valid for the cashbook evidence.");
                 }
                 else
                 {
