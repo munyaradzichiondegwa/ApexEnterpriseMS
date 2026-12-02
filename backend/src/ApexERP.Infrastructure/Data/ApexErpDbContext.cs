@@ -1198,7 +1198,7 @@ namespace ApexERP.Infrastructure.Data
                 .HasFilter("\"ReversalOfId\" IS NOT NULL")
                 .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_OneReversal");
             modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .HasIndex(x => new { x.CompanyId, x.ReversalSourceRecordId }).IsUnique()
+                .HasIndex(x => x.ReversalSourceRecordId).IsUnique()
                 .HasFilter("\"ReversalSourceRecordId\" IS NOT NULL")
                 .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_ReversalSource");
             modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
