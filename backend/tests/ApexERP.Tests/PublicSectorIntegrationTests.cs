@@ -3717,8 +3717,49 @@ namespace ApexERP.Tests
             Assert.Equal("High", publicationException.Severity);
             Assert.Equal(tenderId, publicationException.SourceId);
 
+            var amendmentProposerId = Guid.NewGuid();
+            var amendmentReviewerId = Guid.NewGuid();
+            var amendmentExecutorId = Guid.NewGuid();
+            var amendmentProposal = await publicationService.ProposeContractAmendmentAsync(companyId, tenderId,
+                executedContract.Id, "AMEND-2027-001", "Approved scope and term extension",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                1100m, new DateOnly(2028, 12, 31), "AMENDMENT-APPROVAL-AUTHORITY-001",
+                "PERFORMANCE-SECURITY-REVALIDATION-001", amendmentProposerId, "contract-amendment-001");
+            Assert.Equal("ProcurementContractAmendmentProposed", amendmentProposal.EventType);
+            var amendmentProposalRetry = await publicationService.ProposeContractAmendmentAsync(companyId, tenderId,
+                executedContract.Id, "AMEND-2027-001", "Approved scope and term extension",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                1100m, new DateOnly(2028, 12, 31), "AMENDMENT-APPROVAL-AUTHORITY-001",
+                "PERFORMANCE-SECURITY-REVALIDATION-001", amendmentProposerId, "contract-amendment-001");
+            Assert.Equal(amendmentProposal.Id, amendmentProposalRetry.Id);
+
+            var amendmentReview = await publicationService.ReviewContractAmendmentAsync(companyId, tenderId,
+                amendmentProposal.Id, true, "Independent approval evidence checked.",
+                "AMENDMENT-REVIEW-AUTHORITY-001", amendmentReviewerId, "contract-amendment-review-001");
+            Assert.Equal("ProcurementContractAmendmentReviewed", amendmentReview.EventType);
+            var amendmentReviewRetry = await publicationService.ReviewContractAmendmentAsync(companyId, tenderId,
+                amendmentProposal.Id, true, "Independent approval evidence checked.",
+                "AMENDMENT-REVIEW-AUTHORITY-001", amendmentReviewerId, "contract-amendment-review-001");
+            Assert.Equal(amendmentReview.Id, amendmentReviewRetry.Id);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ExecuteContractAmendmentAsync(companyId, tenderId, amendmentProposal.Id,
+                    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "SIGNED-AMENDMENT-001", "Authorised Signatory", "Accounting Officer",
+                    "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentReviewerId, "contract-amendment-execute-blocked"));
+            var amendmentExecution = await publicationService.ExecuteContractAmendmentAsync(companyId, tenderId,
+                amendmentProposal.Id, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "SIGNED-AMENDMENT-001", "Authorised Signatory", "Accounting Officer",
+                "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentExecutorId, "contract-amendment-execute-001");
+            Assert.Equal("ProcurementContractAmendmentExecuted", amendmentExecution.EventType);
+            var amendmentExecutionRetry = await publicationService.ExecuteContractAmendmentAsync(companyId, tenderId,
+                amendmentProposal.Id, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "SIGNED-AMENDMENT-001", "Authorised Signatory", "Accounting Officer",
+                "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentExecutorId, "contract-amendment-execute-001");
+            Assert.Equal(amendmentExecution.Id, amendmentExecutionRetry.Id);
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(14, events.Count);
+            Assert.Equal(17, events.Count);
             Assert.Equal("TenderAwardFinalised", events[0].EventType);
             Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
             Assert.Equal("StandstillStarted", events[2].EventType);
@@ -3733,6 +3774,9 @@ namespace ApexERP.Tests
             Assert.Equal("ProcurementContractExecuted", events[11].EventType);
             Assert.Equal("ProcurementAwardPublicationRecorded", events[12].EventType);
             Assert.Equal("ProcurementAwardPublicationReviewed", events[13].EventType);
+            Assert.Equal("ProcurementContractAmendmentProposed", events[14].EventType);
+            Assert.Equal("ProcurementContractAmendmentReviewed", events[15].EventType);
+            Assert.Equal("ProcurementContractAmendmentExecuted", events[16].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
