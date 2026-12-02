@@ -3,7 +3,24 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
+
 import { downloadCsv } from "@/lib/exports";
+
+const procurementLifecycleActions = {
+  proposedAward: { label: "Issue proposed-award notice", endpoint: "proposed-award-notice", eventIdField: null, description: "Record the notice and complete bidder-recipient delivery snapshot. Include every eligible bidder and its delivery evidence.", template: { winningBidId: "", noticeReference: "", recipients: [{ vendorId: "", deliveryAddress: "", deliveryEvidenceReference: "", deliveryStatus: "Delivered" }] } },
+  informationRequest: { label: "Record bidder information request", endpoint: "standstill-information-requests", eventIdField: null, description: "The requesting vendor must be included in the proposed-award notice recipient snapshot.", template: { requestingVendorId: "", requestReference: "", receivedAtUtc: "", evidenceReference: "" } },
+  informationDetermination: { label: "Determine information-request effect", endpoint: "standstill-information-requests/{eventId}/determine", eventIdField: "requestEventId", description: "Select the corresponding StandstillInformationRequestReceived event. Maker-checker controls apply.", template: { extendsStandstill: false, determinationReason: "", authorityEvidenceReference: "" } },
+  informationResponse: { label: "Record information response supplied", endpoint: "standstill-information-requests/{eventId}/response-supplied", eventIdField: "requestEventId", description: "Select the corresponding information-request event and provide response and delivery evidence references.", template: { suppliedAtUtc: "", responseReference: "", evidenceReference: "" } },
+  challenge: { label: "Record procurement challenge", endpoint: "challenges", eventIdField: null, description: "Record bidder, filing timestamp, grounds and evidence. Legal standing and deadlines still require legal validation.", template: { challengingVendorId: "", challengeReference: "", filedAtUtc: "", grounds: "", evidenceReference: "" } },
+  challengeDetermination: { label: "Determine challenge suspensive effect", endpoint: "challenges/{eventId}/determine", eventIdField: "challengeEventId", description: "Select the corresponding ProcurementChallengeFiled event and record the reasoned determination and authority evidence.", template: { suspendsExecution: true, determinationReason: "", authorityEvidenceReference: "" } },
+  liftChallengeHold: { label: "Lift a suspensive challenge hold", endpoint: "challenges/{eventId}/lift-hold", eventIdField: "challengeEventId", description: "Select the challenge event and provide the reason and authority evidence for lifting the hold.", template: { liftReason: "", authorityEvidenceReference: "" } },
+  contractDraft: { label: "Record contract draft", endpoint: "contracts/drafts", eventIdField: null, description: "Use the winning bid, exact contract version and SHA-256 document digest. Dates use ISO YYYY-MM-DD.", template: { winningBidId: "", contractReference: "", contractVersion: 1, documentSha256: "", contractValue: 0, currency: "USD", contractStartDate: "", contractEndDate: "", requiredSecurityAmount: 0 } },
+  performanceSecurity: { label: "Verify performance security", endpoint: "contracts/drafts/{eventId}/performance-security/verify", eventIdField: "contractDraftEventId", description: "Select the matching ContractDraftRecorded event. This is a manual evidence attestation, not a bank/issuer callback.", template: { instrumentType: "", instrumentReference: "", issuingInstitution: "", securedAmount: 0, currency: "USD", expiryDate: "", evidenceReference: "" } },
+  executeContract: { label: "Execute contract", endpoint: "contracts/execute", eventIdField: "contractDraftEventId", description: "Select the contract draft. The API checks document digest, maker-checker, standstill and challenge blockers.", template: { executedDocumentSha256: "", signedContractEvidenceReference: "", signatoryName: "", signatoryRole: "", signatoryAuthorityEvidenceReference: "" } },
+  awardPublication: { label: "Record award publication and Authority copy", endpoint: "award-publication", eventIdField: null, description: "Record same-manner public publication and submission of a copy to the Authority, with separate timestamps, references and evidence. This does not publish to PRAZ/e-GP.", template: { publishedAtUtc: "", publicationChannel: "", publicationReference: "", publicationEvidenceReference: "", publishedContentSha256: "", publicUrl: null, sameMannerAsOriginalConfirmed: false, authorityCopySentAtUtc: "", authoritySubmissionReference: "", authoritySubmissionEvidenceReference: "" } },
+  publicationReview: { label: "Independently review publication evidence", endpoint: "award-publication/review", eventIdField: "publicationEventId", description: "Select the AwardPublicationRecorded event. Reviewer separation and reasoned acceptance/rejection are enforced by the API.", template: { accepted: false, reviewReason: "", reviewerAuthorityEvidenceReference: "" } },
+} as const;
+
 
 export default function PublicSectorPage() {
   const [tab, setTab] = useState<"funds" | "tenders" | "assets" | "ipsas24">("funds");
@@ -68,6 +85,10 @@ export default function PublicSectorPage() {
   const [standstillStatus, setStandstillStatus] = useState<any | null>(null);
   const [publicationStatus, setPublicationStatus] = useState<any | null>(null);
   const [lifecycleLoading, setLifecycleLoading] = useState(false);
+  const [selectedLifecycleEventId, setSelectedLifecycleEventId] = useState("");
+  const [lifecycleAction, setLifecycleAction] = useState<keyof typeof procurementLifecycleActions>("proposedAward");
+  const [lifecycleActionJson, setLifecycleActionJson] = useState(JSON.stringify(procurementLifecycleActions.proposedAward.template, null, 2));
+  const [lifecycleSubmitting, setLifecycleSubmitting] = useState(false);
 
   function load() {
     api.get(`/public-sector/fund-centres?year=${year}`).then((r) => setFundCentres(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -99,6 +120,32 @@ export default function PublicSectorPage() {
       }
     } finally {
       setLifecycleLoading(false);
+    }
+  }
+
+  async function submitProcurementLifecycleAction(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedLifecycleTenderId) return;
+    setError(null);
+    setMsg(null);
+    setLifecycleSubmitting(true);
+    try {
+      const action = procurementLifecycleActions[lifecycleAction];
+      const payload: Record<string, any> = JSON.parse(lifecycleActionJson);
+      if (!payload.idempotencyKey) payload.idempotencyKey = crypto.randomUUID();
+      if (action.eventIdField) {
+        if (!selectedLifecycleEventId) throw new Error("Select the related lifecycle event before submitting.");
+        payload[action.eventIdField] = selectedLifecycleEventId;
+      }
+      const endpoint = action.endpoint.replace("{eventId}", encodeURIComponent(selectedLifecycleEventId));
+      await api.post(`/public-sector/tenders/${selectedLifecycleTenderId}/${endpoint}`, payload);
+      setLifecycleActionJson(JSON.stringify(payload, null, 2));
+      setMsg(`${action.label} recorded. The idempotency key has been retained for a safe retry.`);
+      await loadProcurementLifecycle(selectedLifecycleTenderId);
+    } catch (err) {
+      setError(err instanceof SyntaxError ? "The lifecycle request is not valid JSON. Correct it and try again." : extractErrorMessage(err));
+    } finally {
+      setLifecycleSubmitting(false);
     }
   }
 
@@ -918,6 +965,58 @@ export default function PublicSectorPage() {
                     ) : <p className="text-xs text-slate-500">No award-publication assessment is available for this tender.</p>}
                   </div>
                 </div>
+                       <form onSubmit={submitProcurementLifecycleAction} className="rounded-lg border p-4 space-y-3">
+                  <div>
+                    <h3 className="font-semibold">Record a procurement lifecycle action</h3>
+                    <p className="text-xs text-slate-500">Uses the existing permission-protected API. The acting user comes from the authenticated session; it cannot be entered here. Maker-checker, sequence, standstill and challenge controls remain enforced server-side.</p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="label" htmlFor="procurement-lifecycle-action">Lifecycle action</label>
+                      <select id="procurement-lifecycle-action" className="input" value={lifecycleAction}
+                        onChange={(e) => {
+                          const next = e.target.value as keyof typeof procurementLifecycleActions;
+                          setLifecycleAction(next);
+                          setLifecycleActionJson(JSON.stringify(procurementLifecycleActions[next].template, null, 2));
+                          setSelectedLifecycleEventId("");
+                        }}>
+                        {Object.entries(procurementLifecycleActions).map(([key, action]) => <option key={key} value={key}>{action.label}</option>)}
+                      </select>
+                    </div>
+                    {procurementLifecycleActions[lifecycleAction].eventIdField && (
+                      <div>
+                        <label className="label" htmlFor="procurement-lifecycle-event">Related lifecycle event</label>
+                        <select id="procurement-lifecycle-event" className="input" required value={selectedLifecycleEventId} onChange={(e) => setSelectedLifecycleEventId(e.target.value)}>
+                          <option value="">Select the source event</option>
+                          {lifecycleEvents.filter((event: any) => {
+                            const expected = lifecycleAction === "informationDetermination" || lifecycleAction === "informationResponse"
+                              ? "StandstillInformationRequestReceived"
+                              : lifecycleAction === "challengeDetermination" || lifecycleAction === "liftChallengeHold"
+                                ? "ProcurementChallengeFiled"
+                                : lifecycleAction === "performanceSecurity" || lifecycleAction === "executeContract"
+                                  ? "ContractDraftRecorded"
+                                  : "AwardPublicationRecorded";
+                            return event.eventType === expected;
+                          }).map((event: any) => <option key={event.id} value={event.id}>#{event.sequence} — {event.eventType} — {event.id}</option>)}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500">{procurementLifecycleActions[lifecycleAction].description}</p>
+                  <div>
+                    <label className="label" htmlFor="procurement-lifecycle-json">Request fields (JSON)</label>
+                    <textarea id="procurement-lifecycle-json" className="input min-h-52 font-mono text-xs" rows={10} spellCheck={false}
+                      value={lifecycleActionJson} onChange={(e) => setLifecycleActionJson(e.target.value)} />
+                    <p className="text-xs text-slate-500">An idempotencyKey is generated automatically and retained in the request after submission. UUIDs must be valid; timestamps must be ISO-8601 UTC; document digests must be SHA-256. Check all values before submitting.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="submit" className="btn-primary" disabled={lifecycleSubmitting || lifecycleLoading || !selectedLifecycleTenderId}>
+                      {lifecycleSubmitting ? "Submitting…" : "Submit lifecycle action"}
+                    </button>
+                    <button type="button" className="btn-secondary" disabled={lifecycleSubmitting}
+                      onClick={() => setLifecycleActionJson(JSON.stringify(procurementLifecycleActions[lifecycleAction].template, null, 2))}>Reset example</button>
+                  </div>
+                </form>
                 <div className="overflow-x-auto">
                   <h3 className="font-medium text-sm mb-2">Immutable event history ({lifecycleEvents.length})</h3>
                   <table className="table-base">
