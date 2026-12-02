@@ -171,8 +171,10 @@ ApexERP supports controlled reconciliation of imported public-sector cashbook ev
 - **Independent decision.** Approval or rejection requires an active company user assigned through the workflow. The proposer and anyone who uploaded, authenticated, matched, or excluded either source row is disqualified from deciding the pair. A decision comment and workflow approval evidence are retained for audit.
 - **No premature budget recognition.** Pending proposals are not certified as transfers or treated as budget actuals. Approved pairs remain internal transfers; their source rows cannot also be captured as expenditure or revenue budget actuals.
 - **Concurrency and database safeguards.** Pair proposals and decisions are serialised against source reconciliation. PostgreSQL constraints and trigger guards protect pair uniqueness, valid decision states, source-row eligibility, and source evidence integrity.
+- **Source-linked cashbook reversals.** A reversal actual must cite a distinct authenticated reversal row through `ReversalSourceRecordId`. The original and reversal rows must match exactly as opposite debit/credit legs, use the same registered source account, currency and balance convention, and carry independently reviewed batch evidence. The reversal actual is independently certified; PostgreSQL prevents reuse of the reversal row or attaching reversal evidence to an ordinary actual.
+- **Source-population and budget reporting.** Original and reversal rows are both mapped in record-level source reconciliation. The original actual moves to Reversed and the compensating actual remains Certified; both are included in IPSAS 24 actual totals so a full reversal nets to zero. This workflow is restricted to the same approved budget reporting period; cross-period reversals require a separate approved workflow.
 
-These controls support IPSAS 24 budget presentation and reconciliation workflows; they do not by themselves certify an entity's Statement of Comparison of Budget and Actual Amounts. Certification still depends on complete source registers, independently reviewed exclusions, reconciled live populations, and the applicable approval and attestation evidence.
+Bank-origin cryptographic signature/API verification remains disabled pending a bank/provider specification, trust chain, key distribution and credentials. These controls support IPSAS 24 budget presentation and reconciliation workflows; they do not by themselves certify an entity's Statement of Comparison of Budget and Actual Amounts. Certification still depends on complete source registers, independently reviewed exclusions, reconciled live populations, and the applicable approval and attestation evidence.
 
 ---
 
@@ -408,7 +410,7 @@ cd frontend && npm test && npm run typecheck
 ./scripts/smoke-test.sh
 ```
 
-The integration tests create a throw-away database per test and apply the real migrations to it. Coverage includes tenant isolation, PostgreSQL RLS under a non-owner/non-`BYPASSRLS` role, concurrent numbering, atomic and single reversal, reports, approval workflows, period locking, ledger immutability, and the public-sector cashbook transfer-pair persistence and source-row protection regression cases. They are skipped when `APEX_TEST_DB` is not set. The connection user must be allowed to create databases and roles (`CREATEDB` and `CREATEROLE`, or a superuser). GitHub Actions runs these tests against an isolated PostgreSQL service.
+The integration tests create a throw-away database per test and apply the real migrations to it. Coverage includes tenant isolation, PostgreSQL RLS under a non-owner/non-`BYPASSRLS` role, concurrent numbering, atomic and single reversal, reports, approval workflows, period locking, ledger immutability, public-sector cashbook transfer-pair persistence and source-row protection, source-linked cashbook reversals, and record-level reconciliation of original and reversing rows. They are skipped when `APEX_TEST_DB` is not set. The connection user must be allowed to create databases and roles (`CREATEDB` and `CREATEROLE`, or a superuser). GitHub Actions runs these tests against an isolated PostgreSQL service.
 
 ---
 
