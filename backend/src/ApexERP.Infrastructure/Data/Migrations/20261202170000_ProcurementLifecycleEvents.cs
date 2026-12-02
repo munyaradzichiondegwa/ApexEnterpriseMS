@@ -49,6 +49,22 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         "length(trim(\"EventType\")) > 0 AND length(trim(\"IdempotencyKey\")) > 0 AND length(\"EventHash\") = 64 AND (length(\"PreviousEventHash\") = 0 OR length(\"PreviousEventHash\") = 64)");
                 });
 
+
+            migrationBuilder.Sql(@"
+                CREATE OR REPLACE FUNCTION prevent_procurement_lifecycle_event_mutation()
+                RETURNS trigger
+                LANGUAGE plpgsql
+                AS $
+                BEGIN
+                    RAISE EXCEPTION 'Procurement lifecycle events are append-only';
+                END;
+                $;
+
+                CREATE TRIGGER TR_ProcurementLifecycleEvents_AppendOnly
+                BEFORE UPDATE OR DELETE ON \"ProcurementLifecycleEvents\"
+                FOR EACH ROW EXECUTE FUNCTION prevent_procurement_lifecycle_event_mutation();
+            ");
+
             migrationBuilder.CreateIndex(
                 name: "UX_ProcurementLifecycleEvent_TenderSequence",
                 table: "ProcurementLifecycleEvents",
@@ -70,6 +86,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql(@"DROP TRIGGER IF EXISTS TR_ProcurementLifecycleEvents_AppendOnly ON \"ProcurementLifecycleEvents\"; DROP FUNCTION IF EXISTS prevent_procurement_lifecycle_event_mutation();");
             migrationBuilder.DropTable(name: "ProcurementLifecycleEvents");
         }
     }
