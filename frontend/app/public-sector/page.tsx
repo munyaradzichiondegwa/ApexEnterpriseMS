@@ -51,13 +51,15 @@ export default function PublicSectorPage() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [newFund, setNewFund] = useState({ code: "", name: "", level: "Vote", financialYear: year, appropriationAmount: 0, carriedForward: 0 });
-  const [newTender, setNewTender] = useState({ title: "", specifications: "", submissionDeadline: "" });
+  const [newTender, setNewTender] = useState({ title: "", specifications: "", submissionDeadline: "", gazettePublicationDate: "", procurementScope: "NationalOnly" });
+  const [procurementCalendars, setProcurementCalendars] = useState<any[]>([]);
 
   function load() {
     api.get(`/public-sector/fund-centres?year=${year}`).then((r) => setFundCentres(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/gl/accounts").then((r) => setBudgetAccounts(r.data.filter((a: any) => a.isActive))).catch(() => {});
     api.get(`/public-sector/fund-centres/utilization?year=${year}`).then((r) => setUtilization(r.data)).catch(() => {});
     api.get("/public-sector/tenders").then((r) => setTenders(r.data)).catch(() => {});
+    api.get("/public-sector/procurement-calendars").then((r) => setProcurementCalendars(r.data)).catch(() => {});
     api.get("/public-sector/asset-verification/batches").then((r) => setBatches(r.data)).catch(() => {});
   }
   useEffect(load, []);
@@ -613,7 +615,10 @@ export default function PublicSectorPage() {
   async function createTender(e: React.FormEvent) {
     e.preventDefault();
     try {
-      await api.post("/public-sector/tenders", newTender);
+      await api.post("/public-sector/tenders", {
+        ...newTender,
+        submissionDeadline: newTender.submissionDeadline,
+      });
       setMsg("Tender notice created.");
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
@@ -678,21 +683,61 @@ export default function PublicSectorPage() {
       )}
 
       {tab === "tenders" && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 card overflow-x-auto">
-            <table className="table-base">
-              <thead><tr><th>Tender #</th><th>Title</th><th>Deadline</th><th>Status</th><th>Bids</th></tr></thead>
-              <tbody>{tenders.map((t: any) => (<tr key={t.id}><td className="font-mono">{t.tenderNo}</td><td>{t.title}</td><td>{new Date(t.submissionDeadline).toLocaleString()}</td><td>{t.status}</td><td>{t.bids?.length ?? 0}</td></tr>))}</tbody>
-            </table>
+        <div className="space-y-5">
+          <section className="card space-y-3">
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <div>
+                <h2 className="font-semibold">Zimbabwe statutory holiday calendars</h2>
+                <p className="text-xs text-slate-500">Calendars are versioned. One user creates a draft; a different authorised user must approve it before deadline calculations can use it.</p>
+              </div>
+              <button type="button" className="btn-secondary" onClick={async () => {
+                setError(null);
+                try {
+                  await api.post("/public-sector/procurement-calendars/seed-2026");
+                  setMsg("2026 calendar draft created. A different authorised user must approve it.");
+                  load();
+                } catch (err) { setError(extractErrorMessage(err)); }
+              }}>Create 2026 calendar draft</button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="table-base">
+                <thead><tr><th>Year</th><th>Version</th><th>Holidays</th><th>Source</th><th>Status</th><th></th></tr></thead>
+                <tbody>{procurementCalendars.map((calendar: any) => (
+                  <tr key={`${calendar.year}-${calendar.version}`}>
+                    <td>{calendar.year}</td><td>{calendar.version}</td><td>{calendar.holidays?.length ?? 0}</td>
+                    <td>{calendar.sourceReference}</td><td>{calendar.status}</td>
+                    <td>{calendar.status === "Draft" && <button type="button" className="btn-secondary" onClick={async () => {
+                      setError(null);
+                      try {
+                        await api.post(`/public-sector/procurement-calendars/${calendar.year}/${calendar.version}/approve`);
+                        setMsg("Calendar approved. Approval requires a different user from the creator.");
+                        load();
+                      } catch (err) { setError(extractErrorMessage(err)); }
+                    }}>Approve</button>}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <p className="text-xs text-slate-500">No calendar is automatically assumed for 2027 or later. Add the complete dates from the relevant Government Gazette and statutory instruments, with their source references, then obtain independent approval. If a deadline crosses into a year without an approved calendar, creation is blocked.</p>
+          </section>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 card overflow-x-auto">
+              <table className="table-base">
+                <thead><tr><th>Tender #</th><th>Title</th><th>Deadline</th><th>Status</th><th>Bids</th></tr></thead>
+                <tbody>{tenders.map((t: any) => (<tr key={t.id}><td className="font-mono">{t.tenderNo}</td><td>{t.title}</td><td>{new Date(t.submissionDeadline).toLocaleString()}</td><td>{t.status}</td><td>{t.bids?.length ?? 0}</td></tr>))}</tbody>
+              </table>
+            </div>
+            <form onSubmit={createTender} className="card space-y-3 h-fit">
+              <h2 className="font-semibold">New Competitive Tender Notice</h2>
+              <div><label className="label">Title</label><input className="input" required value={newTender.title} onChange={(e) => setNewTender({ ...newTender, title: e.target.value })} /></div>
+              <div><label className="label">Specifications</label><textarea className="input" value={newTender.specifications} onChange={(e) => setNewTender({ ...newTender, specifications: e.target.value })} /></div>
+              <div><label className="label">Procurement scope</label><select className="input" value={newTender.procurementScope} onChange={(e) => setNewTender({ ...newTender, procurementScope: e.target.value })}><option value="NationalOnly">National bidders (20 working days)</option><option value="NationalAndInternational">National and international bidders (40 working days)</option></select></div>
+              <div><label className="label">Gazette publication date</label><input className="input" type="date" required value={newTender.gazettePublicationDate} onChange={(e) => setNewTender({ ...newTender, gazettePublicationDate: e.target.value })} /></div>
+              <div><label className="label">Proposed closing date and time (Zimbabwe time, UTC+02:00)</label><input className="input" type="datetime-local" required value={newTender.submissionDeadline} onChange={(e) => setNewTender({ ...newTender, submissionDeadline: e.target.value })} /></div>
+              <button className="btn-primary w-full">Publish Tender</button>
+              <p className="text-xs text-slate-500">The server calculates the minimum closing date from the Gazette publication date and approved calendar versions. Weekends and gazetted public holidays are excluded; a missing future-year calendar blocks creation.</p>
+            </form>
           </div>
-          <form onSubmit={createTender} className="card space-y-3 h-fit">
-            <h2 className="font-semibold">New Tender Notice</h2>
-            <div><label className="label">Title</label><input className="input" required value={newTender.title} onChange={(e) => setNewTender({ ...newTender, title: e.target.value })} /></div>
-            <div><label className="label">Specifications</label><textarea className="input" value={newTender.specifications} onChange={(e) => setNewTender({ ...newTender, specifications: e.target.value })} /></div>
-            <div><label className="label">Submission Deadline</label><input className="input" type="datetime-local" required value={newTender.submissionDeadline} onChange={(e) => setNewTender({ ...newTender, submissionDeadline: e.target.value })} /></div>
-            <button className="btn-primary w-full">Publish Tender</button>
-            <p className="text-xs text-slate-400">Bids submitted after the deadline are rejected automatically by the server clock.</p>
-          </form>
         </div>
       )}
 
