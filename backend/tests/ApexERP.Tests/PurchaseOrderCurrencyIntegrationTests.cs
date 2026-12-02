@@ -1,0 +1,85 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class PurchaseOrderCurrencyIntegrationTests
+{
+    private static async Task<(Guid CompanyId, Guid SupplierId, Guid PurchaseOrderId)> SeedAsync(
+        TestDb db, string? purchaseOrderCurrency)
+    {
+        var companyId = Guid.NewGuid();
+        var vendorId = Guid.NewGuid();
+        var supplierId = Guid.NewGuid();
+        var purchaseOrderId = Guid.NewGuid();
+        await using var seed = db.NewContext(companyId);
+        seed.Companies.Add(new Company
+        {
+            Id = companyId, Name = "PO currency AP test",
+            BaseCurrency = "USD", FunctionalCurrency = "USD"
+        });
+        seed.Vendors.Add(new Vendor
+        {
+            Id = vendorId, CompanyId = companyId, Code = "PO-CUR-V",
+            Name = "PO Currency Vendor", Currency = "USD"
+        });
+        seed.Suppliers.Add(new Supplier
+        {
+            Id = supplierId, CompanyId = companyId, Code = "PO-CUR-S",
+            Name = "PO Currency Supplier", Currency = "USD"
+        });
+        seed.PurchaseOrders.Add(new PurchaseOrder
+        {
+            Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
+            PoNo = "PO-CUR-001", IssueDate = new DateTime(2026, 12, 1),
+            Status = PurchaseOrderStatus.Approved, Total = 100m,
+            Currency = purchaseOrderCurrency
+        });
+        await seed.SaveChangesAsync();
+        return (companyId, supplierId, purchaseOrderId);
+    }
+
+    private static ApService CreateService(ApexERP.Infrastructure.Data.ApexErpDbContext db)
+    {
+        var audit = new AuditService(db);
+        var gl = new GlPostingService(db, audit, new JournalControlOptions());
+        return new ApService(db, gl);
+    }
+
+    [PostgresFact]
+    public async Task AP_capture_rejects_currency_that_differs_from_the_linked_purchase_order()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, "USD");
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var service = CreateService(ctx);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(seeded.CompanyId, seeded.SupplierId,
+                new DateTime(2026, 12, 2), "ZWL", 1m,
+                Array.Empty<ApInvoiceLineRequest>(), purchaseOrderId: seeded.PurchaseOrderId));
+
+        Assert.Contains("must match the immutable purchase-order currency", error.Message);
+        Assert.Empty(await ctx.ApInvoices.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task AP_capture_rejects_a_legacy_purchase_order_with_unreconciled_currency()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedAsync(db, null);
+        await using var ctx = db.NewContext(seeded.CompanyId);
+        var service = CreateService(ctx);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateInvoiceAsync(seeded.CompanyId, seeded.SupplierId,
+                new DateTime(2026, 12, 2), "USD", 1m,
+                Array.Empty<ApInvoiceLineRequest>(), purchaseOrderId: seeded.PurchaseOrderId));
+
+        Assert.Contains("no verified currency", error.Message);
+        Assert.Empty(await ctx.ApInvoices.ToListAsync());
+    }
+}
