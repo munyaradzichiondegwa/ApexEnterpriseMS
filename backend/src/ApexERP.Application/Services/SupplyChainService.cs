@@ -25,6 +25,15 @@ namespace ApexERP.Application.Services
         public async Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
             DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null, Guid? grantId = null, CancellationToken ct = default)
         {
+            if (lines == null) throw new ArgumentNullException(nameof(lines));
+            var requestedLines = lines.ToList();
+            if (requestedLines.Count == 0)
+                throw new InvalidOperationException("A purchase order must contain at least one line.");
+            if (requestedLines.Any(line => line.InventoryItemId == Guid.Empty || line.Quantity <= 0m || line.UnitCost < 0m))
+                throw new InvalidOperationException("Purchase-order lines require an inventory item, positive quantity and non-negative unit cost.");
+            if (expectedDelivery.HasValue && expectedDelivery.Value.Date < issueDate.Date)
+                throw new InvalidOperationException("Expected delivery cannot be earlier than the purchase-order issue date.");
+
             var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == vendorId && v.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Vendor not found.");
             var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
@@ -36,7 +45,7 @@ namespace ApexERP.Application.Services
                 !string.Equals(poCurrency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("A public-sector purchase order linked to a fund centre must be denominated in the company's functional currency. Foreign-currency procurement requires an approved FX commitment workflow.");
 
-            var lineEntities = lines.Select(l => new PurchaseOrderLine
+            var lineEntities = requestedLines.Select(l => new PurchaseOrderLine
             {
                 InventoryItemId = l.InventoryItemId,
                 QuantityOrdered = l.Quantity,
