@@ -54,14 +54,14 @@ namespace ApexERP.Infrastructure.Data.Migrations
                 CREATE OR REPLACE FUNCTION prevent_procurement_lifecycle_event_mutation()
                 RETURNS trigger
                 LANGUAGE plpgsql
-                AS $
+                AS $function$
                 BEGIN
                     RAISE EXCEPTION 'Procurement lifecycle events are append-only';
                 END;
-                $;
+                $function$;
 
                 CREATE TRIGGER TR_ProcurementLifecycleEvents_AppendOnly
-                BEFORE UPDATE OR DELETE ON \"ProcurementLifecycleEvents\"
+                BEFORE UPDATE OR DELETE ON ""ProcurementLifecycleEvents""
                 FOR EACH ROW EXECUTE FUNCTION prevent_procurement_lifecycle_event_mutation();
             ");
 
@@ -86,7 +86,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.Sql(@"DROP TRIGGER IF EXISTS TR_ProcurementLifecycleEvents_AppendOnly ON \"ProcurementLifecycleEvents\"; DROP FUNCTION IF EXISTS prevent_procurement_lifecycle_event_mutation();");
+            migrationBuilder.Sql(@"DROP TRIGGER IF EXISTS TR_ProcurementLifecycleEvents_AppendOnly ON ""ProcurementLifecycleEvents""; DROP FUNCTION IF EXISTS prevent_procurement_lifecycle_event_mutation();");
             migrationBuilder.DropTable(name: "ProcurementLifecycleEvents");
         }
     }
