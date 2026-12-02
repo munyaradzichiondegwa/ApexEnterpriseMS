@@ -263,6 +263,24 @@ namespace ApexERP.Domain.Entities
         public DateTime? ReleasedDate { get; set; }
     }
 
+
+
+    /// <summary>Append-only history of public-sector commitment creation, realisation, release and cancellation.
+    /// This register preserves each encumbrance movement without rewriting the original commitment amount.</summary>
+    public class CommitmentLedgerEntry : TenantEntity
+    {
+        public Guid CommitmentId { get; set; }
+        public long Sequence { get; set; }
+        public string EventType { get; set; } = string.Empty;
+        public decimal AmountDelta { get; set; }
+        public decimal RealisedAmountDelta { get; set; }
+        public decimal OutstandingAmount { get; set; }
+        public string Reason { get; set; } = string.Empty;
+        public string SourceReference { get; set; } = string.Empty;
+        public Guid ActorId { get; set; }
+        public DateTime OccurredAtUtc { get; set; }
+    }
+
     /// <summary>PPDPA-compliant e-tendering: tender notice with specs and a hard submission deadline.
     /// Bid timestamping and late-rejection are real, server-side logic (no external portal needed
     /// for that mechanic to be genuine) -- what remains a placeholder is a polished public vendor
