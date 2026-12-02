@@ -4267,6 +4267,15 @@ namespace ApexERP.Application.Services
             var originalBatch = originalEvidence.Batch;
             var reversal = reversalEvidence.Transaction;
             var reversalBatch = reversalEvidence.Batch;
+            var budgetVersion = await _db.PublicSectorBudgetVersions.FirstOrDefaultAsync(x =>
+                x.Id == budgetVersionId && x.CompanyId == companyId, ct);
+            if (budgetVersion == null ||
+                original.TransactionDate < budgetVersion.PeriodStart ||
+                original.TransactionDate >= budgetVersion.PeriodEnd ||
+                reversal.TransactionDate < budgetVersion.PeriodStart ||
+                reversal.TransactionDate >= budgetVersion.PeriodEnd ||
+                reversal.TransactionDate < original.TransactionDate)
+                throw new InvalidOperationException("A source-linked cashbook reversal must occur within the same budget reporting period as its original transaction; cross-period reversal treatment requires a separately approved workflow.");
 
             if (original.IsReversal || !reversal.IsReversal ||
                 !string.Equals(reversal.OriginalTransactionId, original.ExternalTransactionId, StringComparison.Ordinal) ||
