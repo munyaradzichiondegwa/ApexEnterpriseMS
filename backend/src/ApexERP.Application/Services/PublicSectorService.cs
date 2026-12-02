@@ -3386,6 +3386,29 @@ namespace ApexERP.Application.Services
             return fc;
         }
 
+        private async Task AppendCommitmentLedgerEntryAsync(Commitment commitment, string eventType,
+            decimal amountDelta, decimal realisedAmountDelta, decimal outstandingAmount,
+            string reason, string sourceReference, Guid actorId, CancellationToken ct)
+        {
+            var sequence = (await _db.CommitmentLedgerEntries
+                .Where(x => x.CompanyId == commitment.CompanyId && x.CommitmentId == commitment.Id)
+                .Select(x => (long?)x.Sequence).MaxAsync(ct) ?? 0L) + 1L;
+            _db.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+            {
+                CompanyId = commitment.CompanyId,
+                CommitmentId = commitment.Id,
+                Sequence = sequence,
+                EventType = eventType,
+                AmountDelta = amountDelta,
+                RealisedAmountDelta = realisedAmountDelta,
+                OutstandingAmount = outstandingAmount,
+                Reason = reason,
+                SourceReference = sourceReference,
+                ActorId = actorId,
+                OccurredAtUtc = DateTime.UtcNow
+            });
+        }
+
         /// <summary>Creates an encumbrance against a fund centre when a PO is approved. Blocks the
         /// commitment (unless overridden) if it would exceed available budget.</summary>
         public async Task<Commitment> CommitAsync(Guid companyId, Guid fundCentreId, Guid purchaseOrderId, decimal amount,
@@ -3442,6 +3465,9 @@ namespace ApexERP.Application.Services
                     CommittedDate = DateTime.UtcNow
                 };
                 _db.Commitments.Add(commitment);
+                await AppendCommitmentLedgerEntryAsync(commitment, "Created", amount, 0m, amount,
+                    allowOverride ? $"Approved budget override: {overrideReason!.Trim()}" : "Approved purchase order commitment",
+                    purchaseOrder.PoNo, actorId, token);
                 _audit.Record(companyId, actorId, allowOverride ? "BudgetCommitment.Override" : "BudgetCommitment.Created",
                     "PublicSector", nameof(Commitment), commitment.Id,
                     new { utilisation.Available, utilisation.Commitments, utilisation.Actuals },
@@ -3479,6 +3505,9 @@ namespace ApexERP.Application.Services
                     commitment.Status = CommitmentStatus.Released;
                     commitment.ReleasedDate = DateTime.UtcNow;
                 }
+                await AppendCommitmentLedgerEntryAsync(commitment, "Realised", 0m, realisedAmount,
+                    commitment.Status == CommitmentStatus.Active ? commitment.Amount - commitment.RealisedAmount : 0m,
+                    "Posted AP invoice realisation", commitment.PurchaseOrderId.ToString("D"), _db.CurrentUserId, token);
                 _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.Realised", "PublicSector",
                     nameof(Commitment), commitment.Id,
                     new { previousRealisedAmount },
@@ -3535,6 +3564,8 @@ namespace ApexERP.Application.Services
             var previousRealisedAmount = commitment.RealisedAmount;
             commitment.Status = CommitmentStatus.Released;
             commitment.ReleasedDate = DateTime.UtcNow;
+            await AppendCommitmentLedgerEntryAsync(commitment, "Released", 0m, 0m, 0m,
+                reason, commitment.PurchaseOrderId.ToString("D"), _db.CurrentUserId, ct);
             _audit.Record(commitment.CompanyId, _db.CurrentUserId, "BudgetCommitment.Released", "PublicSector",
                 nameof(Commitment), commitment.Id,
                 new { status = previousStatus, realisedAmount = previousRealisedAmount },
@@ -3566,6 +3597,8 @@ namespace ApexERP.Application.Services
                 var previousStatus = commitment.Status;
                 commitment.Status = CommitmentStatus.Cancelled;
                 commitment.ReleasedDate = DateTime.UtcNow;
+                await AppendCommitmentLedgerEntryAsync(commitment, "Cancelled", 0m, 0m, 0m,
+                    "Purchase order cancellation", commitment.PurchaseOrderId.ToString("D"), _db.CurrentUserId, token);
                 _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.Cancelled", "PublicSector",
                     nameof(Commitment), commitment.Id,
                     new { status = previousStatus, realisedAmount = commitment.RealisedAmount },
