@@ -130,6 +130,7 @@ namespace ApexERP.Tests
                         IssueDate = new DateTime(2026, 1, 1),
                         Status = PurchaseOrderStatus.Draft,
                         Total = 125m,
+                        Currency = "USD",
                         FundCentreId = fundCentreId
                     },
                     new PurchaseOrder
@@ -141,6 +142,7 @@ namespace ApexERP.Tests
                         IssueDate = new DateTime(2026, 1, 2),
                         Status = PurchaseOrderStatus.Draft,
                         Total = 80m,
+                        Currency = "USD",
                         FundCentreId = fundCentreId
                     });
                 await seed.SaveChangesAsync();
@@ -300,7 +302,7 @@ namespace ApexERP.Tests
                 {
                     Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-OVERRIDE",
                     IssueDate = new DateTime(2026, 1, 1), Status = PurchaseOrderStatus.Approved,
-                    Total = 125m, FundCentreId = fundCentreId
+                    Total = 125m, Currency = "USD", FundCentreId = fundCentreId
                 });
                 seed.ApprovalChains.Add(new ApprovalChain
                 {
@@ -633,7 +635,7 @@ namespace ApexERP.Tests
                 {
                     Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
                     PoNo = "PO-REPORT", IssueDate = new DateTime(2026, 2, 1),
-                    Status = PurchaseOrderStatus.Approved, Total = 60m, FundCentreId = programId
+                    Status = PurchaseOrderStatus.Approved, Total = 60m, Currency = "USD", FundCentreId = programId
                 });
                 seed.GlAccounts.AddRange(
                     new GlAccount
@@ -3827,7 +3829,7 @@ namespace ApexERP.Tests
                 {
                     Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
                     PoNo = "PO-LEDGER-001", IssueDate = new DateTime(2026, 1, 1),
-                    Status = PurchaseOrderStatus.Approved, Total = 100m,
+                    Status = PurchaseOrderStatus.Approved, Total = 100m, Currency = "USD",
                     FundCentreId = fundCentreId
                 });
                 await seed.SaveChangesAsync();
@@ -3898,6 +3900,48 @@ namespace ApexERP.Tests
                 var tenantFailure = await Assert.ThrowsAsync<DbUpdateException>(() => foreignTenant.SaveChangesAsync());
                 Assert.IsType<PostgresException>(tenantFailure.InnerException);
             }
+        }
+
+
+        [PostgresFact]
+        public async Task Public_sector_commitment_rejects_functional_currency_without_base_currency_fx_provenance()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var purchaseOrderId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Foreign Functional Currency MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "ZWG", IsPublicSectorEntity = true
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "FX-VOTE",
+                    Name = "FX Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = purchaseOrderId, CompanyId = companyId, VendorId = Guid.NewGuid(),
+                    PoNo = "PO-FX-UNPROVEN", IssueDate = new DateTime(2026, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 100m,
+                    Currency = "ZWG", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId);
+            var service = new PublicSectorService(ctx, new AuditService(ctx));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CommitAsync(companyId, fundCentreId, purchaseOrderId, 100m,
+                    false, null, Guid.NewGuid()));
+            Assert.Contains("base currency", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(await ctx.Commitments.Where(x => x.PurchaseOrderId == purchaseOrderId).ToListAsync());
+            Assert.Empty(await ctx.CommitmentLedgerEntries.Where(x => x.SourceReference == "PO-FX-UNPROVEN").ToListAsync());
         }
 
 
