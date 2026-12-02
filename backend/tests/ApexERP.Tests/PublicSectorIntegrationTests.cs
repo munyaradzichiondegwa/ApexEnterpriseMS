@@ -3576,13 +3576,41 @@ namespace ApexERP.Tests
             Assert.False(standstillStatus.StandstillPeriodExpired);
             Assert.NotEmpty(standstillStatus.Blockers);
 
+            var challengeEvent = await lifecycle.RecordChallengeAsync(companyId, tenderId,
+                otherVendorId, "CHALLENGE-001", DateTime.UtcNow,
+                "Challenge to the proposed award evaluation.", "CHALLENGE-FILING-001",
+                makerId, "challenge-filed-001");
+            var pendingChallengeStatus = await lifecycle.GetStandstillStatusAsync(companyId, tenderId);
+            Assert.Equal(1, pendingChallengeStatus.UnresolvedChallengeDeterminationCount);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.DetermineChallengeEffectAsync(companyId, tenderId, challengeEvent.Id,
+                    true, "Interim suspension applies.", "AUTHORITY-ORDER-001",
+                    makerId, "challenge-determination-self"));
+            var challengeDetermination = await lifecycle.DetermineChallengeEffectAsync(companyId, tenderId,
+                challengeEvent.Id, true, "Interim suspension applies.",
+                "AUTHORITY-ORDER-001", reviewerId, "challenge-determination-001");
+            Assert.Equal("ProcurementChallengeDetermined", challengeDetermination.EventType);
+            var activeHoldStatus = await lifecycle.GetStandstillStatusAsync(companyId, tenderId);
+            Assert.Equal(1, activeHoldStatus.ActiveChallengeHoldCount);
+            var liftedHold = await lifecycle.LiftChallengeHoldAsync(companyId, tenderId,
+                challengeEvent.Id, "Competent authority has lifted the interim suspension.",
+                "AUTHORITY-LIFT-001", makerId, "challenge-hold-lifted-001");
+            Assert.Equal("ProcurementChallengeHoldLifted", liftedHold.EventType);
+            var finalStandstillStatus = await lifecycle.GetStandstillStatusAsync(companyId, tenderId);
+            Assert.Equal(1, finalStandstillStatus.ChallengeCount);
+            Assert.Equal(0, finalStandstillStatus.UnresolvedChallengeDeterminationCount);
+            Assert.Equal(0, finalStandstillStatus.ActiveChallengeHoldCount);
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(5, events.Count);
+            Assert.Equal(8, events.Count);
             Assert.Equal("ProposedAwardNoticeIssued", events[0].EventType);
             Assert.Equal("StandstillStarted", events[1].EventType);
             Assert.Equal("StandstillInformationRequestReceived", events[2].EventType);
             Assert.Equal("StandstillInformationRequestDetermined", events[3].EventType);
             Assert.Equal("StandstillInformationResponseSupplied", events[4].EventType);
+            Assert.Equal("ProcurementChallengeFiled", events[5].EventType);
+            Assert.Equal("ProcurementChallengeDetermined", events[6].EventType);
+            Assert.Equal("ProcurementChallengeHoldLifted", events[7].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
