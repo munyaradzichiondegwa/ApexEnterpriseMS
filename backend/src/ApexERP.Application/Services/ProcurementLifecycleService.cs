@@ -142,6 +142,118 @@ public sealed class ProcurementLifecycleService
         }, ct);
     }
 
+    /// <summary>Records receipt of a bidder's section 67(2) information request.
+    /// The request itself does not automatically extend the standstill; an authorised,
+    /// independent determination is required.</summary>
+    public Task<ProcurementLifecycleEvent> RecordInformationRequestAsync(
+        Guid companyId, Guid tenderNoticeId, Guid requestingVendorId, string requestReference,
+        DateTime receivedAtUtc, string evidenceReference, Guid actorId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (requestingVendorId == Guid.Empty || string.IsNullOrWhiteSpace(requestReference) ||
+            string.IsNullOrWhiteSpace(evidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A bidder, request reference, receipt evidence and idempotency key are required.");
+        var receivedAt = NormaliseUtc(receivedAtUtc);
+        if (receivedAt > DateTime.UtcNow.AddMinutes(5))
+            throw new InvalidOperationException("The recorded request receipt time cannot be in the future.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var noticeEvent = events.LastOrDefault(x => x.EventType == "ProposedAwardNoticeIssued")
+                ?? throw new InvalidOperationException("A proposed-award notice must exist before an information request can be recorded.");
+            var notice = JsonSerializer.Deserialize<NoticePayload>(noticeEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The proposed-award notice event is invalid.");
+            if (!notice.Recipients.Any(x => x.VendorId == requestingVendorId))
+                throw new InvalidOperationException("The information request must come from a bidder included in the issued notice recipient snapshot.");
+            if (receivedAt < noticeEvent.EventAtUtc)
+                throw new InvalidOperationException("The information request receipt time cannot precede the proposed-award notice.");
+            var payload = new InformationRequestPayload(1, requestingVendorId, requestReference.Trim(),
+                receivedAt, evidenceReference.Trim());
+            return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationRequestReceived",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Stores an authorised determination of whether an information request legally
+    /// extends the standstill. The decision-maker must be independent of the request recorder.</summary>
+    public Task<ProcurementLifecycleEvent> DetermineInformationRequestEffectAsync(
+        Guid companyId, Guid tenderNoticeId, Guid requestEventId, bool extendsStandstill,
+        string determinationReason, string authorityEvidenceReference, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (requestEventId == Guid.Empty || string.IsNullOrWhiteSpace(determinationReason) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The request, reasoned determination, authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var requestEvent = events.SingleOrDefault(x =>
+                x.Id == requestEventId && x.EventType == "StandstillInformationRequestReceived")
+                ?? throw new InvalidOperationException("The information request event was not found for this tender.");
+            if (requestEvent.ActorId == actorId)
+                throw new InvalidOperationException("The request recorder cannot determine the legal effect of their own request record.");
+            var alreadyDetermined = events.Where(x => x.EventType == "StandstillInformationRequestDetermined")
+                .Select(x => JsonSerializer.Deserialize<InformationRequestDeterminationPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.RequestEventId == requestEventId);
+            if (alreadyDetermined)
+                throw new InvalidOperationException("This information request already has a determination; corrections must be recorded as a separately authorised review event.");
+            var payload = new InformationRequestDeterminationPayload(1, requestEventId, extendsStandstill,
+                determinationReason.Trim(), authorityEvidenceReference.Trim());
+            return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationRequestDetermined",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records the evidenced supply of information in response to a bidder request.</summary>
+    public Task<ProcurementLifecycleEvent> RecordInformationResponseSuppliedAsync(
+        Guid companyId, Guid tenderNoticeId, Guid requestEventId, DateTime suppliedAtUtc,
+        string responseReference, string evidenceReference, Guid actorId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (requestEventId == Guid.Empty || string.IsNullOrWhiteSpace(responseReference) ||
+            string.IsNullOrWhiteSpace(evidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The request, response reference, supply evidence and idempotency key are required.");
+        var suppliedAt = NormaliseUtc(suppliedAtUtc);
+        if (suppliedAt > DateTime.UtcNow.AddMinutes(5))
+            throw new InvalidOperationException("The recorded response supply time cannot be in the future.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var requestEvent = events.SingleOrDefault(x =>
+                x.Id == requestEventId && x.EventType == "StandstillInformationRequestReceived")
+                ?? throw new InvalidOperationException("The information request event was not found for this tender.");
+            var request = JsonSerializer.Deserialize<InformationRequestPayload>(requestEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The information request event payload is invalid.");
+            var determinationEvent = events.Where(x => x.EventType == "StandstillInformationRequestDetermined")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<InformationRequestDeterminationPayload>(x.PayloadJson, JsonOptions)))
+                .FirstOrDefault(x => x.Payload?.RequestEventId == requestEventId);
+            if (determinationEvent.Event == null)
+                throw new InvalidOperationException("The legal effect of the information request must be determined before recording the response.");
+            if (determinationEvent.Event.ActorId == actorId)
+                throw new InvalidOperationException("The legal decision-maker cannot be the sole actor recording supply of the response.");
+            if (suppliedAt < request.ReceivedAtUtc)
+                throw new InvalidOperationException("The response supply time cannot precede receipt of the information request.");
+            var alreadySupplied = events.Where(x => x.EventType == "StandstillInformationResponseSupplied")
+                .Select(x => JsonSerializer.Deserialize<InformationResponsePayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.RequestEventId == requestEventId);
+            if (alreadySupplied)
+                throw new InvalidOperationException("A response-supplied event already exists for this request; corrections require a separately evidenced event.");
+            var payload = new InformationResponsePayload(1, requestEventId, suppliedAt,
+                responseReference.Trim(), evidenceReference.Trim());
+            return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationResponseSupplied",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    private static DateTime NormaliseUtc(DateTime value) =>
+        value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+
     public async Task<IReadOnlyList<ProcurementLifecycleEvent>> GetEventsAsync(
         Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
     {
@@ -158,13 +270,14 @@ public sealed class ProcurementLifecycleService
         Guid companyId, Guid tenderNoticeId, string eventType, TPayload payload,
         Guid actorId, string idempotencyKey, CancellationToken ct, DateTime? occurredAt = null)
     {
+        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
         var existing = await _db.ProcurementLifecycleEvents.FirstOrDefaultAsync(x =>
             x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
             x.IdempotencyKey == idempotencyKey, ct);
         if (existing != null)
         {
-            if (existing.EventType != eventType)
-                throw new InvalidOperationException("The idempotency key conflicts with an existing event.");
+            if (existing.EventType != eventType || !string.Equals(existing.PayloadJson, payloadJson, StringComparison.Ordinal))
+                throw new InvalidOperationException("The idempotency key conflicts with an existing event payload.");
             return existing;
         }
 
@@ -175,7 +288,6 @@ public sealed class ProcurementLifecycleService
         var last = priorEvents.LastOrDefault();
         var sequence = (last?.Sequence ?? 0) + 1;
         var previousHash = last?.EventHash ?? string.Empty;
-        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
         var eventAt = occurredAt ?? DateTime.UtcNow;
         var eventId = Guid.NewGuid();
         var canonical = string.Join("|", companyId.ToString("N"), tenderNoticeId.ToString("N"),
@@ -233,6 +345,13 @@ public sealed class ProcurementLifecycleService
             expectedSequence++;
         }
     }
+
+    private sealed record InformationRequestPayload(int SchemaVersion, Guid RequestingVendorId,
+        string RequestReference, DateTime ReceivedAtUtc, string EvidenceReference);
+    private sealed record InformationRequestDeterminationPayload(int SchemaVersion, Guid RequestEventId,
+        bool ExtendsStandstill, string DeterminationReason, string AuthorityEvidenceReference);
+    private sealed record InformationResponsePayload(int SchemaVersion, Guid RequestEventId,
+        DateTime SuppliedAtUtc, string ResponseReference, string EvidenceReference);
 
     private sealed record NoticePayload(int SchemaVersion, Guid WinningBidId, Guid WinningVendorId,
         string NoticeReference, DateOnly IssuedDateZimbabwe, DateOnly MinimumExpiryDate,
