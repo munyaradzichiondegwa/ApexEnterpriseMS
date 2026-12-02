@@ -24,7 +24,8 @@ public sealed class PurchaseOrderCurrencyIntegrationTests
         seed.Vendors.Add(new Vendor
         {
             Id = vendorId, CompanyId = companyId, Code = "PO-CUR-V",
-            Name = "PO Currency Vendor", Currency = "USD", IsApproved = true,\n            TaxClearanceValidTo = new DateTime(2027, 12, 31), RegistrationValidTo = new DateTime(2027, 12, 31)
+            Name = "PO Currency Vendor", Currency = "USD", IsApproved = true,
+            TaxClearanceValidTo = new DateTime(2027, 12, 31), RegistrationValidTo = new DateTime(2027, 12, 31)
         });
         seed.Suppliers.Add(new Supplier
         {
