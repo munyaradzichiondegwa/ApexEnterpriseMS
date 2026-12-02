@@ -111,6 +111,27 @@ The original commitment amount and every prior adjustment must remain reconstruc
 
 
 
+
+### 4.2.3 Confirmed purchase-order denomination defect
+
+Additional source tracing narrows the earlier currency uncertainty to a concrete model defect:
+
+- `Vendor` carries a `Currency` property, but `PurchaseOrder` has no `Currency` or `ExchangeRate` property.
+- `SupplyChainService.CreatePurchaseOrderAsync` calculates each PO line from quantity × unit cost and sums those values into `PurchaseOrder.Total`. It does not load the vendor, compare vendor currency with company functional currency, or capture a denomination/rate on the PO.
+- `SupplyChainService.ApproveAsync` approves the PO without validating its denomination.
+- `PublicSectorService.CommitAsync` commits `PurchaseOrder.Total` as a budget amount. AP posting later realises `ApInvoice.Subtotal × ApInvoice.ExchangeRate` as a base-currency amount.
+- This is not merely missing metadata for contract amendments: it means the PO commitment's denomination is not explicit at the point it is created. A later AP invoice can carry a currency/rate that changes the base-currency amount. No amendment adjustment can safely reconcile that without first defining and enforcing the PO currency and FX snapshot.
+
+Required remediation before contract-to-commitment amendment application:
+
+1. Define PO denomination as an immutable approval-time snapshot (currency, rate, rate source/date and base-currency equivalent), or explicitly restrict public-sector POs to company functional currency and enforce that restriction at creation and approval.
+2. Reconcile legacy approved POs and commitments whose denomination cannot be established. Do not silently infer currency from today's vendor master because that master may have changed since PO approval.
+3. Ensure AP invoice matching validates invoice currency/rate against the PO denomination and applies documented tolerances/variance treatment; do not silently use invoice FX to over-realise the commitment.
+4. Only then enable amendment adjustments and add migration/backfill plus PostgreSQL tests.
+
+Until these controls exist, the financial integration must fail closed; do not apply the contract's revised value directly to `Commitment.Amount`.
+
+
 ### 4.2.2 Purchase-order approval and payment-schedule findings
 
 - `SupplyChainController.ApprovePo` wraps PO approval and commitment creation in one transaction. It calls `SupplyChainService.ApproveAsync`, then creates the commitment for `approved.Total` when a fund centre is present. Amendment financial application must not bypass the approved PO and its existing fund-centre allocation.
