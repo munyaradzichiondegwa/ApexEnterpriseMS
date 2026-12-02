@@ -159,21 +159,26 @@ public sealed class ZimbabweProcurementCalendarService
             _ => throw new InvalidOperationException("Procurement scope must be NationalOnly or NationalAndInternational.")
         };
         var calendars = await GetLatestApprovedCalendarsAsync(companyId, ct);
-        var used = new Dictionary<int, int>();
-        var date = gazettePublicationDate;
-        var remaining = requiredDays;
-        while (remaining > 0)
+        var holidaysByYear = calendars.ToDictionary(
+            x => x.Key,
+            x => (IReadOnlyCollection<DateOnly>)x.Value.Holidays.Select(h => h.Date).ToHashSet());
+        DateOnly minimumClosingDate;
+        try
         {
-            date = date.AddDays(1); // Interpretation Act [Chapter 1:01], section 33(2): exclude the triggering day.
-            if (date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
-            if (!calendars.TryGetValue(date.Year, out var calendar))
-                throw new InvalidOperationException($"No approved, complete Zimbabwe public-holiday calendar is available for {date.Year}; deadline calculation is blocked.");
-            used[date.Year] = calendar.Version;
-            if (calendar.Holidays.Any(h => h.Date == date)) continue;
-            remaining--;
+            minimumClosingDate = ZimbabweProcurementWorkingDayCalculator.AddWorkingDays(
+                gazettePublicationDate, requiredDays, holidaysByYear);
         }
-        return new ZimbabweProcurementDeadline(date, requiredDays,
-            used.OrderBy(x => x.Key).Select(x => new ZimbabweProcurementCalendarVersion(x.Key, x.Value)).ToList());
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidOperationException($"Deadline calculation is blocked: {ex.Message}", ex);
+        }
+
+        var usedVersions = Enumerable.Range(gazettePublicationDate.Year,
+                minimumClosingDate.Year - gazettePublicationDate.Year + 1)
+            .Where(year => calendars.ContainsKey(year))
+            .Select(year => new ZimbabweProcurementCalendarVersion(year, calendars[year].Version))
+            .ToList();
+        return new ZimbabweProcurementDeadline(minimumClosingDate, requiredDays, usedVersions);
     }
 
     public async Task EnsureWorkingClosingDateAsync(Guid companyId, DateOnly closingDate, CancellationToken ct = default)
