@@ -479,10 +479,13 @@ namespace ApexERP.API.Controllers
 
         [HttpGet("commitments/{id:guid}/ledger")]
         [HasPermission(Permissions.ReportsFinancialRead)]
-        public async Task<IActionResult> GetCommitmentLedger(Guid id, CancellationToken ct)
+        public async Task<IActionResult> GetCommitmentLedger(Guid id, [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 100, CancellationToken ct = default)
         {
-            try { return Ok(await _publicSector.GetCommitmentLedgerAsync(CompanyId, id, ct)); }
-            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+            try { return Ok(await _publicSector.GetCommitmentLedgerAsync(CompanyId, id, ct, page, pageSize)); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("Commitment not found", StringComparison.Ordinal))
+            { return NotFound(new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
         /// <summary>Vote/program/sub-program expenditure reconciled to posted general-ledger actuals.</summary>
