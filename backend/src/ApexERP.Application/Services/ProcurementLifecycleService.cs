@@ -23,6 +23,12 @@ public sealed record ProposedAwardNoticeResult(
     int MinimumWorkingDays,
     IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions,
     int RecipientCount);
+public sealed record ProcurementAwardPublicationStatus(
+    Guid TenderNoticeId, DateOnly AwardDateZimbabwe, DateOnly PublicationDueDate,
+    bool PublicationRecorded, bool AuthorityCopySubmitted, bool IndependentlyReviewed,
+    bool ReviewAccepted, bool IsOverdue, bool IsComplete, bool IsLate,
+    IReadOnlyList<string> Blockers);
+
 public sealed record ProcurementStandstillStatus(
     Guid TenderNoticeId,
     DateOnly NoticeIssuedDateZimbabwe,
@@ -561,9 +567,148 @@ public sealed class ProcurementLifecycleService
         }, ct);
     }
 
+    /// <summary>
+    /// Records both section 68 publication duties as one immutable evidence snapshot:
+    /// publication in the same manner as the original procurement notice, and transmission
+    /// of a copy to the Authority. The deadline is one calendar month after the recorded
+    /// award decision date in Zimbabwe, not a fixed 30-day duration.
+    /// </summary>
+    public Task<ProcurementLifecycleEvent> RecordAwardPublicationAsync(
+        Guid companyId, Guid tenderNoticeId, DateTime publishedAtUtc, string publicationChannel,
+        string publicationReference, string publicationEvidenceReference, string publishedContentSha256,
+        string? publicUrl, bool sameMannerAsOriginalConfirmed, DateTime authorityCopySentAtUtc,
+        string authoritySubmissionReference, string authoritySubmissionEvidenceReference,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(publicationChannel) ||
+            string.IsNullOrWhiteSpace(publicationReference) ||
+            string.IsNullOrWhiteSpace(publicationEvidenceReference) ||
+            !IsSha256(publishedContentSha256) ||
+            !sameMannerAsOriginalConfirmed ||
+            string.IsNullOrWhiteSpace(authoritySubmissionReference) ||
+            string.IsNullOrWhiteSpace(authoritySubmissionEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("Publication channel, reference, evidence, SHA-256 content digest, same-manner confirmation and Authority-copy submission evidence are required.");
+
+        var publishedAt = NormaliseUtc(publishedAtUtc);
+        var authoritySentAt = NormaliseUtc(authorityCopySentAtUtc);
+        var now = NormaliseUtc(_utcNow());
+        if (publishedAt > now.AddMinutes(5) || authoritySentAt > now.AddMinutes(5))
+            throw new InvalidOperationException("Publication and Authority-copy submission timestamps cannot be in the future.");
+        if (authoritySentAt < publishedAt)
+            throw new InvalidOperationException("The copy sent to the Authority cannot predate publication of the award notice.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
+                ?? throw new InvalidOperationException("The immutable tender award decision is missing; publication deadline cannot be calculated safely.");
+            var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
+            var dueDate = awardDate.AddMonths(1);
+            var publishedDate = DateOnly.FromDateTime(publishedAt.AddHours(2));
+            var authorityDate = DateOnly.FromDateTime(authoritySentAt.AddHours(2));
+            if (publishedDate < awardDate || authorityDate < awardDate)
+                throw new InvalidOperationException("Publication evidence cannot predate the recorded tender award decision.");
+            if (events.Any(x => x.EventType == "ProcurementAwardPublicationRecorded"))
+                throw new InvalidOperationException("Award publication evidence is already recorded; corrections require a separately reviewed correction event.");
+
+            var payload = new AwardPublicationPayload(1, award.Id, award.EventAtUtc,
+                awardDate, dueDate, publishedAt, publicationChannel.Trim(),
+                publicationReference.Trim(), publicationEvidenceReference.Trim(),
+                publishedContentSha256.Trim().ToLowerInvariant(), publicUrl?.Trim(),
+                sameMannerAsOriginalConfirmed, authoritySentAt,
+                authoritySubmissionReference.Trim(), authoritySubmissionEvidenceReference.Trim());
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementAwardPublicationRecorded", payload, actorId, idempotencyKey, token);
+            _audit.Record(companyId, actorId, "Procurement.AwardPublicationRecorded", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { row.Id, AwardDateZimbabwe = awardDate, PublicationDueDate = dueDate,
+                    PublishedAtUtc = publishedAt, AuthorityCopySentAtUtc = authoritySentAt,
+                    PublicationChannel = payload.PublicationChannel, payload.PublicationReference });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
+    /// <summary>Independently reviews the immutable publication and Authority-submission evidence.</summary>
+    public Task<ProcurementLifecycleEvent> ReviewAwardPublicationAsync(
+        Guid companyId, Guid tenderNoticeId, Guid publicationEventId, bool accepted,
+        string reviewReason, string reviewerAuthorityEvidenceReference, Guid reviewerId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (publicationEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
+            string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("Publication event, reasoned review, reviewer authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var publication = events.SingleOrDefault(x =>
+                x.Id == publicationEventId && x.EventType == "ProcurementAwardPublicationRecorded")
+                ?? throw new InvalidOperationException("The award-publication evidence event was not found.");
+            if (publication.ActorId == reviewerId)
+                throw new InvalidOperationException("The publication recorder cannot review their own publication evidence.");
+            if (events.Any(x => x.EventType == "ProcurementAwardPublicationReviewed"))
+                throw new InvalidOperationException("Publication evidence already has an independent determination; a correction/review event must be separately authorised.");
+            var payload = new AwardPublicationReviewPayload(1, publicationEventId, accepted,
+                reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementAwardPublicationReviewed", payload, reviewerId, idempotencyKey, token);
+            _audit.Record(companyId, reviewerId, "Procurement.AwardPublicationReviewed", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { row.Id, PublicationEventId = publicationEventId, Accepted = accepted });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
+    public async Task<ProcurementAwardPublicationStatus> GetAwardPublicationStatusAsync(
+        Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
+            ?? throw new InvalidOperationException("The immutable tender award decision is missing; publication deadline cannot be calculated safely.");
+        var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
+        var dueDate = awardDate.AddMonths(1);
+        var publicationEvent = events.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationRecorded");
+        var reviewEvent = events.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationReviewed");
+        AwardPublicationPayload? publication = publicationEvent == null ? null :
+            JsonSerializer.Deserialize<AwardPublicationPayload>(publicationEvent.PayloadJson, JsonOptions);
+        AwardPublicationReviewPayload? review = reviewEvent == null ? null :
+            JsonSerializer.Deserialize<AwardPublicationReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
+        var blockers = new List<string>();
+        if (publication == null) blockers.Add("Award notice publication and Authority-copy submission have not both been evidenced.");
+        if (review == null) blockers.Add("Independent review of publication evidence is outstanding.");
+        else if (!review.Accepted) blockers.Add("Publication evidence was not accepted by the independent reviewer.");
+        var today = DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2));
+        var overdue = today > dueDate && (publication == null ||
+            DateOnly.FromDateTime(publication.PublishedAtUtc.AddHours(2)) > dueDate ||
+            DateOnly.FromDateTime(publication.AuthorityCopySentAtUtc.AddHours(2)) > dueDate);
+        var complete = publication != null && review?.Accepted == true;
+        var late = publication != null &&
+            (DateOnly.FromDateTime(publication.PublishedAtUtc.AddHours(2)) > dueDate ||
+             DateOnly.FromDateTime(publication.AuthorityCopySentAtUtc.AddHours(2)) > dueDate);
+        if (overdue) blockers.Add("The section 68 one-month publication deadline has passed without both obligations being completed on time.");
+        if (late) blockers.Add("One or both section 68 publication obligations were completed after the recorded deadline; the late-publication exception is retained.");
+        return new ProcurementAwardPublicationStatus(tenderNoticeId, awardDate, dueDate,
+            publication != null, publication != null, review != null, review?.Accepted == true,
+            overdue, complete, late, blockers);
+    }
+
     private static bool IsSha256(string value) =>
         value != null && value.Length == 64 && value.All(Uri.IsHexDigit);
 
+    private sealed record AwardPublicationPayload(int SchemaVersion, Guid AwardEventId,
+        DateTime AwardedAtUtc, DateOnly AwardDateZimbabwe, DateOnly PublicationDueDate,
+        DateTime PublishedAtUtc, string PublicationChannel, string PublicationReference,
+        string PublicationEvidenceReference, string PublishedContentSha256, string? PublicUrl,
+        bool SameMannerAsOriginalConfirmed, DateTime AuthorityCopySentAtUtc,
+        string AuthoritySubmissionReference, string AuthoritySubmissionEvidenceReference);
+    private sealed record AwardPublicationReviewPayload(int SchemaVersion, Guid PublicationEventId,
+        bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
     private sealed record ContractDraftPayload(int SchemaVersion, Guid WinningBidId, Guid WinningVendorId,
         string ContractReference, int ContractVersion, string DocumentSha256, decimal ContractValue,
         string Currency, DateOnly ContractStartDate, DateOnly ContractEndDate, decimal RequiredSecurityAmount);
