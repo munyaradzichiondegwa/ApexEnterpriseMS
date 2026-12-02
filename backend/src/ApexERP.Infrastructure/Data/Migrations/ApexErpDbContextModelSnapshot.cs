@@ -6813,6 +6813,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("ApprovedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Currency")
+                        .HasColumnType("character varying(3)");
+
                     b.Property<Guid>("CompanyId")
                         .HasColumnType("uuid");
 
