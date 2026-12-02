@@ -203,6 +203,7 @@ namespace ApexERP.Infrastructure.Data
         public DbSet<ExternalCashbookTransferPair> ExternalCashbookTransferPairs => Set<ExternalCashbookTransferPair>();
         public DbSet<TenderNotice> TenderNotices => Set<TenderNotice>();
         public DbSet<TenderBid> TenderBids => Set<TenderBid>();
+        public DbSet<ProcurementLifecycleEvent> ProcurementLifecycleEvents => Set<ProcurementLifecycleEvent>();
         public DbSet<AssetVerificationBatch> AssetVerificationBatches => Set<AssetVerificationBatch>();
         public DbSet<AssetVerificationScan> AssetVerificationScans => Set<AssetVerificationScan>();
         public DbSet<AssetRevaluation> AssetRevaluations => Set<AssetRevaluation>();
@@ -1281,6 +1282,18 @@ namespace ApexERP.Infrastructure.Data
                 .HasOne<CostCentre>().WithMany().HasForeignKey(a => a.CostCentreId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<Grant>().HasIndex(g => new { g.CompanyId, g.GrantNo }).IsUnique();
             modelBuilder.Entity<TenderNotice>().HasIndex(t => new { t.CompanyId, t.TenderNo }).IsUnique();
+            modelBuilder.Entity<ProcurementLifecycleEvent>()
+                .HasIndex(x => new { x.CompanyId, x.TenderNoticeId, x.Sequence }).IsUnique()
+                .HasDatabaseName("UX_ProcurementLifecycleEvent_TenderSequence");
+            modelBuilder.Entity<ProcurementLifecycleEvent>()
+                .HasIndex(x => new { x.CompanyId, x.TenderNoticeId, x.IdempotencyKey }).IsUnique()
+                .HasDatabaseName("UX_ProcurementLifecycleEvent_Idempotency");
+            modelBuilder.Entity<ProcurementLifecycleEvent>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_ProcurementLifecycleEvent_Sequence", "\"Sequence\" > 0");
+                t.HasCheckConstraint("CK_ProcurementLifecycleEvent_Identity",
+                    "length(trim(\"EventType\")) > 0 AND length(trim(\"IdempotencyKey\")) > 0 AND length(\"EventHash\") = 64 AND (length(\"PreviousEventHash\") = 0 OR length(\"PreviousEventHash\") = 64)");
+            });
             modelBuilder.Entity<Segment>().HasIndex(s => new { s.CompanyId, s.Code }).IsUnique();
         }
 
