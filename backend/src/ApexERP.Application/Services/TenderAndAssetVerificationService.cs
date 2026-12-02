@@ -33,7 +33,7 @@ namespace ApexERP.Application.Services
         decimal ReadOutAmount, string Currency, string? DiscountsOrAlternatives, bool BidSecurityProvided,
         string? BidSecurityForm, string? BidSecurityCurrency, decimal? BidSecurityAmount,
         int CopiesSubmitted, IReadOnlyList<string> EssentialSupportingDocuments, string? OtherParticulars,
-        string? IntegrityEvidenceReference);
+        string? IntegrityEvidenceReference, bool ReadAloud, bool SealedAndIntactConfirmed);
     public sealed record TenderBidOpeningRequest(DateTimeOffset OpenedAt, string OpeningLocation,
         string BiddingDocumentsOpeningClauseReference, string OpeningMethod, string? AuthorityProcedureReference,
         string OpeningOfficerName, IReadOnlyList<TenderBidOpeningWitness> Witnesses,
@@ -395,7 +395,7 @@ namespace ApexERP.Application.Services
                         submitted.BidSecurityProvided, submitted.BidSecurityForm, submitted.BidSecurityCurrency,
                         submitted.BidSecurityAmount, submitted.CopiesSubmitted,
                         submitted.EssentialSupportingDocuments, submitted.OtherParticulars,
-                        submitted.IntegrityEvidenceReference));
+                        submitted.IntegrityEvidenceReference, submitted.ReadAloud, submitted.SealedAndIntactConfirmed));
                 }
 
                 var key = $"{BidOpeningKeyPrefix}{tenderNoticeId:N}";
