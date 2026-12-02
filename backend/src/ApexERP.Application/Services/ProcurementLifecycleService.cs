@@ -810,7 +810,8 @@ public sealed class ProcurementLifecycleService
             commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == commitment.Id, token)
                 ?? throw new InvalidOperationException("The budget commitment no longer exists.");
-            if (commitment.FundCentreId != po.FundCentreId.Value ||
+            if (commitment.PurchaseOrderId != po.Id ||
+                commitment.FundCentreId != po.FundCentreId.Value ||
                 commitment.Amount != po.Total ||
                 commitment.Status != CommitmentStatus.Active ||
                 commitment.RealisedAmount < 0m || commitment.RealisedAmount > commitment.Amount)
