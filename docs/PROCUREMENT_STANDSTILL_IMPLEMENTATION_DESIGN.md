@@ -112,6 +112,16 @@ The original commitment amount and every prior adjustment must remain reconstruc
 
 
 
+### 4.2.3 Explicit contract-to-purchase-order linkage — implementation update (2 December 2026)
+
+The branch now has an evidence-backed, maker-checker linkage workflow exposed through:
+- `POST api/v1/public-sector/tenders/{id}/contracts/purchase-order-link/propose`;
+- `POST api/v1/public-sector/tenders/{id}/contracts/purchase-order-link/review`.
+
+The proposal is appended to the tender's hash-chained procurement event register and records the executed contract event, PO, commitment, awarded vendor, fund centre, contract/PO values and currencies, and approval-authority evidence. A different actor must independently accept or reject it. The proposal and review both re-read the company-scoped PO and commitment, serialize against the existing PO-commitment and commitment locks used by AP/release operations, and reject stale, cross-company, vendor, fund-centre, amount, currency or status mismatches. The contract value is resolved from the latest executed amendment event, not the original draft value. Idempotency remains actor- and payload-bound. A rejected proposal can be replaced; pending or accepted links reserve the PO.
+
+**Deliberate current limitation:** only a one-contract/one-PO linkage is accepted, and the approved PO total must exactly equal the latest executed contract value. Multi-PO or partial allocations are blocked until an independently approved allocation schedule is implemented. This workflow establishes an explicit, reviewed relationship only; it does not change PO totals, commitment amounts, payment schedules or GL balances. No commitment adjustment has yet been posted. The next implementation must introduce a separately approved PO change-order record and an append-only commitment adjustment tied to the accepted link and executed amendment. It must preserve AP realisation, enforce the realised-amount floor, reuse the exact commitment lock, revalidate available budget for increases and use the existing independent budget-override chain where required.
+
 ### 4.2.3 Purchase-order denomination controls — implementation update (2 December 2026)
 
 The branch now contains a first currency-control increment, superseding the earlier finding that purchase orders had no currency field:
