@@ -34,6 +34,8 @@ A timely request that extends the standstill must block contract execution until
 
 The application must not infer that a request is timely or legally extends the period solely from its existence. Capture a reasoned, authorised legal/procurement determination, its decision-maker, evidence and timestamp. Until that determination is recorded, fail closed and prevent contract execution.
 
+**Current runtime boundary:** the branch now records request receipt, a reasoned determination, and response-supply evidence as separate hash-chained events. The request recorder cannot determine their own request; the decision-maker cannot be the sole actor recording response supply. Event retries are payload-bound and idempotent. The runtime does not yet calculate the statutory request window, independently validate legal authority, or enforce these events through a contract-execution gate.
+
 ## 4. Contract and performance security
 
 Contract execution is a separate state from award approval and proposed-award notification. The contract record must be immutable/versioned and include:
