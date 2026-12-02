@@ -32,7 +32,8 @@ namespace ApexERP.Application.Services
     public sealed record TenderBidOpeningEntry(Guid BidId, Guid VendorId, string VendorName,
         decimal ReadOutAmount, string Currency, string? DiscountsOrAlternatives, bool BidSecurityProvided,
         string? BidSecurityForm, string? BidSecurityCurrency, decimal? BidSecurityAmount,
-        int CopiesSubmitted, IReadOnlyList<string> EssentialSupportingDocuments, string? OtherParticulars);
+        int CopiesSubmitted, IReadOnlyList<string> EssentialSupportingDocuments, string? OtherParticulars,
+        string? IntegrityEvidenceReference);
     public sealed record TenderBidOpeningRequest(DateTimeOffset OpenedAt, string OpeningLocation,
         string BiddingDocumentsOpeningClauseReference, string OpeningMethod, string? AuthorityProcedureReference,
         string OpeningOfficerName, IReadOnlyList<TenderBidOpeningWitness> Witnesses,
@@ -347,8 +348,12 @@ namespace ApexERP.Application.Services
                     if (string.IsNullOrWhiteSpace(submitted.Currency) || submitted.Currency.Length != 3 ||
                         submitted.Currency.Any(ch => ch < 'A' || ch > 'Z'))
                         throw new InvalidOperationException("Each bid currency must be a three-letter uppercase currency code.");
-                    if (submitted.CopiesSubmitted < 1 || !submitted.ReadAloud || !submitted.SealedAndIntactConfirmed)
-                        throw new InvalidOperationException("Each bid must be confirmed intact before opening, read aloud, and have its copy count recorded.");
+                    if (submitted.CopiesSubmitted < 1 || !submitted.ReadAloud)
+                        throw new InvalidOperationException("Each bid must be read aloud and have its copy count recorded.");
+                    if (request.OpeningMethod == "Physical" && !submitted.SealedAndIntactConfirmed)
+                        throw new InvalidOperationException("Every physical bid package must be confirmed sealed and intact before opening.");
+                    if (request.OpeningMethod == "Electronic" && string.IsNullOrWhiteSpace(submitted.IntegrityEvidenceReference))
+                        throw new InvalidOperationException("Electronic bids require a recorded integrity-verification evidence reference.");
                     if (submitted.BidSecurityProvided &&
                         (string.IsNullOrWhiteSpace(submitted.BidSecurityForm) ||
                          string.IsNullOrWhiteSpace(submitted.BidSecurityCurrency) ||
@@ -364,7 +369,8 @@ namespace ApexERP.Application.Services
                         bid.PriceAmount, submitted.Currency, submitted.DiscountsOrAlternatives,
                         submitted.BidSecurityProvided, submitted.BidSecurityForm, submitted.BidSecurityCurrency,
                         submitted.BidSecurityAmount, submitted.CopiesSubmitted,
-                        submitted.EssentialSupportingDocuments, submitted.OtherParticulars));
+                        submitted.EssentialSupportingDocuments, submitted.OtherParticulars,
+                        submitted.IntegrityEvidenceReference));
                 }
 
                 var key = $"{BidOpeningKeyPrefix}{tenderNoticeId:N}";
