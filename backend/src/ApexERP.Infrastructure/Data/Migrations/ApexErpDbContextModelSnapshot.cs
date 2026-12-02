@@ -4548,7 +4548,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("ReversalOfId").IsUnique()
                         .HasFilter("\"ReversalOfId\" IS NOT NULL")
                         .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_OneReversal");
-                    b.HasIndex("CompanyId", "ReversalSourceRecordId").IsUnique()
+                    b.HasIndex("ReversalSourceRecordId").IsUnique()
                         .HasFilter("\"ReversalSourceRecordId\" IS NOT NULL")
                         .HasDatabaseName("UX_PublicSectorBudgetExecutionActual_ReversalSource");
                     b.HasIndex("BudgetVersionId", "EffectiveDate");
