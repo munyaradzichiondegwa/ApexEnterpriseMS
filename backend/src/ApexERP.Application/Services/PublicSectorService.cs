@@ -4347,6 +4347,13 @@ namespace ApexERP.Application.Services
                     var evidence = await GetAuthenticatedExternalCashbookReversalEvidenceAsync(
                         companyId, original.BudgetVersionId, original.SourceRecordId,
                         externalCashbookReversalTransactionId.Value, null, token);
+                    var sourceActors = new[]
+                    {
+                        evidence.OriginalBatch.UploadedBy, evidence.OriginalBatch.IndependentlyReviewedBy!.Value,
+                        evidence.ReversalBatch.UploadedBy, evidence.ReversalBatch.IndependentlyReviewedBy!.Value
+                    };
+                    if (sourceActors.Contains(actorId))
+                        throw new InvalidOperationException("The cashbook uploader or independent source authenticator cannot initiate the compensating budget actual.");
                     var originalRow = evidence.Original;
                     var reversalRow = evidence.Reversal;
                     var originalReceipt = evidence.OriginalBatch.CreditsIncreaseBalance
@@ -4432,7 +4439,7 @@ namespace ApexERP.Application.Services
 
         private async Task ValidateExternalCashbookBudgetActualReversalAsync(
             Guid companyId, PublicSectorBudgetExecutionActual originalActual,
-            PublicSectorBudgetExecutionActual reversalActual, CancellationToken ct)
+            PublicSectorBudgetExecutionActual reversalActual, CancellationToken ct, Guid? certifierId = null)
         {
             if (!reversalActual.ReversalSourceRecordId.HasValue)
                 throw new InvalidOperationException("The external cashbook reversal source link is missing.");
@@ -4441,6 +4448,15 @@ namespace ApexERP.Application.Services
                 reversalActual.ReversalSourceRecordId.Value, reversalActual.Id, ct);
             var originalRow = evidence.Original;
             var reversalRow = evidence.Reversal;
+            var sourceActors = new[]
+            {
+                evidence.OriginalBatch.UploadedBy, evidence.OriginalBatch.IndependentlyReviewedBy!.Value,
+                evidence.ReversalBatch.UploadedBy, evidence.ReversalBatch.IndependentlyReviewedBy!.Value
+            };
+            if (sourceActors.Contains(reversalActual.CreatedBy) ||
+                (reversalActual.CertifiedBy.HasValue && sourceActors.Contains(reversalActual.CertifiedBy.Value)) ||
+                (certifierId.HasValue && sourceActors.Contains(certifierId.Value)))
+                throw new InvalidOperationException("The cashbook uploader or independent source authenticator cannot initiate or certify the compensating budget actual.");
             var originalReceipt = evidence.OriginalBatch.CreditsIncreaseBalance
                 ? originalRow.Credit > 0m : originalRow.Debit > 0m;
             var reversalReceipt = evidence.ReversalBatch.CreditsIncreaseBalance
@@ -4514,7 +4530,7 @@ namespace ApexERP.Application.Services
                         if (!actual.ReversalSourceRecordId.HasValue)
                             throw new InvalidOperationException("An external cashbook actual reversal must retain its distinct authenticated source reversal row.");
                         await ValidateExternalCashbookBudgetActualReversalAsync(
-                            companyId, reversalOriginal, actual, token);
+                            companyId, reversalOriginal, actual, token, certifierId);
                     }
                     else if (actual.ReversalSourceRecordId.HasValue)
                         throw new InvalidOperationException("A non-cashbook reversal cannot reference an external cashbook reversal row.");
