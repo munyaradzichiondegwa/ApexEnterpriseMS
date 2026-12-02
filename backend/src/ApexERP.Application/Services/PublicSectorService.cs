@@ -3439,6 +3439,13 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Purchase order not found in this company.");
                 if (purchaseOrder.Status != PurchaseOrderStatus.Approved || purchaseOrder.FundCentreId != fundCentreId)
                     throw new InvalidOperationException("A commitment requires an approved purchase order assigned to the same fund centre.");
+                var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                var baseCurrency = company.BaseCurrency?.Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(purchaseOrder.Currency) ||
+                    purchaseOrder.Currency != baseCurrency)
+                    throw new InvalidOperationException(
+                        "The commitment ledger is denominated in company base currency. The purchase order must have that currency until an approved PO-to-base FX snapshot and provenance are implemented.");
                 if (purchaseOrder.Total != amount)
                     throw new InvalidOperationException("The commitment amount must equal the approved purchase order total.");
                 if (allowOverride)
