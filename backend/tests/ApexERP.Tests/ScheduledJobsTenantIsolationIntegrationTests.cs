@@ -71,7 +71,7 @@ public sealed class ScheduledJobsTenantIsolationIntegrationTests
             });
 
         using var root = new ServiceCollection()
-            .AddScoped(_ => db.NewContext(null))
+            .AddScoped<ApexErpDbContext>(_ => db.NewContext(null))
             .BuildServiceProvider();
 
         var now = new DateTime(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
