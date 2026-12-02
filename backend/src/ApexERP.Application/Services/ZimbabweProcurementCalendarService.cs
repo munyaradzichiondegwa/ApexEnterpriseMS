@@ -187,6 +187,14 @@ public sealed class ZimbabweProcurementCalendarService
         DateOnly gazettePublicationDate, CancellationToken ct = default) =>
         CalculateMinimumPeriodAsync(companyId, gazettePublicationDate, 15, ct);
 
+    public Task<ZimbabweProcurementDeadline> CalculateWorkingDayDeadlineAsync(Guid companyId,
+        DateOnly triggeringDate, int workingDays, CancellationToken ct = default)
+    {
+        if (workingDays < 1 || workingDays > 365)
+            throw new InvalidOperationException("Working-day periods must be between 1 and 365 days.");
+        return CalculateMinimumPeriodAsync(companyId, triggeringDate, workingDays, ct);
+    }
+
     private async Task<ZimbabweProcurementDeadline> CalculateMinimumPeriodAsync(Guid companyId,
         DateOnly triggeringDate, int requiredDays, CancellationToken ct)
     {
