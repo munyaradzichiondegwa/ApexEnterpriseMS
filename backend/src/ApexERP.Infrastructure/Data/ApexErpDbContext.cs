@@ -890,6 +890,7 @@ namespace ApexERP.Infrastructure.Data
             ApplyTenantFilter<ExternalCashbookImportedTransaction>(modelBuilder);
             ApplyTenantFilter<ExternalCashbookTransferPair>(modelBuilder);
             ApplyTenantFilter<TenderNotice>(modelBuilder);
+            ApplyTenantFilter<ProcurementLifecycleEvent>(modelBuilder);
             ApplyTenantFilter<AssetVerificationBatch>(modelBuilder);
             ApplyTenantFilter<AssetRevaluation>(modelBuilder);
             ApplyTenantFilter<Grant>(modelBuilder);
