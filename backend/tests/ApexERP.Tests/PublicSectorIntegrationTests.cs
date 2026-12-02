@@ -3607,6 +3607,12 @@ namespace ApexERP.Tests
                 1000m, "USD", new DateOnly(2027, 1, 1), new DateOnly(2027, 12, 31),
                 100m, makerId, "contract-draft-001");
             Assert.Equal("ProcurementContractDraftRecorded", contractDraft.EventType);
+            var contractDraftRetry = await lifecycle.RecordContractDraftAsync(companyId, tenderId,
+                winningBidId, "CONTRACT-2026-001", 1,
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                1000m, "USD", new DateOnly(2027, 1, 1), new DateOnly(2027, 12, 31),
+                100m, makerId, "contract-draft-001");
+            Assert.Equal(contractDraft.Id, contractDraftRetry.Id);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId, contractDraft.Id,
                     "Bank Guarantee", "BG-001", "Test Bank", 100m, "USD",
@@ -3617,6 +3623,11 @@ namespace ApexERP.Tests
                 new DateOnly(2027, 12, 31), "BG-EVIDENCE-001", reviewerId,
                 "performance-security-verified-001");
             Assert.Equal("PerformanceSecurityVerified", security.EventType);
+            var securityRetry = await lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId,
+                contractDraft.Id, "Bank Guarantee", "BG-001", "Test Bank", 100m, "USD",
+                new DateOnly(2027, 12, 31), "BG-EVIDENCE-001", reviewerId,
+                "performance-security-verified-001");
+            Assert.Equal(security.Id, securityRetry.Id);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId, contractDraft.Id,
                     "Bank Guarantee", "BG-002", "Test Bank", 100m, "USD",
