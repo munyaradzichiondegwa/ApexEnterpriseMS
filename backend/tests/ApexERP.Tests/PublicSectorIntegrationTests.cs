@@ -3583,7 +3583,8 @@ namespace ApexERP.Tests
             await using var tamper = db.NewContext(companyId);
             var immutableEvent = await tamper.ProcurementLifecycleEvents.SingleAsync(x => x.Id == issued.NoticeEventId);
             immutableEvent.PayloadJson += " ";
-            await Assert.ThrowsAsync<PostgresException>(() => tamper.SaveChangesAsync());
+            var tamperFailure = await Assert.ThrowsAsync<DbUpdateException>(() => tamper.SaveChangesAsync());
+            Assert.IsType<PostgresException>(tamperFailure.InnerException);
         }
 
     }
