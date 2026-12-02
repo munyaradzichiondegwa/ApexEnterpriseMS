@@ -2498,8 +2498,7 @@ namespace ApexERP.Tests
                 .SingleAsync(x => x.CompanyId == companyId && x.ExternalTransactionId == "TX-3");
             var reversalId = reversal.Id;
 
-            // Exercise the positive-actual guard while preserving the independently reviewed,
-            // terminal exclusion. The source row must never be reopened merely to test the guard.
+            // A reversal row cannot be captured as an ordinary positive cash actual.
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId, budgetLineId,
                     PublicSectorBudgetActualEventKind.CashPayment,
@@ -2583,6 +2582,30 @@ namespace ApexERP.Tests
             Assert.Equal(140m, submission.ControlTotal);
             Assert.Equal(100m, submission.OpeningBalance);
             Assert.Equal(100m, submission.ClosingBalance);
+
+            await service.SubmitCashSourceSubmissionAsync(companyId, submission.Id, preparerId);
+            await service.ReviewCashSourceSubmissionAsync(companyId, submission.Id, approverId,
+                true, "Independent review of IFMIS source population controls.");
+
+            var paymentSourceId = (await ctx.ExternalCashbookImportedTransactions.SingleAsync(x =>
+                x.CompanyId == companyId && x.ExternalTransactionId == "TX-2")).Id;
+            var recordPreparerId = Guid.NewGuid();
+            await service.AddCashSourceReconciliationLineAsync(companyId, submission.Id,
+                externalReceiptId, "RCPT-1", certified.Id, false, null, recordPreparerId);
+            await service.AddCashSourceReconciliationLineAsync(companyId, submission.Id,
+                paymentSourceId, "PAY-1", certifiedPayment.Id, false, null, recordPreparerId);
+            await service.AddCashSourceReconciliationLineAsync(companyId, submission.Id,
+                importedReceiptReversal.Id, "REV-TX-1", certifiedReceiptReversal.Id, false, null, recordPreparerId);
+            await service.AddCashSourceReconciliationLineAsync(companyId, submission.Id,
+                importedPaymentReversal.Id, "REV-TX-2", certifiedSourceLinkedReversal.Id, false, null, recordPreparerId);
+
+            var recordSubmitterId = Guid.NewGuid();
+            await service.SubmitCashSourceRecordReconciliationAsync(companyId, submission.Id, recordSubmitterId);
+            var recordReviewerId = Guid.NewGuid();
+            var reviewedSubmission = await service.ReviewCashSourceRecordReconciliationAsync(
+                companyId, submission.Id, recordReviewerId, true,
+                "All original and reversal rows independently reconciled to their certified actuals.");
+            Assert.Equal("Reviewed", reviewedSubmission.RecordLevelStatus);
         }
 
         [PostgresFact]
