@@ -3757,6 +3757,12 @@ namespace ApexERP.Tests
                 "SIGNED-AMENDMENT-001", "Authorised Signatory", "Accounting Officer",
                 "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentExecutorId, "contract-amendment-execute-001");
             Assert.Equal(amendmentExecution.Id, amendmentExecutionRetry.Id);
+            var amendmentProposalLateRetry = await publicationService.ProposeContractAmendmentAsync(companyId, tenderId,
+                executedContract.Id, "AMEND-2027-001", "Approved scope and term extension",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                1100m, new DateOnly(2028, 12, 31), "AMENDMENT-APPROVAL-AUTHORITY-001",
+                "PERFORMANCE-SECURITY-REVALIDATION-001", amendmentProposerId, "contract-amendment-001");
+            Assert.Equal(amendmentProposal.Id, amendmentProposalLateRetry.Id);
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
             Assert.Equal(17, events.Count);
