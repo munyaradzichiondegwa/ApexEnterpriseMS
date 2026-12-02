@@ -61,9 +61,9 @@ Do not permit generic CompanySetting CRUD to mutate these records. A signed cont
 
 ## 5. Award publication
 
-Record the statutory publication deadline from the legally relevant award date using the Act's one-month rule, not an assumed 30-day duration. Preserve the governing date and calculation basis. Store the published notice, channel, publication date/time, URL or evidence reference, content digest, submitting officer and any PRAZ acknowledgement/reference.
+Record the statutory publication deadline from the immutable award-decision event using Zimbabwe-local calendar-month arithmetic (`DateOnly.AddMonths(1)`), not an assumed 30-day duration. The award event is captured in the same transaction that finalises the tender award; the proposed-award notice and later contract signature are not substituted as the section 68 clock's start. The current software calculation is a control implementation and remains subject to legal/PRAZ confirmation of the correct award-date convention and time computation.
 
-Publication status is not “published” merely because a user entered a URL. Require evidence and independent review. Late publication remains visible as a breach; do not backdate or suppress it.
+The evidence command captures both statutory duties: (1) publication of the award notice in the same manner as the original procurement notice, including channel, publication timestamp, reference, evidence reference, optional public URL and published-content SHA-256; and (2) transmission of a copy to the Authority, including its own timestamp, submission reference and evidence reference. An independent actor must review the combined evidence snapshot with a reason and authority-evidence reference. A URL alone does not prove publication or Authority receipt. Late publication remains visible as a breach; it is never backdated or suppressed. SI 2025-77 expressly extends the section 68 publication requirement to direct procurement, restricted bidding, framework agreements and consultancy services. No PRAZ/e-GP provider or cryptographically authenticated receipt is integrated; current evidence is manually attested.
 
 ## 6. Challenge / review holds
 
@@ -102,7 +102,7 @@ External delivery, PRAZ publication/e-GP integration and legally binding electro
 10. Required but absent, expired, mismatched or unverified performance security blocks execution.
 11. Cross-tenant tender, bidder, evidence and contract identifiers are rejected.
 12. Concurrent execution attempts cannot create duplicate contracts or bypass the standstill.
-13. Publication due date uses calendar-month arithmetic; late publication is retained as an exception.
+13. Section 68 deadline uses Zimbabwe-local calendar-month arithmetic from the immutable award-decision event; both publication and Authority-copy transmission require evidence and independent review; late completion remains a retained exception.
 14. Contract amendments create new linked records and never mutate the executed instrument.
 15. Audit events record before/after lifecycle state, actor, evidence and correlation/idempotency reference.
 
