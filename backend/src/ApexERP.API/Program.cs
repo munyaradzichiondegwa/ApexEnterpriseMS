@@ -108,6 +108,7 @@ builder.Services.AddScoped<ExceptionQueueService>();
 builder.Services.AddScoped<PublicSectorService>();
 builder.Services.AddScoped<TenderService>();
 builder.Services.AddScoped<ZimbabweProcurementCalendarService>();
+builder.Services.AddScoped<ProcurementLifecycleService>();
 builder.Services.AddScoped<AssetVerificationService>();
 builder.Services.AddScoped<ApprovalChainService>();
 
