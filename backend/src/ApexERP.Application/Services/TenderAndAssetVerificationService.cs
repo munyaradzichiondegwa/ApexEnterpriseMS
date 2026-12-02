@@ -3,8 +3,6 @@ using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
-using System.Security.Cryptography;
-using System.Text;
 
 namespace ApexERP.Application.Services
 {
@@ -63,14 +61,17 @@ namespace ApexERP.Application.Services
         private readonly ApprovalChainService _approvalChains;
         private readonly AuditService _audit;
         private readonly ZimbabweProcurementCalendarService _procurementCalendar;
+        private readonly ProcurementLifecycleService _procurementLifecycle;
 
         public TenderService(ApexErpDbContext db, ApprovalChainService approvalChains, AuditService? audit = null,
-            ZimbabweProcurementCalendarService? procurementCalendar = null)
+            ZimbabweProcurementCalendarService? procurementCalendar = null,
+            ProcurementLifecycleService? procurementLifecycle = null)
         {
             _db = db;
             _approvalChains = approvalChains;
             _audit = audit ?? new AuditService(db);
             _procurementCalendar = procurementCalendar ?? new ZimbabweProcurementCalendarService(db, _audit);
+            _procurementLifecycle = procurementLifecycle ?? new ProcurementLifecycleService(db, _procurementCalendar, _audit);
         }
 
         /// <summary>
@@ -590,38 +591,11 @@ namespace ApexERP.Application.Services
                 tender.AwardedVendorId = winningVendorId;
                 tender.AwardJustification = justification;
 
-                // Capture the actual award decision timestamp in the immutable lifecycle
-                // register. Section 68's one-month publication clock is not measured from
-                // the later proposed-award notice or contract-signing date.
-                var awardAtUtc = DateTime.UtcNow;
-                var existingLifecycleEvents = await _db.ProcurementLifecycleEvents
-                    .Where(x => x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId)
-                    .OrderBy(x => x.Sequence).ToListAsync(token);
-                if (existingLifecycleEvents.Count != 0)
-                    throw new InvalidOperationException("A tender cannot be finalised for award after procurement lifecycle events have already been recorded.");
+                // Capture the actual award decision in the immutable lifecycle register
+                // in this same transaction; it is the section 68 one-month deadline anchor.
                 var awardActorId = _db.CurrentUserId ?? throw new InvalidOperationException("An authenticated award actor is required to finalise a procurement award.");
-                var awardPayload = JsonSerializer.Serialize(new
-                {
-                    SchemaVersion = 1,
-                    WinningBidId = winningBid.Id,
-                    WinningVendorId = winningVendorId,
-                    ApprovalWorkflowId = approvedWorkflow.Id,
-                    AwardJustification = justification.Trim()
-                }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-                var awardIdempotencyKey = $"tender-award-finalised:{winningBid.Id:N}";
-                var awardCanonical = string.Join("|", companyId.ToString("N"), tenderNoticeId.ToString("N"),
-                    "1", "TenderAwardFinalised",
-                    awardAtUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-                    awardActorId.ToString("N"), awardIdempotencyKey, awardPayload, string.Empty);
-                var awardHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(awardCanonical))).ToLowerInvariant();
-                _db.ProcurementLifecycleEvents.Add(new ProcurementLifecycleEvent
-                {
-                    Id = Guid.NewGuid(), CompanyId = companyId, TenderNoticeId = tenderNoticeId,
-                    Sequence = 1, EventType = "TenderAwardFinalised", EventAtUtc = awardAtUtc,
-                    ActorId = awardActorId, IdempotencyKey = awardIdempotencyKey,
-                    PayloadJson = awardPayload, PreviousEventHash = string.Empty,
-                    EventHash = awardHash, CreatedBy = awardActorId
-                });
+                await _procurementLifecycle.RecordTenderAwardFinalisedAsync(companyId, tenderNoticeId,
+                    winningBid.Id, winningVendorId, approvedWorkflow.Id, justification, awardActorId, token);
 
                 _audit.Record(companyId, _db.CurrentUserId, "Tender.Awarded", "PublicSector",
                     nameof(TenderNotice), tender.Id, beforeAward,
