@@ -3499,7 +3499,7 @@ namespace ApexERP.Application.Services
         /// Partial invoices reduce the remaining commitment; the encumbrance closes only when fully realised.
         /// This operation shares the posting transaction so GL actuals and budget commitments cannot diverge.
         /// </summary>
-        public Task RealiseCommitmentAsync(Guid companyId, Guid commitmentId, decimal realisedAmount, CancellationToken ct = default)
+        public Task RealiseCommitmentAsync(Guid companyId, Guid commitmentId, decimal realisedAmount, CancellationToken ct = default, string? sourceReference = null)
         {
             if (realisedAmount <= 0m) throw new InvalidOperationException("A realised commitment amount must be greater than zero.");
             return _db.InTransactionAsync(async token =>
@@ -3525,7 +3525,9 @@ namespace ApexERP.Application.Services
                 var appliedRealisedAmount = commitment.RealisedAmount - previousRealisedAmount;
                 await AppendCommitmentLedgerEntryAsync(commitment, "Realised", 0m, appliedRealisedAmount,
                     commitment.Status == CommitmentStatus.Active ? commitment.Amount - commitment.RealisedAmount : 0m,
-                    "Posted AP invoice realisation", commitment.PurchaseOrderId.ToString("D"), _db.CurrentUserId, token);
+                    "Posted AP invoice realisation",
+                    string.IsNullOrWhiteSpace(sourceReference) ? $"COMMITMENT:{commitment.Id:D}" : sourceReference.Trim(),
+                    _db.CurrentUserId, token);
                 _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.Realised", "PublicSector",
                     nameof(Commitment), commitment.Id,
                     new { previousRealisedAmount },
