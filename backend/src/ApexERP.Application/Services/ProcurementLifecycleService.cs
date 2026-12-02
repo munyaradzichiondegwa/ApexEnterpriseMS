@@ -587,6 +587,24 @@ public sealed class ProcurementLifecycleService
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var priorCommand = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (priorCommand != null)
+            {
+                if (priorCommand.EventType != "ProcurementContractAmendmentProposed" || priorCommand.ActorId != proposerId)
+                    throw new InvalidOperationException("The idempotency key has already been used by another actor or procurement event.");
+                var priorPayload = JsonSerializer.Deserialize<ContractAmendmentProposalPayload>(priorCommand.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored amendment proposal is invalid.");
+                if (priorPayload.OriginalContractExecutionEventId != contractExecutionEventId ||
+                    priorPayload.AmendmentReference != amendmentReference.Trim() ||
+                    priorPayload.Reason != reason.Trim() ||
+                    priorPayload.DocumentSha256 != documentSha256.Trim().ToLowerInvariant() ||
+                    priorPayload.RevisedContractValue != revisedContractValue ||
+                    priorPayload.RevisedContractEndDate != revisedContractEndDate ||
+                    priorPayload.ApprovalAuthorityEvidenceReference != approvalAuthorityEvidenceReference.Trim() ||
+                    priorPayload.PerformanceSecurityRevalidationEvidenceReference != performanceSecurityRevalidationEvidenceReference?.Trim())
+                    throw new InvalidOperationException("The idempotency key was already used with a different amendment proposal payload.");
+                return priorCommand;
+            }
             var originalExecution = events.SingleOrDefault(x =>
                 x.Id == contractExecutionEventId && x.EventType == "ProcurementContractExecuted")
                 ?? throw new InvalidOperationException("The executed contract event was not found for this tender.");
