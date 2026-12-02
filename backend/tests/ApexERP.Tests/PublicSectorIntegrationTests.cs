@@ -3537,10 +3537,29 @@ namespace ApexERP.Tests
                 lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
                     "NOTICE-ST-002", recipients, makerId, "standstill-test-002"));
 
+            var requestEvent = await lifecycle.RecordInformationRequestAsync(companyId, tenderId,
+                otherVendorId, "INFO-REQ-001", DateTime.UtcNow, "INCOMING-REQUEST-001",
+                makerId, "information-request-001");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.DetermineInformationRequestEffectAsync(companyId, tenderId,
+                    requestEvent.Id, true, "Request is within the statutory period.",
+                    "LEGAL-REVIEW-001", makerId, "information-determination-self"));
+            var determination = await lifecycle.DetermineInformationRequestEffectAsync(companyId, tenderId,
+                requestEvent.Id, true, "Request is within the statutory period.",
+                "LEGAL-REVIEW-001", reviewerId, "information-determination-001");
+            Assert.Equal("StandstillInformationRequestDetermined", determination.EventType);
+            var response = await lifecycle.RecordInformationResponseSuppliedAsync(companyId, tenderId,
+                requestEvent.Id, DateTime.UtcNow, "RESPONSE-001", "OUTGOING-RESPONSE-001",
+                makerId, "information-response-001");
+            Assert.Equal("StandstillInformationResponseSupplied", response.EventType);
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(2, events.Count);
+            Assert.Equal(5, events.Count);
             Assert.Equal("ProposedAwardNoticeIssued", events[0].EventType);
             Assert.Equal("StandstillStarted", events[1].EventType);
+            Assert.Equal("StandstillInformationRequestReceived", events[2].EventType);
+            Assert.Equal("StandstillInformationRequestDetermined", events[3].EventType);
+            Assert.Equal("StandstillInformationResponseSupplied", events[4].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
