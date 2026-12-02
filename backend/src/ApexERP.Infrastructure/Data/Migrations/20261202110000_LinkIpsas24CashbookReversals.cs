@@ -30,7 +30,7 @@ public sealed class LinkIpsas24CashbookReversals : Migration
         migrationBuilder.CreateIndex(
             name: "UX_PublicSectorBudgetExecutionActual_ReversalSource",
             table: "PublicSectorBudgetExecutionActuals",
-            columns: new[] { "CompanyId", "ReversalSourceRecordId" },
+            column: "ReversalSourceRecordId",
             unique: true,
             filter: "\"ReversalSourceRecordId\" IS NOT NULL");
 
