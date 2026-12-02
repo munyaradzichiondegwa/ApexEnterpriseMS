@@ -2603,7 +2603,7 @@ namespace ApexERP.Application.Services
                 if (pendingCashActuals > 0)
                     comparabilityIssues.Add($"Cash actual certification is incomplete: {pendingCashActuals} actual records remain draft or pending certification.");
                 if (invalidCertifiedCashActuals > 0)
-                    comparabilityIssues.Add($"Cash actual evidence has changed or is no longer valid for {invalidCertifiedCashActuals} certified records.");
+                    comparabilityIssues.Add($"Cash actual evidence has changed or is no longer valid for {invalidCertifiedCashActuals} certified or reversed records.");
 
                 // A source-backed comparison is not complete merely because captured actuals
                 // agree with posted settlements. Require a complete approved source register,
