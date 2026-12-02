@@ -3524,6 +3524,19 @@ namespace ApexERP.Tests
             Assert.Equal(issued.NoticeEventId, retry.NoticeEventId);
             Assert.Equal(issued.StandstillEventId, retry.StandstillEventId);
 
+            var alteredRecipients = new[]
+            {
+                new ProposedAwardRecipient(winningVendorId, "changed-winning@example.invalid",
+                    "DELIVERY-WIN-001", "Delivered"),
+                recipients[1]
+            };
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
+                    "NOTICE-ST-001", alteredRecipients, makerId, "standstill-test-001"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
+                    "NOTICE-ST-002", recipients, makerId, "standstill-test-002"));
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
             Assert.Equal(2, events.Count);
             Assert.Equal("ProposedAwardNoticeIssued", events[0].EventType);
