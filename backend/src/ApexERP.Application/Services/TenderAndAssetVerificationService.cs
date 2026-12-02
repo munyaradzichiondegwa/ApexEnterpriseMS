@@ -301,7 +301,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The actual opening time must be recorded in Zimbabwe standard time (UTC+02:00).");
                 if (request.OpenedAt.UtcDateTime < tender.SubmissionDeadline ||
                     request.OpenedAt < schedule.ScheduledOpeningDateTime ||
-                    request.OpenedAt.UtcDateTime > DateTime.UtcNow.AddMinutes(2))
+                    request.OpenedAt.UtcDateTime > DateTime.UtcNow)
                     throw new InvalidOperationException("The actual opening must occur at or after the deadline and scheduled public opening time, and cannot be in the future.");
                 if (!string.Equals(request.OpeningLocation?.Trim(), schedule.ScheduledOpeningLocation, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(request.BiddingDocumentsOpeningClauseReference?.Trim(), schedule.BiddingDocumentsOpeningClauseReference, StringComparison.OrdinalIgnoreCase))
@@ -406,6 +406,9 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only an open tender can enter evaluation.");
                 if (DateTime.UtcNow <= tender.SubmissionDeadline)
                     throw new InvalidOperationException("Tender evaluation cannot begin before the submission deadline.");
+                if (!await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId &&
+                    x.Key == $"{BidOpeningKeyPrefix}{tenderNoticeId:N}", token))
+                    throw new InvalidOperationException("A complete public bid-opening record under PPDPA Act section 46 and regulation 27 must be recorded before evaluation begins.");
                 var previousStatus = tender.Status;
                 tender.Status = TenderStatus.Evaluation;
                 _audit.Record(companyId, _db.CurrentUserId, "Tender.EvaluationStarted", "PublicSector",
