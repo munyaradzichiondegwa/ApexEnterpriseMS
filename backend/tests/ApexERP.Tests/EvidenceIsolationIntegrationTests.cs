@@ -77,11 +77,11 @@ namespace ApexERP.Tests
                 Assert.Empty(await evidence.ListAsync(companyB.Id, nameof(JournalEntry), journalId));
             }
 
-            await using (var mismatchedContext = db.NewContext(companyB, userId))
+            await using (var mismatchedContext = db.NewContext(companyB.Id, userId, tenantB.Id))
             {
                 var evidence = new EvidenceService(mismatchedContext, new AuditService(mismatchedContext));
                 await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-                    evidence.DownloadAsync(companyA, evidenceId, userId));
+                    evidence.DownloadAsync(companyA.Id, evidenceId, userId));
             }
         }
     }
