@@ -71,11 +71,13 @@ A section 73 challenge record must capture claimant, standing/identity evidence,
 
 A challenge is not automatically a stay in every circumstance. The application must record an authorised determination of whether a statutory or competent-authority suspension/hold applies. Any active hold blocks the affected lifecycle transitions until formally lifted or determined, with the lifting authority and evidence retained.
 
-**Current runtime boundary:** the event log now records challenge filing, an independently determined suspensive/non-suspensive effect, and an independently evidenced hold-lift event. The standstill-status endpoint exposes unresolved challenge determinations and active holds. This is an evidence workflow only: it does not validate statutory filing deadlines, standing, forum jurisdiction, fees, or the legal correctness of the decision, and it is not yet wired to a contract-execution command.
+**Current runtime boundary:** the event log records challenge filing, an independently determined suspensive/non-suspensive effect, and an independently evidenced hold-lift event. The standstill-status endpoint exposes unresolved challenge determinations and active holds. Contract draft/version snapshots, independent performance-security verification attestations and contract-execution events are now also recorded in the same immutable, tenant-scoped, hash-chained event register. The execution command re-reads the tender award, exact winning bid, standstill, information-request and challenge state, contract digest, security amount/currency/expiry, and maker-checker separation inside one transaction. It fails closed when the standstill or any recorded blocker remains active.
+
+This remains an evidence-backed workflow, not a complete legally certified contract system: security verification and signatory authority are manual evidence attestations, not issuer/identity-provider verification; signatory authority is not yet resolved against a formal delegation-of-authority register; legal deadlines, standing, forum jurisdiction, fees, the section 67(2) extension rule and the correctness of legal determinations require written Zimbabwe legal/PRAZ confirmation. The current contract/security snapshots are immutable event payloads, not yet separate relational contract and instrument tables. The signed-document reference does not constitute a qualified electronic signature.
 
 ## 7. Persistence and security requirements
 
-Prefer dedicated tenant-scoped entities and EF migrations for notices, recipients, information requests, contracts, securities, publication events and challenges. Do not use a single mutable JSON setting as the authoritative legal register. Enforce:
+The current implementation uses typed, versioned event payloads in the tenant-scoped append-only procurement lifecycle register; contract and security payloads are immutable snapshots, not separate relational tables. A later migration may normalise contract and instrument records for operational querying, but must preserve the event log as the immutable evidence history. Do not use a single mutable JSON setting as the authoritative legal register. Enforce:
 - CompanyId ownership on every relationship and lookup;
 - unique tenant-scoped sequence/reference constraints;
 - append-only event/evidence history;
@@ -93,7 +95,7 @@ External delivery, PRAZ publication/e-GP integration and legally binding electro
 3. Fourteen statutory working days skip weekends and approved public holidays.
 4. A missing/unapproved calendar year fails closed.
 5. Calendar version provenance is retained and later calendar edits do not rewrite a running clock.
-6. Contract execution fails one instant before expiry and succeeds only after all gates pass.
+6. Contract execution fails while the standstill remains active and succeeds after expiry only when the tender, bid, information-request, challenge, security and segregation-of-duties gates pass (current tests use an injected clock).
 7. Each legally extending information request independently blocks execution until supply is evidenced.
 8. An unresolved legal determination for an information request blocks execution.
 9. An active challenge/suspension blocks the affected transition; a properly evidenced lift releases only that hold.
