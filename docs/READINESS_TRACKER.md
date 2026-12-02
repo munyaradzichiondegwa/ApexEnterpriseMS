@@ -170,3 +170,6 @@ The following feature-branch checks are retained as historical evidence only. Th
 | AR-015 Operational monitoring | 🟢 health, dashboard, correlation ids, runbooks |
 
 **Classification (spec 32).** The consolidated branch has passing backend/PostgreSQL, frontend, migration and hardening CI evidence on the latest verified commit above. It is **not yet release-certified**: deployment-specific RPO/RTO and worker evidence must be supplied, provider-specific payment/fiscalisation integrations must be certified or explicitly scoped out, and jurisdiction packs require legal approval. Do not treat a green CI run as production deployment or statutory certification.
+
+
+- **Procurement lifecycle UI verification:** workflow [#46917283907](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46917283907) passed: backend 463/463 tests, frontend typecheck/tests/production build, migration drift, clean database installation and RLS hardening. Frontend request-builder tests cover all 12 action definitions, related-event mapping, idempotency-key preservation and invalid request-body rejection.
