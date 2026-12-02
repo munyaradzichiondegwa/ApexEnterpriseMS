@@ -13,12 +13,26 @@ public sealed class LinkIpsas24CashbookReversals : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.CreateIndex(
-            name: "UX_PublicSectorBudgetExecutionActual_ExternalCashbookReversalSource",
+        migrationBuilder.AddColumn<Guid>(
+            name: "ReversalSourceRecordId",
             table: "PublicSectorBudgetExecutionActuals",
-            columns: new[] { "CompanyId", "SourceRecordId" },
+            type: "uuid",
+            nullable: true);
+
+        migrationBuilder.AddForeignKey(
+            name: "FK_PublicSectorBudgetExecutionActual_ReversalCashbookSource",
+            table: "PublicSectorBudgetExecutionActuals",
+            column: "ReversalSourceRecordId",
+            principalTable: "ExternalCashbookImportedTransactions",
+            principalColumn: "Id",
+            onDelete: ReferentialAction.Restrict);
+
+        migrationBuilder.CreateIndex(
+            name: "UX_PublicSectorBudgetExecutionActual_ReversalSource",
+            table: "PublicSectorBudgetExecutionActuals",
+            columns: new[] { "CompanyId", "ReversalSourceRecordId" },
             unique: true,
-            filter: "\"SourceKind\" = 3 AND \"ReversalOfId\" IS NOT NULL");
+            filter: "\"ReversalSourceRecordId\" IS NOT NULL");
 
         migrationBuilder.Sql("""
 CREATE OR REPLACE FUNCTION apex_guard_budget_execution_actual() RETURNS trigger AS $ipsas_actual$
@@ -47,6 +61,9 @@ BEGIN
               AND original."ExchangeRateIsInverse" = NEW."ExchangeRateIsInverse"
               AND original."ExchangeRateApprovedBy" IS NOT DISTINCT FROM NEW."ExchangeRateApprovedBy"
               AND original."ExchangeRateApprovedAt" IS NOT DISTINCT FROM NEW."ExchangeRateApprovedAt"
+              AND original."SourceDate" = NEW."SourceDate"
+              AND original."EffectiveDate" = NEW."EffectiveDate"
+              AND original."SourceReference" = NEW."SourceReference"
               AND original."CashFlowSection" = NEW."CashFlowSection"
               AND original."FundCentreId" = NEW."FundCentreId"
               AND original."GlAccountId" = NEW."GlAccountId"
@@ -54,26 +71,21 @@ BEGIN
               AND original."BudgetVersionId" = NEW."BudgetVersionId"
               AND original."BudgetVersionLineId" = NEW."BudgetVersionLineId"
               AND original."SourceKind" = NEW."SourceKind"
+              AND original."SourceRecordId" = NEW."SourceRecordId"
               AND original."EventKind" <> NEW."EventKind"
               AND original."CreatedBy" IS DISTINCT FROM NEW."CreatedBy"
               AND original."CertifiedBy" IS DISTINCT FROM NEW."CreatedBy"
               AND (
-                  (
-                      original."SourceKind" <> 3
-                      AND original."SourceRecordId" = NEW."SourceRecordId"
-                      AND original."SourceDate" = NEW."SourceDate"
-                      AND original."EffectiveDate" = NEW."EffectiveDate"
-                      AND original."SourceReference" = NEW."SourceReference"
-                  )
+                  (original."SourceKind" <> 3 AND NEW."ReversalSourceRecordId" IS NULL)
                   OR
                   (
                       original."SourceKind" = 3
-                      AND NEW."SourceKind" = 3
+                      AND NEW."ReversalSourceRecordId" IS NOT NULL
                       AND EXISTS (
                           SELECT 1
                           FROM "ExternalCashbookImportedTransactions" original_row
                           JOIN "ExternalCashbookImportedTransactions" reversal_row
-                            ON reversal_row."Id" = NEW."SourceRecordId"
+                            ON reversal_row."Id" = NEW."ReversalSourceRecordId"
                           JOIN "ExternalCashbookImportBatches" original_batch
                             ON original_batch."Id" = original_row."ImportBatchId"
                           JOIN "ExternalCashbookImportBatches" reversal_batch
@@ -108,9 +120,17 @@ BEGIN
                             AND reversal_batch."IndependentlyReviewedAt" IS NOT NULL
                             AND original."SourceAmount" = GREATEST(original_row."Debit", original_row."Credit")
                             AND NEW."SourceAmount" = GREATEST(reversal_row."Debit", reversal_row."Credit")
-                            AND NEW."SourceDate" = reversal_row."TransactionDate"
-                            AND NEW."EffectiveDate" = reversal_row."TransactionDate"
-                            AND NEW."SourceReference" = COALESCE(NULLIF(btrim(reversal_row."SourceDocumentReference"), ''), reversal_row."ExternalTransactionId")
+                            AND original."SourceDate" = original_row."TransactionDate"
+                            AND original."SourceReference" = COALESCE(NULLIF(btrim(original_row."SourceDocumentReference"), ''), original_row."ExternalTransactionId")
+                            AND (
+                                (original_batch."CreditsIncreaseBalance" AND
+                                    ((original."EventKind" = 0 AND original_row."Credit" > 0) OR
+                                     (original."EventKind" = 1 AND original_row."Debit" > 0)))
+                                OR
+                                (NOT original_batch."CreditsIncreaseBalance" AND
+                                    ((original."EventKind" = 0 AND original_row."Debit" > 0) OR
+                                     (original."EventKind" = 1 AND original_row."Credit" > 0)))
+                            )
                             AND (
                                 (reversal_batch."CreditsIncreaseBalance" AND
                                     ((NEW."EventKind" = 0 AND reversal_row."Credit" > 0) OR
@@ -119,6 +139,12 @@ BEGIN
                                 (NOT reversal_batch."CreditsIncreaseBalance" AND
                                     ((NEW."EventKind" = 0 AND reversal_row."Debit" > 0) OR
                                      (NEW."EventKind" = 1 AND reversal_row."Credit" > 0)))
+                            )
+                            AND NOT EXISTS (
+                                SELECT 1 FROM "PublicSectorBudgetExecutionActuals" already_used
+                                WHERE already_used."CompanyId" = NEW."CompanyId"
+                                  AND (already_used."SourceRecordId" = NEW."ReversalSourceRecordId"
+                                       OR already_used."ReversalSourceRecordId" = NEW."ReversalSourceRecordId")
                             )
                       )
                   )
@@ -164,10 +190,6 @@ $ipsas_actual$ LANGUAGE plpgsql;
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.DropIndex(
-            name: "UX_PublicSectorBudgetExecutionActual_ExternalCashbookReversalSource",
-            table: "PublicSectorBudgetExecutionActuals");
-
         migrationBuilder.Sql("""
 CREATE OR REPLACE FUNCTION apex_guard_budget_execution_actual() RETURNS trigger AS $ipsas_actual$
 BEGIN
@@ -246,5 +268,17 @@ BEGIN
 END;
 $ipsas_actual$ LANGUAGE plpgsql;
 """);
+
+        migrationBuilder.DropIndex(
+            name: "UX_PublicSectorBudgetExecutionActual_ReversalSource",
+            table: "PublicSectorBudgetExecutionActuals");
+
+        migrationBuilder.DropForeignKey(
+            name: "FK_PublicSectorBudgetExecutionActual_ReversalCashbookSource",
+            table: "PublicSectorBudgetExecutionActuals");
+
+        migrationBuilder.DropColumn(
+            name: "ReversalSourceRecordId",
+            table: "PublicSectorBudgetExecutionActuals");
     }
 }
