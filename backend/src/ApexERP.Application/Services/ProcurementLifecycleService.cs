@@ -939,6 +939,15 @@ public sealed class ProcurementLifecycleService
     private static DateTime NormaliseUtc(DateTime value) =>
         value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
+    // PostgreSQL timestamps have microsecond precision. Canonical hashes must use the exact
+    // value that will be persisted and read back, otherwise a fresh-context replay can fail
+    // verification when .NET supplied sub-microsecond ticks.
+    private static DateTime NormaliseEventTimestamp(DateTime value)
+    {
+        var utc = NormaliseUtc(value);
+        return new DateTime(utc.Ticks - (utc.Ticks % 10), DateTimeKind.Utc);
+    }
+
     public async Task<IReadOnlyList<ProcurementLifecycleEvent>> GetEventsAsync(
         Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
     {
@@ -974,7 +983,7 @@ public sealed class ProcurementLifecycleService
         var last = priorEvents.LastOrDefault();
         var sequence = (last?.Sequence ?? 0) + 1;
         var previousHash = last?.EventHash ?? string.Empty;
-        var eventAt = occurredAt ?? DateTime.UtcNow;
+        var eventAt = NormaliseEventTimestamp(occurredAt ?? DateTime.UtcNow);
         var eventId = Guid.NewGuid();
         var canonical = string.Join("|", companyId.ToString("N"), tenderNoticeId.ToString("N"),
             sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), eventType,
