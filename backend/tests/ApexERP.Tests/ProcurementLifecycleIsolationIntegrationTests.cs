@@ -82,6 +82,14 @@ public sealed class ProcurementLifecycleIsolationIntegrationTests
             tenantAService.GetEventsAsync(companyA.Id, tenderBId));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             tenantAService.GetAwardPublicationStatusAsync(companyA.Id, tenderBId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tenantAService.RecordAwardPublicationAsync(companyA.Id, tenderBId,
+                new DateTime(2026, 12, 2, 8, 0, 0, DateTimeKind.Utc), "Gazette",
+                "FOREIGN-TENDER-AWARD", "FOREIGN-PUBLICATION-EVIDENCE",
+                "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                null, true, new DateTime(2026, 12, 2, 9, 0, 0, DateTimeKind.Utc),
+                "FOREIGN-AUTHORITY-SUBMISSION", "FOREIGN-AUTHORITY-EVIDENCE",
+                Guid.NewGuid(), "foreign-tender-publication-001"));
 
         var tenantAMonitor = await tenantAService.MonitorAwardPublicationDeadlinesAsync(
             companyA.Id, new DateTime(2027, 1, 3, 12, 0, 0, DateTimeKind.Utc));
