@@ -53,6 +53,7 @@ export default function PublicSectorPage() {
   const [newFund, setNewFund] = useState({ code: "", name: "", level: "Vote", financialYear: year, appropriationAmount: 0, carriedForward: 0 });
   const [newTender, setNewTender] = useState({ title: "", specifications: "", submissionDeadline: "", gazettePublicationDate: "", procurementScope: "NationalOnly" });
   const [procurementCalendars, setProcurementCalendars] = useState<any[]>([]);
+  const [calendarDraft, setCalendarDraft] = useState({ year: year + 1, version: 1, sourceReference: "", sourceUrl: "", holidaysJson: "[]", completenessAttested: false });
 
   function load() {
     api.get(`/public-sector/fund-centres?year=${year}`).then((r) => setFundCentres(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -624,6 +625,24 @@ export default function PublicSectorPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function createProcurementCalendarDraft(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      const holidays = JSON.parse(calendarDraft.holidaysJson);
+      if (!Array.isArray(holidays)) throw new Error("Holiday dates must be a JSON array.");
+      await api.post("/public-sector/procurement-calendars", {
+        year: Number(calendarDraft.year), version: Number(calendarDraft.version),
+        sourceReference: calendarDraft.sourceReference, sourceUrl: calendarDraft.sourceUrl,
+        completenessAttested: calendarDraft.completenessAttested, holidays,
+      });
+      setMsg("Calendar draft created. A different authorised user must approve it.");
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+
+
   const requiresZfrmClassification = budgetDraft.classificationBasis.toLowerCase().includes("zfrm") ||
     budgetDraft.classificationBasis.toLowerCase().includes("zimbabwe financial reporting manual");
   const selectableBudgetAccounts = budgetAccounts.filter((a: any) =>
@@ -699,24 +718,39 @@ export default function PublicSectorPage() {
                 } catch (err) { setError(extractErrorMessage(err)); }
               }}>Create 2026 calendar draft</button>
             </div>
-            <div className="overflow-x-auto">
-              <table className="table-base">
-                <thead><tr><th>Year</th><th>Version</th><th>Holidays</th><th>Source</th><th>Status</th><th></th></tr></thead>
-                <tbody>{procurementCalendars.map((calendar: any) => (
-                  <tr key={`${calendar.year}-${calendar.version}`}>
-                    <td>{calendar.year}</td><td>{calendar.version}</td><td>{calendar.holidays?.length ?? 0}</td>
-                    <td>{calendar.sourceReference}</td><td>{calendar.status}</td>
-                    <td>{calendar.status === "Draft" && <button type="button" className="btn-secondary" onClick={async () => {
-                      setError(null);
-                      try {
-                        await api.post(`/public-sector/procurement-calendars/${calendar.year}/${calendar.version}/approve`);
-                        setMsg("Calendar approved. Approval requires a different user from the creator.");
-                        load();
-                      } catch (err) { setError(extractErrorMessage(err)); }
-                    }}>Approve</button>}</td>
-                  </tr>
-                ))}</tbody>
-              </table>
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+              <div className="overflow-x-auto">
+                <table className="table-base">
+                  <thead><tr><th>Year</th><th>Version</th><th>Holidays</th><th>Source</th><th>Status</th><th></th></tr></thead>
+                  <tbody>{procurementCalendars.map((calendar: any) => (
+                    <tr key={`${calendar.year}-${calendar.version}`}>
+                      <td>{calendar.year}</td><td>{calendar.version}</td><td>{calendar.holidays?.length ?? 0}</td>
+                      <td>{calendar.sourceReference}</td><td>{calendar.status}</td>
+                      <td>{calendar.status === "Draft" && <button type="button" className="btn-secondary" onClick={async () => {
+                        setError(null);
+                        try {
+                          await api.post(`/public-sector/procurement-calendars/${calendar.year}/${calendar.version}/approve`);
+                          setMsg("Calendar approved. Approval requires a different user from the creator.");
+                          load();
+                        } catch (err) { setError(extractErrorMessage(err)); }
+                      }}>Approve</button>}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              <form onSubmit={createProcurementCalendarDraft} className="space-y-2 border rounded-lg p-3">
+                <h3 className="font-medium">Add a calendar year / version</h3>
+                <div className="grid grid-cols-2 gap-2">
+                  <div><label className="label">Year</label><input className="input" type="number" min="2020" max="2100" required value={calendarDraft.year} onChange={(e) => setCalendarDraft({ ...calendarDraft, year: Number(e.target.value) })} /></div>
+                  <div><label className="label">Version</label><input className="input" type="number" min="1" required value={calendarDraft.version} onChange={(e) => setCalendarDraft({ ...calendarDraft, version: Number(e.target.value) })} /></div>
+                </div>
+                <div><label className="label">Gazette / statutory source reference</label><input className="input" required value={calendarDraft.sourceReference} onChange={(e) => setCalendarDraft({ ...calendarDraft, sourceReference: e.target.value })} /></div>
+                <div><label className="label">Source URL (HTTPS)</label><input className="input" type="url" required value={calendarDraft.sourceUrl} onChange={(e) => setCalendarDraft({ ...calendarDraft, sourceUrl: e.target.value })} /></div>
+                <div><label className="label">Holiday dates (JSON array)</label><textarea className="input min-h-28 font-mono text-xs" required value={calendarDraft.holidaysJson} onChange={(e) => setCalendarDraft({ ...calendarDraft, holidaysJson: e.target.value })} /></div>
+                <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={calendarDraft.completenessAttested} onChange={(e) => setCalendarDraft({ ...calendarDraft, completenessAttested: e.target.checked })} required /> I attest that this contains the complete applicable national public-holiday list for this year.</label>
+                <button className="btn-secondary w-full">Create calendar draft</button>
+                <p className="text-xs text-slate-500">Each holiday JSON object must contain an ISO date, holiday name and sourceReference. Do not enter projected dates before they are officially declared.</p>
+              </form>
             </div>
             <p className="text-xs text-slate-500">No calendar is automatically assumed for 2027 or later. Add the complete dates from the relevant Government Gazette and statutory instruments, with their source references, then obtain independent approval. If a deadline crosses into a year without an approved calendar, creation is blocked.</p>
           </section>
