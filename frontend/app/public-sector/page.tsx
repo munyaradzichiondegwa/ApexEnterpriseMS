@@ -994,8 +994,8 @@ export default function PublicSectorPage() {
                               : lifecycleAction === "challengeDetermination" || lifecycleAction === "liftChallengeHold"
                                 ? "ProcurementChallengeFiled"
                                 : lifecycleAction === "performanceSecurity" || lifecycleAction === "executeContract"
-                                  ? "ContractDraftRecorded"
-                                  : "AwardPublicationRecorded";
+                                  ? "ProcurementContractDraftRecorded"
+                                  : "ProcurementAwardPublicationRecorded";
                             return event.eventType === expected;
                           }).map((event: any) => <option key={event.id} value={event.id}>#{event.sequence} — {event.eventType} — {event.id}</option>)}
                         </select>
