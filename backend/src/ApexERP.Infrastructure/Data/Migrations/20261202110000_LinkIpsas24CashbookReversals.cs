@@ -41,6 +41,9 @@ BEGIN
         IF NEW."Status" <> 0 OR NEW."CertifiedBy" IS NOT NULL OR NEW."CertifiedAt" IS NOT NULL THEN
             RAISE EXCEPTION 'Budget execution actuals must be inserted as uncertified drafts.' USING ERRCODE = 'restrict_violation';
         END IF;
+        IF NEW."ReversalOfId" IS NULL AND NEW."ReversalSourceRecordId" IS NOT NULL THEN
+            RAISE EXCEPTION 'A cashbook reversal source link is only valid on a compensating reversal actual.' USING ERRCODE = 'restrict_violation';
+        END IF;
         IF NEW."ReversalOfId" IS NOT NULL AND
            (NEW."ReversalReason" IS NULL OR length(trim(NEW."ReversalReason")) < 10) THEN
             RAISE EXCEPTION 'A reversal requires a documented reason.' USING ERRCODE = 'restrict_violation';
