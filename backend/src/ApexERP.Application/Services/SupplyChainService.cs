@@ -65,26 +65,30 @@ namespace ApexERP.Application.Services
             return po;
         }
 
-        public async Task<PurchaseOrder> ApproveAsync(Guid companyId, Guid poId, Guid approvedBy, CancellationToken ct = default)
+        public Task<PurchaseOrder> ApproveAsync(Guid companyId, Guid poId, Guid approvedBy, CancellationToken ct = default)
         {
-            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == poId && p.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Purchase order not found.");
-            if (po.Status != PurchaseOrderStatus.Submitted && po.Status != PurchaseOrderStatus.Draft)
-                throw new InvalidOperationException("Purchase order cannot be approved in its current status.");
-            if (string.IsNullOrWhiteSpace(po.Currency))
-                throw new InvalidOperationException("This legacy purchase order has no verified currency. Reconcile its contractual denomination before approval.");
-            if (po.FundCentreId.HasValue)
+            return _db.InTransactionAsync(async token =>
             {
-                var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
-                    ?? throw new InvalidOperationException("Company not found.");
-                if (company.IsPublicSectorEntity &&
-                    !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("A public-sector budget commitment must be denominated in the company's functional currency.");
-            }
-            po.Status = PurchaseOrderStatus.Approved;
-            po.ApprovedBy = approvedBy;
-            await _db.SaveChangesAsync(ct);
-            return po;
+                await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{poId:N}", token);
+                var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == poId && p.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Purchase order not found.");
+                if (po.Status != PurchaseOrderStatus.Submitted && po.Status != PurchaseOrderStatus.Draft)
+                    throw new InvalidOperationException("Purchase order cannot be approved in its current status.");
+                if (string.IsNullOrWhiteSpace(po.Currency))
+                    throw new InvalidOperationException("This legacy purchase order has no verified currency. Reconcile its contractual denomination before approval.");
+                if (po.FundCentreId.HasValue)
+                {
+                    var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
+                        ?? throw new InvalidOperationException("Company not found.");
+                    if (company.IsPublicSectorEntity &&
+                        !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("A public-sector budget commitment must be denominated in the company's functional currency.");
+                }
+                po.Status = PurchaseOrderStatus.Approved;
+                po.ApprovedBy = approvedBy;
+                await _db.SaveChangesAsync(token);
+                return po;
+            }, ct);
         }
 
         /// <summary>Records a goods receipt against an approved PO, increasing inventory quantity/value
@@ -99,7 +103,7 @@ namespace ApexERP.Application.Services
             return _db.InTransactionAsync(async token =>
             {
                 // Serialize receipts against the same PO so concurrent GRNs cannot over-receive it.
-                await _db.AcquireTransactionLockAsync($"goods-receipt:{companyId:N}:{poId:N}", token);
+                await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{poId:N}", token);
                 var po = await _db.PurchaseOrders.Include(p => p.Lines)
                     .FirstOrDefaultAsync(p => p.Id == poId && p.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Purchase order not found.");
