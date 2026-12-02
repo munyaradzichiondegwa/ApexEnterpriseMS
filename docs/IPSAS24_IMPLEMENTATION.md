@@ -54,7 +54,7 @@ At the time of this registration increment, the live external cashbook adapter h
 
 **All CI jobs passed.**
 
-Current PR head commit `d303a2b7b3ea5db99af76ceca645a96a62617df5`, GitHub Actions run [#46149077075](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46149077075), passed the complete CI matrix:
+Historical PR #17-era verification entry: commit `d303a2b7b3ea5db99af76ceca645a96a62617df5`, GitHub Actions run [#46149077075](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46149077075), passed the CI matrix at that point. It is retained as historical evidence; use mainline workflow #46879204036 above for current verification:
 
 - Backend build and **342/342 unit and PostgreSQL integration tests**.
 - Frontend type-check, tests and production build.
@@ -68,7 +68,7 @@ The prior 338/338 run `#46138757689` is superseded by this current-head result.
 
 - The IPSAS 24 cash-flow bridge has two independent reconciliation gates: each operating/investing/financing budget-to-financial-statement adjustment must reconcile to its corresponding section, and the underlying Statement of Cash Flows must itself reconcile opening cash plus net movement to closing cash.
 - The reconciliation API exposes the statement-level reconciliation status and difference. A zero difference in the three budget bridge sections cannot mask an internally unreconciled Statement of Cash Flows.
-- Adjustment retrieval is scoped to the selected approved cash budget version, exact budget period, registered reporting entity and matching Operating/Investing/Financing section. It cannot import approved adjustments from another version, period or statement section. The current-head CI run #46149077075 passed the full migration and backend test matrix.
+- Adjustment retrieval is scoped to the selected approved cash budget version, exact budget period, registered reporting entity and matching Operating/Investing/Financing section. It cannot import approved adjustments from another version, period or statement section. The historical PR #17-era CI run #46149077075 passed the migration and backend test matrix at that time; current mainline verification is workflow #46879204036.
 - Remaining control boundary: cash-flow adjustment amounts still require independent approval and the bridge preview checks that the approved aggregate adjustments reconcile to each cash-flow section. Independent certification of final statutory cash-flow totals and signed statement issue approval remain external release gates.
 
 ### Remaining boundaries — do not mark statutory IPSAS 24 release complete
