@@ -39,7 +39,7 @@ namespace ApexERP.Application.Services
             if (key.StartsWith("procurement.calendar.zw:", StringComparison.OrdinalIgnoreCase) ||
                 key.StartsWith("procurement.tender.schedule:", StringComparison.OrdinalIgnoreCase) ||
                 key.StartsWith("procurement.tender.opening:", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Procurement calendar and tender schedule records are controlled, immutable records and cannot be changed through generic company settings.");
+                throw new InvalidOperationException("Procurement calendar, tender schedule and bid-opening records are controlled, immutable records and cannot be changed through generic company settings.");
             var row = await _db.CompanySettings.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.Key == key, ct);
             if (row == null) _db.CompanySettings.Add(new CompanySetting { CompanyId = companyId, Key = key, Value = value, CreatedBy = userId });
             else { row.Value = value; row.UpdatedBy = userId; row.UpdatedAt = DateTime.UtcNow; }
