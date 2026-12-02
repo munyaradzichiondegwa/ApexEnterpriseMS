@@ -71,6 +71,8 @@ A section 73 challenge record must capture claimant, standing/identity evidence,
 
 A challenge is not automatically a stay in every circumstance. The application must record an authorised determination of whether a statutory or competent-authority suspension/hold applies. Any active hold blocks the affected lifecycle transitions until formally lifted or determined, with the lifting authority and evidence retained.
 
+**Current runtime boundary:** the event log now records challenge filing, an independently determined suspensive/non-suspensive effect, and an independently evidenced hold-lift event. The standstill-status endpoint exposes unresolved challenge determinations and active holds. This is an evidence workflow only: it does not validate statutory filing deadlines, standing, forum jurisdiction, fees, or the legal correctness of the decision, and it is not yet wired to a contract-execution command.
+
 ## 7. Persistence and security requirements
 
 Prefer dedicated tenant-scoped entities and EF migrations for notices, recipients, information requests, contracts, securities, publication events and challenges. Do not use a single mutable JSON setting as the authoritative legal register. Enforce:
