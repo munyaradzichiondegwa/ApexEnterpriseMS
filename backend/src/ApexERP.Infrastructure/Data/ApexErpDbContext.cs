@@ -781,6 +781,8 @@ namespace ApexERP.Infrastructure.Data
                 .OnDelete(DeleteBehavior.Cascade);
 
             modelBuilder.Entity<PurchaseOrder>()
+                .Property(p => p.Currency).HasMaxLength(3);
+            modelBuilder.Entity<PurchaseOrder>()
                 .HasMany(p => p.Lines)
                 .WithOne()
                 .HasForeignKey(l => l.PurchaseOrderId)
