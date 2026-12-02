@@ -138,8 +138,9 @@ export default function PublicSectorPage() {
         payload[action.eventIdField] = selectedLifecycleEventId;
       }
       const endpoint = action.endpoint.replace("{eventId}", encodeURIComponent(selectedLifecycleEventId));
-      await api.post(`/public-sector/tenders/${selectedLifecycleTenderId}/${endpoint}`, payload);
+      // Persist the generated key in the editor before sending, so a timeout/network failure can be retried safely.
       setLifecycleActionJson(JSON.stringify(payload, null, 2));
+      await api.post(`/public-sector/tenders/${selectedLifecycleTenderId}/${endpoint}`, payload);
       setMsg(`${action.label} recorded. The idempotency key has been retained for a safe retry.`);
       await loadProcurementLifecycle(selectedLifecycleTenderId);
     } catch (err) {
