@@ -84,10 +84,10 @@ public sealed class ProcurementLifecycleService
                     x.EventType == "StandstillStarted" &&
                     x.PayloadJson.Contains(prior.Id.ToString()), token)
                     ?? throw new InvalidOperationException("The proposed-award notice exists without its standstill event.");
-                var standstillPayload = JsonSerializer.Deserialize<StandstillPayload>(standstill.PayloadJson, JsonOptions)!;
+                var replayedStandstillPayload = JsonSerializer.Deserialize<StandstillPayload>(standstill.PayloadJson, JsonOptions)!;
                 return new ProposedAwardNoticeResult(prior.Id, standstill.Id, tenderNoticeId,
-                    priorPayload.WinningBidId, prior.EventAtUtc, standstillPayload.MinimumExpiryDate,
-                    standstillPayload.MinimumWorkingDays, standstillPayload.CalendarVersions,
+                    priorPayload.WinningBidId, prior.EventAtUtc, replayedStandstillPayload.MinimumExpiryDate,
+                    replayedStandstillPayload.MinimumWorkingDays, replayedStandstillPayload.CalendarVersions,
                     priorPayload.Recipients.Count);
             }
 
