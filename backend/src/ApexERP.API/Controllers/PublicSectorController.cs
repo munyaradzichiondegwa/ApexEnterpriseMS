@@ -1281,17 +1281,26 @@ namespace ApexERP.API.Controllers
                     j.CompanyId == CompanyId && j.Status == JournalStatus.Posted) ||
                 (!capturedBankSourceIds.Contains(x.Id) && !excludedBankSourceIds.Contains(x.Id) &&
                  !capturedSettlementJournalIds.Contains(x.JournalEntryId.Value)), ct);
-            var pendingActuals = actuals.Count(x => x.Status != PublicSectorBudgetActualStatus.Certified);
-            var unclassifiedCashActuals = actuals.Count(x => x.Status == PublicSectorBudgetActualStatus.Certified &&
+            var pendingActuals = actuals.Count(x =>
+                x.Status == PublicSectorBudgetActualStatus.Draft ||
+                x.Status == PublicSectorBudgetActualStatus.PendingCertification ||
+                x.Status == PublicSectorBudgetActualStatus.Rejected);
+            var unclassifiedCashActuals = actuals.Count(x =>
+                (x.Status == PublicSectorBudgetActualStatus.Certified ||
+                 x.Status == PublicSectorBudgetActualStatus.Reversed) &&
                 x.CashFlowSection is not (CashFlowCategory.Operating or CashFlowCategory.Investing or CashFlowCategory.Financing));
-            var certifiedActualsForValidation = actuals.Where(x => x.Status == PublicSectorBudgetActualStatus.Certified).ToList();
+            var certifiedActualsForValidation = actuals.Where(x =>
+                x.Status == PublicSectorBudgetActualStatus.Certified ||
+                x.Status == PublicSectorBudgetActualStatus.Reversed).ToList();
             var invalidCertifiedActuals = 0;
             foreach (var actual in certifiedActualsForValidation)
             {
                 if (!await _publicSector.IsCertifiedCashActualSourceValidAsync(CompanyId, actual, ct))
                     invalidCertifiedActuals++;
             }
-            var certified = actuals.Where(x => x.Status == PublicSectorBudgetActualStatus.Certified).ToList();
+            var certified = actuals.Where(x =>
+                x.Status == PublicSectorBudgetActualStatus.Certified ||
+                x.Status == PublicSectorBudgetActualStatus.Reversed).ToList();
             decimal Actual(CashFlowCategory section) => certified.Where(x => x.CashFlowSection == section)
                 .Sum(x => x.EventKind == PublicSectorBudgetActualEventKind.CashReceipt ? x.Amount : -x.Amount);
 
