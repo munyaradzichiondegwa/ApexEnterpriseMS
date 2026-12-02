@@ -12,8 +12,18 @@ namespace ApexERP.Application.Services
         private readonly ApexErpDbContext _db;
         public SettingsService(ApexErpDbContext db) { _db = db; }
 
-        public async Task<string?> GetAsync(Guid companyId, string key, CancellationToken ct = default) =>
-            (await _db.CompanySettings.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.Key == key, ct))?.Value;
+        public async Task<string?> GetAsync(Guid companyId, string key, CancellationToken ct = default)
+        {
+            if (IsProtectedRecordKey(key))
+                throw new InvalidOperationException("Controlled procurement and issued-statement records cannot be read through generic company settings.");
+            return (await _db.CompanySettings.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.Key == key, ct))?.Value;
+        }
+
+        private static bool IsProtectedRecordKey(string key) =>
+            key.StartsWith("ipsas24.statement.issue:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("procurement.calendar.zw:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("procurement.tender.schedule:", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("procurement.tender.opening:", StringComparison.OrdinalIgnoreCase);
 
         public async Task<decimal> GetDecimalAsync(Guid companyId, string key, decimal fallback, CancellationToken ct = default) =>
             decimal.TryParse(await GetAsync(companyId, key, ct), NumberStyles.Number, CultureInfo.InvariantCulture, out var v) ? v : fallback;
@@ -27,8 +37,9 @@ namespace ApexERP.Application.Services
             if (key.StartsWith("ipsas24.statement.issue:", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("IPSAS 24 issued-statement records are immutable and cannot be changed through generic company settings.");
             if (key.StartsWith("procurement.calendar.zw:", StringComparison.OrdinalIgnoreCase) ||
-                key.StartsWith("procurement.tender.schedule:", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Procurement calendar and tender schedule records are controlled, immutable records and cannot be changed through generic company settings.");
+                key.StartsWith("procurement.tender.schedule:", StringComparison.OrdinalIgnoreCase) ||
+                key.StartsWith("procurement.tender.opening:", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Procurement calendar, tender schedule and bid-opening records are controlled, immutable records and cannot be changed through generic company settings.");
             var row = await _db.CompanySettings.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.Key == key, ct);
             if (row == null) _db.CompanySettings.Add(new CompanySetting { CompanyId = companyId, Key = key, Value = value, CreatedBy = userId });
             else { row.Value = value; row.UpdatedBy = userId; row.UpdatedAt = DateTime.UtcNow; }
@@ -42,7 +53,8 @@ namespace ApexERP.Application.Services
             return rows.Where(s => !s.Key.StartsWith("ipsas24.statement.issue:",
                 StringComparison.OrdinalIgnoreCase) &&
                 !s.Key.StartsWith("procurement.calendar.zw:", StringComparison.OrdinalIgnoreCase) &&
-                !s.Key.StartsWith("procurement.tender.schedule:", StringComparison.OrdinalIgnoreCase)).ToList();
+                !s.Key.StartsWith("procurement.tender.schedule:", StringComparison.OrdinalIgnoreCase) &&
+                !s.Key.StartsWith("procurement.tender.opening:", StringComparison.OrdinalIgnoreCase)).ToList();
         }
 
         // Well-known keys

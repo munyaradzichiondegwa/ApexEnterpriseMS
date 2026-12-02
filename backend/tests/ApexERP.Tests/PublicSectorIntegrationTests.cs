@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Xunit;
 using Npgsql;
 
@@ -341,6 +342,9 @@ namespace ApexERP.Tests
             var secondVendorId = Guid.NewGuid();
             var blacklistedVendorId = Guid.NewGuid();
             var expiredVendorId = Guid.NewGuid();
+            var lateVendorId = Guid.NewGuid();
+            var tenderDeadline = DateTime.UtcNow.AddMinutes(-5);
+            var scheduledOpening = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(2)).AddMinutes(-1);
             var tenderId = Guid.NewGuid();
             var bidId = Guid.NewGuid();
             var secondBidId = Guid.NewGuid();
@@ -360,7 +364,8 @@ namespace ApexERP.Tests
                     new Vendor { Id = vendorId, CompanyId = companyId, Code = "V-003", Name = "Approved Supplier", IsApproved = true, TaxClearanceValidTo = DateTime.UtcNow.AddDays(30), RegistrationValidTo = DateTime.UtcNow.AddDays(30) },
                     new Vendor { Id = secondVendorId, CompanyId = companyId, Code = "V-004", Name = "Second Approved Supplier", IsApproved = true, TaxClearanceValidTo = DateTime.UtcNow.AddDays(30), RegistrationValidTo = DateTime.UtcNow.AddDays(30) },
                     new Vendor { Id = blacklistedVendorId, CompanyId = companyId, Code = "V-005", Name = "Blacklisted Supplier", IsApproved = true, IsBlacklisted = true, BlacklistedReason = "Test blacklist", TaxClearanceValidTo = DateTime.UtcNow.AddDays(30), RegistrationValidTo = DateTime.UtcNow.AddDays(30) },
-                    new Vendor { Id = expiredVendorId, CompanyId = companyId, Code = "V-006", Name = "Expired Supplier", IsApproved = true, TaxClearanceValidTo = DateTime.UtcNow.AddDays(-1), RegistrationValidTo = DateTime.UtcNow.AddDays(30) });
+                    new Vendor { Id = expiredVendorId, CompanyId = companyId, Code = "V-006", Name = "Expired Supplier", IsApproved = true, TaxClearanceValidTo = DateTime.UtcNow.AddDays(-1), RegistrationValidTo = DateTime.UtcNow.AddDays(30) },
+                    new Vendor { Id = lateVendorId, CompanyId = companyId, Code = "V-007", Name = "Late Bid Supplier", IsApproved = true, TaxClearanceValidTo = DateTime.UtcNow.AddDays(30), RegistrationValidTo = DateTime.UtcNow.AddDays(30) });
                 seed.Roles.Add(new Role { Id = approverRoleId, CompanyId = companyId, Name = "Tender Approver", PermissionsJson = "[]" });
                 seed.Users.AddRange(
                     new User { Id = submitterId, CompanyId = companyId, Email = "submitter@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
@@ -373,8 +378,21 @@ namespace ApexERP.Tests
                 seed.TenderNotices.Add(new TenderNotice
                 {
                     Id = tenderId, CompanyId = companyId, TenderNo = "TND-2026-TEST",
-                    Title = "Network equipment", SubmissionDeadline = DateTime.UtcNow.AddMinutes(-5),
+                    Title = "Network equipment", SubmissionDeadline = tenderDeadline,
                     Status = TenderStatus.Open
+                });
+                var tenderSchedule = new TenderProcurementScheduleDocument(
+                    "NationalOnly", new DateOnly(2026, 9, 10), 20,
+                    DateOnly.FromDateTime(tenderDeadline.AddHours(2)), DateOnly.FromDateTime(tenderDeadline.AddHours(2)),
+                    new DateTimeOffset(tenderDeadline, TimeSpan.Zero).ToOffset(TimeSpan.FromHours(2)),
+                    scheduledOpening, "Main Conference Room", "Clause 4.3",
+                    Array.Empty<ZimbabweProcurementCalendarVersion>(),
+                    "S.I. 5 of 2018 regulation 19; PPDPA Act section 46; S.I. 5 of 2018 regulation 27",
+                    DateTime.UtcNow, submitterId);
+                seed.CompanySettings.Add(new CompanySetting
+                {
+                    CompanyId = companyId, Key = $"procurement.tender.schedule:{tenderId:N}",
+                    Value = JsonSerializer.Serialize(tenderSchedule), CreatedBy = submitterId
                 });
                 seed.TenderBids.AddRange(
                     new TenderBid
@@ -386,12 +404,50 @@ namespace ApexERP.Tests
                     {
                         Id = secondBidId, CompanyId = companyId, TenderNoticeId = tenderId, VendorId = secondVendorId,
                         PriceAmount = 950m, SubmittedAt = DateTime.UtcNow.AddMinutes(-9), IsLateRejected = false
+                    },
+                    new TenderBid
+                    {
+                        CompanyId = companyId, TenderNoticeId = tenderId, VendorId = lateVendorId,
+                        PriceAmount = 500m, SubmittedAt = tenderDeadline.AddMinutes(1), IsLateRejected = true
                     });
                 await seed.SaveChangesAsync();
             }
 
             await using var ctx = db.NewContext(companyId);
             var service = new TenderService(ctx, new ApprovalChainService(ctx));
+            var sealedList = await service.GetTenderListAsync(companyId);
+            Assert.Null(Assert.Single(sealedList).BidCount);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.BeginEvaluationAsync(companyId, tenderId));
+            var openingPreparation = await service.GetOpeningPreparationAsync(companyId, tenderId, submitterId);
+            Assert.Equal(2, openingPreparation.Bids.Count);
+            var openingRequest = new TenderBidOpeningRequest(
+                DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(2)),
+                "Main Conference Room", "Clause 4.3", "Physical", null, "Opening Officer",
+                new[] { new TenderBidOpeningWitness("Independent Witness", "AO-APPOINTMENT-2026-001") },
+                Array.Empty<TenderBidOpeningAttendee>(),
+                new[]
+                {
+                    new TenderBidOpeningEntryRequest(bidId, 1000m, "USD", null, false, null, null, null,
+                        1, new[] { "Signed bid form", "Tax clearance certificate" }, null, null, true, true),
+                    new TenderBidOpeningEntryRequest(secondBidId, 950m, "USD", "No discount or alternative", false, null, null, null,
+                        1, new[] { "Signed bid form", "Company registration certificate" }, null, null, true, true)
+                },
+                "The two timely bids were opened in public. Bidder names and totals were read aloud. No rejection or disqualification decision was made.",
+                "PROCUREMENT-FILE/OPENING-MINUTES-001", true, true, true);
+            var incompleteOpening = openingRequest with { BidEntries = new[] { openingRequest.BidEntries[0] } };
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordPublicBidOpeningAsync(companyId, tenderId, incompleteOpening, submitterId));
+            var openingRecord = await service.RecordPublicBidOpeningAsync(companyId, tenderId, openingRequest, submitterId);
+            Assert.Equal(2, openingRecord.BidEntries.Count);
+            var genericSettings = new SettingsService(ctx);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                genericSettings.GetAsync(companyId, $"procurement.tender.opening:{tenderId:N}"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                genericSettings.SetAsync(companyId, $"procurement.tender.opening:{tenderId:N}", "{}", submitterId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordPublicBidOpeningAsync(companyId, tenderId, openingRequest, submitterId));
+            var openedList = await service.GetTenderListAsync(companyId);
+            Assert.Equal(2, Assert.Single(openedList).BidCount);
             var evaluation = await service.BeginEvaluationAsync(companyId, tenderId);
             Assert.Equal(TenderStatus.Evaluation, evaluation.Status);
 
@@ -479,20 +535,24 @@ namespace ApexERP.Tests
 
             var tenderService = new TenderService(ctx, new ApprovalChainService(ctx),
                 new AuditService(ctx), calendars);
-            var closing = new DateTimeOffset(2026, 10, 9, 10, 0, 0, TimeSpan.FromHours(2));
+            var closing = new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.FromHours(2));
+            var opening = new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2));
             var tender = await tenderService.CreateRegulatedTenderAsync(companyId, "National competitive tender",
-                "Test specifications", new DateOnly(2026, 9, 10), "NationalOnly", closing, makerId);
+                "Test specifications", new DateOnly(2026, 11, 27), "NationalOnly", closing,
+                opening, "PRAZ Conference Hall", "Bidding document clause 4.2", makerId);
             Assert.Equal(closing.UtcDateTime, tender.SubmissionDeadline);
             var schedule = await tenderService.GetProcurementScheduleAsync(companyId, tender.Id);
             Assert.NotNull(schedule);
             Assert.Equal(20, schedule!.MinimumWorkingDays);
-            Assert.Equal(new DateOnly(2026, 10, 9), schedule.MinimumClosingDate);
+            Assert.Equal(new DateOnly(2026, 12, 29), schedule.MinimumClosingDate);
             Assert.Contains(schedule.CalendarVersions, x => x.Year == 2026 && x.Version == 1);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 tenderService.CreateRegulatedTenderAsync(companyId, "Too-short tender", null,
-                    new DateOnly(2026, 9, 10), "NationalOnly",
-                    new DateTimeOffset(2026, 10, 8, 10, 0, 0, TimeSpan.FromHours(2)), makerId));
+                    new DateOnly(2026, 11, 27), "NationalOnly",
+                    new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.FromHours(2)),
+                    new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2)),
+                    "PRAZ Conference Hall", "Bidding document clause 4.2", makerId));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 calendars.CalculateCompetitiveBiddingDeadlineAsync(companyId,

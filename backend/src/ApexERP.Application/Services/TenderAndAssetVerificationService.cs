@@ -16,8 +16,44 @@ namespace ApexERP.Application.Services
     public sealed record TenderProcurementScheduleDocument(
         string ProcurementScope, DateOnly GazettePublicationDate, int MinimumWorkingDays,
         DateOnly MinimumClosingDate, DateOnly ProposedClosingDate, DateTimeOffset ProposedClosingDateTime,
+        DateTimeOffset ScheduledOpeningDateTime, string ScheduledOpeningLocation,
+        string BiddingDocumentsOpeningClauseReference,
         IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions, string RegulationReference,
         DateTime RecordedAt, Guid RecordedBy);
+
+    public sealed record TenderBidOpeningWitness(string FullName, string AppointmentEvidenceReference);
+    public sealed record TenderBidOpeningAttendee(string BidderName, string RepresentativeName,
+        string IdentityParticulars, bool AttendanceRegisterSigned, string SignatureEvidenceReference);
+    public sealed record TenderBidOpeningEntryRequest(Guid BidId, decimal ReadOutAmount, string Currency,
+        string? DiscountsOrAlternatives, bool BidSecurityProvided, string? BidSecurityForm,
+        string? BidSecurityCurrency, decimal? BidSecurityAmount, int CopiesSubmitted,
+        IReadOnlyList<string> EssentialSupportingDocuments, string? OtherParticulars,
+        string? IntegrityEvidenceReference, bool BidderNameAndPriceReadAloud, bool SealedAndIntactConfirmed);
+    public sealed record TenderBidOpeningEntry(Guid BidId, Guid VendorId, string VendorName, DateTime SubmittedAt,
+        decimal ReadOutAmount, string Currency, string? DiscountsOrAlternatives, bool BidSecurityProvided,
+        string? BidSecurityForm, string? BidSecurityCurrency, decimal? BidSecurityAmount,
+        int CopiesSubmitted, IReadOnlyList<string> EssentialSupportingDocuments, string? OtherParticulars,
+        string? IntegrityEvidenceReference, bool BidderNameAndPriceReadAloud, bool SealedAndIntactConfirmed);
+    public sealed record TenderBidOpeningRequest(DateTimeOffset OpenedAt, string OpeningLocation,
+        string BiddingDocumentsOpeningClauseReference, string OpeningMethod, string? AuthorityProcedureReference,
+        string OpeningOfficerName, IReadOnlyList<TenderBidOpeningWitness> Witnesses,
+        IReadOnlyList<TenderBidOpeningAttendee> Attendees, IReadOnlyList<TenderBidOpeningEntryRequest> BidEntries,
+        string Minutes, string MinutesEvidenceReference, bool PublicOpeningConfirmed,
+        bool NoDisqualificationDecisionMade, bool MinutesAvailableOnRequest);
+    public sealed record TenderBidOpeningDocument(Guid TenderNoticeId, DateTimeOffset OpenedAt,
+        string OpeningLocation, string BiddingDocumentsOpeningClauseReference, string OpeningMethod,
+        string? AuthorityProcedureReference, string OpeningOfficerName, Guid OpeningOfficerUserId,
+        IReadOnlyList<TenderBidOpeningWitness> Witnesses, IReadOnlyList<TenderBidOpeningAttendee> Attendees,
+        IReadOnlyList<TenderBidOpeningEntry> BidEntries, string Minutes, string MinutesEvidenceReference,
+        bool PublicOpeningConfirmed, bool NoDisqualificationDecisionMade, bool MinutesAvailableOnRequest,
+        DateTime RecordedAt, Guid RecordedBy);
+    public sealed record TenderOpeningPreparationBid(Guid BidId, Guid VendorId, string VendorName,
+        decimal PriceAmount, DateTime SubmittedAt);
+    public sealed record TenderOpeningPreparation(Guid TenderNoticeId, DateTimeOffset ScheduledOpeningDateTime,
+        string OpeningLocation, string BiddingDocumentsOpeningClauseReference,
+        IReadOnlyList<TenderOpeningPreparationBid> Bids);
+    public sealed record TenderListItem(Guid Id, string TenderNo, string Title, DateTime SubmissionDeadline,
+        TenderStatus Status, int? BidCount, bool OpeningRecorded, DateTimeOffset? ScheduledOpeningDateTime);
 
     public class TenderService
     {
@@ -42,10 +78,16 @@ namespace ApexERP.Application.Services
         /// </summary>
         public Task<TenderNotice> CreateRegulatedTenderAsync(Guid companyId, string title, string? specifications,
             DateOnly gazettePublicationDate, string procurementScope, DateTimeOffset proposedClosingDateTime,
-            Guid actorId, CancellationToken ct = default)
+            DateTimeOffset scheduledOpeningDateTime, string scheduledOpeningLocation,
+            string biddingDocumentsOpeningClauseReference, Guid actorId, CancellationToken ct = default)
         {
             return _db.InTransactionAsync(async token =>
             {
+                var todayInZimbabwe = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+                if (gazettePublicationDate > todayInZimbabwe)
+                    throw new InvalidOperationException("The Gazette publication date cannot be in the future.");
+                if (proposedClosingDateTime <= DateTimeOffset.UtcNow)
+                    throw new InvalidOperationException("A new tender must have a future submission deadline.");
                 var calculation = await _procurementCalendar.CalculateCompetitiveBiddingDeadlineAsync(
                     companyId, gazettePublicationDate, procurementScope, token);
                 var closingDate = DateOnly.FromDateTime(proposedClosingDateTime.DateTime);
@@ -54,6 +96,12 @@ namespace ApexERP.Application.Services
                 await _procurementCalendar.EnsureWorkingClosingDateAsync(companyId, closingDate, token);
                 if (proposedClosingDateTime.Offset != TimeSpan.FromHours(2))
                     throw new InvalidOperationException("The closing time must be supplied in Zimbabwe standard time (UTC+02:00).");
+                if (scheduledOpeningDateTime.Offset != TimeSpan.FromHours(2))
+                    throw new InvalidOperationException("The public opening time must be supplied in Zimbabwe standard time (UTC+02:00).");
+                if (scheduledOpeningDateTime < proposedClosingDateTime)
+                    throw new InvalidOperationException("The scheduled public opening cannot be earlier than the bid submission deadline.");
+                if (string.IsNullOrWhiteSpace(scheduledOpeningLocation) || string.IsNullOrWhiteSpace(biddingDocumentsOpeningClauseReference))
+                    throw new InvalidOperationException("The public opening place and the bidding-document clause specifying the opening arrangements are required.");
 
                 var prefix = $"TND-{DateTime.UtcNow:yyyy}-";
                 await _db.AcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", token);
@@ -68,7 +116,8 @@ namespace ApexERP.Application.Services
                 var schedule = new TenderProcurementScheduleDocument(
                     procurementScope, gazettePublicationDate, calculation.MinimumWorkingDays,
                     calculation.MinimumClosingDate, closingDate, proposedClosingDateTime,
-                    calculation.CalendarVersions, "S.I. 5 of 2018, regulation 19(1); PPDPA Act s.39; Interpretation Act s.33",
+                    scheduledOpeningDateTime, scheduledOpeningLocation.Trim(), biddingDocumentsOpeningClauseReference.Trim(),
+                    calculation.CalendarVersions, "S.I. 5 of 2018, regulation 19(1); PPDPA Act ss.39 and 46; Interpretation Act s.33",
                     DateTime.UtcNow, actorId);
                 _db.TenderNotices.Add(tender);
                 _db.CompanySettings.Add(new CompanySetting
@@ -171,6 +220,209 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The vendor's company registration must be valid through the tender date.");
         }
 
+        private const string BidOpeningKeyPrefix = "procurement.tender.opening:";
+
+        public async Task<IReadOnlyList<TenderListItem>> GetTenderListAsync(Guid companyId, CancellationToken ct = default)
+        {
+            var tenders = await _db.TenderNotices.Where(t => t.CompanyId == companyId)
+                .OrderByDescending(t => t.CreatedAt).ToListAsync(ct);
+            var settings = await _db.CompanySettings.Where(x => x.CompanyId == companyId &&
+                (x.Key.StartsWith(BidOpeningKeyPrefix) || x.Key.StartsWith("procurement.tender.schedule:")))
+                .ToListAsync(ct);
+            var openings = settings.Where(x => x.Key.StartsWith(BidOpeningKeyPrefix))
+                .Select(x => JsonSerializer.Deserialize<TenderBidOpeningDocument>(x.Value))
+                .Where(x => x != null).Cast<TenderBidOpeningDocument>()
+                .ToDictionary(x => x.TenderNoticeId);
+            var schedules = new Dictionary<Guid, TenderProcurementScheduleDocument>();
+            const string schedulePrefix = "procurement.tender.schedule:";
+            foreach (var row in settings.Where(x => x.Key.StartsWith(schedulePrefix)))
+            {
+                if (Guid.TryParseExact(row.Key[schedulePrefix.Length..], "N", out var tenderId))
+                {
+                    var schedule = JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(row.Value);
+                    if (schedule != null) schedules[tenderId] = schedule;
+                }
+            }
+            var result = new List<TenderListItem>();
+            foreach (var tender in tenders)
+            {
+                openings.TryGetValue(tender.Id, out var opening);
+                schedules.TryGetValue(tender.Id, out var schedule);
+                result.Add(new TenderListItem(tender.Id, tender.TenderNo, tender.Title,
+                    tender.SubmissionDeadline, tender.Status, opening?.BidEntries.Count,
+                    opening != null, schedule?.ScheduledOpeningDateTime));
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Returns bid identities and read-out values only to an authorised opening officer after
+        /// both the bid deadline and the opening time stated in the bidding documents.
+        /// Every access is audited; no bid contents are returned by the ordinary tender list.
+        /// </summary>
+        public async Task<TenderOpeningPreparation> GetOpeningPreparationAsync(Guid companyId,
+            Guid tenderNoticeId, Guid actorId, CancellationToken ct = default)
+        {
+            var tender = await _db.TenderNotices.FirstOrDefaultAsync(t => t.Id == tenderNoticeId && t.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (tender.Status != TenderStatus.Open)
+                throw new InvalidOperationException("Opening preparation is available only before evaluation begins.");
+            if (await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId &&
+                x.Key == $"{BidOpeningKeyPrefix}{tenderNoticeId:N}", ct))
+                throw new InvalidOperationException("The public bid-opening record has already been finalised.");
+            if (DateTime.UtcNow < tender.SubmissionDeadline)
+                throw new InvalidOperationException("Bid contents remain sealed until the submission deadline has passed.");
+            var schedule = await GetProcurementScheduleAsync(companyId, tenderNoticeId, ct)
+                ?? throw new InvalidOperationException("The tender has no recorded bidding-document opening schedule.");
+            if (DateTimeOffset.UtcNow < schedule.ScheduledOpeningDateTime.ToUniversalTime())
+                throw new InvalidOperationException("Bid contents remain sealed until the public opening time specified in the bidding documents.");
+
+            var bids = await _db.TenderBids.Where(b => b.CompanyId == companyId &&
+                b.TenderNoticeId == tenderNoticeId && !b.IsLateRejected && b.SubmittedAt <= tender.SubmissionDeadline)
+                .OrderBy(b => b.SubmittedAt).ToListAsync(ct);
+            var vendorIds = bids.Select(b => b.VendorId).Distinct().ToList();
+            var vendors = await _db.Vendors.Where(v => v.CompanyId == companyId && vendorIds.Contains(v.Id))
+                .ToDictionaryAsync(v => v.Id, v => v.Name, ct);
+            if (vendors.Count != vendorIds.Count)
+                throw new InvalidOperationException("A bidder record is missing; opening preparation requires administrator review.");
+
+            _audit.Record(companyId, actorId, "Tender.BidOpeningPreparationAccessed", "PublicSector",
+                nameof(TenderNotice), tender.Id, null,
+                new { tender.TenderNo, BidCount = bids.Count, schedule.ScheduledOpeningDateTime });
+            await _db.SaveChangesAsync(ct);
+            return new TenderOpeningPreparation(tender.Id, schedule.ScheduledOpeningDateTime,
+                schedule.ScheduledOpeningLocation, schedule.BiddingDocumentsOpeningClauseReference,
+                bids.Select(b => new TenderOpeningPreparationBid(b.Id, b.VendorId, vendors[b.VendorId],
+                    b.PriceAmount, b.SubmittedAt)).ToList());
+        }
+
+        public async Task<TenderBidOpeningDocument?> GetPublicBidOpeningAsync(Guid companyId,
+            Guid tenderNoticeId, CancellationToken ct = default)
+        {
+            var row = await _db.CompanySettings.FirstOrDefaultAsync(x => x.CompanyId == companyId &&
+                x.Key == $"{BidOpeningKeyPrefix}{tenderNoticeId:N}", ct);
+            return row == null ? null : JsonSerializer.Deserialize<TenderBidOpeningDocument>(row.Value);
+        }
+
+        /// <summary>
+        /// Records the public opening as an immutable procurement record. It reconciles every
+        /// timely bid to the stored submission, captures statutory read-out particulars and
+        /// requires witness appointment, attendee identity/signature evidence and minutes.
+        /// </summary>
+        public Task<TenderBidOpeningDocument> RecordPublicBidOpeningAsync(Guid companyId,
+            Guid tenderNoticeId, TenderBidOpeningRequest request, Guid actorId, CancellationToken ct = default)
+        {
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"tender-submission:{companyId:N}:{tenderNoticeId:N}", token);
+                var tender = await _db.TenderNotices.FirstOrDefaultAsync(t => t.Id == tenderNoticeId && t.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Tender notice not found.");
+                if (tender.Status != TenderStatus.Open)
+                    throw new InvalidOperationException("A public opening can only be recorded once while the tender is open.");
+                if (DateTime.UtcNow < tender.SubmissionDeadline)
+                    throw new InvalidOperationException("Bids cannot be opened before the submission deadline.");
+                var schedule = await GetProcurementScheduleAsync(companyId, tenderNoticeId, token)
+                    ?? throw new InvalidOperationException("The tender has no recorded bidding-document opening schedule.");
+                if (request.OpenedAt.Offset != TimeSpan.FromHours(2))
+                    throw new InvalidOperationException("The actual opening time must be recorded in Zimbabwe standard time (UTC+02:00).");
+                if (request.OpenedAt.UtcDateTime < tender.SubmissionDeadline ||
+                    request.OpenedAt < schedule.ScheduledOpeningDateTime ||
+                    request.OpenedAt.UtcDateTime > DateTime.UtcNow)
+                    throw new InvalidOperationException("The actual opening must occur at or after the deadline and scheduled public opening time, and cannot be in the future.");
+                if (!string.Equals(request.OpeningLocation?.Trim(), schedule.ScheduledOpeningLocation, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(request.BiddingDocumentsOpeningClauseReference?.Trim(), schedule.BiddingDocumentsOpeningClauseReference, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The recorded opening place and bidding-document clause must match the published opening arrangements.");
+                if (request.OpeningMethod is not ("Physical" or "Electronic"))
+                    throw new InvalidOperationException("Opening method must be Physical or Electronic.");
+                if (request.OpeningMethod == "Electronic" && string.IsNullOrWhiteSpace(request.AuthorityProcedureReference))
+                    throw new InvalidOperationException("Electronic bid opening requires the applicable PRAZ/Authority procedure reference. This application does not itself certify e-GP compliance.");
+                if (string.IsNullOrWhiteSpace(request.OpeningOfficerName) ||
+                    request.Witnesses == null || request.Witnesses.Count == 0 ||
+                    request.Witnesses.Any(w => string.IsNullOrWhiteSpace(w.FullName) || string.IsNullOrWhiteSpace(w.AppointmentEvidenceReference)))
+                    throw new InvalidOperationException("The opening officer and at least one accounting-officer-appointed witness with appointment evidence are required.");
+                if (request.Attendees == null || request.Attendees.Any(a =>
+                    string.IsNullOrWhiteSpace(a.BidderName) || string.IsNullOrWhiteSpace(a.RepresentativeName) ||
+                    string.IsNullOrWhiteSpace(a.IdentityParticulars) || !a.AttendanceRegisterSigned ||
+                    string.IsNullOrWhiteSpace(a.SignatureEvidenceReference)))
+                    throw new InvalidOperationException("Every bidder representative present must have identity particulars, a signed attendance-register entry and signature evidence.");
+                if (!request.PublicOpeningConfirmed || !request.NoDisqualificationDecisionMade || !request.MinutesAvailableOnRequest)
+                    throw new InvalidOperationException("Confirm the public opening, no disqualification decision at opening, and availability of minutes to bidders on request.");
+                if (string.IsNullOrWhiteSpace(request.Minutes) || string.IsNullOrWhiteSpace(request.MinutesEvidenceReference))
+                    throw new InvalidOperationException("Accurate opening minutes and their retained evidence reference are required.");
+
+                var timelyBids = await _db.TenderBids.Where(b => b.CompanyId == companyId &&
+                    b.TenderNoticeId == tenderNoticeId && !b.IsLateRejected && b.SubmittedAt <= tender.SubmissionDeadline)
+                    .ToListAsync(token);
+                if (request.BidEntries == null || request.BidEntries.Count != timelyBids.Count ||
+                    request.BidEntries.Select(x => x.BidId).Distinct().Count() != request.BidEntries.Count ||
+                    !request.BidEntries.Select(x => x.BidId).ToHashSet().SetEquals(timelyBids.Select(x => x.Id)))
+                    throw new InvalidOperationException("The opening register must account for every timely bid exactly once; late bids must not be opened.");
+
+                var vendorIds = timelyBids.Select(b => b.VendorId).Distinct().ToList();
+                var vendors = await _db.Vendors.Where(v => v.CompanyId == companyId && vendorIds.Contains(v.Id))
+                    .ToDictionaryAsync(v => v.Id, v => v.Name, token);
+                if (vendors.Count != vendorIds.Count)
+                    throw new InvalidOperationException("A bidder record is missing; the opening cannot be finalised.");
+
+                var entries = new List<TenderBidOpeningEntry>();
+                foreach (var submitted in request.BidEntries)
+                {
+                    var bid = timelyBids.Single(x => x.Id == submitted.BidId);
+                    if (submitted.ReadOutAmount != bid.PriceAmount)
+                        throw new InvalidOperationException($"The read-out amount for bidder {vendors[bid.VendorId]} does not match the submitted bid record.");
+                    if (string.IsNullOrWhiteSpace(submitted.Currency) || submitted.Currency.Length != 3 ||
+                        submitted.Currency.Any(ch => ch < 'A' || ch > 'Z'))
+                        throw new InvalidOperationException("Each bid currency must be a three-letter uppercase currency code.");
+                    if (submitted.CopiesSubmitted < 1 || !submitted.BidderNameAndPriceReadAloud)
+                        throw new InvalidOperationException("Each bid must be read aloud and have its copy count recorded.");
+                    if (request.OpeningMethod == "Physical" && !submitted.SealedAndIntactConfirmed)
+                        throw new InvalidOperationException("Every physical bid package must be confirmed sealed and intact before opening.");
+                    if (request.OpeningMethod == "Electronic" && string.IsNullOrWhiteSpace(submitted.IntegrityEvidenceReference))
+                        throw new InvalidOperationException("Electronic bids require a recorded integrity-verification evidence reference.");
+                    if (submitted.BidSecurityProvided &&
+                        (string.IsNullOrWhiteSpace(submitted.BidSecurityForm) ||
+                         string.IsNullOrWhiteSpace(submitted.BidSecurityCurrency) ||
+                         !submitted.BidSecurityAmount.HasValue || submitted.BidSecurityAmount.Value <= 0))
+                        throw new InvalidOperationException("When bid security is provided, its form, currency and positive amount must be recorded.");
+                    if (!submitted.BidSecurityProvided &&
+                        (submitted.BidSecurityForm != null || submitted.BidSecurityCurrency != null || submitted.BidSecurityAmount.HasValue))
+                        throw new InvalidOperationException("Bid-security details cannot be supplied when the bid is recorded as having no bid security.");
+                    if (submitted.EssentialSupportingDocuments == null ||
+                        submitted.EssentialSupportingDocuments.Any(string.IsNullOrWhiteSpace))
+                        throw new InvalidOperationException("Essential supporting document particulars must be supplied as a valid list.");
+                    entries.Add(new TenderBidOpeningEntry(bid.Id, bid.VendorId, vendors[bid.VendorId], bid.SubmittedAt,
+                        bid.PriceAmount, submitted.Currency, submitted.DiscountsOrAlternatives,
+                        submitted.BidSecurityProvided, submitted.BidSecurityForm, submitted.BidSecurityCurrency,
+                        submitted.BidSecurityAmount, submitted.CopiesSubmitted,
+                        submitted.EssentialSupportingDocuments, submitted.OtherParticulars,
+                        submitted.IntegrityEvidenceReference, submitted.BidderNameAndPriceReadAloud, submitted.SealedAndIntactConfirmed));
+                }
+
+                var key = $"{BidOpeningKeyPrefix}{tenderNoticeId:N}";
+                if (await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId && x.Key == key, token))
+                    throw new InvalidOperationException("A public bid-opening record already exists and cannot be replaced.");
+                var record = new TenderBidOpeningDocument(tenderNoticeId, request.OpenedAt,
+                    schedule.ScheduledOpeningLocation, schedule.BiddingDocumentsOpeningClauseReference,
+                    request.OpeningMethod, request.AuthorityProcedureReference, request.OpeningOfficerName,
+                    actorId, request.Witnesses, request.Attendees, entries, request.Minutes,
+                    request.MinutesEvidenceReference, request.PublicOpeningConfirmed,
+                    request.NoDisqualificationDecisionMade, request.MinutesAvailableOnRequest,
+                    DateTime.UtcNow, actorId);
+                var setting = new CompanySetting
+                {
+                    CompanyId = companyId, Key = key, Value = JsonSerializer.Serialize(record), CreatedBy = actorId
+                };
+                _db.CompanySettings.Add(setting);
+                _audit.Record(companyId, actorId, "Tender.PublicBidOpeningRecorded", "PublicSector",
+                    nameof(TenderNotice), tender.Id, null,
+                    new { setting.Id, record.OpenedAt, record.OpeningLocation, BidCount = entries.Count,
+                        WitnessCount = record.Witnesses.Count, AttendeeCount = record.Attendees.Count,
+                        record.OpeningMethod, record.MinutesEvidenceReference });
+                await _db.SaveChangesAsync(token);
+                return record;
+            }, ct);
+        }
+
         /// <summary>Moves an expired open tender into evaluation. The server clock is authoritative.</summary>
         public Task<TenderNotice> BeginEvaluationAsync(Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
         {
@@ -185,6 +437,9 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only an open tender can enter evaluation.");
                 if (DateTime.UtcNow <= tender.SubmissionDeadline)
                     throw new InvalidOperationException("Tender evaluation cannot begin before the submission deadline.");
+                if (!await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId &&
+                    x.Key == $"{BidOpeningKeyPrefix}{tenderNoticeId:N}", token))
+                    throw new InvalidOperationException("A complete public bid-opening record under PPDPA Act section 46 and regulation 27 must be recorded before evaluation begins.");
                 var previousStatus = tender.Status;
                 tender.Status = TenderStatus.Evaluation;
                 _audit.Record(companyId, _db.CurrentUserId, "Tender.EvaluationStarted", "PublicSector",
