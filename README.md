@@ -410,7 +410,7 @@ cd frontend && npm test && npm run typecheck
 ./scripts/smoke-test.sh
 ```
 
-The integration tests create a throw-away database per test and apply the real migrations to it. Coverage includes tenant isolation, PostgreSQL RLS under a non-owner/non-`BYPASSRLS` role, concurrent numbering, atomic and single reversal, reports, approval workflows, period locking, ledger immutability, public-sector cashbook transfer-pair persistence and source-row protection, source-linked cashbook reversals, and record-level reconciliation of original and reversing rows. They are skipped when `APEX_TEST_DB` is not set. The connection user must be allowed to create databases and roles (`CREATEDB` and `CREATEROLE`, or a superuser). GitHub Actions runs these tests against an isolated PostgreSQL service.
+The integration tests create a throw-away database per test and apply the real migrations to it. Coverage includes tenant isolation, PostgreSQL RLS under a non-owner/non-`BYPASSRLS` role, concurrent numbering, atomic and single reversal, reports, approval workflows, period locking, ledger immutability, public-sector cashbook transfer-pair persistence and source-row protection, source-linked cashbook reversals, record-level reconciliation of original and reversing rows, Zimbabwe ECOT operator registration/quarterly filing/payment evidence, and DSWT AP/bank reconciliation. They are skipped when `APEX_TEST_DB` is not set. The connection user must be allowed to create databases and roles (`CREATEDB` and `CREATEROLE`, or a superuser). GitHub Actions runs these tests against an isolated PostgreSQL service.
 
 ---
 
