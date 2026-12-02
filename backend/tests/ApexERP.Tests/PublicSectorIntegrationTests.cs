@@ -4101,5 +4101,75 @@ namespace ApexERP.Tests
         }
 
 
+        [PostgresFact]
+        public async Task Legacy_commitment_is_represented_by_a_reconciled_opening_balance()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+            var commitmentId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Legacy Commitment MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "LEGACY-C", Name = "Legacy Vendor" });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "LEGACY-VOTE",
+                    Name = "Legacy Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-LEGACY-C",
+                    IssueDate = new DateTime(2026, 1, 1), Status = PurchaseOrderStatus.Approved,
+                    Total = 100m, Currency = "USD", FundCentreId = fundCentreId
+                });
+                seed.Commitments.Add(new Commitment
+                {
+                    Id = commitmentId, CompanyId = companyId, FundCentreId = fundCentreId,
+                    PurchaseOrderId = poId, Amount = 100m, RealisedAmount = 30m,
+                    Status = CommitmentStatus.Active, CommittedDate = new DateTime(2026, 2, 1)
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using (var opening = db.NewContext(companyId))
+            {
+                opening.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+                {
+                    CompanyId = companyId, CommitmentId = commitmentId, Sequence = 1,
+                    EventType = "OpeningBalance", AmountDelta = 100m,
+                    RealisedAmountDelta = 30m, OutstandingAmount = 70m,
+                    Reason = "Legacy opening balance imported for migration compatibility.",
+                    SourceReference = "LEGACY-COMMITMENT:" + commitmentId.ToString("D"),
+                    ActorId = Guid.Empty, OccurredAtUtc = DateTime.UtcNow
+                });
+                await opening.SaveChangesAsync();
+            }
+
+            await using (var apply = db.NewContext(companyId))
+            {
+                var service = new PublicSectorService(apply, new AuditService(apply));
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 20m,
+                    CancellationToken.None, "AP:LEGACY-INV:" + Guid.NewGuid().ToString("D"));
+            }
+
+            await using var verify = db.NewContext(companyId);
+            var entries = await verify.CommitmentLedgerEntries.Where(x => x.CommitmentId == commitmentId)
+                .OrderBy(x => x.Sequence).ToListAsync();
+            Assert.Equal(new[] { "OpeningBalance", "Realised" }, entries.Select(x => x.EventType));
+            Assert.Equal(70m, entries[0].OutstandingAmount);
+            Assert.Equal(50m, entries[1].OutstandingAmount);
+            Assert.Equal(20m, entries[1].RealisedAmountDelta);
+        }
+
+
     }
 }
