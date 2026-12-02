@@ -93,6 +93,9 @@ BEGIN
                             ON original_batch."Id" = original_row."ImportBatchId"
                           JOIN "ExternalCashbookImportBatches" reversal_batch
                             ON reversal_batch."Id" = reversal_row."ImportBatchId"
+                          JOIN "PublicSectorBudgetVersions" budget_version
+                            ON budget_version."Id" = NEW."BudgetVersionId"
+                           AND budget_version."CompanyId" = NEW."CompanyId"
                           WHERE original_row."Id" = original."SourceRecordId"
                             AND original_row."CompanyId" = original."CompanyId"
                             AND reversal_row."CompanyId" = NEW."CompanyId"
@@ -105,6 +108,11 @@ BEGIN
                             AND original_row."ExternalAccountCode" = reversal_row."ExternalAccountCode"
                             AND original_row."Status" = 0
                             AND reversal_row."Status" = 0
+                            AND original_row."TransactionDate" >= budget_version."PeriodStart"
+                            AND original_row."TransactionDate" < budget_version."PeriodEnd"
+                            AND reversal_row."TransactionDate" >= original_row."TransactionDate"
+                            AND reversal_row."TransactionDate" >= budget_version."PeriodStart"
+                            AND reversal_row."TransactionDate" < budget_version."PeriodEnd"
                             AND original_batch."CompanyId" = NEW."CompanyId"
                             AND reversal_batch."CompanyId" = NEW."CompanyId"
                             AND original_batch."Status" = 1
