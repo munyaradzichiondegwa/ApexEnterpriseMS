@@ -14,6 +14,8 @@ export const procurementLifecycleActions = {
   proposeContractAmendment: { label: "Propose contract amendment", endpoint: "contracts/amendments/propose", eventIdField: "contractExecutionEventId", description: "Select the ProcurementContractExecuted event. Record the revised terms, approval authority evidence, document digest and (where security is required) evidence that security remains adequate.", template: { amendmentReference: "", reason: "", documentSha256: "", revisedContractValue: 0, revisedContractEndDate: "", approvalAuthorityEvidenceReference: "", performanceSecurityRevalidationEvidenceReference: "" } },
   reviewContractAmendment: { label: "Independently review contract amendment", endpoint: "contracts/amendments/review", eventIdField: "proposalEventId", description: "Select the ProcurementContractAmendmentProposed event. The proposer cannot review their own amendment.", template: { accepted: false, reviewReason: "", reviewerAuthorityEvidenceReference: "" } },
   executeContractAmendment: { label: "Execute contract amendment", endpoint: "contracts/amendments/execute", eventIdField: "proposalEventId", description: "Select the reviewed amendment proposal. The signed amendment digest must match the proposal and proposer, reviewer and executor must be different actors.", template: { executedDocumentSha256: "", signedAmendmentEvidenceReference: "", signatoryName: "", signatoryRole: "", signatoryAuthorityEvidenceReference: "" } },
+  proposeContractPurchaseOrderLink: { label: "Propose contract-to-PO financial linkage", endpoint: "contracts/purchase-order-link/propose", eventIdField: "contractExecutionEventId", description: "Select the original executed contract event. This controlled increment supports one approved public-sector PO whose vendor, currency, total and active commitment reconcile exactly; multi-PO allocation is not enabled.", template: { purchaseOrderId: "", approvalAuthorityEvidenceReference: "" } },
+  reviewContractPurchaseOrderLink: { label: "Independently review contract-to-PO linkage", endpoint: "contracts/purchase-order-link/review", eventIdField: "proposalEventId", description: "Select the ProcurementContractPurchaseOrderLinkProposed event. The proposer cannot review their own linkage; the API revalidates the PO and commitment.", template: { accepted: false, reviewReason: "", reviewerAuthorityEvidenceReference: "" } },
 } as const;
 
 export type ProcurementLifecycleActionKey = keyof typeof procurementLifecycleActions;
@@ -36,6 +38,10 @@ export function getLifecycleActionSourceEventType(action: ProcurementLifecycleAc
     case "reviewContractAmendment":
     case "executeContractAmendment":
       return "ProcurementContractAmendmentProposed";
+    case "proposeContractPurchaseOrderLink":
+      return "ProcurementContractExecuted";
+    case "reviewContractPurchaseOrderLink":
+      return "ProcurementContractPurchaseOrderLinkProposed";
     default:
       return null;
   }
