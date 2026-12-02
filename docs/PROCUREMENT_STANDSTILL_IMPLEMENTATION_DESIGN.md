@@ -110,6 +110,15 @@ The original commitment amount and every prior adjustment must remain reconstruc
 9. Record a separate reconciliation exception if the PO/commitment is absent, closed, already fully realised, mismatched, or not safely adjustable. Do not mark the procurement amendment financially complete.
 
 
+
+### 4.2.2 Purchase-order approval and payment-schedule findings
+
+- `SupplyChainController.ApprovePo` wraps PO approval and commitment creation in one transaction. It calls `SupplyChainService.ApproveAsync`, then creates the commitment for `approved.Total` when a fund centre is present. Amendment financial application must not bypass the approved PO and its existing fund-centre allocation.
+- `SupplyChainController.ReceiveGoods` deliberately does not release the commitment: goods receipt is not AP liability recognition. The encumbrance remains until AP invoice posting realises the base-currency expense.
+- The PO cancellation endpoint sets the PO status and calls `CancelCommitmentForPoAsync`, but the endpoint itself does not wrap those two operations in one explicit outer transaction. This existing cancellation atomicity should be reviewed separately; amendment code must not reuse this cancellation route or method to implement a partial reduction.
+- Repository search found `PrepaymentSchedule` and `PrepaymentScheduleLine`, but no contract payment-milestone/payment-schedule model or amendment-aware payment-run linkage. `PrepaymentSchedule` is a prepaid-expense amortisation schedule and is not a substitute for a contract payment schedule. Therefore payment-schedule integration is currently a model gap, not a field update to an existing contract schedule.
+
+
 ### 4.2.1 Verified posting and release call-chain findings
 
 Further source inspection on the PR branch confirms the following implementation details:
