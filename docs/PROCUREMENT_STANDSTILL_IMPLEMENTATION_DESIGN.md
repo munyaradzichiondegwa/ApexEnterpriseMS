@@ -59,6 +59,17 @@ The execution command must re-read and enforce, in one transaction:
 
 Do not permit generic CompanySetting CRUD to mutate these records. A signed contract is never edited in place; amendments are separate linked instruments with their own approval and signatures.
 
+## 4.1 Contract amendments and variations
+
+The runtime now supports an append-only amendment sequence linked to an already executed contract:
+- proposal records the original executed-contract event, amendment number/reference, reason, proposed document SHA-256, revised value and end date, approval-authority evidence, and performance-security revalidation evidence where the original contract required security;
+- a different actor records a reasoned accept/reject review with reviewer-authority evidence;
+- execution requires an accepted review, a signed document whose digest matches the proposal, signatory identity/role and authority evidence, and a third actor distinct from proposer and reviewer;
+- a later amendment cannot be proposed until the previous amendment has been independently reviewed and executed; event retries remain idempotent, including a proposal retry after execution;
+- the amendment is a new signed instrument. The original contract event and prior amendment events are never modified.
+
+The current implementation is an evidence-backed workflow, not a legal or financial posting engine. Approval authority, variation grounds, thresholds, procurement-method restrictions and security sufficiency are recorded as manual evidence references and are not resolved against a statutory rule engine, delegation register, issuing bank or provider. It does not yet adjust purchase-order commitments, budget encumbrances, payment schedules, GL balances or contract-performance measures. Those downstream accounting/procurement effects must be separately approved and reconciled before this workflow is treated as complete. Written Zimbabwe legal/PRAZ confirmation is required before production enforcement.
+
 ## 5. Award publication
 
 Record the statutory publication deadline from the immutable award-decision event using Zimbabwe-local calendar-month arithmetic (`DateOnly.AddMonths(1)`), not an assumed 30-day duration. The award event is captured in the same transaction that finalises the tender award; the proposed-award notice and later contract signature are not substituted as the section 68 clock's start. The current software calculation is a control implementation and remains subject to legal/PRAZ confirmation of the correct award-date convention and time computation.
