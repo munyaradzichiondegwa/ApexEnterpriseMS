@@ -457,4 +457,37 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(InvoiceStatus.Posted, (await ctx.ApInvoices.SingleAsync(x => x.Id == finalInvoice.Id)).Status);
     }
 
+    [PostgresFact]
+    public async Task Purchase_order_creation_rejects_empty_lines_before_database_mutation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        await using var ctx = db.NewContext(Guid.NewGuid());
+        var audit = new AuditService(ctx);
+        var service = new SupplyChainService(ctx, new InventoryService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions())));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreatePurchaseOrderAsync(Guid.NewGuid(), Guid.NewGuid(),
+                new DateTime(2026, 12, 1), null, Array.Empty<PoLineRequest>()));
+
+        Assert.Empty(await ctx.PurchaseOrders.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Purchase_order_creation_rejects_invalid_line_quantities_before_vendor_lookup()
+    {
+        await using var db = await TestDb.CreateAsync();
+        await using var ctx = db.NewContext(Guid.NewGuid());
+        var audit = new AuditService(ctx);
+        var service = new SupplyChainService(ctx, new InventoryService(ctx,
+            new GlPostingService(ctx, audit, new JournalControlOptions())));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreatePurchaseOrderAsync(Guid.NewGuid(), Guid.NewGuid(),
+                new DateTime(2026, 12, 1), null,
+                new[] { new PoLineRequest(Guid.NewGuid(), 0m, 10m) }));
+
+        Assert.Empty(await ctx.PurchaseOrders.ToListAsync());
+    }
+
 }
