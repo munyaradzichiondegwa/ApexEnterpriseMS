@@ -15,7 +15,7 @@ namespace ApexERP.Application.Services
     /// </summary>
     public sealed record TenderProcurementScheduleDocument(
         string ProcurementScope, DateOnly GazettePublicationDate, int MinimumWorkingDays,
-        DateOnly MinimumClosingDate, DateOnly ApprovedClosingDate, DateTimeOffset ApprovedClosingDateTime,
+        DateOnly MinimumClosingDate, DateOnly ProposedClosingDate, DateTimeOffset ProposedClosingDateTime,
         IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions, string RegulationReference,
         DateTime RecordedAt, Guid RecordedBy);
 
