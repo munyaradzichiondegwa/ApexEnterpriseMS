@@ -336,7 +336,8 @@ namespace ApexERP.Application.Services
 
                 if (invoice.CommitmentId.HasValue)
                     await _publicSector!.RealiseCommitmentAsync(companyId, invoice.CommitmentId.Value,
-                        decimal.Round(invoice.Subtotal * invoice.ExchangeRate, 2, MidpointRounding.AwayFromZero), token);
+                        decimal.Round(invoice.Subtotal * invoice.ExchangeRate, 2, MidpointRounding.AwayFromZero), token,
+                        $"AP:{invoice.InvoiceNumber}:{invoice.Id:D}");
 
                 return invoice;
             }, ct);
