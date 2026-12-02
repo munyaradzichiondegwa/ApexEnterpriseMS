@@ -26,6 +26,27 @@ public sealed record ZimbabweProcurementCalendarVersion(int Year, int Version);
 public sealed record ZimbabweProcurementDeadline(DateOnly MinimumClosingDate, int MinimumWorkingDays,
     IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions);
 
+public static class ZimbabweProcurementWorkingDayCalculator
+{
+    public static DateOnly AddWorkingDays(DateOnly triggeringDate, int workingDays,
+        IReadOnlyDictionary<int, IReadOnlyCollection<DateOnly>> holidaysByYear)
+    {
+        if (workingDays < 1) throw new ArgumentOutOfRangeException(nameof(workingDays));
+        var date = triggeringDate;
+        var remaining = workingDays;
+        while (remaining > 0)
+        {
+            date = date.AddDays(1); // Interpretation Act [Chapter 1:01], section 33(2).
+            if (date.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) continue;
+            if (!holidaysByYear.TryGetValue(date.Year, out var holidays))
+                throw new InvalidOperationException($"No complete public-holiday calendar is available for {date.Year}.");
+            if (holidays.Contains(date)) continue;
+            remaining--;
+        }
+        return date;
+    }
+}
+
 /// <summary>
 /// Versioned, maker-checker-controlled Zimbabwe holiday calendars. Calendars are stored as
 /// immutable versioned CompanySettings documents to avoid introducing a parallel calendar table.
