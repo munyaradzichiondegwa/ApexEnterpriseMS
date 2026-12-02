@@ -3876,11 +3876,12 @@ namespace ApexERP.Tests
                 Assert.Contains("append-only", truncateFailure.Message.ToLowerInvariant());
             }
 
-            await using (var foreignTenant = db.NewContext(Guid.NewGuid()))
+            var foreignCompanyId = Guid.NewGuid();
+            await using (var foreignTenant = db.NewContext(foreignCompanyId))
             {
                 foreignTenant.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
                 {
-                    CompanyId = foreignTenant.CompanyId,
+                    CompanyId = foreignCompanyId,
                     CommitmentId = commitmentId,
                     Sequence = 1,
                     EventType = "ForgedCrossTenantEntry",
