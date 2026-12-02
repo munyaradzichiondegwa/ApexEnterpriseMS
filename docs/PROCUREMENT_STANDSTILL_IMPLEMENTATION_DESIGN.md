@@ -70,6 +70,69 @@ The runtime now supports an append-only amendment sequence linked to an already 
 
 The current implementation is an evidence-backed workflow, not a legal or financial posting engine. Approval authority, variation grounds, thresholds, procurement-method restrictions and security sufficiency are recorded as manual evidence references and are not resolved against a statutory rule engine, delegation register, issuing bank or provider. It does not yet adjust purchase-order commitments, budget encumbrances, payment schedules, GL balances or contract-performance measures. Those downstream accounting/procurement effects must be separately approved and reconciled before this workflow is treated as complete. Written Zimbabwe legal/PRAZ confirmation is required before production enforcement.
 
+
+## 4.2 Financial integration of executed contract amendments — implementation specification (2 December 2026)
+
+**Status: design and gap analysis only; no financial posting is implemented by the procurement amendment events.** The current amendment event records revised contract value and term, approval evidence and execution evidence. It does not identify a purchase order, commitment, budget line, payment schedule or GL journal. Do not infer those relationships from vendor, tender or amount equality.
+
+### Existing financial control to reuse
+
+The public-sector budget-control path already creates a `Commitment` for an approved `PurchaseOrder` through `PublicSectorService.CommitAsync`. It requires the PO to be approved, the PO and fund centre to match, the commitment amount to equal the PO total, and any budget override to have an independently approved workflow. `RealiseCommitmentAsync` reduces the outstanding encumbrance as posted AP invoices are processed and shares the posting transaction so budget commitment realisation and GL actuals do not diverge. This existing ledger must be extended; do not create a second procurement encumbrance ledger.
+
+### Required explicit linkage
+
+Before an amendment can affect financial records, require a separately authorised linkage from the immutable `ProcurementContractExecuted` event to the relevant company-owned PO and active budget commitment. Validate the tender, awarded vendor, PO vendor, contract currency, company, fund centre, source procurement reference and original approved amount. Where a contract legitimately spans multiple POs or budget lines, require an independently approved allocation schedule whose allocations sum exactly to the amendment delta. Ambiguous, missing or cross-company links must block financial application.
+
+### Append-only adjustment ledger
+
+Do not overwrite the original contract event, PO approval evidence or commitment history. Introduce a dedicated append-only commitment-adjustment record (or extend the existing commitment event ledger if one is already present after repository-wide inspection) with at least:
+
+- company, tenant, PO and commitment identifiers;
+- original contract-execution event, amendment-proposal event, accepted-review event and executed-amendment event IDs;
+- amendment sequence/reference and unique idempotency key;
+- signed delta, currency, base-currency delta and the approved FX quote/source/date where conversion is required;
+- outstanding commitment before and after the adjustment, realised amount at the time, and resulting commitment status;
+- budget/fund-centre allocation and any required approved budget-override workflow;
+- preparer, independent approver, execution actor, effective date, reason and supporting evidence digest/reference.
+
+The original commitment amount and every prior adjustment must remain reconstructable. Enforce unique amendment-event application and database-level immutability for accepted adjustments. A rejected, pending or merely proposed amendment must never change the commitment.
+
+### Posting rules and safeguards
+
+1. Apply the adjustment only after amendment acceptance and signed execution have both been verified against the hash-chained procurement events.
+2. Acquire transaction locks for the contract/tender, PO and commitment in a deterministic order. Re-read all source events and balances inside the same database transaction.
+3. Compute the new authorised commitment ceiling from the original PO/contract amount plus all previously applied, executed amendment deltas. Do not use the most recent UI-supplied value as the source of truth.
+4. Reject a reduction that would put the commitment below amounts already realised through posted AP invoices, unless a separately designed and approved decommitment/reversal workflow proves that the underlying liability is cancelled. Never reverse posted AP/GL entries merely because a contract amendment reduces future scope.
+5. For increases, re-run available-budget validation against the existing fund-centre ledger. Any override must use the existing independent `PublicSectorBudgetOverride` approval chain; an amendment's approval-authority evidence is not a substitute for budget-override approval.
+6. For reductions, release only the unspent, unrealised portion. Preserve realised amounts and posted GL/AP history. Record the release as a negative commitment adjustment, not a deletion or rewrite.
+7. Require currency consistency or an explicitly approved FX conversion policy with retained quote provenance. Do not silently compare contract currency to base-currency commitment values.
+8. Enforce idempotency by amendment event and payload fingerprint. A retry returns the original adjustment; a changed payload or a second application fails.
+9. Record a separate reconciliation exception if the PO/commitment is absent, closed, already fully realised, mismatched, or not safely adjustable. Do not mark the procurement amendment financially complete.
+
+### Payment schedules and GL boundary
+
+The current procurement amendment payload does not contain payment milestones or schedule identifiers. Before changing payment schedules, identify the actual schedule entity/service and its approval, invoice-allocation and payment-run dependencies. Require a separately approved, versioned revised schedule linked to the executed amendment; preserve paid/posted amounts and prevent a schedule edit from changing an approved payment run. If no schedule exists for the linked contract, record that fact rather than inventing one.
+
+A commitment/encumbrance adjustment is a budgetary-control movement, not by itself a GL journal. Do not post a GL entry solely for an encumbrance change. Any accounting consequence (for example, a recognised liability, provision, onerous-contract assessment, cancellation of an accrued obligation or asset/capital-project change) must follow the applicable accounting workflow, approval and source evidence independently. The procurement amendment service must not manufacture accounting entries.
+
+### Required tests before this can be called implemented
+
+- proposed/rejected amendments have no financial side effects;
+- executed amendment applies exactly once across retries and concurrent requests;
+- PO/contract/vendor/company/currency/fund-centre mismatches fail closed;
+- increases revalidate budget and require the existing override workflow when needed;
+- reductions cannot fall below realised AP amounts and release only unspent commitment;
+- partial AP realisation remains correct after both positive and negative adjustments;
+- multiple sequential amendments calculate from the complete immutable adjustment history;
+- multi-PO allocations reconcile exactly and reject rounding/unallocated residuals;
+- FX quote provenance and rounding are deterministic where cross-currency amendments are permitted;
+- adjustment and PO/commitment state changes roll back atomically on failure;
+- tenant/RLS isolation, direct-SQL immutability, duplicate event application and concurrent PO/commitment changes are tested against PostgreSQL;
+- payment schedule changes preserve paid amounts, posted invoices and released payment runs;
+- no GL journal is created for an encumbrance-only adjustment.
+
+This specification is not a claim that the adjustment entity, API, migration, payment-schedule integration or tests have been implemented. The next code increment must inspect the existing `Commitment` entity, its database configuration/triggers and all PO/AP realisation call sites before choosing whether to extend an existing ledger or add a new one.
+
 ## 5. Award publication
 
 Record the statutory publication deadline from the immutable award-decision event using Zimbabwe-local calendar-month arithmetic (`DateOnly.AddMonths(1)`), not an assumed 30-day duration. The award event is captured in the same transaction that finalises the tender award; the proposed-award notice and later contract signature are not substituted as the section 68 clock's start. The current software calculation is a control implementation and remains subject to legal/PRAZ confirmation of the correct award-date convention and time computation.
