@@ -233,18 +233,21 @@ namespace ApexERP.Application.Services
                 .Select(x => JsonSerializer.Deserialize<TenderBidOpeningDocument>(x.Value))
                 .Where(x => x != null).Cast<TenderBidOpeningDocument>()
                 .ToDictionary(x => x.TenderNoticeId);
-            var schedules = settings.Where(x => x.Key.StartsWith("procurement.tender.schedule:"))
-                .Select(x => JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(x.Value))
-                .Where(x => x != null).Cast<TenderProcurementScheduleDocument>()
-                .ToDictionary(x => x.RecordedBy == Guid.Empty ? Guid.Empty :
-                    settings.Where(s => s.Key == $"procurement.tender.schedule:{x.RecordedBy:N}").Select(s => Guid.Empty).FirstOrDefault());
+            var schedules = new Dictionary<Guid, TenderProcurementScheduleDocument>();
+            const string schedulePrefix = "procurement.tender.schedule:";
+            foreach (var row in settings.Where(x => x.Key.StartsWith(schedulePrefix)))
+            {
+                if (Guid.TryParseExact(row.Key[schedulePrefix.Length..], "N", out var tenderId))
+                {
+                    var schedule = JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(row.Value);
+                    if (schedule != null) schedules[tenderId] = schedule;
+                }
+            }
             var result = new List<TenderListItem>();
             foreach (var tender in tenders)
             {
                 openings.TryGetValue(tender.Id, out var opening);
-                var scheduleRow = settings.FirstOrDefault(x => x.Key == $"procurement.tender.schedule:{tender.Id:N}");
-                var schedule = scheduleRow == null ? null :
-                    JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(scheduleRow.Value);
+                schedules.TryGetValue(tender.Id, out var schedule);
                 result.Add(new TenderListItem(tender.Id, tender.TenderNo, tender.Title,
                     tender.SubmissionDeadline, tender.Status, opening?.BidEntries.Count,
                     opening != null, schedule?.ScheduledOpeningDateTime));
