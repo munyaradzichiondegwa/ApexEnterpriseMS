@@ -383,8 +383,8 @@ namespace ApexERP.Tests
                 });
                 var tenderSchedule = new TenderProcurementScheduleDocument(
                     "NationalOnly", new DateOnly(2026, 9, 10), 20,
-                    DateOnly.FromDateTime(tenderDeadline), DateOnly.FromDateTime(tenderDeadline),
-                    new DateTimeOffset(DateTime.SpecifyKind(tenderDeadline, DateTimeKind.Unspecified), TimeSpan.FromHours(2)),
+                    DateOnly.FromDateTime(tenderDeadline.AddHours(2)), DateOnly.FromDateTime(tenderDeadline.AddHours(2)),
+                    new DateTimeOffset(tenderDeadline, TimeSpan.Zero).ToOffset(TimeSpan.FromHours(2)),
                     scheduledOpening, "Main Conference Room", "Clause 4.3",
                     Array.Empty<ZimbabweProcurementCalendarVersion>(),
                     "S.I. 5 of 2018 regulation 19; PPDPA Act section 46; S.I. 5 of 2018 regulation 27",
