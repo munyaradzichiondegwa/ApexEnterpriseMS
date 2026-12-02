@@ -3910,6 +3910,7 @@ namespace ApexERP.Tests
             var companyId = Guid.NewGuid();
             var fundCentreId = Guid.NewGuid();
             var purchaseOrderId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(companyId))
             {
@@ -3918,6 +3919,7 @@ namespace ApexERP.Tests
                     Id = companyId, Name = "Foreign Functional Currency MDA",
                     BaseCurrency = "USD", FunctionalCurrency = "ZWG", IsPublicSectorEntity = true
                 });
+                seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "FX-V", Name = "FX Vendor" });
                 seed.FundCentres.Add(new FundCentre
                 {
                     Id = fundCentreId, CompanyId = companyId, Code = "FX-VOTE",
@@ -3926,7 +3928,7 @@ namespace ApexERP.Tests
                 });
                 seed.PurchaseOrders.Add(new PurchaseOrder
                 {
-                    Id = purchaseOrderId, CompanyId = companyId, VendorId = Guid.NewGuid(),
+                    Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
                     PoNo = "PO-FX-UNPROVEN", IssueDate = new DateTime(2026, 1, 1),
                     Status = PurchaseOrderStatus.Approved, Total = 100m,
                     Currency = "ZWG", FundCentreId = fundCentreId
@@ -3939,7 +3941,7 @@ namespace ApexERP.Tests
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CommitAsync(companyId, fundCentreId, purchaseOrderId, 100m,
                     false, null, Guid.NewGuid()));
-            Assert.Contains("base currency", error.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("base currency", error.Message.ToLowerInvariant());
             Assert.Empty(await ctx.Commitments.Where(x => x.PurchaseOrderId == purchaseOrderId).ToListAsync());
             Assert.Empty(await ctx.CommitmentLedgerEntries.Where(x => x.SourceReference == "PO-FX-UNPROVEN").ToListAsync());
         }
