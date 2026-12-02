@@ -77,7 +77,7 @@ The current implementation is an evidence-backed workflow, not a legal or financ
 
 ### Existing financial control to reuse
 
-The public-sector budget-control path already creates a `Commitment` for an approved `PurchaseOrder` through `PublicSectorService.CommitAsync`. It requires the PO to be approved, the PO and fund centre to match, the commitment amount to equal the PO total, and any budget override to have an independently approved workflow. `RealiseCommitmentAsync` reduces the outstanding encumbrance as posted AP invoices are processed and shares the posting transaction so budget commitment realisation and GL actuals do not diverge. This existing ledger must be extended; do not create a second procurement encumbrance ledger.
+The public-sector budget-control path already creates a `Commitment` for an approved `PurchaseOrder` through `PublicSectorService.CommitAsync`. It requires the PO to be approved, the PO and fund centre to match, the commitment amount to equal the PO total, and any budget override to have an independently approved workflow. `RealiseCommitmentAsync` reduces the outstanding encumbrance as posted AP invoices are processed and shares the posting transaction so budget commitment realisation and GL actuals do not diverge. Repository inspection confirms that `Commitment` is currently a mutable aggregate with `FundCentreId`, `PurchaseOrderId`, `Amount`, `RealisedAmount`, `Status`, `CommittedDate` and `ReleasedDate`; it is not an append-only adjustment ledger. `PurchaseOrder` currently has vendor, issue/expected-delivery dates, status, total, approver, optional fund centre/grant and lines; it does not carry a contract-lifecycle event link or an explicit currency field. Therefore a new immutable adjustment entity/ledger and an explicit, independently approved contract-to-PO linkage are required. Do not mistake the mutable `Commitment` aggregate for historical amendment evidence.
 
 ### Required explicit linkage
 
@@ -85,7 +85,7 @@ Before an amendment can affect financial records, require a separately authorise
 
 ### Append-only adjustment ledger
 
-Do not overwrite the original contract event, PO approval evidence or commitment history. Introduce a dedicated append-only commitment-adjustment record (or extend the existing commitment event ledger if one is already present after repository-wide inspection) with at least:
+Do not overwrite the original contract event, PO approval evidence or commitment history. Introduce a dedicated append-only commitment-adjustment record as a new immutable entity and persistence ledger; inspection of the current `Commitment` class found no append-only adjustment ledger with at least:
 
 - company, tenant, PO and commitment identifiers;
 - original contract-execution event, amendment-proposal event, accepted-review event and executed-amendment event IDs;
@@ -131,7 +131,7 @@ A commitment/encumbrance adjustment is a budgetary-control movement, not by itse
 - payment schedule changes preserve paid amounts, posted invoices and released payment runs;
 - no GL journal is created for an encumbrance-only adjustment.
 
-This specification is not a claim that the adjustment entity, API, migration, payment-schedule integration or tests have been implemented. The next code increment must inspect the existing `Commitment` entity, its database configuration/triggers and all PO/AP realisation call sites before choosing whether to extend an existing ledger or add a new one.
+This specification is not a claim that the adjustment entity, API, migration, payment-schedule integration or tests have been implemented. The next code increment must inspect the `Commitment` database configuration/triggers and every PO/AP realisation/release call site, then add a new immutable adjustment ledger and explicit linkage without weakening the existing aggregate's budget and AP invariants.
 
 ## 5. Award publication
 
