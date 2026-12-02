@@ -3851,9 +3851,8 @@ namespace ApexERP.Tests
 
             await using (var verify = db.NewContext(companyId))
             {
-                var entries = await verify.CommitmentLedgerEntries
-                    .Where(x => x.CommitmentId == commitmentId)
-                    .OrderBy(x => x.Sequence).ToListAsync();
+                var service = new PublicSectorService(verify, new AuditService(verify));
+                var entries = await service.GetCommitmentLedgerAsync(companyId, commitmentId);
                 Assert.Equal(3, entries.Count);
                 Assert.Equal(new long[] { 1, 2, 3 }, entries.Select(x => x.Sequence));
                 Assert.Equal(new[] { "Created", "Realised", "Realised" }, entries.Select(x => x.EventType));
