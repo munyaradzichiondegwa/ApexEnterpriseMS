@@ -477,6 +477,14 @@ namespace ApexERP.API.Controllers
         [HttpGet("fund-centres/utilization")]
         public async Task<IActionResult> GetAllUtilization([FromQuery] int year) => Ok(await _publicSector.GetAllBudgetUtilizationAsync(CompanyId, year));
 
+        [HttpGet("commitments/{id:guid}/ledger")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetCommitmentLedger(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _publicSector.GetCommitmentLedgerAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         /// <summary>Vote/program/sub-program expenditure reconciled to posted general-ledger actuals.</summary>
         [HttpGet("fund-centres/expenditure-report")]
         [HasPermission(Permissions.ReportsFinancialRead)]
