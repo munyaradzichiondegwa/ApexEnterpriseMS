@@ -6,7 +6,11 @@
 
 This module implements the separate 5% Electronic Commerce Operators' Tax (ECOT) under Income Tax Act [Chapter 23:06], section 12A and the applicable charging provisions.
 
-The **foreign electronic-commerce operator or satellite-broadcasting service provider is the statutory taxpayer**. The Zimbabwe-resident representative taxpayer is recorded for statutory administration and filing. The representative is not substituted for the operator as the economic taxpayer.
+The **foreign electronic-commerce operator or satellite-broadcasting service provider is the person whose qualifying Zimbabwe-source revenue is taxed under section 12A**. From 1 January 2026, Finance Act No. 7 of 2025 removes the former US$500,000 threshold in section 12A(2). A non-resident operator must appoint a Zimbabwe-domiciled representative taxpayer within 30 days and notify ZIMRA in writing.
+
+The representative is not the customer and is not the person whose qualifying revenue is being taxed, but it is inaccurate to say the representative has no tax liability. Under Income Tax Act sections 53–56, the representative acts in a representative capacity, may be assessed in their own name in that capacity, and tax is recoverable from the operator's assets in the representative's possession or control. The representative has a statutory indemnity/recovery right against the operator; conditional personal liability can arise if the representative disposes of income or funds from which tax due could lawfully have been paid. The operator remains the economic taxpayer on the qualifying revenue; any customer price pass-through is a separate contractual/pricing decision and does not make the customer the statutory taxpayer.
+
+Legal references: [Income Tax Act, Chapter 23:06 (ZIMRA consolidated text, 1 December 2024), sections 12A and 53–56](https://www.zimra.co.zw/legislation/17-acts?download=4233:income-tax-act-updated-to-1st-dec-2024); [Finance Act No. 7 of 2025, section 14](https://www.veritaszim.net/node/7806). Obtain ZIMRA/tax-counsel confirmation of any subsequent amendments before production activation.
 
 The 5% ECOT must not be confused with Digital Services Withholding Tax (DSWT):
 
@@ -89,6 +93,7 @@ Not represented as completed:
 
 - Direct TaRMS integration or automated ZIMRA acknowledgements.
 - Independent approval of each operator profile or transaction-level revenue record.
+- Explicit representative-taxpayer duties acknowledgement, authority/indemnity evidence and a governed exception workflow for late appointments.
 - Automated 2025 threshold determination.
 - Automatic GL journal posting or bank settlement; the payment confirmation is evidence capture, not bank settlement reconciliation.
 - Integration as an IPSAS 24 tax actual source or approved budget-treatment mapping.
