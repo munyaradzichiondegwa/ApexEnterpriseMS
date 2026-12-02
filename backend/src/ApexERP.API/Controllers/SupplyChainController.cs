@@ -144,9 +144,9 @@ namespace ApexERP.API.Controllers
                     if (po.Status == Domain.Common.PurchaseOrderStatus.Cancelled)
                         return po;
                     if (po.Status is not (Domain.Common.PurchaseOrderStatus.Draft or
-                        Domain.Common.PurchaseOrderStatus.Approved))
+                        Domain.Common.PurchaseOrderStatus.Submitted or Domain.Common.PurchaseOrderStatus.Approved))
                         throw new InvalidOperationException(
-                            "Only draft or approved purchase orders with no receipts or invoices can be cancelled.");
+                            "Only draft, submitted or approved purchase orders with no receipts or invoices can be cancelled.");
 
                     if (await _db.GoodsReceipts.AnyAsync(g =>
                         g.CompanyId == CompanyId && g.PurchaseOrderId == id, token))
