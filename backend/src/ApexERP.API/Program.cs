@@ -107,6 +107,7 @@ builder.Services.AddScoped<ExceptionQueueService>();
 // Public Sector & Government (Module 16)
 builder.Services.AddScoped<PublicSectorService>();
 builder.Services.AddScoped<TenderService>();
+builder.Services.AddScoped<ZimbabweProcurementCalendarService>();
 builder.Services.AddScoped<AssetVerificationService>();
 builder.Services.AddScoped<ApprovalChainService>();
 

@@ -80,7 +80,11 @@ namespace ApexERP.API.Controllers
 
     public record CommitRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, bool AllowOverride, string? OverrideReason = null);
     public record SubmitBudgetOverrideApprovalRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, string Reason);
-    public record CreateTenderRequest(string Title, string? Specifications, DateTime SubmissionDeadline);
+    public record CreateTenderRequest(string Title, string? Specifications, DateTime SubmissionDeadline,
+        DateOnly GazettePublicationDate, string ProcurementScope);
+    public record CreateProcurementCalendarDraftRequest(int Year, int Version, string SourceReference,
+        string SourceUrl, bool CompletenessAttested, IReadOnlyList<ZimbabwePublicHoliday> Holidays);
+    public record CalculatePrequalificationDeadlineRequest(DateOnly GazettePublicationDate);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
     public record ScoreBidRequest(decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
     public record AwardTenderRequest(Guid WinningVendorId, string Justification);
@@ -93,6 +97,7 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly PublicSectorService _publicSector;
         private readonly TenderService _tender;
+        private readonly ZimbabweProcurementCalendarService _procurementCalendar;
         private readonly AssetVerificationService _assetVerification;
         private readonly ApprovalChainService _approvalChains;
         private readonly CashFlowStatementService _cashFlow;
@@ -100,11 +105,12 @@ namespace ApexERP.API.Controllers
 
         public PublicSectorController(ApexErpDbContext db, PublicSectorService publicSector, TenderService tender,
             AssetVerificationService assetVerification, ApprovalChainService approvalChains,
-            CashFlowStatementService cashFlow, AuditService audit)
+            CashFlowStatementService cashFlow, AuditService audit, ZimbabweProcurementCalendarService? procurementCalendar = null)
         {
             _db = db;
             _publicSector = publicSector;
             _tender = tender;
+            _procurementCalendar = procurementCalendar ?? new ZimbabweProcurementCalendarService(db, audit);
             _assetVerification = assetVerification;
             _approvalChains = approvalChains;
             _cashFlow = cashFlow;
@@ -975,12 +981,68 @@ namespace ApexERP.API.Controllers
 
         // ---- E-Tendering ----
 
+        [HttpPost("procurement-calendars/prequalification-deadline")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> CalculatePrequalificationDeadline(CalculatePrequalificationDeadlineRequest req)
+        {
+            try { return Ok(await _procurementCalendar.CalculatePrequalificationDeadlineAsync(CompanyId, req.GazettePublicationDate)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("procurement-calendars")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementCalendars() =>
+            Ok(await _procurementCalendar.ListAsync(CompanyId));
+
+        [HttpPost("procurement-calendars")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> CreateProcurementCalendarDraft(CreateProcurementCalendarDraftRequest req)
+        {
+            try
+            {
+                return Ok(await _procurementCalendar.CreateDraftAsync(CompanyId, req.Year, req.Version,
+                    req.SourceReference, req.SourceUrl, req.CompletenessAttested, req.Holidays, UserId));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("procurement-calendars/seed-2026")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> Seed2026ProcurementCalendar()
+        {
+            try { return Ok(await _procurementCalendar.Create2026DraftAsync(CompanyId, UserId)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("procurement-calendars/{year:int}/{version:int}/approve")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ApproveProcurementCalendar(int year, int version)
+        {
+            try { return Ok(await _procurementCalendar.ApproveAsync(CompanyId, year, version, UserId)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
         [HttpGet("tenders")]
         public async Task<IActionResult> GetTenders() => Ok(await _db.TenderNotices.Include(t => t.Bids).Where(t => t.CompanyId == CompanyId).ToListAsync());
 
+        [HttpGet("tenders/{id}/procurement-schedule")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetTenderProcurementSchedule(Guid id) =>
+            Ok(await _tender.GetProcurementScheduleAsync(CompanyId, id));
+
         [HttpPost("tenders")]
-        public async Task<IActionResult> CreateTender(CreateTenderRequest req) =>
-            Ok(await _tender.CreateTenderAsync(CompanyId, req.Title, req.Specifications, req.SubmissionDeadline));
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> CreateTender(CreateTenderRequest req)
+        {
+            try
+            {
+                var localClosing = DateTime.SpecifyKind(req.SubmissionDeadline, DateTimeKind.Unspecified);
+                var closingAtZimbabweTime = new DateTimeOffset(localClosing, TimeSpan.FromHours(2));
+                return Ok(await _tender.CreateRegulatedTenderAsync(CompanyId, req.Title, req.Specifications,
+                    req.GazettePublicationDate, req.ProcurementScope, closingAtZimbabweTime, UserId));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
 
         [HttpPost("tenders/{id}/bids")]
         public async Task<IActionResult> SubmitBid(Guid id, SubmitBidRequest req) =>
