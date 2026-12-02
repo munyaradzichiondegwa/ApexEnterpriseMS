@@ -7803,6 +7803,16 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         });
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.ProcurementLifecycleEvent", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.TenderNotice", null)
+                        .WithMany()
+                        .HasForeignKey("TenderNoticeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ProcurementLifecycleEvents_TenderNotices")
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.TenderNotice", b =>
                 {
                     b.Property<Guid>("Id")
