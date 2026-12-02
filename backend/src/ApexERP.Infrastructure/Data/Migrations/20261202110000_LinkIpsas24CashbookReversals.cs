@@ -109,18 +109,23 @@ BEGIN
                             AND reversal_batch."CompanyId" = NEW."CompanyId"
                             AND original_batch."Status" = 1
                             AND reversal_batch."Status" = 1
+                            AND original_batch."ExpectedCashSourceId" IS NOT NULL
                             AND original_batch."ExpectedCashSourceId" = reversal_batch."ExpectedCashSourceId"
                             AND original_batch."SourceSystemCode" = reversal_batch."SourceSystemCode"
                             AND original_batch."SourceLedgerIdentifier" = reversal_batch."SourceLedgerIdentifier"
                             AND original_batch."SourceAccountCode" = reversal_batch."SourceAccountCode"
+                            AND original_batch."SourceAccountCode" = original_row."ExternalAccountCode"
+                            AND reversal_batch."SourceAccountCode" = reversal_row."ExternalAccountCode"
                             AND original_batch."Currency" = reversal_batch."Currency"
                             AND original_batch."CreditsIncreaseBalance" = reversal_batch."CreditsIncreaseBalance"
                             AND NULLIF(btrim(original_batch."IndependentEvidenceReference"), '') IS NOT NULL
                             AND NULLIF(btrim(reversal_batch."IndependentEvidenceReference"), '') IS NOT NULL
                             AND original_batch."IndependentlyReviewedBy" IS NOT NULL
                             AND original_batch."IndependentlyReviewedAt" IS NOT NULL
+                            AND original_batch."UploadedBy" IS DISTINCT FROM original_batch."IndependentlyReviewedBy"
                             AND reversal_batch."IndependentlyReviewedBy" IS NOT NULL
                             AND reversal_batch."IndependentlyReviewedAt" IS NOT NULL
+                            AND reversal_batch."UploadedBy" IS DISTINCT FROM reversal_batch."IndependentlyReviewedBy"
                             AND original."SourceAmount" = GREATEST(original_row."Debit", original_row."Credit")
                             AND NEW."SourceAmount" = GREATEST(reversal_row."Debit", reversal_row."Credit")
                             AND original."SourceDate" = original_row."TransactionDate"
