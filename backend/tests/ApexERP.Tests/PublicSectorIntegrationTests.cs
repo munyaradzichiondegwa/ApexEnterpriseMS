@@ -3687,10 +3687,22 @@ namespace ApexERP.Tests
                 "PRAZ-SUBMISSION-001", "PRAZ-TRANSMISSION-EVIDENCE-001",
                 publicationActorId, "award-publication-001");
             Assert.Equal("ProcurementAwardPublicationRecorded", publication.EventType);
+            var publicationRetry = await afterStandstill.RecordAwardPublicationAsync(companyId, tenderId,
+                publicationAt, "Gazette", "GAZETTE-AWARD-001", "GAZETTE-PDF-EVIDENCE-001",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "https://example.invalid/award/001", true, authorityCopyAt,
+                "PRAZ-SUBMISSION-001", "PRAZ-TRANSMISSION-EVIDENCE-001",
+                publicationActorId, "award-publication-001");
+            Assert.Equal(publication.Id, publicationRetry.Id);
+            var publicationReviewerId = Guid.NewGuid();
             var publicationReview = await afterStandstill.ReviewAwardPublicationAsync(companyId, tenderId,
                 publication.Id, true, "Publication and Authority-copy evidence checked.",
-                "INDEPENDENT-REVIEW-AUTHORITY-001", Guid.NewGuid(), "award-publication-review-001");
+                "INDEPENDENT-REVIEW-AUTHORITY-001", publicationReviewerId, "award-publication-review-001");
             Assert.Equal("ProcurementAwardPublicationReviewed", publicationReview.EventType);
+            var publicationReviewRetry = await afterStandstill.ReviewAwardPublicationAsync(companyId, tenderId,
+                publication.Id, true, "Publication and Authority-copy evidence checked.",
+                "INDEPENDENT-REVIEW-AUTHORITY-001", publicationReviewerId, "award-publication-review-001");
+            Assert.Equal(publicationReview.Id, publicationReviewRetry.Id);
             var publicationStatus = await afterStandstill.GetAwardPublicationStatusAsync(companyId, tenderId);
             Assert.Equal(new DateOnly(2026, 12, 1), publicationStatus.AwardDateZimbabwe);
             Assert.Equal(new DateOnly(2027, 1, 1), publicationStatus.PublicationDueDate);
