@@ -187,7 +187,7 @@ public sealed class SupplyChainIntegrationTests
         seed.Vendors.Add(new Vendor
         {
             Id = vendorId, CompanyId = companyId,
-            Code = "V-GRN", Name = "GRN Supplier", IsApproved = true, Currency = "USD"
+            Code = "V-GRN", Name = "GRN Supplier", IsApproved = true, Currency = "USD",\n            TaxClearanceValidTo = new DateTime(2027, 12, 31), RegistrationValidTo = new DateTime(2027, 12, 31)
         });
         seed.GlAccounts.AddRange(
             new GlAccount
@@ -488,6 +488,28 @@ public sealed class SupplyChainIntegrationTests
                 new[] { new PoLineRequest(Guid.NewGuid(), 0m, 10m) }));
 
         Assert.Empty(await ctx.PurchaseOrders.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Goods_receipt_rejects_a_price_that_differs_from_the_approved_purchase_order()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var po = await CreateApprovedPoAsync(db, companyId, seeded.TenantId,
+            seeded.VendorId, seeded.ItemId, 10m);
+
+        await using var ctx = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var service = CreateSupplyChainService(ctx);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReceiveGoodsAsync(companyId, po.Id, new DateTime(2026, 11, 28), null,
+                new[] { new GrnLineRequest(po.Lines.Single().Id, seeded.ItemId, 1m, 6m) }));
+
+        Assert.Contains("must match the approved purchase-order price", error.Message);
+        var unchanged = await ctx.PurchaseOrders.Include(x => x.Lines).SingleAsync(x => x.Id == po.Id);
+        Assert.Equal(0m, unchanged.Lines.Single().QuantityReceived);
+        Assert.Empty(await ctx.GoodsReceipts.ToListAsync());
+        Assert.Empty(await ctx.InventoryMovements.ToListAsync());
     }
 
 }
