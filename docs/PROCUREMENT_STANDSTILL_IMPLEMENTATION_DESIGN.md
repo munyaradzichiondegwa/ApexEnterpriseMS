@@ -1,0 +1,105 @@
+# Procurement standstill, contract and publication control design
+
+**Design baseline:** 2 December 2026  
+**Target branch:** `feature/procurement-standstill-notice-contract-20261202`  
+**Status:** Engineering design only; no statutory workflow is implemented by this document.
+
+## 1. Existing state that must be preserved
+
+The current `TenderService.AwardAsync` validates the approved award workflow and highest-ranked bid, then immediately changes `TenderNotice.Status` to `Awarded`. That status is an internal award-finalisation event. It is not evidence that bidders were notified, the section 55 standstill expired, a contract was executed, or the award was published.
+
+Do not reinterpret or silently overload `TenderStatus.Awarded`. Add separate immutable lifecycle records and explicit progression gates.
+
+## 2. Statutory clock
+
+The Act's definition of “day” excludes Saturday, Sunday and public holidays. The section 55 standstill must therefore use the same approved, versioned Zimbabwe holiday-calendar mechanism as regulated tender closing dates; it must not use `DateTime.AddDays(14)`.
+
+The clock starts only when the proposed-award notification has actually been issued to **every** bidder entitled to receive it, with evidence of delivery/dispatch and the recipient population snapshotted. The record must retain:
+- tender, proposed winning bid and vendor identifiers;
+- the exact successful/unsuccessful bidder recipient list;
+- notification content/version and delivery evidence for each recipient;
+- the issue timestamp and local Zimbabwe date;
+- the holiday-calendar year/version set used to calculate the minimum standstill end;
+- the calculated end instant and calculation inputs.
+
+A partially delivered notification set must not start the standstill. Re-issuing or correcting a notice must not overwrite the original; it creates a superseding notice event and recalculates the clock from the legally effective notification event. Legal review must confirm the treatment of failed delivery and corrected notices before production activation.
+
+## 3. Information requests and extension
+
+Section 67(2) information requests must be recorded against the tender and linked to the requesting bidder, original request, receipt timestamp, response, response evidence and supply timestamp.
+
+A timely request that extends the standstill must block contract execution until the requested information has actually been supplied. Multiple requests are tracked independently; the effective contract gate is the later of:
+1. the statutory standstill expiry calculated from the legally effective proposed-award notice; and
+2. the supply time of every information request that legally extends the standstill.
+
+The application must not infer that a request is timely or legally extends the period solely from its existence. Capture a reasoned, authorised legal/procurement determination, its decision-maker, evidence and timestamp. Until that determination is recorded, fail closed and prevent contract execution.
+
+## 4. Contract and performance security
+
+Contract execution is a separate state from award approval and proposed-award notification. The contract record must be immutable/versioned and include:
+- approved tender and winning bid/vendor references;
+- contract number, scope, currency, value and term;
+- final contract document evidence reference and SHA-256 digest;
+- authorised signatories and authority evidence for each party;
+- each signature date/time and execution evidence;
+- whether performance security is required, the legal/tender-document basis, type, amount/currency, issuer, instrument/reference, issue/expiry dates and evidence;
+- independent verification status, verifier and evidence;
+- any waiver/non-requirement decision with authority and reason.
+
+The execution command must re-read and enforce, in one transaction:
+- tender is awarded and proposed-award notice is complete;
+- standstill has expired under the recorded approved calendar versions;
+- no unresolved information request legally extends the standstill;
+- no active challenge, suspension, injunction or other recorded legal hold blocks execution;
+- contract parties and winning bid still match the approved award;
+- required performance security is independently verified and valid;
+- signatory authority evidence is present.
+
+Do not permit generic CompanySetting CRUD to mutate these records. A signed contract is never edited in place; amendments are separate linked instruments with their own approval and signatures.
+
+## 5. Award publication
+
+Record the statutory publication deadline from the legally relevant award date using the Act's one-month rule, not an assumed 30-day duration. Preserve the governing date and calculation basis. Store the published notice, channel, publication date/time, URL or evidence reference, content digest, submitting officer and any PRAZ acknowledgement/reference.
+
+Publication status is not “published” merely because a user entered a URL. Require evidence and independent review. Late publication remains visible as a breach; do not backdate or suppress it.
+
+## 6. Challenge / review holds
+
+A section 73 challenge record must capture claimant, standing/identity evidence, filing and receipt timestamps, challenged decision/stage, grounds, requested relief, fee/evidence references where applicable, decision-maker, statutory forum, status, determination, reasons and outcome evidence.
+
+A challenge is not automatically a stay in every circumstance. The application must record an authorised determination of whether a statutory or competent-authority suspension/hold applies. Any active hold blocks the affected lifecycle transitions until formally lifted or determined, with the lifting authority and evidence retained.
+
+## 7. Persistence and security requirements
+
+Prefer dedicated tenant-scoped entities and EF migrations for notices, recipients, information requests, contracts, securities, publication events and challenges. Do not use a single mutable JSON setting as the authoritative legal register. Enforce:
+- CompanyId ownership on every relationship and lookup;
+- unique tenant-scoped sequence/reference constraints;
+- append-only event/evidence history;
+- optimistic concurrency plus transaction-scoped tender lifecycle locks;
+- preparer/reviewer separation for legal determinations, security verification and publication;
+- idempotency for notification dispatch callbacks;
+- no cross-company access through IDs, exports, background jobs or evidence links.
+
+External delivery, PRAZ publication/e-GP integration and legally binding electronic signatures require separately configured providers and certification. A local evidence reference is not proof of successful external delivery or publication.
+
+## 8. Required automated tests
+
+1. No standstill clock when any entitled bidder notification is missing or failed.
+2. Recipient population is snapshotted and cannot be silently changed.
+3. Fourteen statutory working days skip weekends and approved public holidays.
+4. A missing/unapproved calendar year fails closed.
+5. Calendar version provenance is retained and later calendar edits do not rewrite a running clock.
+6. Contract execution fails one instant before expiry and succeeds only after all gates pass.
+7. Each legally extending information request independently blocks execution until supply is evidenced.
+8. An unresolved legal determination for an information request blocks execution.
+9. An active challenge/suspension blocks the affected transition; a properly evidenced lift releases only that hold.
+10. Required but absent, expired, mismatched or unverified performance security blocks execution.
+11. Cross-tenant tender, bidder, evidence and contract identifiers are rejected.
+12. Concurrent execution attempts cannot create duplicate contracts or bypass the standstill.
+13. Publication due date uses calendar-month arithmetic; late publication is retained as an exception.
+14. Contract amendments create new linked records and never mutate the executed instrument.
+15. Audit events record before/after lifecycle state, actor, evidence and correlation/idempotency reference.
+
+## 9. Legal validation gate
+
+Before enabling production enforcement, obtain written Zimbabwe legal/PRAZ confirmation of the exact section 55 notification requirements, the applicable section 67(2) request window and extension mechanics, the section 68 one-month publication calculation, section 73 challenge/standstill effects, and performance-security requirements for each procurement method/category. This design is a software control specification, not a legal opinion.
