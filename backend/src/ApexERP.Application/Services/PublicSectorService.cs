@@ -4160,12 +4160,15 @@ namespace ApexERP.Application.Services
                 originalBatch.SourceSystemCode != reversalBatch.SourceSystemCode ||
                 originalBatch.SourceLedgerIdentifier != reversalBatch.SourceLedgerIdentifier ||
                 originalBatch.SourceAccountCode != reversalBatch.SourceAccountCode ||
+                originalBatch.ExpectedCashSourceId != reversalBatch.ExpectedCashSourceId ||
                 !string.Equals(originalBatch.Currency, reversalBatch.Currency, StringComparison.OrdinalIgnoreCase) ||
                 originalBatch.CreditsIncreaseBalance != reversalBatch.CreditsIncreaseBalance ||
                 string.IsNullOrWhiteSpace(originalBatch.IndependentEvidenceReference) ||
                 string.IsNullOrWhiteSpace(reversalBatch.IndependentEvidenceReference) ||
                 !originalBatch.IndependentlyReviewedBy.HasValue || !originalBatch.IndependentlyReviewedAt.HasValue ||
-                !reversalBatch.IndependentlyReviewedBy.HasValue || !reversalBatch.IndependentlyReviewedAt.HasValue)
+                !reversalBatch.IndependentlyReviewedBy.HasValue || !reversalBatch.IndependentlyReviewedAt.HasValue ||
+                originalBatch.UploadedBy == originalBatch.IndependentlyReviewedBy ||
+                reversalBatch.UploadedBy == reversalBatch.IndependentlyReviewedBy)
                 throw new InvalidOperationException("The authenticated cashbook reversal row does not fully reverse the original transaction under the same independently reviewed source identity.");
 
             if (await _db.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
