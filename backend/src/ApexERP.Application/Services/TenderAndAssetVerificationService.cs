@@ -226,11 +226,25 @@ namespace ApexERP.Application.Services
         {
             var tenders = await _db.TenderNotices.Where(t => t.CompanyId == companyId)
                 .OrderByDescending(t => t.CreatedAt).ToListAsync(ct);
+            var settings = await _db.CompanySettings.Where(x => x.CompanyId == companyId &&
+                (x.Key.StartsWith(BidOpeningKeyPrefix) || x.Key.StartsWith("procurement.tender.schedule:")))
+                .ToListAsync(ct);
+            var openings = settings.Where(x => x.Key.StartsWith(BidOpeningKeyPrefix))
+                .Select(x => JsonSerializer.Deserialize<TenderBidOpeningDocument>(x.Value))
+                .Where(x => x != null).Cast<TenderBidOpeningDocument>()
+                .ToDictionary(x => x.TenderNoticeId);
+            var schedules = settings.Where(x => x.Key.StartsWith("procurement.tender.schedule:"))
+                .Select(x => JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(x.Value))
+                .Where(x => x != null).Cast<TenderProcurementScheduleDocument>()
+                .ToDictionary(x => x.RecordedBy == Guid.Empty ? Guid.Empty :
+                    settings.Where(s => s.Key == $"procurement.tender.schedule:{x.RecordedBy:N}").Select(s => Guid.Empty).FirstOrDefault());
             var result = new List<TenderListItem>();
             foreach (var tender in tenders)
             {
-                var opening = await GetPublicBidOpeningAsync(companyId, tender.Id, ct);
-                var schedule = await GetProcurementScheduleAsync(companyId, tender.Id, ct);
+                openings.TryGetValue(tender.Id, out var opening);
+                var scheduleRow = settings.FirstOrDefault(x => x.Key == $"procurement.tender.schedule:{tender.Id:N}");
+                var schedule = scheduleRow == null ? null :
+                    JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(scheduleRow.Value);
                 result.Add(new TenderListItem(tender.Id, tender.TenderNo, tender.Title,
                     tender.SubmissionDeadline, tender.Status, opening?.BidEntries.Count,
                     opening != null, schedule?.ScheduledOpeningDateTime));
