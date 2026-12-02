@@ -5,21 +5,9 @@ import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
 
 import { downloadCsv } from "@/lib/exports";
+import { buildLifecycleActionRequest, getLifecycleActionSourceEventType, procurementLifecycleActions, type ProcurementLifecycleActionKey } from "@/lib/procurement-lifecycle";
 
-const procurementLifecycleActions = {
-  proposedAward: { label: "Issue proposed-award notice", endpoint: "proposed-award-notice", eventIdField: null, description: "Record the notice and complete bidder-recipient delivery snapshot. Include every eligible bidder and its delivery evidence.", template: { winningBidId: "", noticeReference: "", recipients: [{ vendorId: "", deliveryAddress: "", deliveryEvidenceReference: "", deliveryStatus: "Delivered" }] } },
-  informationRequest: { label: "Record bidder information request", endpoint: "standstill-information-requests", eventIdField: null, description: "The requesting vendor must be included in the proposed-award notice recipient snapshot.", template: { requestingVendorId: "", requestReference: "", receivedAtUtc: "", evidenceReference: "" } },
-  informationDetermination: { label: "Determine information-request effect", endpoint: "standstill-information-requests/{eventId}/determine", eventIdField: "requestEventId", description: "Select the corresponding StandstillInformationRequestReceived event. Maker-checker controls apply.", template: { extendsStandstill: false, determinationReason: "", authorityEvidenceReference: "" } },
-  informationResponse: { label: "Record information response supplied", endpoint: "standstill-information-requests/{eventId}/response-supplied", eventIdField: "requestEventId", description: "Select the corresponding information-request event and provide response and delivery evidence references.", template: { suppliedAtUtc: "", responseReference: "", evidenceReference: "" } },
-  challenge: { label: "Record procurement challenge", endpoint: "challenges", eventIdField: null, description: "Record bidder, filing timestamp, grounds and evidence. Legal standing and deadlines still require legal validation.", template: { challengingVendorId: "", challengeReference: "", filedAtUtc: "", grounds: "", evidenceReference: "" } },
-  challengeDetermination: { label: "Determine challenge suspensive effect", endpoint: "challenges/{eventId}/determine", eventIdField: "challengeEventId", description: "Select the corresponding ProcurementChallengeFiled event and record the reasoned determination and authority evidence.", template: { suspendsExecution: true, determinationReason: "", authorityEvidenceReference: "" } },
-  liftChallengeHold: { label: "Lift a suspensive challenge hold", endpoint: "challenges/{eventId}/lift-hold", eventIdField: "challengeEventId", description: "Select the challenge event and provide the reason and authority evidence for lifting the hold.", template: { liftReason: "", authorityEvidenceReference: "" } },
-  contractDraft: { label: "Record contract draft", endpoint: "contracts/drafts", eventIdField: null, description: "Use the winning bid, exact contract version and SHA-256 document digest. Dates use ISO YYYY-MM-DD.", template: { winningBidId: "", contractReference: "", contractVersion: 1, documentSha256: "", contractValue: 0, currency: "USD", contractStartDate: "", contractEndDate: "", requiredSecurityAmount: 0 } },
-  performanceSecurity: { label: "Verify performance security", endpoint: "contracts/drafts/{eventId}/performance-security/verify", eventIdField: "contractDraftEventId", description: "Select the matching ContractDraftRecorded event. This is a manual evidence attestation, not a bank/issuer callback.", template: { instrumentType: "", instrumentReference: "", issuingInstitution: "", securedAmount: 0, currency: "USD", expiryDate: "", evidenceReference: "" } },
-  executeContract: { label: "Execute contract", endpoint: "contracts/execute", eventIdField: "contractDraftEventId", description: "Select the contract draft. The API checks document digest, maker-checker, standstill and challenge blockers.", template: { executedDocumentSha256: "", signedContractEvidenceReference: "", signatoryName: "", signatoryRole: "", signatoryAuthorityEvidenceReference: "" } },
-  awardPublication: { label: "Record award publication and Authority copy", endpoint: "award-publication", eventIdField: null, description: "Record same-manner public publication and submission of a copy to the Authority, with separate timestamps, references and evidence. This does not publish to PRAZ/e-GP.", template: { publishedAtUtc: "", publicationChannel: "", publicationReference: "", publicationEvidenceReference: "", publishedContentSha256: "", publicUrl: null, sameMannerAsOriginalConfirmed: false, authorityCopySentAtUtc: "", authoritySubmissionReference: "", authoritySubmissionEvidenceReference: "" } },
-  publicationReview: { label: "Independently review publication evidence", endpoint: "award-publication/review", eventIdField: "publicationEventId", description: "Select the AwardPublicationRecorded event. Reviewer separation and reasoned acceptance/rejection are enforced by the API.", template: { accepted: false, reviewReason: "", reviewerAuthorityEvidenceReference: "" } },
-} as const;
+
 
 
 export default function PublicSectorPage() {
@@ -86,7 +74,7 @@ export default function PublicSectorPage() {
   const [publicationStatus, setPublicationStatus] = useState<any | null>(null);
   const [lifecycleLoading, setLifecycleLoading] = useState(false);
   const [selectedLifecycleEventId, setSelectedLifecycleEventId] = useState("");
-  const [lifecycleAction, setLifecycleAction] = useState<keyof typeof procurementLifecycleActions>("proposedAward");
+  const [lifecycleAction, setLifecycleAction] = useState<ProcurementLifecycleActionKey>("proposedAward");
   const [lifecycleActionJson, setLifecycleActionJson] = useState(JSON.stringify(procurementLifecycleActions.proposedAward.template, null, 2));
   const [lifecycleSubmitting, setLifecycleSubmitting] = useState(false);
 
@@ -131,16 +119,10 @@ export default function PublicSectorPage() {
     setLifecycleSubmitting(true);
     try {
       const action = procurementLifecycleActions[lifecycleAction];
-      const payload: Record<string, any> = JSON.parse(lifecycleActionJson);
-      if (!payload.idempotencyKey) payload.idempotencyKey = crypto.randomUUID();
-      if (action.eventIdField) {
-        if (!selectedLifecycleEventId) throw new Error("Select the related lifecycle event before submitting.");
-        payload[action.eventIdField] = selectedLifecycleEventId;
-      }
-      const endpoint = action.endpoint.replace("{eventId}", encodeURIComponent(selectedLifecycleEventId));
+      const request = buildLifecycleActionRequest(lifecycleAction, lifecycleActionJson, selectedLifecycleEventId, crypto.randomUUID());
       // Persist the generated key in the editor before sending, so a timeout/network failure can be retried safely.
-      setLifecycleActionJson(JSON.stringify(payload, null, 2));
-      await api.post(`/public-sector/tenders/${selectedLifecycleTenderId}/${endpoint}`, payload);
+      setLifecycleActionJson(JSON.stringify(request.payload, null, 2));
+      await api.post(`/public-sector/tenders/${selectedLifecycleTenderId}/${request.endpoint}`, request.payload);
       setMsg(`${action.label} recorded. The idempotency key has been retained for a safe retry.`);
       await loadProcurementLifecycle(selectedLifecycleTenderId);
     } catch (err) {
@@ -989,16 +971,8 @@ export default function PublicSectorPage() {
                         <label className="label" htmlFor="procurement-lifecycle-event">Related lifecycle event</label>
                         <select id="procurement-lifecycle-event" className="input" required value={selectedLifecycleEventId} onChange={(e) => setSelectedLifecycleEventId(e.target.value)}>
                           <option value="">Select the source event</option>
-                          {lifecycleEvents.filter((event: any) => {
-                            const expected = lifecycleAction === "informationDetermination" || lifecycleAction === "informationResponse"
-                              ? "StandstillInformationRequestReceived"
-                              : lifecycleAction === "challengeDetermination" || lifecycleAction === "liftChallengeHold"
-                                ? "ProcurementChallengeFiled"
-                                : lifecycleAction === "performanceSecurity" || lifecycleAction === "executeContract"
-                                  ? "ProcurementContractDraftRecorded"
-                                  : "ProcurementAwardPublicationRecorded";
-                            return event.eventType === expected;
-                          }).map((event: any) => <option key={event.id} value={event.id}>#{event.sequence} — {event.eventType} — {event.id}</option>)}
+                          {lifecycleEvents.filter((event: any) => event.eventType === getLifecycleActionSourceEventType(lifecycleAction))
+                            .map((event: any) => <option key={event.id} value={event.id}>#{event.sequence} — {event.eventType} — {event.id}</option>)}
                         </select>
                       </div>
                     )}
