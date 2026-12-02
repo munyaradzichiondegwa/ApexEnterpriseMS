@@ -11,6 +11,7 @@ describe("procurement lifecycle action definitions", () => {
       "proposedAward", "informationRequest", "informationDetermination", "informationResponse",
       "challenge", "challengeDetermination", "liftChallengeHold", "contractDraft",
       "performanceSecurity", "executeContract", "awardPublication", "publicationReview",
+      "proposeContractAmendment", "reviewContractAmendment", "executeContractAmendment",
     ]);
   });
 
@@ -22,6 +23,9 @@ describe("procurement lifecycle action definitions", () => {
     expect(getLifecycleActionSourceEventType("performanceSecurity")).toBe("ProcurementContractDraftRecorded");
     expect(getLifecycleActionSourceEventType("executeContract")).toBe("ProcurementContractDraftRecorded");
     expect(getLifecycleActionSourceEventType("publicationReview")).toBe("ProcurementAwardPublicationRecorded");
+    expect(getLifecycleActionSourceEventType("proposeContractAmendment")).toBe("ProcurementContractExecuted");
+    expect(getLifecycleActionSourceEventType("reviewContractAmendment")).toBe("ProcurementContractAmendmentProposed");
+    expect(getLifecycleActionSourceEventType("executeContractAmendment")).toBe("ProcurementContractAmendmentProposed");
   });
 
   it("does not require a related event for initial lifecycle commands", () => {
