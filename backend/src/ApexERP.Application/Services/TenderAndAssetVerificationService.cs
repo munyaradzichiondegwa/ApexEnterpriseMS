@@ -28,7 +28,7 @@ namespace ApexERP.Application.Services
         string? DiscountsOrAlternatives, bool BidSecurityProvided, string? BidSecurityForm,
         string? BidSecurityCurrency, decimal? BidSecurityAmount, int CopiesSubmitted,
         IReadOnlyList<string> EssentialSupportingDocuments, string? OtherParticulars,
-        bool ReadAloud, bool SealedAndIntactConfirmed);
+        string? IntegrityEvidenceReference, bool ReadAloud, bool SealedAndIntactConfirmed);
     public sealed record TenderBidOpeningEntry(Guid BidId, Guid VendorId, string VendorName,
         decimal ReadOutAmount, string Currency, string? DiscountsOrAlternatives, bool BidSecurityProvided,
         string? BidSecurityForm, string? BidSecurityCurrency, decimal? BidSecurityAmount,
