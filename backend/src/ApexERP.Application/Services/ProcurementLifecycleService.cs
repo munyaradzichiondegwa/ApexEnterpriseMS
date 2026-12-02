@@ -430,11 +430,10 @@ public sealed class ProcurementLifecycleService
                 contractReference.Trim(), contractVersion, documentSha256.Trim().ToLowerInvariant(),
                 contractValue, currency.Trim().ToUpperInvariant(), contractStartDate, contractEndDate,
                 requiredSecurityAmount);
-            var existing = events.Where(x => x.EventType == "ProcurementContractDraftRecorded")
-                .Select(x => JsonSerializer.Deserialize<ContractDraftPayload>(x.PayloadJson, JsonOptions))
-                .FirstOrDefault(x => x?.ContractReference == payload.ContractReference &&
-                    x.ContractVersion == payload.ContractVersion);
-            if (existing != null)
+            var existing = events.FirstOrDefault(x => x.EventType == "ProcurementContractDraftRecorded" &&
+                JsonSerializer.Deserialize<ContractDraftPayload>(x.PayloadJson, JsonOptions) is { } stored &&
+                stored.ContractReference == payload.ContractReference && stored.ContractVersion == payload.ContractVersion);
+            if (existing != null && existing.IdempotencyKey != idempotencyKey)
                 throw new InvalidOperationException("This contract reference/version is already registered; corrections require a new version and a separately evidenced event.");
             return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementContractDraftRecorded",
                 payload, actorId, idempotencyKey, token);
@@ -470,8 +469,9 @@ public sealed class ProcurementLifecycleService
                 !string.Equals(currency.Trim(), draft.Currency, StringComparison.OrdinalIgnoreCase) ||
                 expiryDate < draft.ContractEndDate)
                 throw new InvalidOperationException("Performance security must meet the approved minimum amount and currency and remain valid through the contract end date.");
-            if (events.Any(x => x.EventType == "PerformanceSecurityVerified" &&
-                JsonSerializer.Deserialize<PerformanceSecurityPayload>(x.PayloadJson, JsonOptions)?.ContractDraftEventId == contractDraftEventId))
+            var existingSecurity = events.FirstOrDefault(x => x.EventType == "PerformanceSecurityVerified" &&
+                JsonSerializer.Deserialize<PerformanceSecurityPayload>(x.PayloadJson, JsonOptions)?.ContractDraftEventId == contractDraftEventId);
+            if (existingSecurity != null && existingSecurity.IdempotencyKey != idempotencyKey)
                 throw new InvalidOperationException("Performance security has already been verified for this contract version; replacement requires a separately reviewed replacement event.");
             var payload = new PerformanceSecurityPayload(1, contractDraftEventId,
                 instrumentType.Trim(), instrumentReference.Trim(), issuingInstitution.Trim(),
