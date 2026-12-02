@@ -171,6 +171,14 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The information request receipt time cannot precede the proposed-award notice.");
             var payload = new InformationRequestPayload(1, requestingVendorId, requestReference.Trim(),
                 receivedAt, evidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationRequestReceived",
+                    payload, actorId, idempotencyKey, token);
+            var duplicateReference = events.Where(x => x.EventType == "StandstillInformationRequestReceived")
+                .Select(x => JsonSerializer.Deserialize<InformationRequestPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.RequestReference == payload.RequestReference);
+            if (duplicateReference)
+                throw new InvalidOperationException("An information request with this reference has already been recorded for the tender.");
             return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationRequestReceived",
                 payload, actorId, idempotencyKey, token);
         }, ct);
@@ -196,13 +204,16 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The information request event was not found for this tender.");
             if (requestEvent.ActorId == actorId)
                 throw new InvalidOperationException("The request recorder cannot determine the legal effect of their own request record.");
+            var payload = new InformationRequestDeterminationPayload(1, requestEventId, extendsStandstill,
+                determinationReason.Trim(), authorityEvidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationRequestDetermined",
+                    payload, actorId, idempotencyKey, token);
             var alreadyDetermined = events.Where(x => x.EventType == "StandstillInformationRequestDetermined")
                 .Select(x => JsonSerializer.Deserialize<InformationRequestDeterminationPayload>(x.PayloadJson, JsonOptions))
                 .Any(x => x?.RequestEventId == requestEventId);
             if (alreadyDetermined)
                 throw new InvalidOperationException("This information request already has a determination; corrections must be recorded as a separately authorised review event.");
-            var payload = new InformationRequestDeterminationPayload(1, requestEventId, extendsStandstill,
-                determinationReason.Trim(), authorityEvidenceReference.Trim());
             return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationRequestDetermined",
                 payload, actorId, idempotencyKey, token);
         }, ct);
@@ -239,13 +250,16 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The legal decision-maker cannot be the sole actor recording supply of the response.");
             if (suppliedAt < request.ReceivedAtUtc)
                 throw new InvalidOperationException("The response supply time cannot precede receipt of the information request.");
+            var payload = new InformationResponsePayload(1, requestEventId, suppliedAt,
+                responseReference.Trim(), evidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationResponseSupplied",
+                    payload, actorId, idempotencyKey, token);
             var alreadySupplied = events.Where(x => x.EventType == "StandstillInformationResponseSupplied")
                 .Select(x => JsonSerializer.Deserialize<InformationResponsePayload>(x.PayloadJson, JsonOptions))
                 .Any(x => x?.RequestEventId == requestEventId);
             if (alreadySupplied)
                 throw new InvalidOperationException("A response-supplied event already exists for this request; corrections require a separately evidenced event.");
-            var payload = new InformationResponsePayload(1, requestEventId, suppliedAt,
-                responseReference.Trim(), evidenceReference.Trim());
             return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationResponseSupplied",
                 payload, actorId, idempotencyKey, token);
         }, ct);
