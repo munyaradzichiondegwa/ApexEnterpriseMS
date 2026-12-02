@@ -3533,6 +3533,11 @@ namespace ApexERP.Tests
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
             Assert.Equal(events[0].EventHash, events[1].PreviousEventHash);
             Assert.All(events, e => Assert.Equal(64, e.EventHash.Length));
+
+            await using var tamper = db.NewContext(companyId);
+            var immutableEvent = await tamper.ProcurementLifecycleEvents.SingleAsync(x => x.Id == issued.NoticeEventId);
+            immutableEvent.PayloadJson += " ";
+            await Assert.ThrowsAsync<PostgresException>(() => tamper.SaveChangesAsync());
         }
 
     }
