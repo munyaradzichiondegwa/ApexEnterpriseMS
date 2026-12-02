@@ -52,12 +52,16 @@ public sealed class AddCommitmentLedgerEntries : Migration
             CREATE TRIGGER "TR_CommitmentLedgerEntries_AppendOnly"
             BEFORE UPDATE OR DELETE ON "CommitmentLedgerEntries"
             FOR EACH ROW EXECUTE FUNCTION fn_prevent_commitment_ledger_mutation();
+            CREATE TRIGGER "TR_CommitmentLedgerEntries_NoTruncate"
+            BEFORE TRUNCATE ON "CommitmentLedgerEntries"
+            FOR EACH STATEMENT EXECUTE FUNCTION fn_prevent_commitment_ledger_mutation();
             """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS "TR_CommitmentLedgerEntries_NoTruncate" ON "CommitmentLedgerEntries";
             DROP TRIGGER IF EXISTS "TR_CommitmentLedgerEntries_AppendOnly" ON "CommitmentLedgerEntries";
             DROP FUNCTION IF EXISTS fn_prevent_commitment_ledger_mutation();
             """);
