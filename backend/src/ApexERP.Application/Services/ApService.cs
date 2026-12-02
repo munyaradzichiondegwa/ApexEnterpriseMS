@@ -35,9 +35,24 @@ namespace ApexERP.Application.Services
             if (exchangeRate <= 0m)
                 throw new InvalidOperationException("AP invoice exchange rate must be greater than zero.");
             currency = normalisedCurrency;
+            if (lineRequests == null) throw new ArgumentNullException(nameof(lineRequests));
+            var requestedLines = lineRequests.ToList();
+            if (requestedLines.Count == 0)
+                throw new InvalidOperationException("An AP invoice must contain at least one line.");
+            if (requestedLines.Any(line => string.IsNullOrWhiteSpace(line.Description) ||
+                line.Quantity <= 0m || line.UnitCost < 0m ||
+                (line.TaxCodeId.HasValue && line.TaxCodeId.Value == Guid.Empty) ||
+                (line.GlAccountId == Guid.Empty)))
+                throw new InvalidOperationException("AP invoice lines require a description, positive quantity, non-negative unit cost and valid account references.");
 
             var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == supplierId && s.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Supplier not found.");
+            if (!supplier.IsActive)
+                throw new InvalidOperationException("An inactive supplier cannot be used for a new AP invoice.");
+            if (supplier.PaymentTermsDays < 0)
+                throw new InvalidOperationException("Supplier payment terms cannot be negative.");
+            if (supplier.WhtRate < 0m || supplier.WhtRate > 1m)
+                throw new InvalidOperationException("The supplier withholding-tax rate must be between zero and one.");
 
             if (purchaseOrderId.HasValue)
             {
@@ -92,7 +107,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Supplier invoice {supplierInvoiceNo} has already been captured as {clash.InvoiceNo}.");
             }
 
-            var taxCodeIds = lineRequests.Where(l => l.TaxCodeId.HasValue).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
+            var taxCodeIds = requestedLines.Where(l => l.TaxCodeId.HasValue).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
             var taxCodes = await _db.TaxCodes.Where(t => t.CompanyId == companyId && taxCodeIds.Contains(t.Id) &&
                 t.IsActive && t.EffectiveFrom <= invoiceDate && (!t.EffectiveTo.HasValue || t.EffectiveTo >= invoiceDate))
                 .ToDictionaryAsync(t => t.Id, ct);
@@ -101,7 +116,7 @@ namespace ApexERP.Application.Services
 
             var lines = new List<ApInvoiceLine>();
             decimal subtotal = 0, vatTotal = 0;
-            foreach (var lr in lineRequests)
+            foreach (var lr in requestedLines)
             {
                 if (lr.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
                     x.Id == lr.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
