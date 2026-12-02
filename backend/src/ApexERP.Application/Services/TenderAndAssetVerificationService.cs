@@ -29,7 +29,7 @@ namespace ApexERP.Application.Services
         string? BidSecurityCurrency, decimal? BidSecurityAmount, int CopiesSubmitted,
         IReadOnlyList<string> EssentialSupportingDocuments, string? OtherParticulars,
         string? IntegrityEvidenceReference, bool BidderNameAndPriceReadAloud, bool SealedAndIntactConfirmed);
-    public sealed record TenderBidOpeningEntry(Guid BidId, Guid VendorId, string VendorName,
+    public sealed record TenderBidOpeningEntry(Guid BidId, Guid VendorId, string VendorName, DateTime SubmittedAt,
         decimal ReadOutAmount, string Currency, string? DiscountsOrAlternatives, bool BidSecurityProvided,
         string? BidSecurityForm, string? BidSecurityCurrency, decimal? BidSecurityAmount,
         int CopiesSubmitted, IReadOnlyList<string> EssentialSupportingDocuments, string? OtherParticulars,
@@ -390,7 +390,7 @@ namespace ApexERP.Application.Services
                     if (submitted.EssentialSupportingDocuments == null ||
                         submitted.EssentialSupportingDocuments.Any(string.IsNullOrWhiteSpace))
                         throw new InvalidOperationException("Essential supporting document particulars must be supplied as a valid list.");
-                    entries.Add(new TenderBidOpeningEntry(bid.Id, bid.VendorId, vendors[bid.VendorId],
+                    entries.Add(new TenderBidOpeningEntry(bid.Id, bid.VendorId, vendors[bid.VendorId], bid.SubmittedAt,
                         bid.PriceAmount, submitted.Currency, submitted.DiscountsOrAlternatives,
                         submitted.BidSecurityProvided, submitted.BidSecurityForm, submitted.BidSecurityCurrency,
                         submitted.BidSecurityAmount, submitted.CopiesSubmitted,
