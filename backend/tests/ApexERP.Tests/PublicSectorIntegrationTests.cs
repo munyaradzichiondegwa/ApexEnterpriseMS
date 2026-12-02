@@ -3482,6 +3482,31 @@ namespace ApexERP.Tests
                     Status = TenderStatus.Awarded, AwardedVendorId = winningVendorId,
                     AwardJustification = "Approved highest-ranked bid"
                 });
+                var awardAtUtc = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
+                var awardActorId = makerId;
+                var awardIdempotencyKey = $"tender-award-finalised:{winningBidId:N}";
+                var awardPayload = JsonSerializer.Serialize(new
+                {
+                    SchemaVersion = 1,
+                    WinningBidId = winningBidId,
+                    WinningVendorId = winningVendorId,
+                    ApprovalWorkflowId = Guid.NewGuid(),
+                    AwardJustification = "Approved highest-ranked bid"
+                }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                var awardCanonical = string.Join("|", companyId.ToString("N"), tenderId.ToString("N"),
+                    "1", "TenderAwardFinalised",
+                    awardAtUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                    awardActorId.ToString("N"), awardIdempotencyKey, awardPayload, string.Empty);
+                var awardHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(awardCanonical))).ToLowerInvariant();
+                seed.ProcurementLifecycleEvents.Add(new ProcurementLifecycleEvent
+                {
+                    Id = Guid.NewGuid(), CompanyId = companyId, TenderNoticeId = tenderId,
+                    Sequence = 1, EventType = "TenderAwardFinalised", EventAtUtc = awardAtUtc,
+                    ActorId = awardActorId, IdempotencyKey = awardIdempotencyKey,
+                    PayloadJson = awardPayload, PreviousEventHash = string.Empty,
+                    EventHash = awardHash, CreatedBy = awardActorId
+                });
+
                 seed.TenderBids.AddRange(
                     new TenderBid { Id = winningBidId, CompanyId = companyId, TenderNoticeId = tenderId,
                         VendorId = winningVendorId, PriceAmount = 1000m, TotalScore = 90m },
@@ -3652,19 +3677,43 @@ namespace ApexERP.Tests
                 "SIGNATORY-AUTHORITY-001", executedContract.ActorId, "contract-execute-001");
             Assert.Equal(executedContract.Id, executionRetry.Id);
 
+            var publicationActorId = Guid.NewGuid();
+            var publicationAt = new DateTime(2027, 1, 2, 8, 0, 0, DateTimeKind.Utc);
+            var authorityCopyAt = new DateTime(2027, 1, 2, 9, 0, 0, DateTimeKind.Utc);
+            var publication = await afterStandstill.RecordAwardPublicationAsync(companyId, tenderId,
+                publicationAt, "Gazette", "GAZETTE-AWARD-001", "GAZETTE-PDF-EVIDENCE-001",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "https://example.invalid/award/001", true, authorityCopyAt,
+                "PRAZ-SUBMISSION-001", "PRAZ-TRANSMISSION-EVIDENCE-001",
+                publicationActorId, "award-publication-001");
+            Assert.Equal("ProcurementAwardPublicationRecorded", publication.EventType);
+            var publicationReview = await afterStandstill.ReviewAwardPublicationAsync(companyId, tenderId,
+                publication.Id, true, "Publication and Authority-copy evidence checked.",
+                "INDEPENDENT-REVIEW-AUTHORITY-001", Guid.NewGuid(), "award-publication-review-001");
+            Assert.Equal("ProcurementAwardPublicationReviewed", publicationReview.EventType);
+            var publicationStatus = await afterStandstill.GetAwardPublicationStatusAsync(companyId, tenderId);
+            Assert.Equal(new DateOnly(2026, 12, 1), publicationStatus.AwardDateZimbabwe);
+            Assert.Equal(new DateOnly(2027, 1, 1), publicationStatus.PublicationDueDate);
+            Assert.True(publicationStatus.IsComplete);
+            Assert.True(publicationStatus.IsLate);
+            Assert.False(publicationStatus.IsOverdue);
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(11, events.Count);
-            Assert.Equal("ProposedAwardNoticeIssued", events[0].EventType);
-            Assert.Equal("StandstillStarted", events[1].EventType);
-            Assert.Equal("StandstillInformationRequestReceived", events[2].EventType);
-            Assert.Equal("StandstillInformationRequestDetermined", events[3].EventType);
-            Assert.Equal("StandstillInformationResponseSupplied", events[4].EventType);
-            Assert.Equal("ProcurementChallengeFiled", events[5].EventType);
-            Assert.Equal("ProcurementChallengeDetermined", events[6].EventType);
-            Assert.Equal("ProcurementChallengeHoldLifted", events[7].EventType);
-            Assert.Equal("ProcurementContractDraftRecorded", events[8].EventType);
-            Assert.Equal("PerformanceSecurityVerified", events[9].EventType);
-            Assert.Equal("ProcurementContractExecuted", events[10].EventType);
+            Assert.Equal(14, events.Count);
+            Assert.Equal("TenderAwardFinalised", events[0].EventType);
+            Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
+            Assert.Equal("StandstillStarted", events[2].EventType);
+            Assert.Equal("StandstillInformationRequestReceived", events[3].EventType);
+            Assert.Equal("StandstillInformationRequestDetermined", events[4].EventType);
+            Assert.Equal("StandstillInformationResponseSupplied", events[5].EventType);
+            Assert.Equal("ProcurementChallengeFiled", events[6].EventType);
+            Assert.Equal("ProcurementChallengeDetermined", events[7].EventType);
+            Assert.Equal("ProcurementChallengeHoldLifted", events[8].EventType);
+            Assert.Equal("ProcurementContractDraftRecorded", events[9].EventType);
+            Assert.Equal("PerformanceSecurityVerified", events[10].EventType);
+            Assert.Equal("ProcurementContractExecuted", events[11].EventType);
+            Assert.Equal("ProcurementAwardPublicationRecorded", events[12].EventType);
+            Assert.Equal("ProcurementAwardPublicationReviewed", events[13].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
