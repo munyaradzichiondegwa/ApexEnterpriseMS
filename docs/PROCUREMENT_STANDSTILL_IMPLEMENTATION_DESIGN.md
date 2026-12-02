@@ -2,7 +2,7 @@
 
 **Design baseline:** 2 December 2026  
 **Target branch:** `feature/procurement-standstill-notice-contract-20261202`  
-**Status:** Engineering design only; no statutory workflow is implemented by this document.
+**Status:** This document is the engineering design baseline. The branch also contains an initial runtime increment: an append-only, hash-chained lifecycle event log, proposed-award notice endpoint and versioned-calendar standstill calculation. The runtime scope and unimplemented gates are tracked in `docs/READINESS_TRACKER.md`.
 
 ## 1. Existing state that must be preserved
 
