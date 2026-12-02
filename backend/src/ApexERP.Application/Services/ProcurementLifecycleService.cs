@@ -506,7 +506,9 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The contract draft event was not found.");
             var draft = JsonSerializer.Deserialize<ContractDraftPayload>(draftEvent.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The contract draft event is invalid.");
-            if (draftEvent.ActorId == actorId)
+            var replayingExecution = events.Any(x => x.EventType == "ProcurementContractExecuted" &&
+                x.IdempotencyKey == idempotencyKey && x.ActorId == actorId);
+            if (draftEvent.ActorId == actorId && !replayingExecution)
                 throw new InvalidOperationException("The contract preparer cannot execute the contract.");
             if (!string.Equals(draft.DocumentSha256, executedDocumentSha256.Trim(), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The executed contract document digest does not match the approved contract draft.");
@@ -530,7 +532,8 @@ public sealed class ProcurementLifecycleService
             var security = events.Where(x => x.EventType == "PerformanceSecurityVerified")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PerformanceSecurityPayload>(x.PayloadJson, JsonOptions)))
                 .FirstOrDefault(x => x.Payload?.ContractDraftEventId == contractDraftEventId);
-            if (security.Payload == null || security.Event.ActorId == actorId ||
+            if (security.Payload == null ||
+                (security.Event.ActorId == actorId && !replayingExecution) ||
                 security.Event.ActorId == draftEvent.ActorId)
                 throw new InvalidOperationException("Independently verified performance security is required; the preparer, verifier and executing officer must be separate actors.");
             var payload = new ContractExecutedPayload(1, contractDraftEventId,
@@ -683,8 +686,9 @@ public sealed class ProcurementLifecycleService
             x.IdempotencyKey == idempotencyKey, ct);
         if (existing != null)
         {
-            if (existing.EventType != eventType || !string.Equals(existing.PayloadJson, payloadJson, StringComparison.Ordinal))
-                throw new InvalidOperationException("The idempotency key conflicts with an existing event payload.");
+            if (existing.EventType != eventType || existing.ActorId != actorId ||
+                !string.Equals(existing.PayloadJson, payloadJson, StringComparison.Ordinal))
+                throw new InvalidOperationException("The idempotency key conflicts with an existing event actor or payload.");
             return existing;
         }
 
