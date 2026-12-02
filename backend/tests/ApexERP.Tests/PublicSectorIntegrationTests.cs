@@ -4051,5 +4051,55 @@ namespace ApexERP.Tests
         }
 
 
+        [PostgresFact]
+        public async Task Commitment_ledger_realisation_retains_posted_AP_invoice_reference()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "AP Source Reference MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "AP-REF", Name = "AP Reference Vendor" });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "AP-REF-VOTE",
+                    Name = "AP Reference Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-AP-REF",
+                    IssueDate = new DateTime(2026, 1, 1), Status = PurchaseOrderStatus.Approved,
+                    Total = 100m, Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid commitmentId;
+            await using (var ctx = db.NewContext(companyId))
+            {
+                var service = new PublicSectorService(ctx, new AuditService(ctx));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, poId, 100m,
+                    false, null, Guid.NewGuid());
+                commitmentId = commitment.Id;
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 40m,
+                    CancellationToken.None, "AP:INV-2026-0042:" + Guid.NewGuid().ToString("D"));
+            }
+
+            await using var verify = db.NewContext(companyId);
+            var entry = await verify.CommitmentLedgerEntries.SingleAsync(x =>
+                x.CommitmentId == commitmentId && x.EventType == "Realised");
+            Assert.StartsWith("AP:INV-2026-0042:", entry.SourceReference);
+        }
+
+
     }
 }
