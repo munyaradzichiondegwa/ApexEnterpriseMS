@@ -84,7 +84,7 @@ public sealed class AddCommitmentLedgerEntries : Migration
                        OR NEW."AmountDelta" <= 0 OR NEW."RealisedAmountDelta" <> 0
                        OR NEW."AmountDelta" <> v_commitment."Amount"
                        OR NEW."OutstandingAmount" <> v_commitment."Amount"
-                       OR v_commitment."RealisedAmount" <> 0 THEN
+                       OR v_commitment."RealisedAmount" <> 0 OR v_commitment."Status" <> 0 THEN
                         RAISE EXCEPTION 'The first commitment ledger entry must accurately record commitment creation.';
                     END IF;
                     RETURN NEW;
@@ -98,6 +98,8 @@ public sealed class AddCommitmentLedgerEntries : Migration
                 IF NEW."EventType" = 'Realised' THEN
                     v_expected_outstanding := v_previous."OutstandingAmount" - NEW."RealisedAmountDelta";
                     IF NEW."RealisedAmountDelta" <= 0 OR v_expected_outstanding < 0
+                       OR v_commitment."Status" NOT IN (0, 1)
+                       OR (v_commitment."Status" = 1 AND v_commitment."RealisedAmount" <> v_commitment."Amount")
                        OR NEW."OutstandingAmount" <> v_expected_outstanding
                        OR NEW."OutstandingAmount" <> CASE WHEN v_commitment."Status" = 0 THEN
                             GREATEST(v_commitment."Amount" - v_commitment."RealisedAmount", 0)
@@ -106,7 +108,8 @@ public sealed class AddCommitmentLedgerEntries : Migration
                     END IF;
                 ELSIF NEW."EventType" = 'Released' THEN
                     IF NEW."RealisedAmountDelta" <> 0 OR NEW."OutstandingAmount" <> 0
-                       OR v_commitment."Status" <> 1 THEN
+                       OR v_commitment."Status" <> 1
+                       OR v_commitment."RealisedAmount" >= v_commitment."Amount" THEN
                         RAISE EXCEPTION 'Commitment release must close the outstanding balance and match the released aggregate status.';
                     END IF;
                 ELSIF NEW."EventType" = 'Cancelled' THEN
