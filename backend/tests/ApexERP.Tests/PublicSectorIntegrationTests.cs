@@ -2423,10 +2423,10 @@ namespace ApexERP.Tests
             var originalBytes = Encoding.UTF8.GetBytes(header + "\n" +
                 "TX-1,2026-01-02T00:00:00Z,2026-01-02T00:00:00Z,RCPT-1,Receipt,0,50,USD,IFMIS-CASH-01,false," + "\n" +
                 "TX-2,2026-01-03T00:00:00Z,2026-01-03T00:00:00Z,PAY-1,Payment,20,0,USD,IFMIS-CASH-01,false,\n" +
-                "TX-3,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,REV-TX-1,Reversal,20,0,USD,IFMIS-CASH-01,true,TX-1\n" +
+                "TX-3,2026-01-04T00:00:00Z,2026-01-04T00:00:00Z,REV-TX-1,Reversal,50,0,USD,IFMIS-CASH-01,true,TX-1\n" +
                 "TX-4,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,REV-TX-2,Reversal,0,20,USD,IFMIS-CASH-01,true,TX-2");
             var parsed = ExternalCashbookCsvParser.Parse(originalBytes, "USD", periodStart, periodEnd,
-                40m, 70m, 100m, 130m, 4, true);
+                70m, 70m, 100m, 100m, 4, true);
             var batchId = Guid.NewGuid();
             var reviewWorkflowId = Guid.NewGuid();
             var externalReceiptId = Guid.NewGuid();
@@ -2454,7 +2454,7 @@ namespace ApexERP.Tests
                     SourceLedgerIdentifier = "LEDGER-01", SourceAccountCode = "IFMIS-CASH-01",
                     StatementReference = "IFMIS-2026-01", Currency = "USD",
                     CreditsIncreaseBalance = true, PeriodStart = periodStart, PeriodEnd = periodEnd,
-                    OpeningBalance = 100m, ClosingBalance = 130m, TotalDebits = 40m, TotalCredits = 70m,
+                    OpeningBalance = 100m, ClosingBalance = 100m, TotalDebits = 70m, TotalCredits = 70m,
                     TransactionCount = 4, OriginalFileName = "ifmis-2026.csv", MediaType = "text/csv",
                     ParserVersion = "apex-ipsas24-cashbook-v1",
                     Sha256 = Convert.ToHexString(SHA256.HashData(originalBytes)).ToLowerInvariant(),
@@ -2578,11 +2578,11 @@ namespace ApexERP.Tests
             Assert.Equal(ExternalCashbookTransactionStatus.Imported, importedReversal.Status);
 
             var submission = await service.CreateCashSourceSubmissionAsync(companyId, registration.Id,
-                4, 110m, 100m, 130m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
+                4, 140m, 100m, 100m, "USD", "Authenticated IFMIS cashbook source controls", preparerId);
             Assert.Equal(4, submission.RecordCount);
-            Assert.Equal(110m, submission.ControlTotal);
+            Assert.Equal(140m, submission.ControlTotal);
             Assert.Equal(100m, submission.OpeningBalance);
-            Assert.Equal(130m, submission.ClosingBalance);
+            Assert.Equal(100m, submission.ClosingBalance);
         }
 
         [PostgresFact]
