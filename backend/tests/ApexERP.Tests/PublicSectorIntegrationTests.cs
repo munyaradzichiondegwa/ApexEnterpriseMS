@@ -3712,6 +3712,20 @@ namespace ApexERP.Tests
             Assert.True(publicationStatus.IsLate);
             Assert.False(publicationStatus.IsOverdue);
 
+            var firstMonitoringRun = await publicationService.MonitorAwardPublicationDeadlinesAsync(
+                companyId, new DateTime(2027, 1, 2, 12, 0, 0, DateTimeKind.Utc));
+            Assert.Equal(1, firstMonitoringRun.Raised);
+            Assert.Equal(1, firstMonitoringRun.Late);
+            Assert.Equal(0, firstMonitoringRun.Overdue);
+            var repeatedMonitoringRun = await publicationService.MonitorAwardPublicationDeadlinesAsync(
+                companyId, new DateTime(2027, 1, 3, 12, 0, 0, DateTimeKind.Utc));
+            Assert.Equal(0, repeatedMonitoringRun.Raised);
+            Assert.Equal(1, repeatedMonitoringRun.AlreadyTracked);
+            var publicationException = await ctx.ControlExceptions.SingleAsync(x =>
+                x.CompanyId == companyId && x.DetectorCode == "PROCUREMENT_AWARD_PUBLICATION_LATE");
+            Assert.Equal("High", publicationException.Severity);
+            Assert.Equal(tenderId, publicationException.SourceId);
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
             Assert.Equal(14, events.Count);
             Assert.Equal("TenderAwardFinalised", events[0].EventType);
