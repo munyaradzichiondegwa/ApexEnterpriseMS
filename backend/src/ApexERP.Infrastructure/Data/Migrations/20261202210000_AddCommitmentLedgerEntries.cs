@@ -58,12 +58,58 @@ public sealed class AddCommitmentLedgerEntries : Migration
             FOR EACH STATEMENT EXECUTE FUNCTION fn_prevent_commitment_ledger_mutation();
             CREATE OR REPLACE FUNCTION fn_guard_commitment_ledger_tenant()
             RETURNS trigger LANGUAGE plpgsql AS $tenant$
+            DECLARE
+                v_commitment "Commitments"%ROWTYPE;
+                v_previous "CommitmentLedgerEntries"%ROWTYPE;
+                v_expected_outstanding numeric(20,6);
             BEGIN
-                IF NOT EXISTS (
-                    SELECT 1 FROM "Commitments"
-                    WHERE "Id" = NEW."CommitmentId" AND "CompanyId" = NEW."CompanyId"
-                ) THEN
+                -- Serialize even direct SQL writers, not only application callers using advisory locks.
+                PERFORM pg_advisory_xact_lock(hashtextextended(NEW."CommitmentId"::text, 0));
+
+                SELECT * INTO v_commitment FROM "Commitments"
+                WHERE "Id" = NEW."CommitmentId" AND "CompanyId" = NEW."CompanyId";
+                IF NOT FOUND THEN
                     RAISE EXCEPTION 'Commitment ledger entry company must match its commitment company.';
+                END IF;
+                IF NEW."Sequence" < 1 OR btrim(NEW."Reason") = '' OR btrim(NEW."SourceReference") = '' THEN
+                    RAISE EXCEPTION 'Commitment ledger sequence, reason and source reference are mandatory.';
+                END IF;
+
+                SELECT * INTO v_previous FROM "CommitmentLedgerEntries"
+                WHERE "CompanyId" = NEW."CompanyId" AND "CommitmentId" = NEW."CommitmentId"
+                ORDER BY "Sequence" DESC LIMIT 1;
+
+                IF NOT FOUND THEN
+                    IF NEW."Sequence" <> 1 OR NEW."EventType" <> 'Created'
+                       OR NEW."AmountDelta" <= 0 OR NEW."RealisedAmountDelta" <> 0
+                       OR NEW."AmountDelta" <> v_commitment."Amount"
+                       OR NEW."OutstandingAmount" <> v_commitment."Amount"
+                       OR v_commitment."RealisedAmount" <> 0 THEN
+                        RAISE EXCEPTION 'The first commitment ledger entry must accurately record commitment creation.';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+
+                IF NEW."Sequence" <> v_previous."Sequence" + 1
+                   OR NEW."AmountDelta" <> 0 THEN
+                    RAISE EXCEPTION 'Commitment ledger sequence or amount movement is invalid.';
+                END IF;
+
+                IF NEW."EventType" = 'Realised' THEN
+                    v_expected_outstanding := v_previous."OutstandingAmount" - NEW."RealisedAmountDelta";
+                    IF NEW."RealisedAmountDelta" <= 0 OR v_expected_outstanding < 0
+                       OR NEW."OutstandingAmount" <> v_expected_outstanding
+                       OR NEW."OutstandingAmount" <> CASE WHEN v_commitment."Status" = 0 THEN
+                            GREATEST(v_commitment."Amount" - v_commitment."RealisedAmount", 0)
+                            ELSE 0 END THEN
+                        RAISE EXCEPTION 'Commitment realisation ledger movement does not reconcile to the commitment.';
+                    END IF;
+                ELSIF NEW."EventType" IN ('Released', 'Cancelled') THEN
+                    IF NEW."RealisedAmountDelta" <> 0 OR NEW."OutstandingAmount" <> 0 THEN
+                        RAISE EXCEPTION 'Commitment release or cancellation must close the outstanding balance without changing realised value.';
+                    END IF;
+                ELSE
+                    RAISE EXCEPTION 'Unsupported commitment ledger event type: %', NEW."EventType";
                 END IF;
                 RETURN NEW;
             END;
