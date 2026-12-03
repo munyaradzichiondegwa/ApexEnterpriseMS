@@ -3577,20 +3577,29 @@ namespace ApexERP.Application.Services
                 if (amountDelta > 0m)
                 {
                     var utilisation = await GetBudgetUtilizationAsync(companyId, commitment.FundCentreId, token);
-                    if (utilisation.Available < amountDelta)
+                    WorkflowRequest? approval = null;
+                    if (requiredOverrideWorkflowId.HasValue || utilisation.Available < amountDelta)
                     {
-                        var approval = await _db.WorkflowRequests.Include(w => w.Approvals)
+                        approval = await _db.WorkflowRequests.Include(w => w.Approvals)
                             .FirstOrDefaultAsync(w => w.CompanyId == companyId &&
+                                w.Id == requiredOverrideWorkflowId &&
                                 w.RequestType == "PublicSectorBudgetOverride" &&
                                 w.ReferenceTable == "PurchaseOrder" && w.ReferenceId == purchaseOrder.Id &&
-                                (!requiredOverrideWorkflowId.HasValue || w.Id == requiredOverrideWorkflowId.Value) &&
                                 w.SubmittedBy == actorId && w.Amount == amountDelta &&
                                 w.FundCentreId == commitment.FundCentreId &&
                                 w.Notes == reason.Trim() && w.Status == WorkflowStatus.Approved &&
                                 w.ApprovalChainId != null, token);
-                        if (approval == null || approval.Approvals.Count == 0 || approval.Approvals.Any(a => !a.Approved))
-                            throw new InvalidOperationException($"The increase exceeds available budget ({utilisation.Available:N2}); an independently approved PublicSectorBudgetOverride for this exact increase is required.");
                     }
+                    if (utilisation.Available < amountDelta &&
+                        (approval == null || approval.Approvals.Count == 0 || approval.Approvals.Any(a => !a.Approved)))
+                        throw new InvalidOperationException($"The increase exceeds available budget ({utilisation.Available:N2}); an independently approved PublicSectorBudgetOverride for this exact increase is required.");
+                    if (requiredOverrideWorkflowId.HasValue &&
+                        (approval == null || approval.Approvals.Count == 0 || approval.Approvals.Any(a => !a.Approved)))
+                        throw new InvalidOperationException("The supplied budget-override workflow does not match this actor, PO, fund centre, amount and reason or is not fully approved.");
+                }
+                else if (requiredOverrideWorkflowId.HasValue)
+                {
+                    throw new InvalidOperationException("A budget-override workflow can only authorise a positive commitment increase.");
                 }
 
                 await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, token);
