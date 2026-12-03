@@ -714,7 +714,7 @@ namespace ApexERP.Infrastructure.Data
             });
             modelBuilder.Entity<CommitmentLedgerEntry>().ToTable(t =>
             {
-                t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"AmountDelta\" >= 0 AND \"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
+                t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "NOT (\"AmountDelta\" <> 0 AND \"RealisedAmountDelta\" <> 0) AND \"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
             });
             modelBuilder.Entity<CommitmentLedgerEntry>()
                 .HasIndex(x => new { x.CompanyId, x.CommitmentId, x.Sequence }).IsUnique()
