@@ -41,6 +41,8 @@ public sealed class AddCommitmentLedgerEntries : Migration
                 table.ForeignKey("FK_CommitmentLedgerEntry_Commitment", x => x.CommitmentId,
                     "Commitments", "Id", onDelete: ReferentialAction.Restrict);
             });
+        migrationBuilder.CreateIndex("IX_CommitmentLedgerEntries_CommitmentId", "CommitmentLedgerEntries",
+            "CommitmentId");
         migrationBuilder.CreateIndex("UX_CommitmentLedgerEntry_Sequence", "CommitmentLedgerEntries",
             new[] { "CompanyId", "CommitmentId", "Sequence" }, unique: true);
         migrationBuilder.Sql("""
