@@ -3504,6 +3504,92 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>
+        /// Applies an independently authorised, append-only adjustment to an active PO commitment.
+        /// The original amount is retained in the ledger; reductions cannot cross realised expenditure.
+        /// </summary>
+        public Task<Commitment> AdjustCommitmentAsync(Guid companyId, Guid commitmentId, decimal amountDelta,
+            string reason, string authorityEvidenceReference, Guid actorId, string idempotencyKey,
+            CancellationToken ct = default, string? ipAddress = null)
+        {
+            if (amountDelta == 0m || string.IsNullOrWhiteSpace(reason) ||
+                string.IsNullOrWhiteSpace(authorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+                throw new InvalidOperationException("A non-zero adjustment, reason, authority evidence and idempotency key are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var initial = await _db.Commitments.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == commitmentId, token)
+                    ?? throw new InvalidOperationException("Commitment not found in this company.");
+
+                // Match the existing budget -> PO -> commitment lock order used when creating
+                // commitments. Re-read after all locks to prevent stale-value adjustments.
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{initial.PurchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitmentId:N}", token);
+
+                var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == commitmentId, token)
+                    ?? throw new InvalidOperationException("Commitment not found in this company.");
+
+                var sourceReference = $"COMMITMENT-ADJUSTMENT:{idempotencyKey.Trim()}";
+                var prior = await _db.CommitmentLedgerEntries.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.CommitmentId == commitmentId &&
+                    x.EventType == "Adjusted" && x.SourceReference == sourceReference, token);
+                if (prior != null)
+                {
+                    if (prior.ActorId != actorId || prior.AmountDelta != amountDelta ||
+                        !string.Equals(prior.Reason, reason.Trim(), StringComparison.Ordinal))
+                        throw new InvalidOperationException("The adjustment idempotency key was already used with a different actor or payload.");
+                    return commitment;
+                }
+
+                if (commitment.Status != CommitmentStatus.Active)
+                    throw new InvalidOperationException("Only an active commitment can be adjusted.");
+                var revisedAmount = commitment.Amount + amountDelta;
+                if (revisedAmount <= 0m || revisedAmount < commitment.RealisedAmount)
+                    throw new InvalidOperationException("The revised commitment must remain positive and cannot be lower than expenditure already realised.");
+
+                var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == commitment.PurchaseOrderId, token)
+                    ?? throw new InvalidOperationException("The commitment's purchase order no longer exists in this company.");
+                if (purchaseOrder.Status != PurchaseOrderStatus.Approved ||
+                    purchaseOrder.FundCentreId != commitment.FundCentreId)
+                    throw new InvalidOperationException("The commitment can only be adjusted while its purchase order remains approved against the same fund centre.");
+
+                if (amountDelta > 0m)
+                {
+                    var utilisation = await GetBudgetUtilizationAsync(companyId, commitment.FundCentreId, token);
+                    if (utilisation.Available < amountDelta)
+                    {
+                        var approval = await _db.WorkflowRequests.Include(w => w.Approvals)
+                            .FirstOrDefaultAsync(w => w.CompanyId == companyId &&
+                                w.RequestType == "PublicSectorBudgetOverride" &&
+                                w.ReferenceTable == "PurchaseOrder" && w.ReferenceId == purchaseOrder.Id &&
+                                w.SubmittedBy == actorId && w.Amount == amountDelta &&
+                                w.FundCentreId == commitment.FundCentreId &&
+                                w.Notes == reason.Trim() && w.Status == WorkflowStatus.Approved &&
+                                w.ApprovalChainId != null, token);
+                        if (approval == null || approval.Approvals.Count == 0 || approval.Approvals.Any(a => !a.Approved))
+                            throw new InvalidOperationException($"The increase exceeds available budget ({utilisation.Available:N2}); an independently approved PublicSectorBudgetOverride for this exact increase is required.");
+                    }
+                }
+
+                var previousAmount = commitment.Amount;
+                commitment.Amount = revisedAmount;
+                await AppendCommitmentLedgerEntryAsync(commitment, "Adjusted", amountDelta, 0m,
+                    commitment.Amount - commitment.RealisedAmount, reason.Trim(),
+                    sourceReference, actorId, token);
+                _audit.Record(companyId, actorId, "BudgetCommitment.Adjusted", "PublicSector",
+                    nameof(Commitment), commitment.Id,
+                    new { amount = previousAmount, outstanding = previousAmount - commitment.RealisedAmount },
+                    new { amount = commitment.Amount, amountDelta, outstanding = commitment.Amount - commitment.RealisedAmount,
+                        authorityEvidenceReference = authorityEvidenceReference.Trim(), purchaseOrderId = purchaseOrder.Id }, ipAddress);
+                await _db.SaveChangesAsync(token);
+                return commitment;
+            }, ct);
+        }
+
+        /// <summary>
         /// Applies a posted AP invoice's base-currency expense amount against its PO encumbrance.
         /// Partial invoices reduce the remaining commitment; the encumbrance closes only when fully realised.
         /// This operation shares the posting transaction so GL actuals and budget commitments cannot diverge.
