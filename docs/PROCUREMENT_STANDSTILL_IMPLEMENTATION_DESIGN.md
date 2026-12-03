@@ -261,3 +261,7 @@ Amendment review, amendment execution and contract-to-PO linkage review retries 
 ### 4.2.7 Commitment adjustment ledger database enforcement
 
 The commitment ledger's amount-delta constraint now permits signed encumbrance adjustments while keeping realised movement and outstanding balance non-negative. The PostgreSQL append-only trigger validates an Adjusted entry against the previous outstanding balance and the current active commitment aggregate. Realisation, release and cancellation retain their separate reconciliation rules. The EF model, migration and model snapshot carry the same check constraint. This is required for reductions to be recorded as negative signed movements rather than falsified positive entries.
+
+### 4.2.8 Commitment ledger relational integrity
+
+The ledger migration now includes the conventional `CommitmentId` foreign-key lookup index as well as the unique company/commitment/sequence index. The EF snapshot records both indexes. The PostgreSQL insert guard serializes writers per commitment, verifies company ownership, enforces first-entry opening-balance reconciliation, and validates each subsequent Adjusted, Realised, Released or Cancelled movement against the previous ledger balance and current commitment aggregate. The integration suite must pass against a clean PostgreSQL database before this control is considered verified.
