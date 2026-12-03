@@ -37,14 +37,6 @@ namespace ApexERP.Application.Services
             currency = normalisedCurrency;
             if (lineRequests == null) throw new ArgumentNullException(nameof(lineRequests));
             var requestedLines = lineRequests.ToList();
-            if (requestedLines.Count == 0)
-                throw new InvalidOperationException("An AP invoice must contain at least one line.");
-            if (requestedLines.Any(line => string.IsNullOrWhiteSpace(line.Description) ||
-                line.Quantity <= 0m || line.UnitCost < 0m ||
-                (line.TaxCodeId.HasValue && line.TaxCodeId.Value == Guid.Empty) ||
-                (line.GlAccountId == Guid.Empty)))
-                throw new InvalidOperationException("AP invoice lines require a description, positive quantity, non-negative unit cost and valid account references.");
-
             var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == supplierId && s.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Supplier not found.");
             if (!supplier.IsActive)
@@ -96,6 +88,14 @@ namespace ApexERP.Application.Services
             {
                 throw new InvalidOperationException("A commitment-linked AP invoice must reference its purchase order.");
             }
+
+            if (requestedLines.Count == 0)
+                throw new InvalidOperationException("An AP invoice must contain at least one line.");
+            if (requestedLines.Any(line => string.IsNullOrWhiteSpace(line.Description) ||
+                line.Quantity <= 0m || line.UnitCost < 0m ||
+                (line.TaxCodeId.HasValue && line.TaxCodeId.Value == Guid.Empty) ||
+                (line.GlAccountId == Guid.Empty)))
+                throw new InvalidOperationException("AP invoice lines require a description, positive quantity, non-negative unit cost and valid account references.");
 
             if (!string.IsNullOrWhiteSpace(supplierInvoiceNo))
             {
