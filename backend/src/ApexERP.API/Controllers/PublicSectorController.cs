@@ -79,6 +79,7 @@ namespace ApexERP.API.Controllers
     public record ReviewExpectedCashSourceRegisterAttestationRequest(bool Accepted, string? ReviewNote);
 
     public record CommitRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, bool AllowOverride, string? OverrideReason = null);
+    public record AdjustCommitmentRequest(Guid CommitmentId, decimal AmountDelta, string Reason, string AuthorityEvidenceReference, string IdempotencyKey);
     public record SubmitBudgetOverrideApprovalRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, string Reason);
     public record CreateTenderRequest(string Title, string? Specifications, DateTime SubmissionDeadline,
         DateOnly GazettePublicationDate, string ProcurementScope, DateTime OpeningDateTime,
@@ -1024,6 +1025,20 @@ namespace ApexERP.API.Controllers
                 var commitment = await _publicSector.CommitAsync(CompanyId, req.FundCentreId, req.PurchaseOrderId,
                     req.Amount, req.AllowOverride, req.OverrideReason, UserId,
                     HttpContext.Connection.RemoteIpAddress?.ToString());
+                return Ok(commitment);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("commitments/adjust")]
+        [HasPermission(Permissions.PublicSectorBudgetOverride)]
+        public async Task<IActionResult> AdjustCommitment(AdjustCommitmentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var commitment = await _publicSector.AdjustCommitmentAsync(CompanyId, req.CommitmentId,
+                    req.AmountDelta, req.Reason, req.AuthorityEvidenceReference, UserId,
+                    req.IdempotencyKey, ct, HttpContext.Connection.RemoteIpAddress?.ToString());
                 return Ok(commitment);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
