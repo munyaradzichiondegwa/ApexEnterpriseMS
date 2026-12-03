@@ -27,6 +27,11 @@ public sealed record ProposedAwardNoticeResult(
 public sealed record ProcurementAwardPublicationMonitoringResult(
     int Raised, int AlreadyTracked, int Overdue, int Late);
 
+/// <summary>Requested line schedule for a controlled public-sector PO change order.
+/// A null PurchaseOrderLineId denotes a new line; existing lines must all be represented.</summary>
+public sealed record ProcurementPurchaseOrderChangeLine(
+    Guid? PurchaseOrderLineId, Guid InventoryItemId, decimal QuantityOrdered, decimal UnitCost);
+
 public sealed record ProcurementAwardPublicationStatus(
     Guid TenderNoticeId, DateOnly AwardDateZimbabwe, DateOnly PublicationDueDate,
     bool PublicationRecorded, bool AuthorityCopySubmitted, bool IndependentlyReviewed,
@@ -56,15 +61,17 @@ public sealed class ProcurementLifecycleService
     private readonly ZimbabweProcurementCalendarService _calendar;
     private readonly AuditService _audit;
     private readonly Func<DateTime> _utcNow;
+    private readonly PublicSectorService? _publicSector;
 
     public ProcurementLifecycleService(ApexErpDbContext db,
         ZimbabweProcurementCalendarService calendar, AuditService? audit = null,
-        Func<DateTime>? utcNow = null)
+        Func<DateTime>? utcNow = null, PublicSectorService? publicSector = null)
     {
         _db = db;
         _calendar = calendar;
         _audit = audit ?? new AuditService(db);
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _publicSector = publicSector;
     }
 
     /// <summary>
