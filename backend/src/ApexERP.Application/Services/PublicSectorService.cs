@@ -3464,7 +3464,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Purchase order not found in this company.");
                 if (purchaseOrder.Status != PurchaseOrderStatus.Approved || purchaseOrder.FundCentreId != fundCentreId)
                     throw new InvalidOperationException("A commitment requires an approved purchase order assigned to the same fund centre.");
-                var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == companyId, token)
+                var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == companyId && x.TenantId == _db.CurrentTenantId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 var baseCurrency = company.BaseCurrency?.Trim().ToUpperInvariant();
                 if (string.IsNullOrWhiteSpace(purchaseOrder.Currency) ||
