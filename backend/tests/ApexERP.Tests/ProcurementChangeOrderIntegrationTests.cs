@@ -111,6 +111,63 @@ public sealed class ProcurementChangeOrderIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Exact_independent_budget_override_allows_and_records_a_change_order_increase()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 110m, createChangeOrderProposal: true);
+        await scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            true, "Independent review complete", "PO-CO-OVERRIDE-REVIEW",
+            scenario.ChangeOrderReviewerId, "po-change-override-review");
+
+        var approvalChain = new ApprovalChain
+        {
+            CompanyId = scenario.CompanyId, Name = "PO change-order budget override",
+            EntityType = "PurchaseOrder", AmountThreshold = 20m, IsActive = true
+        };
+        var workflowId = Guid.NewGuid();
+        var independentApproverId = Guid.NewGuid();
+        scenario.Context.ApprovalChains.Add(approvalChain);
+        scenario.Context.WorkflowRequests.Add(new WorkflowRequest
+        {
+            Id = workflowId, CompanyId = scenario.CompanyId,
+            RequestType = "PublicSectorBudgetOverride", ReferenceTable = "PurchaseOrder",
+            ReferenceId = scenario.PurchaseOrderId, SubmittedBy = scenario.ChangeOrderExecutorId,
+            Amount = 20m, FundCentreId = await scenario.Context.Commitments
+                .Where(x => x.Id == scenario.CommitmentId).Select(x => x.FundCentreId).SingleAsync(),
+            Notes = "Align PO line schedule to executed contract amendment",
+            Status = WorkflowStatus.Approved, ApprovalChainId = approvalChain.Id,
+            Approvals = new List<WorkflowApproval>
+            {
+                new()
+                {
+                    CompanyId = scenario.CompanyId, Tier = 1, ApproverId = independentApproverId,
+                    Approved = true, Comments = "Exact change-order increase approved"
+                }
+            }
+        });
+        await scenario.Context.SaveChangesAsync();
+
+        await scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            scenario.ChangeOrderDocumentSha256, "SIGNED-PO-CHANGE-OVERRIDE",
+            "Procurement Executive", "Accounting Officer", "AUTH-SIGN-PO-CO-OVERRIDE",
+            workflowId, scenario.ChangeOrderExecutorId, "po-change-execute-override");
+
+        scenario.Context.ChangeTracker.Clear();
+        var po = await scenario.Context.PurchaseOrders.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == scenario.PurchaseOrderId);
+        var commitment = await scenario.Context.Commitments.SingleAsync(x => x.Id == scenario.CommitmentId);
+        var adjustment = await scenario.Context.CommitmentLedgerEntries.SingleAsync(x =>
+            x.CommitmentId == scenario.CommitmentId && x.EventType == "Adjusted");
+        Assert.Equal(120m, po.Total);
+        Assert.Equal(120m, po.Lines.Sum(x => x.LineTotal));
+        Assert.Equal(120m, commitment.Amount);
+        Assert.Equal(20m, adjustment.AmountDelta);
+        Assert.Equal(120m, adjustment.OutstandingAmount);
+    }
+
+    [PostgresFact]
     public async Task Change_order_cannot_reprice_received_lines_or_reduce_ordered_quantity_below_receipts()
     {
         await using var db = await TestDb.CreateAsync();
