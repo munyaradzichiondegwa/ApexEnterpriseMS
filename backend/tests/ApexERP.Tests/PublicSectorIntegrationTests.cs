@@ -3584,7 +3584,7 @@ namespace ApexERP.Tests
             Assert.NotEmpty(standstillStatus.Blockers);
 
             var challengeEvent = await lifecycle.RecordChallengeAsync(companyId, tenderId,
-                otherVendorId, "CHALLENGE-001", new DateTime(2026, 12, 2, 19, 30, 0, DateTimeKind.Utc),
+                otherVendorId, "CHALLENGE-001", new DateTime(2026, 12, 2, 18, 3, 0, DateTimeKind.Utc),
                 "Challenge to the proposed award evaluation.", "CHALLENGE-FILING-001",
                 makerId, "challenge-filed-001");
             var pendingChallengeStatus = await lifecycle.GetStandstillStatusAsync(companyId, tenderId);
