@@ -221,3 +221,6 @@ The following feature-branch checks are retained as historical evidence only. Th
 
 
 - **Scheduled-job tenant isolation verification:** `ScheduledJobsTenantIsolationIntegrationTests` proves a job is given the owning active tenant/company context, can see only that tenant's company graph, and is skipped when the owning tenant is inactive. Workflow [#46918315930](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46918315930) passed with backend **464/464**, frontend typecheck/tests/build, migration drift, clean install, RLS and backup/restore checks.
+
+
+- **Commitment adjustment increment (PR #28):** added a permission-protected transactional adjustment endpoint. Adjustments are append-only ledger entries with signed deltas and idempotency; reductions cannot fall below realised expenditure; increases beyond available budget require an exact, independently approved budget-override workflow. This does not change the PO total and is not yet wired to executed contract amendments. PostgreSQL regression/concurrency tests and integrated PO change-order workflow remain outstanding.
