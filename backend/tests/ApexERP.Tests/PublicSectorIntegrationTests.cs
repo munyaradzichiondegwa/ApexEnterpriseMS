@@ -3497,7 +3497,7 @@ namespace ApexERP.Tests
             await calendar.Create2026DraftAsync(companyId, makerId);
             await calendar.ApproveAsync(companyId, 2026, 1, reviewerId);
             var lifecycle = new ProcurementLifecycleService(ctx, calendar,
-                utcNow: () => new DateTime(2026, 12, 2, 14, 0, 0, DateTimeKind.Utc));
+                utcNow: () => new DateTime(2026, 12, 2, 16, 0, 0, DateTimeKind.Utc));
             var awardAtUtc = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
             await lifecycle.RecordTenderAwardFinalisedAsync(companyId, tenderId, winningBidId,
                 winningVendorId, Guid.NewGuid(), "Approved highest-ranked bid", makerId,
@@ -3544,7 +3544,7 @@ namespace ApexERP.Tests
                 lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
                     "NOTICE-ST-002", recipients, makerId, "standstill-test-002"));
 
-            var requestReceivedAt = new DateTime(2026, 12, 2, 12, 30, 0, DateTimeKind.Utc);
+            var requestReceivedAt = new DateTime(2026, 12, 2, 14, 30, 0, DateTimeKind.Utc);
             var requestEvent = await lifecycle.RecordInformationRequestAsync(companyId, tenderId,
                 otherVendorId, "INFO-REQ-001", requestReceivedAt, "INCOMING-REQUEST-001",
                 makerId, "information-request-001");
@@ -3564,7 +3564,7 @@ namespace ApexERP.Tests
                 "LEGAL-REVIEW-001", reviewerId, "information-determination-001");
             Assert.Equal(determination.Id, determinationRetry.Id);
             Assert.Equal("StandstillInformationRequestDetermined", determination.EventType);
-            var responseSuppliedAt = new DateTime(2026, 12, 2, 13, 0, 0, DateTimeKind.Utc);
+            var responseSuppliedAt = new DateTime(2026, 12, 2, 15, 0, 0, DateTimeKind.Utc);
             var response = await lifecycle.RecordInformationResponseSuppliedAsync(companyId, tenderId,
                 requestEvent.Id, responseSuppliedAt, "RESPONSE-001", "OUTGOING-RESPONSE-001",
                 makerId, "information-response-001");
@@ -3584,7 +3584,7 @@ namespace ApexERP.Tests
             Assert.NotEmpty(standstillStatus.Blockers);
 
             var challengeEvent = await lifecycle.RecordChallengeAsync(companyId, tenderId,
-                otherVendorId, "CHALLENGE-001", new DateTime(2026, 12, 2, 13, 30, 0, DateTimeKind.Utc),
+                otherVendorId, "CHALLENGE-001", new DateTime(2026, 12, 2, 15, 30, 0, DateTimeKind.Utc),
                 "Challenge to the proposed award evaluation.", "CHALLENGE-FILING-001",
                 makerId, "challenge-filed-001");
             var pendingChallengeStatus = await lifecycle.GetStandstillStatusAsync(companyId, tenderId);
