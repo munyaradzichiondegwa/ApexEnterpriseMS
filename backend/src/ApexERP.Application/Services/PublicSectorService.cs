@@ -3526,7 +3526,8 @@ namespace ApexERP.Application.Services
         /// </summary>
         public Task<Commitment> AdjustCommitmentAsync(Guid companyId, Guid commitmentId, decimal amountDelta,
             string reason, string authorityEvidenceReference, Guid actorId, string idempotencyKey,
-            CancellationToken ct = default, string? ipAddress = null)
+            CancellationToken ct = default, string? ipAddress = null,
+            Guid? requiredOverrideWorkflowId = null)
         {
             if (amountDelta == 0m || string.IsNullOrWhiteSpace(reason) ||
                 string.IsNullOrWhiteSpace(authorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
@@ -3569,7 +3570,7 @@ namespace ApexERP.Application.Services
                 var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == commitment.PurchaseOrderId, token)
                     ?? throw new InvalidOperationException("The commitment's purchase order no longer exists in this company.");
-                if (purchaseOrder.Status != PurchaseOrderStatus.Approved ||
+                if (purchaseOrder.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial) ||
                     purchaseOrder.FundCentreId != commitment.FundCentreId)
                     throw new InvalidOperationException("The commitment can only be adjusted while its purchase order remains approved against the same fund centre.");
 
@@ -3582,6 +3583,7 @@ namespace ApexERP.Application.Services
                             .FirstOrDefaultAsync(w => w.CompanyId == companyId &&
                                 w.RequestType == "PublicSectorBudgetOverride" &&
                                 w.ReferenceTable == "PurchaseOrder" && w.ReferenceId == purchaseOrder.Id &&
+                                (!requiredOverrideWorkflowId.HasValue || w.Id == requiredOverrideWorkflowId.Value) &&
                                 w.SubmittedBy == actorId && w.Amount == amountDelta &&
                                 w.FundCentreId == commitment.FundCentreId &&
                                 w.Notes == reason.Trim() && w.Status == WorkflowStatus.Approved &&
