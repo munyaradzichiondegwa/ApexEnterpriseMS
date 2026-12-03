@@ -65,33 +65,43 @@ public sealed class AddCommitmentLedgerEntries : Migration
                 v_previous "CommitmentLedgerEntries"%ROWTYPE;
                 v_expected_outstanding numeric(20,6);
             BEGIN
-                -- Serialize even direct SQL writers, not only application callers using advisory locks.
                 PERFORM pg_advisory_xact_lock(hashtextextended(NEW."CommitmentId"::text, 0));
 
-                SELECT * INTO v_commitment FROM "Commitments"
-                WHERE "Id" = NEW."CommitmentId" AND "CompanyId" = NEW."CompanyId";
+                SELECT * INTO v_commitment
+                FROM "Commitments"
+                WHERE "Id" = NEW."CommitmentId"
+                  AND "CompanyId" = NEW."CompanyId";
                 IF NOT FOUND THEN
                     RAISE EXCEPTION 'Commitment ledger entry company must match its commitment company.';
                 END IF;
-                IF NEW."Sequence" < 1 OR btrim(NEW."Reason") = '' OR btrim(NEW."SourceReference") = '' THEN
+
+                IF NEW."Sequence" < 1
+                   OR btrim(NEW."Reason") = ''
+                   OR btrim(NEW."SourceReference") = '' THEN
                     RAISE EXCEPTION 'Commitment ledger sequence, reason and source reference are mandatory.';
                 END IF;
 
-                SELECT * INTO v_previous FROM "CommitmentLedgerEntries"
-                WHERE "CompanyId" = NEW."CompanyId" AND "CommitmentId" = NEW."CommitmentId"
-                ORDER BY "Sequence" DESC LIMIT 1;
+                SELECT * INTO v_previous
+                FROM "CommitmentLedgerEntries"
+                WHERE "CompanyId" = NEW."CompanyId"
+                  AND "CommitmentId" = NEW."CommitmentId"
+                ORDER BY "Sequence" DESC
+                LIMIT 1;
 
                 IF NOT FOUND THEN
-                    IF NEW."Sequence" <> 1 OR NEW."AmountDelta" <> v_commitment."Amount"
+                    v_expected_outstanding := v_commitment."Amount" - v_commitment."RealisedAmount";
+                    IF v_commitment."Status" <> 0 THEN
+                        v_expected_outstanding := 0;
+                    END IF;
+
+                    IF NEW."Sequence" <> 1
+                       OR NEW."EventType" NOT IN ('Created', 'OpeningBalance')
+                       OR NEW."AmountDelta" <> v_commitment."Amount"
                        OR NEW."AmountDelta" <= 0
                        OR NEW."RealisedAmountDelta" <> v_commitment."RealisedAmount"
-                       OR NEW."OutstandingAmount" <> CASE WHEN v_commitment."Status" = 0
-                            THEN GREATEST(v_commitment."Amount" - v_commitment."RealisedAmount", 0)
-                            ELSE 0 END
-                       OR NOT (
-                            (NEW."EventType" = 'Created' AND v_commitment."RealisedAmount" = 0 AND v_commitment."Status" = 0)
-                            OR NEW."EventType" = 'OpeningBalance'
-                       ) THEN
+                       OR NEW."OutstandingAmount" <> v_expected_outstanding
+                       OR (NEW."EventType" = 'Created'
+                           AND (v_commitment."RealisedAmount" <> 0 OR v_commitment."Status" <> 0)) THEN
                         RAISE EXCEPTION 'The first commitment ledger entry must accurately record creation or a reconciled opening balance.';
                     END IF;
                     RETURN NEW;
@@ -103,7 +113,8 @@ public sealed class AddCommitmentLedgerEntries : Migration
 
                 IF NEW."EventType" = 'Adjusted' THEN
                     v_expected_outstanding := v_previous."OutstandingAmount" + NEW."AmountDelta";
-                    IF NEW."AmountDelta" = 0 OR NEW."RealisedAmountDelta" <> 0
+                    IF NEW."AmountDelta" = 0
+                       OR NEW."RealisedAmountDelta" <> 0
                        OR v_commitment."Status" <> 0
                        OR v_expected_outstanding < 0
                        OR NEW."OutstandingAmount" <> v_expected_outstanding
@@ -112,29 +123,33 @@ public sealed class AddCommitmentLedgerEntries : Migration
                     END IF;
                 ELSIF NEW."EventType" = 'Realised' THEN
                     v_expected_outstanding := v_previous."OutstandingAmount" - NEW."RealisedAmountDelta";
-                    IF NEW."AmountDelta" <> 0 OR NEW."RealisedAmountDelta" <= 0 OR v_expected_outstanding < 0
+                    IF NEW."AmountDelta" <> 0
+                       OR NEW."RealisedAmountDelta" <= 0
+                       OR v_expected_outstanding < 0
                        OR v_commitment."Status" NOT IN (0, 1)
                        OR (v_commitment."Status" = 1 AND v_commitment."RealisedAmount" <> v_commitment."Amount")
-                       OR NEW."OutstandingAmount" <> v_expected_outstanding
-                       OR NEW."OutstandingAmount" <> CASE WHEN v_commitment."Status" = 0 THEN
-                            GREATEST(v_commitment."Amount" - v_commitment."RealisedAmount", 0)
-                            ELSE 0 END THEN
+                       OR NEW."OutstandingAmount" <> v_expected_outstanding THEN
                         RAISE EXCEPTION 'Commitment realisation ledger movement does not reconcile to the commitment.';
                     END IF;
                 ELSIF NEW."EventType" = 'Released' THEN
-                    IF NEW."AmountDelta" <> 0 OR NEW."RealisedAmountDelta" <> 0 OR NEW."OutstandingAmount" <> 0
+                    IF NEW."AmountDelta" <> 0
+                       OR NEW."RealisedAmountDelta" <> 0
+                       OR NEW."OutstandingAmount" <> 0
                        OR v_commitment."Status" <> 1
                        OR v_commitment."RealisedAmount" >= v_commitment."Amount" THEN
                         RAISE EXCEPTION 'Commitment release must close the outstanding balance and match the released aggregate status.';
                     END IF;
                 ELSIF NEW."EventType" = 'Cancelled' THEN
-                    IF NEW."AmountDelta" <> 0 OR NEW."RealisedAmountDelta" <> 0 OR NEW."OutstandingAmount" <> 0
+                    IF NEW."AmountDelta" <> 0
+                       OR NEW."RealisedAmountDelta" <> 0
+                       OR NEW."OutstandingAmount" <> 0
                        OR v_commitment."Status" <> 2 THEN
                         RAISE EXCEPTION 'Commitment cancellation must close the outstanding balance and match the cancelled aggregate status.';
                     END IF;
                 ELSE
                     RAISE EXCEPTION 'Unsupported commitment ledger event type: %', NEW."EventType";
                 END IF;
+
                 RETURN NEW;
             END;
             $tenant$;
