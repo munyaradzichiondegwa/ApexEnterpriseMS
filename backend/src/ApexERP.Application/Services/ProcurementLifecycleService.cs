@@ -674,10 +674,17 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The amendment proposer cannot review their own proposal.");
             var priorReview = events.FirstOrDefault(x => x.EventType == "ProcurementContractAmendmentReviewed" &&
                 JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
-            if (priorReview != null && priorReview.IdempotencyKey != idempotencyKey)
-                throw new InvalidOperationException("This amendment already has an independent review; a correction requires a separately authorised event.");
             var payload = new ContractAmendmentReviewPayload(1, proposalEventId, accepted,
                 reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            if (priorReview != null)
+            {
+                var priorPayload = JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(priorReview.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored amendment review is invalid.");
+                if (priorReview.IdempotencyKey != idempotencyKey || priorReview.ActorId != reviewerId ||
+                    priorPayload != payload)
+                    throw new InvalidOperationException("This amendment already has an independent review; retries must exactly match the original reviewer and decision.");
+                return priorReview;
+            }
             return await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementContractAmendmentReviewed", payload, reviewerId, idempotencyKey, token);
         }, ct);
@@ -717,13 +724,20 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The signed amendment digest does not match the reviewed proposal.");
             var priorExecution = events.FirstOrDefault(x => x.EventType == "ProcurementContractAmendmentExecuted" &&
                 JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
-            if (priorExecution != null && priorExecution.IdempotencyKey != idempotencyKey)
-                throw new InvalidOperationException("This amendment proposal has already been executed.");
             var payload = new ContractAmendmentExecutedPayload(1, proposal.OriginalContractExecutionEventId,
                 proposalEventId, proposal.AmendmentNumber, proposal.AmendmentReference,
                 proposal.DocumentSha256, signedAmendmentEvidenceReference.Trim(), signatoryName.Trim(),
                 signatoryRole.Trim(), signatoryAuthorityEvidenceReference.Trim(), proposal.RevisedContractValue,
                 proposal.Currency, proposal.RevisedContractEndDate, proposal.PerformanceSecurityRevalidationEvidenceReference);
+            if (priorExecution != null)
+            {
+                var priorPayload = JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(priorExecution.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored executed amendment is invalid.");
+                if (priorExecution.IdempotencyKey != idempotencyKey || priorExecution.ActorId != executorId ||
+                    priorPayload != payload)
+                    throw new InvalidOperationException("This amendment has already been executed; retries must exactly match the original executor and signed instrument.");
+                return priorExecution;
+            }
             var executed = await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementContractAmendmentExecuted", payload, executorId, idempotencyKey, token);
             _audit.Record(companyId, executorId, "Procurement.ContractAmendmentExecuted", "PublicSector",
@@ -896,8 +910,17 @@ public sealed class ProcurementLifecycleService
             var priorReview = events.FirstOrDefault(x =>
                 x.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
                 JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
-            if (priorReview != null && priorReview.IdempotencyKey != idempotencyKey)
-                throw new InvalidOperationException("This financial linkage already has an independent decision.");
+            if (priorReview != null)
+            {
+                var priorPayload = JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(priorReview.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored financial-link review is invalid.");
+                var requestedPayload = new ContractPurchaseOrderLinkReviewPayload(1, proposalEventId, accepted,
+                    reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+                if (priorReview.IdempotencyKey != idempotencyKey || priorReview.ActorId != reviewerId ||
+                    priorPayload != requestedPayload)
+                    throw new InvalidOperationException("This financial linkage already has an independent decision; retries must exactly match the original reviewer and decision.");
+                return priorReview;
+            }
 
             var contractExecution = events.SingleOrDefault(x =>
                 x.Id == proposal.ContractExecutionEventId && x.EventType == "ProcurementContractExecuted");
