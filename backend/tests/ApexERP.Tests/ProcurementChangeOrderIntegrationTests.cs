@@ -9,6 +9,13 @@ namespace ApexERP.Tests;
 
 public sealed class ProcurementChangeOrderIntegrationTests
 {
+    private static ProcurementLifecycleService Lifecycle(ApexErpDbContext context, DateTime now)
+    {
+        var audit = new AuditService(context);
+        return new ProcurementLifecycleService(context, new ZimbabweProcurementCalendarService(context),
+            audit, () => now, new PublicSectorService(context, audit));
+    }
+
     [PostgresFact]
     public async Task Purchase_order_change_order_executes_against_latest_amendment_and_reconciles_commitment_atomically()
     {
