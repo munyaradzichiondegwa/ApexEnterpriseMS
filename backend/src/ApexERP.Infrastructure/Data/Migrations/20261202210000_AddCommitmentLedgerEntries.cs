@@ -165,7 +165,8 @@ public sealed class AddCommitmentLedgerEntries : Migration
             DROP TRIGGER IF EXISTS "TR_CommitmentLedgerEntries_NoTruncate" ON "CommitmentLedgerEntries";
             DROP TRIGGER IF EXISTS "TR_CommitmentLedgerEntries_AppendOnly" ON "CommitmentLedgerEntries";
             DROP FUNCTION IF EXISTS fn_prevent_commitment_ledger_mutation();
-            """);
+            """
+        );
         migrationBuilder.DropTable(name: "CommitmentLedgerEntries");
     }
 }
