@@ -638,6 +638,44 @@ public sealed class ProcurementLifecycleService
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
                 .Where(x => x.Payload?.OriginalContractExecutionEventId == contractExecutionEventId)
                 .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+            // Once a contract is linked to a public-sector PO, every executed amendment
+            // must be reflected by an independently reviewed and executed PO change order
+            // before another amendment can be proposed. Otherwise the legal contract value
+            // and the encumbered PO/commitment can silently diverge across amendment versions.
+            if (latestExecuted.Event != null)
+            {
+                var acceptedLink = events
+                    .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+                    .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
+                    .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId)
+                    .Select(x => (x.Event, x.Payload, Review: events.FirstOrDefault(r =>
+                        r.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                        JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id)))
+                    .Where(x => x.Review != null &&
+                        JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.Review.PayloadJson, JsonOptions)?.Accepted == true)
+                    .OrderBy(x => x.Event.Sequence)
+                    .LastOrDefault();
+
+                if (acceptedLink.Event != null)
+                {
+                    var latestChangeOrderExecuted = events
+                        .Where(x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted")
+                        .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PurchaseOrderChangeOrderExecutedPayload>(x.PayloadJson, JsonOptions)))
+                        .Where(x => x.Payload != null)
+                        .Select(x => (x.Event, x.Payload, Proposal: events.SingleOrDefault(p =>
+                            p.Id == x.Payload!.ProposalEventId && p.EventType == "ProcurementPurchaseOrderChangeOrderProposed")))
+                        .Where(x => x.Proposal != null)
+                        .Select(x => (x.Event, x.Payload, Proposal: JsonSerializer.Deserialize<PurchaseOrderChangeOrderProposalPayload>(x.Proposal!.PayloadJson, JsonOptions)))
+                        .Where(x => x.Proposal?.ContractAmendmentExecutionEventId == latestExecuted.Event.Id &&
+                            x.Proposal.AcceptedLinkProposalEventId == acceptedLink.Event.Id)
+                        .OrderBy(x => x.Event.Sequence)
+                        .LastOrDefault();
+
+                    if (latestChangeOrderExecuted.Event == null)
+                        throw new InvalidOperationException("The latest executed contract amendment must be reconciled through an independently reviewed and executed PO change order before another contract amendment can be proposed.");
+                }
+            }
+
             var currentValue = latestExecuted.Payload?.RevisedContractValue ?? original.ContractValue;
             var currentEndDate = latestExecuted.Payload?.RevisedContractEndDate ?? original.ContractEndDate;
             if (revisedContractEndDate < draft.ContractStartDate)

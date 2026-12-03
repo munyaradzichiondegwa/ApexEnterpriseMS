@@ -347,6 +347,45 @@ public sealed class ProcurementChangeOrderIntegrationTests
             x.EventType == "ProcurementPurchaseOrderChangeOrderReviewed").ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Next_contract_amendment_is_blocked_until_the_previous_amendment_is_executed_against_its_linked_po()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m, createChangeOrderProposal: true);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var originalContractExecution = events.Single(x => x.EventType == "ProcurementContractExecuted");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ProposeContractAmendmentAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, originalContractExecution.Id,
+                "AMENDMENT-CO-002", "Second amendment before PO reconciliation",
+                new string('d', 64), 130m, new DateOnly(2029, 12, 31),
+                "AUTH-CONTRACT-AMENDMENT-002", "SECURITY-REVALIDATION-002",
+                Guid.NewGuid(), "contract-amendment-propose-too-early"));
+
+        await scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            true, "Reconcile first amendment to the linked PO", "PO-CO-REVIEW-BEFORE-NEXT-AMENDMENT",
+            scenario.ChangeOrderReviewerId, "po-change-review-before-next-amendment");
+        await scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            scenario.ChangeOrderDocumentSha256, "SIGNED-PO-CHANGE-ORDER-BEFORE-NEXT-AMENDMENT",
+            "Procurement Executive", "Accounting Officer", "AUTH-PO-CHANGE-BEFORE-NEXT-AMENDMENT",
+            null, scenario.ChangeOrderExecutorId, "po-change-execute-before-next-amendment");
+
+        var nextAmendment = await scenario.Lifecycle.ProposeContractAmendmentAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, originalContractExecution.Id,
+            "AMENDMENT-CO-002", "Second amendment after PO reconciliation",
+            new string('d', 64), 130m, new DateOnly(2029, 12, 31),
+            "AUTH-CONTRACT-AMENDMENT-002", "SECURITY-REVALIDATION-002",
+            Guid.NewGuid(), "contract-amendment-propose-after-po-sync");
+
+        Assert.Equal("ProcurementContractAmendmentProposed", nextAmendment.EventType);
+        var refreshedEvents = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        Assert.Contains(refreshedEvents, x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted");
+        Assert.Contains(refreshedEvents, x => x.Id == nextAmendment.Id);
+    }
+
     private sealed record Scenario(
         ApexErpDbContext Context,
         ProcurementLifecycleService Lifecycle,
