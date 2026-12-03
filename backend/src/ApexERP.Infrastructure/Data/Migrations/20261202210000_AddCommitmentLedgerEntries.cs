@@ -37,7 +37,7 @@ public sealed class AddCommitmentLedgerEntries : Migration
             constraints: table =>
             {
                 table.PrimaryKey("PK_CommitmentLedgerEntries", x => x.Id);
-                table.CheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"AmountDelta\" >= 0 AND \"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
+                table.CheckConstraint("CK_CommitmentLedgerEntry_Amounts", "NOT (\"AmountDelta\" <> 0 AND \"RealisedAmountDelta\" <> 0) AND \"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
                 table.ForeignKey("FK_CommitmentLedgerEntry_Commitment", x => x.CommitmentId,
                     "Commitments", "Id", onDelete: ReferentialAction.Restrict);
             });
