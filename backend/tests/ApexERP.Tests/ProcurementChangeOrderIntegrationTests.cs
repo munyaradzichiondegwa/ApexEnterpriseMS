@@ -249,6 +249,46 @@ public sealed class ProcurementChangeOrderIntegrationTests
             x.EventType == "ProcurementPurchaseOrderChangeOrderProposed").ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Original_contract_executor_cannot_propose_or_review_the_po_change_order()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var originalContractExecutor = events.Single(x =>
+            x.EventType == "ProcurementContractExecuted").ActorId;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+                scenario.LinkProposalEventId, scenario.PurchaseOrderId,
+                new[] { new ProcurementPurchaseOrderChangeLine(
+                    scenario.PurchaseOrderLineId, scenario.InventoryItemId, 12m, 10m) },
+                "Test separation from original contract execution", scenario.ChangeOrderDocumentSha256,
+                "PO-CO-SEGREGATION-AUTH", originalContractExecutor,
+                "po-change-propose-original-executor"));
+
+        var proposal = await scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.LinkProposalEventId, scenario.PurchaseOrderId,
+            new[] { new ProcurementPurchaseOrderChangeLine(
+                scenario.PurchaseOrderLineId, scenario.InventoryItemId, 12m, 10m) },
+            "Test independent reviewer", scenario.ChangeOrderDocumentSha256,
+            "PO-CO-SEGREGATION-AUTH-2", scenario.ChangeOrderProposerId,
+            "po-change-propose-independent");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+                "Original contract executor must not review", "PO-CO-SEGREGATION-REVIEW",
+                originalContractExecutor, "po-change-review-original-executor"));
+
+        Assert.Empty(await scenario.Context.ProcurementLifecycleEvents.Where(x =>
+            x.TenderNoticeId == scenario.TenderNoticeId &&
+            x.EventType == "ProcurementPurchaseOrderChangeOrderReviewed").ToListAsync());
+    }
+
     private sealed record Scenario(
         ApexErpDbContext Context,
         ProcurementLifecycleService Lifecycle,
