@@ -68,6 +68,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Equal(20m, ledger[1].AmountDelta);
         Assert.Equal(120m, ledger[1].OutstandingAmount);
         Assert.Equal(1, events.Count(x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted"));
+        Assert.Empty(await scenario.Context.JournalEntries.ToListAsync());
         for (var i = 0; i < events.Count; i++)
         {
             Assert.Equal(i + 1, events[i].Sequence);
