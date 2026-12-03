@@ -16,6 +16,9 @@ export const procurementLifecycleActions = {
   executeContractAmendment: { label: "Execute contract amendment", endpoint: "contracts/amendments/execute", eventIdField: "proposalEventId", description: "Select the reviewed amendment proposal. The signed amendment digest must match the proposal and proposer, reviewer and executor must be different actors.", template: { executedDocumentSha256: "", signedAmendmentEvidenceReference: "", signatoryName: "", signatoryRole: "", signatoryAuthorityEvidenceReference: "" } },
   proposeContractPurchaseOrderLink: { label: "Propose contract-to-PO financial linkage", endpoint: "contracts/purchase-order-link/propose", eventIdField: "contractExecutionEventId", description: "Select the original executed contract event. This controlled increment supports one approved public-sector PO whose vendor, currency, total and active commitment reconcile exactly; multi-PO allocation is not enabled.", template: { purchaseOrderId: "", approvalAuthorityEvidenceReference: "" } },
   reviewContractPurchaseOrderLink: { label: "Independently review contract-to-PO linkage", endpoint: "contracts/purchase-order-link/review", eventIdField: "proposalEventId", description: "Select the ProcurementContractPurchaseOrderLinkProposed event. The proposer cannot review their own linkage; the API revalidates the PO and commitment.", template: { accepted: false, reviewReason: "", reviewerAuthorityEvidenceReference: "" } },
+  proposePurchaseOrderChangeOrder: { label: "Propose purchase-order change order", endpoint: "contracts/purchase-order-change-orders/propose", eventIdField: "contractAmendmentExecutionEventId", description: "Select the latest ProcurementContractAmendmentExecuted event. Supply the accepted contract-to-PO link event ID and the complete replacement PO line schedule; every existing line must appear exactly once. This one-contract/one-PO workflow does not create a payment schedule or GL journal.", template: { acceptedLinkProposalEventId: "", purchaseOrderId: "", lines: [{ purchaseOrderLineId: "", inventoryItemId: "", quantityOrdered: 0, unitCost: 0 }], reason: "", documentSha256: "", approvalAuthorityEvidenceReference: "" } },
+  reviewPurchaseOrderChangeOrder: { label: "Independently review PO change order", endpoint: "contracts/purchase-order-change-orders/review", eventIdField: "proposalEventId", description: "Select the ProcurementPurchaseOrderChangeOrderProposed event. The API revalidates the amendment, accepted link, PO lines, vendor, fund centre, currency and commitment snapshot.", template: { accepted: false, reviewReason: "", reviewerAuthorityEvidenceReference: "" } },
+  executePurchaseOrderChangeOrder: { label: "Execute PO change order", endpoint: "contracts/purchase-order-change-orders/execute", eventIdField: "proposalEventId", description: "Select the independently accepted PO change-order proposal. The signed document digest must match; the executor must be independent of all amendment/link/change-order makers and reviewers. A budget override workflow ID is required only when the increase exceeds available budget.", template: { executedDocumentSha256: "", signedChangeOrderEvidenceReference: "", signatoryName: "", signatoryRole: "", signatoryAuthorityEvidenceReference: "", budgetOverrideWorkflowId: null } },
 } as const;
 
 export type ProcurementLifecycleActionKey = keyof typeof procurementLifecycleActions;
@@ -42,6 +45,11 @@ export function getLifecycleActionSourceEventType(action: ProcurementLifecycleAc
       return "ProcurementContractExecuted";
     case "reviewContractPurchaseOrderLink":
       return "ProcurementContractPurchaseOrderLinkProposed";
+    case "proposePurchaseOrderChangeOrder":
+      return "ProcurementContractAmendmentExecuted";
+    case "reviewPurchaseOrderChangeOrder":
+    case "executePurchaseOrderChangeOrder":
+      return "ProcurementPurchaseOrderChangeOrderProposed";
     default:
       return null;
   }
