@@ -3609,6 +3609,8 @@ namespace ApexERP.Application.Services
                 if (realisedAmount > remaining + 0.000001m)
                     throw new InvalidOperationException($"The invoice exceeds the remaining commitment ({remaining:N2}).");
 
+                var actorId = _db.CurrentUserId
+                    ?? throw new InvalidOperationException("An authenticated actor is required to record commitment realisation.");
                 var previousRealisedAmount = commitment.RealisedAmount;
                 commitment.RealisedAmount = Math.Min(commitment.Amount, commitment.RealisedAmount + realisedAmount);
                 if (commitment.Amount - commitment.RealisedAmount <= 0.000001m)
@@ -3622,14 +3624,14 @@ namespace ApexERP.Application.Services
                     commitment.Status == CommitmentStatus.Active ? commitment.Amount - commitment.RealisedAmount : 0m,
                     "Posted AP invoice realisation",
                     string.IsNullOrWhiteSpace(sourceReference) ? $"COMMITMENT:{commitment.Id:D}" : sourceReference.Trim(),
-                    _db.CurrentUserId, token);
-                _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.Realised", "PublicSector",
+                    actorId, token);
+                _audit.Record(companyId, actorId, "BudgetCommitment.Realised", "PublicSector",
                     nameof(Commitment), commitment.Id,
                     new { previousRealisedAmount },
                     new { invoiceRealisedAmount = realisedAmount, cumulativeRealisedAmount = commitment.RealisedAmount,
                         remainingCommitmentAmount = commitment.Amount - commitment.RealisedAmount });
                 if (commitment.Status == CommitmentStatus.Released)
-                    _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.Released", "PublicSector",
+                    _audit.Record(companyId, actorId, "BudgetCommitment.Released", "PublicSector",
                         nameof(Commitment), commitment.Id,
                         new { status = CommitmentStatus.Active, realisedAmount = previousRealisedAmount },
                         new { status = commitment.Status, realisedAmount = commitment.RealisedAmount,
@@ -3675,13 +3677,15 @@ namespace ApexERP.Application.Services
                 return false;
             }
 
+            var actorId = _db.CurrentUserId
+                ?? throw new InvalidOperationException("An authenticated actor is required to record commitment release.");
             var previousStatus = commitment.Status;
             var previousRealisedAmount = commitment.RealisedAmount;
             commitment.Status = CommitmentStatus.Released;
             commitment.ReleasedDate = DateTime.UtcNow;
             await AppendCommitmentLedgerEntryAsync(commitment, "Released", 0m, 0m, 0m,
-                reason, commitment.PurchaseOrderId.ToString("D"), _db.CurrentUserId, ct);
-            _audit.Record(commitment.CompanyId, _db.CurrentUserId, "BudgetCommitment.Released", "PublicSector",
+                reason, commitment.PurchaseOrderId.ToString("D"), actorId, ct);
+            _audit.Record(commitment.CompanyId, actorId, "BudgetCommitment.Released", "PublicSector",
                 nameof(Commitment), commitment.Id,
                 new { status = previousStatus, realisedAmount = previousRealisedAmount },
                 new { status = commitment.Status, releasedDate = commitment.ReleasedDate, reason });
@@ -3709,12 +3713,14 @@ namespace ApexERP.Application.Services
                     return false;
                 }
 
+                var actorId = _db.CurrentUserId
+                    ?? throw new InvalidOperationException("An authenticated actor is required to record commitment cancellation.");
                 var previousStatus = commitment.Status;
                 commitment.Status = CommitmentStatus.Cancelled;
                 commitment.ReleasedDate = DateTime.UtcNow;
                 await AppendCommitmentLedgerEntryAsync(commitment, "Cancelled", 0m, 0m, 0m,
-                    "Purchase order cancellation", commitment.PurchaseOrderId.ToString("D"), _db.CurrentUserId, token);
-                _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.Cancelled", "PublicSector",
+                    "Purchase order cancellation", commitment.PurchaseOrderId.ToString("D"), actorId, token);
+                _audit.Record(companyId, actorId, "BudgetCommitment.Cancelled", "PublicSector",
                     nameof(Commitment), commitment.Id,
                     new { status = previousStatus, realisedAmount = commitment.RealisedAmount },
                     new { status = commitment.Status, releasedDate = commitment.ReleasedDate });
