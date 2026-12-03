@@ -3570,7 +3570,7 @@ namespace ApexERP.Application.Services
                 var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == commitment.PurchaseOrderId, token)
                     ?? throw new InvalidOperationException("The commitment's purchase order no longer exists in this company.");
-                if (purchaseOrder.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial) ||
+                if (purchaseOrder.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled) ||
                     purchaseOrder.FundCentreId != commitment.FundCentreId)
                     throw new InvalidOperationException("The commitment can only be adjusted while its purchase order remains approved against the same fund centre.");
 
