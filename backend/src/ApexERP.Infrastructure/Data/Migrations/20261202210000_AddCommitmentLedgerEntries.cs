@@ -154,6 +154,7 @@ public sealed class AddCommitmentLedgerEntries : Migration
                 '00000000-0000-0000-0000-000000000000'::uuid,
                 CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
             FROM "Commitments" c;
+        """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
