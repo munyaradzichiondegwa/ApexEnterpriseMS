@@ -1,0 +1,2075 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexERP.Application.Services;
+
+public sealed record ProposedAwardRecipient(
+    Guid VendorId,
+    string DeliveryAddress,
+    string DeliveryEvidenceReference,
+    string DeliveryStatus);
+
+public sealed record ProposedAwardNoticeResult(
+    Guid NoticeEventId,
+    Guid StandstillEventId,
+    Guid TenderNoticeId,
+    Guid WinningBidId,
+    DateTime IssuedAtUtc,
+    DateOnly MinimumStandstillExpiryDate,
+    int MinimumWorkingDays,
+    IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions,
+    int RecipientCount);
+public sealed record ProcurementAwardPublicationMonitoringResult(
+    int Raised, int AlreadyTracked, int Overdue, int Late);
+
+/// <summary>Requested line schedule for a controlled public-sector PO change order.
+/// A null PurchaseOrderLineId denotes a new line; existing lines must all be represented.</summary>
+public sealed record ProcurementPurchaseOrderChangeLine(
+    Guid? PurchaseOrderLineId, Guid InventoryItemId, decimal QuantityOrdered, decimal UnitCost);
+
+public sealed record ProcurementAwardPublicationStatus(
+    Guid TenderNoticeId, DateOnly AwardDateZimbabwe, DateOnly PublicationDueDate,
+    bool PublicationRecorded, bool AuthorityCopySubmitted, bool IndependentlyReviewed,
+    bool ReviewAccepted, bool IsOverdue, bool IsComplete, bool IsLate,
+    IReadOnlyList<string> Blockers);
+
+public sealed record ProcurementStandstillStatus(
+    Guid TenderNoticeId,
+    DateOnly NoticeIssuedDateZimbabwe,
+    DateOnly MinimumExpiryDate,
+    DateOnly EffectiveExpiryDate,
+    int MinimumWorkingDays,
+    int InformationRequestCount,
+    int UnresolvedDeterminationCount,
+    int UnansweredExtendingRequestCount,
+    int ChallengeCount,
+    int UnresolvedChallengeDeterminationCount,
+    int ActiveChallengeHoldCount,
+    bool StandstillPeriodExpired,
+    IReadOnlyList<string> Blockers,
+    IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions);
+
+public sealed class ProcurementLifecycleService
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private readonly ApexErpDbContext _db;
+    private readonly ZimbabweProcurementCalendarService _calendar;
+    private readonly AuditService _audit;
+    private readonly Func<DateTime> _utcNow;
+    private readonly PublicSectorService? _publicSector;
+
+    public ProcurementLifecycleService(ApexErpDbContext db,
+        ZimbabweProcurementCalendarService calendar, AuditService? audit = null,
+        Func<DateTime>? utcNow = null, PublicSectorService? publicSector = null)
+    {
+        _db = db;
+        _calendar = calendar;
+        _audit = audit ?? new AuditService(db);
+        _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        _publicSector = publicSector;
+    }
+
+    /// <summary>
+    /// Records the legally effective proposed-award notice only after dispatch/delivery evidence
+    /// exists for every eligible bidder. The 14-working-day clock is calculated from the notice
+    /// issue date using approved calendar versions and is recorded as a separate event.
+    /// </summary>
+    public Task<ProposedAwardNoticeResult> IssueProposedAwardNoticeAsync(
+        Guid companyId, Guid tenderNoticeId, Guid winningBidId, string noticeReference,
+        IReadOnlyCollection<ProposedAwardRecipient> recipients, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(noticeReference))
+            throw new InvalidOperationException("A proposed-award notice reference is required.");
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("An idempotency key is required.");
+        if (recipients == null || recipients.Count == 0)
+            throw new InvalidOperationException("Every eligible bidder must receive the proposed-award notice.");
+        if (recipients.Any(x => x.VendorId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(x.DeliveryAddress) ||
+            string.IsNullOrWhiteSpace(x.DeliveryEvidenceReference) ||
+            !string.Equals(x.DeliveryStatus, "Delivered", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Every bidder notification must have a recipient, successful delivery status and delivery evidence.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+
+            var prior = await _db.ProcurementLifecycleEvents.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
+                x.IdempotencyKey == idempotencyKey, token);
+            if (prior != null)
+            {
+                if (prior.EventType != "ProposedAwardNoticeIssued")
+                    throw new InvalidOperationException("The idempotency key has already been used for a different procurement event.");
+                var priorPayload = JsonSerializer.Deserialize<NoticePayload>(prior.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored proposed-award notice event is invalid.");
+                var requestedRecipients = recipients.OrderBy(x => x.VendorId).ToList();
+                if (priorPayload.WinningBidId != winningBidId ||
+                    !string.Equals(priorPayload.NoticeReference, noticeReference.Trim(), StringComparison.Ordinal) ||
+                    !RecipientsMatch(priorPayload.Recipients, requestedRecipients))
+                    throw new InvalidOperationException("The idempotency key was already used with a different proposed-award notice payload.");
+                var standstill = await _db.ProcurementLifecycleEvents.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
+                    x.EventType == "StandstillStarted" &&
+                    x.PayloadJson.Contains(prior.Id.ToString()), token)
+                    ?? throw new InvalidOperationException("The proposed-award notice exists without its standstill event.");
+                var replayedStandstillPayload = JsonSerializer.Deserialize<StandstillPayload>(standstill.PayloadJson, JsonOptions)!;
+                return new ProposedAwardNoticeResult(prior.Id, standstill.Id, tenderNoticeId,
+                    priorPayload.WinningBidId, prior.EventAtUtc, replayedStandstillPayload.MinimumExpiryDate,
+                    replayedStandstillPayload.MinimumWorkingDays, replayedStandstillPayload.CalendarVersions,
+                    priorPayload.Recipients.Count);
+            }
+
+            if (await _db.ProcurementLifecycleEvents.AnyAsync(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
+                x.EventType == "ProposedAwardNoticeIssued", token))
+                throw new InvalidOperationException("A proposed-award notice has already been issued for this tender; a replacement requires a separately authorised correction or cancellation event.");
+
+            var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
+                x.Id == tenderNoticeId && x.CompanyId == companyId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (tender.Status != ApexERP.Domain.Common.TenderStatus.Awarded || !tender.AwardedVendorId.HasValue)
+                throw new InvalidOperationException("The tender must have an approved and finalised award before proposed-award notification.");
+            var winningBid = await _db.TenderBids.FirstOrDefaultAsync(x =>
+                x.Id == winningBidId && x.CompanyId == companyId &&
+                x.TenderNoticeId == tenderNoticeId && x.VendorId == tender.AwardedVendorId &&
+                !x.IsLateRejected, token)
+                ?? throw new InvalidOperationException("The winning bid does not match the awarded vendor and tender.");
+
+            var eligibleVendorIds = await _db.TenderBids.Where(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId && !x.IsLateRejected)
+                .Select(x => x.VendorId).Distinct().ToListAsync(token);
+            var recipientVendorIds = recipients.Select(x => x.VendorId).ToArray();
+            if (recipientVendorIds.Distinct().Count() != recipientVendorIds.Length ||
+                !eligibleVendorIds.OrderBy(x => x).SequenceEqual(recipientVendorIds.OrderBy(x => x)))
+                throw new InvalidOperationException("The notification recipient snapshot must contain every eligible bidder exactly once.");
+
+            var issuedAt = NormaliseUtc(_utcNow());
+            var zimbabweDate = DateOnly.FromDateTime(issuedAt.AddHours(2));
+            var deadline = await _calendar.CalculateWorkingDayDeadlineAsync(companyId, zimbabweDate, 14, token);
+            var recipientSnapshot = recipients.OrderBy(x => x.VendorId).ToList();
+            var noticePayload = new NoticePayload(1, winningBid.Id, winningBid.VendorId,
+                noticeReference.Trim(), zimbabweDate, deadline.MinimumClosingDate,
+                deadline.CalendarVersions, recipientSnapshot);
+            var noticeEvent = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProposedAwardNoticeIssued", noticePayload, actorId, idempotencyKey, token, issuedAt);
+
+            var standstillPayload = new StandstillPayload(1, noticeEvent.Id,
+                deadline.MinimumClosingDate, 14, deadline.CalendarVersions);
+            var standstillEvent = await AppendEventAsync(companyId, tenderNoticeId,
+                "StandstillStarted", standstillPayload, actorId, idempotencyKey + ":standstill", token, issuedAt);
+
+            _audit.Record(companyId, actorId, "Procurement.ProposedAwardNoticeIssued", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { NoticeEventId = noticeEvent.Id, StandstillEventId = standstillEvent.Id,
+                    winningBid.Id, deadline.MinimumClosingDate, RecipientCount = recipientSnapshot.Count,
+                    CalendarVersions = deadline.CalendarVersions });
+            await _db.SaveChangesAsync(token);
+            return new ProposedAwardNoticeResult(noticeEvent.Id, standstillEvent.Id, tenderNoticeId,
+                winningBid.Id, issuedAt, deadline.MinimumClosingDate, 14,
+                deadline.CalendarVersions, recipientSnapshot.Count);
+        }, ct);
+    }
+
+    /// <summary>Records receipt of a bidder's section 67(2) information request.
+    /// The request itself does not automatically extend the standstill; an authorised,
+    /// independent determination is required.</summary>
+    public Task<ProcurementLifecycleEvent> RecordInformationRequestAsync(
+        Guid companyId, Guid tenderNoticeId, Guid requestingVendorId, string requestReference,
+        DateTime receivedAtUtc, string evidenceReference, Guid actorId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (requestingVendorId == Guid.Empty || string.IsNullOrWhiteSpace(requestReference) ||
+            string.IsNullOrWhiteSpace(evidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A bidder, request reference, receipt evidence and idempotency key are required.");
+        var receivedAt = NormaliseUtc(receivedAtUtc);
+        if (receivedAt > DateTime.UtcNow.AddMinutes(5))
+            throw new InvalidOperationException("The recorded request receipt time cannot be in the future.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var noticeEvent = events.LastOrDefault(x => x.EventType == "ProposedAwardNoticeIssued")
+                ?? throw new InvalidOperationException("A proposed-award notice must exist before an information request can be recorded.");
+            var notice = JsonSerializer.Deserialize<NoticePayload>(noticeEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The proposed-award notice event is invalid.");
+            if (!notice.Recipients.Any(x => x.VendorId == requestingVendorId))
+                throw new InvalidOperationException("The information request must come from a bidder included in the issued notice recipient snapshot.");
+            if (receivedAt < noticeEvent.EventAtUtc)
+                throw new InvalidOperationException("The information request receipt time cannot precede the proposed-award notice.");
+            var payload = new InformationRequestPayload(1, requestingVendorId, requestReference.Trim(),
+                receivedAt, evidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationRequestReceived",
+                    payload, actorId, idempotencyKey, token);
+            var duplicateReference = events.Where(x => x.EventType == "StandstillInformationRequestReceived")
+                .Select(x => JsonSerializer.Deserialize<InformationRequestPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.RequestReference == payload.RequestReference);
+            if (duplicateReference)
+                throw new InvalidOperationException("An information request with this reference has already been recorded for the tender.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationRequestReceived",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Stores an authorised determination of whether an information request legally
+    /// extends the standstill. The decision-maker must be independent of the request recorder.</summary>
+    public Task<ProcurementLifecycleEvent> DetermineInformationRequestEffectAsync(
+        Guid companyId, Guid tenderNoticeId, Guid requestEventId, bool extendsStandstill,
+        string determinationReason, string authorityEvidenceReference, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (requestEventId == Guid.Empty || string.IsNullOrWhiteSpace(determinationReason) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The request, reasoned determination, authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var requestEvent = events.SingleOrDefault(x =>
+                x.Id == requestEventId && x.EventType == "StandstillInformationRequestReceived")
+                ?? throw new InvalidOperationException("The information request event was not found for this tender.");
+            if (requestEvent.ActorId == actorId)
+                throw new InvalidOperationException("The request recorder cannot determine the legal effect of their own request record.");
+            var payload = new InformationRequestDeterminationPayload(1, requestEventId, extendsStandstill,
+                determinationReason.Trim(), authorityEvidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationRequestDetermined",
+                    payload, actorId, idempotencyKey, token);
+            var alreadyDetermined = events.Where(x => x.EventType == "StandstillInformationRequestDetermined")
+                .Select(x => JsonSerializer.Deserialize<InformationRequestDeterminationPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.RequestEventId == requestEventId);
+            if (alreadyDetermined)
+                throw new InvalidOperationException("This information request already has a determination; corrections must be recorded as a separately authorised review event.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationRequestDetermined",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records the evidenced supply of information in response to a bidder request.</summary>
+    public Task<ProcurementLifecycleEvent> RecordInformationResponseSuppliedAsync(
+        Guid companyId, Guid tenderNoticeId, Guid requestEventId, DateTime suppliedAtUtc,
+        string responseReference, string evidenceReference, Guid actorId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (requestEventId == Guid.Empty || string.IsNullOrWhiteSpace(responseReference) ||
+            string.IsNullOrWhiteSpace(evidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The request, response reference, supply evidence and idempotency key are required.");
+        var suppliedAt = NormaliseUtc(suppliedAtUtc);
+        if (suppliedAt > DateTime.UtcNow.AddMinutes(5))
+            throw new InvalidOperationException("The recorded response supply time cannot be in the future.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var requestEvent = events.SingleOrDefault(x =>
+                x.Id == requestEventId && x.EventType == "StandstillInformationRequestReceived")
+                ?? throw new InvalidOperationException("The information request event was not found for this tender.");
+            var request = JsonSerializer.Deserialize<InformationRequestPayload>(requestEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The information request event payload is invalid.");
+            var determinationEvent = events.Where(x => x.EventType == "StandstillInformationRequestDetermined")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<InformationRequestDeterminationPayload>(x.PayloadJson, JsonOptions)))
+                .FirstOrDefault(x => x.Payload?.RequestEventId == requestEventId);
+            if (determinationEvent.Event == null)
+                throw new InvalidOperationException("The legal effect of the information request must be determined before recording the response.");
+            if (determinationEvent.Event.ActorId == actorId)
+                throw new InvalidOperationException("The legal decision-maker cannot be the sole actor recording supply of the response.");
+            if (suppliedAt < request.ReceivedAtUtc)
+                throw new InvalidOperationException("The response supply time cannot precede receipt of the information request.");
+            var payload = new InformationResponsePayload(1, requestEventId, suppliedAt,
+                responseReference.Trim(), evidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationResponseSupplied",
+                    payload, actorId, idempotencyKey, token);
+            var alreadySupplied = events.Where(x => x.EventType == "StandstillInformationResponseSupplied")
+                .Select(x => JsonSerializer.Deserialize<InformationResponsePayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.RequestEventId == requestEventId);
+            if (alreadySupplied)
+                throw new InvalidOperationException("A response-supplied event already exists for this request; corrections require a separately evidenced event.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "StandstillInformationResponseSupplied",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records a bidder challenge. The filing alone does not automatically
+    /// suspend procurement; its legal effect must be separately determined.</summary>
+    public Task<ProcurementLifecycleEvent> RecordChallengeAsync(
+        Guid companyId, Guid tenderNoticeId, Guid challengingVendorId, string challengeReference,
+        DateTime filedAtUtc, string grounds, string evidenceReference, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (challengingVendorId == Guid.Empty || string.IsNullOrWhiteSpace(challengeReference) ||
+            string.IsNullOrWhiteSpace(grounds) || string.IsNullOrWhiteSpace(evidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A bidder, challenge reference, grounds, filing evidence and idempotency key are required.");
+        var filedAt = NormaliseUtc(filedAtUtc);
+        if (filedAt > NormaliseUtc(_utcNow()).AddMinutes(5))
+            throw new InvalidOperationException("The recorded challenge filing time cannot be in the future.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var noticeEvent = events.LastOrDefault(x => x.EventType == "ProposedAwardNoticeIssued")
+                ?? throw new InvalidOperationException("A proposed-award notice must exist before a post-award challenge can be recorded.");
+            var notice = JsonSerializer.Deserialize<NoticePayload>(noticeEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The proposed-award notice event is invalid.");
+            if (!notice.Recipients.Any(x => x.VendorId == challengingVendorId))
+                throw new InvalidOperationException("The challenging bidder must be included in the proposed-award notice recipient snapshot.");
+            var payload = new ProcurementChallengePayload(1, challengingVendorId,
+                challengeReference.Trim(), filedAt, grounds.Trim(), evidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeFiled",
+                    payload, actorId, idempotencyKey, token);
+            var duplicate = events.Where(x => x.EventType == "ProcurementChallengeFiled")
+                .Select(x => JsonSerializer.Deserialize<ProcurementChallengePayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.ChallengeReference == payload.ChallengeReference);
+            if (duplicate)
+                throw new InvalidOperationException("A challenge with this reference has already been recorded for the tender.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeFiled",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records an authorised decision on whether a challenge suspends further
+    /// procurement action. Filing a challenge does not itself create an automatic stay.</summary>
+    public Task<ProcurementLifecycleEvent> DetermineChallengeEffectAsync(
+        Guid companyId, Guid tenderNoticeId, Guid challengeEventId, bool suspendsExecution,
+        string determinationReason, string authorityEvidenceReference, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (challengeEventId == Guid.Empty || string.IsNullOrWhiteSpace(determinationReason) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The challenge, reasoned determination, authority evidence and idempotency key are required.");
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var challenge = events.SingleOrDefault(x =>
+                x.Id == challengeEventId && x.EventType == "ProcurementChallengeFiled")
+                ?? throw new InvalidOperationException("The challenge event was not found for this tender.");
+            if (challenge.ActorId == actorId)
+                throw new InvalidOperationException("The challenge recorder cannot determine the legal effect of their own challenge record.");
+            var payload = new ChallengeDeterminationPayload(1, challengeEventId, suspendsExecution,
+                determinationReason.Trim(), authorityEvidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeDetermined",
+                    payload, actorId, idempotencyKey, token);
+            var alreadyDetermined = events.Where(x => x.EventType == "ProcurementChallengeDetermined")
+                .Select(x => JsonSerializer.Deserialize<ChallengeDeterminationPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.ChallengeEventId == challengeEventId);
+            if (alreadyDetermined)
+                throw new InvalidOperationException("This challenge already has a legal-effect determination.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeDetermined",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records an authorised lifting of a previously determined procurement hold.</summary>
+    public Task<ProcurementLifecycleEvent> LiftChallengeHoldAsync(
+        Guid companyId, Guid tenderNoticeId, Guid challengeEventId, string liftReason,
+        string authorityEvidenceReference, Guid actorId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (challengeEventId == Guid.Empty || string.IsNullOrWhiteSpace(liftReason) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The challenge, lift reason, authority evidence and idempotency key are required.");
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var determinationEvent = events.Where(x => x.EventType == "ProcurementChallengeDetermined")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ChallengeDeterminationPayload>(x.PayloadJson, JsonOptions)))
+                .FirstOrDefault(x => x.Payload?.ChallengeEventId == challengeEventId);
+            if (determinationEvent.Event == null || determinationEvent.Payload?.SuspendsExecution != true)
+                throw new InvalidOperationException("Only a challenge with an active, suspending determination can have its hold lifted.");
+            if (determinationEvent.Event.ActorId == actorId)
+                throw new InvalidOperationException("The challenge decision-maker cannot be the sole actor lifting their own hold.");
+            var payload = new ChallengeHoldLiftedPayload(1, challengeEventId,
+                liftReason.Trim(), authorityEvidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeHoldLifted",
+                    payload, actorId, idempotencyKey, token);
+            var alreadyLifted = events.Where(x => x.EventType == "ProcurementChallengeHoldLifted")
+                .Select(x => JsonSerializer.Deserialize<ChallengeHoldLiftedPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.ChallengeEventId == challengeEventId);
+            if (alreadyLifted)
+                throw new InvalidOperationException("This challenge hold has already been lifted.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementChallengeHoldLifted",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records the approved contract draft as an immutable event snapshot.
+    /// The required performance-security amount must come from the approved tender conditions.</summary>
+    public Task<ProcurementLifecycleEvent> RecordContractDraftAsync(
+        Guid companyId, Guid tenderNoticeId, Guid winningBidId, string contractReference,
+        int contractVersion, string documentSha256, decimal contractValue, string currency,
+        DateOnly contractStartDate, DateOnly contractEndDate, decimal requiredSecurityAmount,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(contractReference) || contractVersion < 1 ||
+            !IsSha256(documentSha256) || contractValue <= 0 || string.IsNullOrWhiteSpace(currency) ||
+            contractStartDate == default || contractEndDate < contractStartDate ||
+            requiredSecurityAmount < 0 || requiredSecurityAmount > contractValue ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A valid contract reference/version, SHA-256 document digest, positive value, currency, contract dates and non-negative security requirement are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var noticeEvent = events.LastOrDefault(x => x.EventType == "ProposedAwardNoticeIssued")
+                ?? throw new InvalidOperationException("A proposed-award notice must exist before a contract draft can be registered.");
+            var notice = JsonSerializer.Deserialize<NoticePayload>(noticeEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The proposed-award notice event is invalid.");
+            var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (tender.Status != ApexERP.Domain.Common.TenderStatus.Awarded ||
+                tender.AwardedVendorId != notice.WinningVendorId)
+                throw new InvalidOperationException("The approved tender award no longer matches the proposed-award notice.");
+            if (!await _db.TenderBids.AnyAsync(x => x.CompanyId == companyId &&
+                x.TenderNoticeId == tenderNoticeId && x.Id == winningBidId &&
+                x.VendorId == notice.WinningVendorId && !x.IsLateRejected, token) ||
+                winningBidId != notice.WinningBidId)
+                throw new InvalidOperationException("The contract draft must identify the exact winning bid in the proposed-award notice.");
+            var payload = new ContractDraftPayload(1, winningBidId, notice.WinningVendorId,
+                contractReference.Trim(), contractVersion, documentSha256.Trim().ToLowerInvariant(),
+                contractValue, currency.Trim().ToUpperInvariant(), contractStartDate, contractEndDate,
+                requiredSecurityAmount);
+            var existing = events.FirstOrDefault(x => x.EventType == "ProcurementContractDraftRecorded" &&
+                JsonSerializer.Deserialize<ContractDraftPayload>(x.PayloadJson, JsonOptions) is { } stored &&
+                stored.ContractReference == payload.ContractReference && stored.ContractVersion == payload.ContractVersion);
+            if (existing != null && existing.IdempotencyKey != idempotencyKey)
+                throw new InvalidOperationException("This contract reference/version is already registered; corrections require a new version and a separately evidenced event.");
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementContractDraftRecorded",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records independent verification of performance security against the
+    /// approved contract draft. It is a manual evidence attestation until issuer verification is integrated.</summary>
+    public Task<ProcurementLifecycleEvent> VerifyPerformanceSecurityAsync(
+        Guid companyId, Guid tenderNoticeId, Guid contractDraftEventId, string instrumentType,
+        string instrumentReference, string issuingInstitution, decimal securedAmount, string currency,
+        DateOnly expiryDate, string evidenceReference, Guid verifierId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (contractDraftEventId == Guid.Empty || string.IsNullOrWhiteSpace(instrumentType) ||
+            string.IsNullOrWhiteSpace(instrumentReference) || string.IsNullOrWhiteSpace(issuingInstitution) ||
+            securedAmount <= 0 || string.IsNullOrWhiteSpace(currency) || expiryDate == default ||
+            string.IsNullOrWhiteSpace(evidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("Complete performance-security instrument, issuer, amount, currency, expiry and verification evidence are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var draftEvent = events.SingleOrDefault(x =>
+                x.Id == contractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
+                ?? throw new InvalidOperationException("The contract draft event was not found.");
+            if (draftEvent.ActorId == verifierId)
+                throw new InvalidOperationException("The contract preparer cannot independently verify its performance security.");
+            var draft = JsonSerializer.Deserialize<ContractDraftPayload>(draftEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The contract draft event is invalid.");
+            if (securedAmount < draft.RequiredSecurityAmount ||
+                !string.Equals(currency.Trim(), draft.Currency, StringComparison.OrdinalIgnoreCase) ||
+                expiryDate < draft.ContractEndDate)
+                throw new InvalidOperationException("Performance security must meet the approved minimum amount and currency and remain valid through the contract end date.");
+            var existingSecurity = events.FirstOrDefault(x => x.EventType == "PerformanceSecurityVerified" &&
+                JsonSerializer.Deserialize<PerformanceSecurityPayload>(x.PayloadJson, JsonOptions)?.ContractDraftEventId == contractDraftEventId);
+            if (existingSecurity != null && existingSecurity.IdempotencyKey != idempotencyKey)
+                throw new InvalidOperationException("Performance security has already been verified for this contract version; replacement requires a separately reviewed replacement event.");
+            var payload = new PerformanceSecurityPayload(1, contractDraftEventId,
+                instrumentType.Trim(), instrumentReference.Trim(), issuingInstitution.Trim(),
+                securedAmount, currency.Trim().ToUpperInvariant(), expiryDate, evidenceReference.Trim());
+            return await AppendEventAsync(companyId, tenderNoticeId, "PerformanceSecurityVerified",
+                payload, verifierId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Executes a contract only after every lifecycle gate has been re-read in the
+    /// same transaction. Signatory and provider evidence are recorded attestations, not a
+    /// claim that a legally binding electronic-signature integration exists.</summary>
+    public Task<ProcurementLifecycleEvent> ExecuteContractAsync(
+        Guid companyId, Guid tenderNoticeId, Guid contractDraftEventId,
+        string executedDocumentSha256, string signedContractEvidenceReference,
+        string signatoryName, string signatoryRole, string signatoryAuthorityEvidenceReference,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (contractDraftEventId == Guid.Empty || !IsSha256(executedDocumentSha256) ||
+            string.IsNullOrWhiteSpace(signedContractEvidenceReference) ||
+            string.IsNullOrWhiteSpace(signatoryName) || string.IsNullOrWhiteSpace(signatoryRole) ||
+            string.IsNullOrWhiteSpace(signatoryAuthorityEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The executed contract digest, signed-document evidence, signatory identity, role, authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var draftEvent = events.SingleOrDefault(x =>
+                x.Id == contractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
+                ?? throw new InvalidOperationException("The contract draft event was not found.");
+            var draft = JsonSerializer.Deserialize<ContractDraftPayload>(draftEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The contract draft event is invalid.");
+            var replayingExecution = events.Any(x => x.EventType == "ProcurementContractExecuted" &&
+                x.IdempotencyKey == idempotencyKey && x.ActorId == actorId);
+            if (draftEvent.ActorId == actorId && !replayingExecution)
+                throw new InvalidOperationException("The contract preparer cannot execute the contract.");
+            if (!string.Equals(draft.DocumentSha256, executedDocumentSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The executed contract document digest does not match the approved contract draft.");
+            var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (tender.Status != ApexERP.Domain.Common.TenderStatus.Awarded ||
+                tender.AwardedVendorId != draft.WinningVendorId ||
+                !await _db.TenderBids.AnyAsync(x => x.CompanyId == companyId &&
+                    x.TenderNoticeId == tenderNoticeId && x.Id == draft.WinningBidId &&
+                    x.VendorId == draft.WinningVendorId && !x.IsLateRejected, token))
+                throw new InvalidOperationException("The tender award or winning bid no longer matches the contract draft.");
+
+            var standstill = await GetStandstillStatusAsync(companyId, tenderNoticeId, token);
+            if (!standstill.StandstillPeriodExpired || standstill.UnresolvedDeterminationCount > 0 ||
+                standstill.UnansweredExtendingRequestCount > 0 ||
+                standstill.UnresolvedChallengeDeterminationCount > 0 ||
+                standstill.ActiveChallengeHoldCount > 0)
+                throw new InvalidOperationException("Contract execution is blocked: the standstill has not expired or an information-request/challenge/legal-hold blocker remains.");
+
+            var security = events.Where(x => x.EventType == "PerformanceSecurityVerified")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PerformanceSecurityPayload>(x.PayloadJson, JsonOptions)))
+                .FirstOrDefault(x => x.Payload?.ContractDraftEventId == contractDraftEventId);
+            if (security.Payload == null ||
+                (security.Event.ActorId == actorId && !replayingExecution) ||
+                security.Event.ActorId == draftEvent.ActorId)
+                throw new InvalidOperationException("Independently verified performance security is required; the preparer, verifier and executing officer must be separate actors.");
+            var payload = new ContractExecutedPayload(1, contractDraftEventId,
+                draft.ContractReference, draft.ContractVersion, draft.WinningBidId, draft.WinningVendorId,
+                executedDocumentSha256.Trim().ToLowerInvariant(), signedContractEvidenceReference.Trim(),
+                signatoryName.Trim(), signatoryRole.Trim(), signatoryAuthorityEvidenceReference.Trim(),
+                security.Event.Id, draft.ContractValue, draft.Currency, draft.ContractStartDate, draft.ContractEndDate);
+            var existingExecution = events.FirstOrDefault(x => x.EventType == "ProcurementContractExecuted" &&
+                JsonSerializer.Deserialize<ContractExecutedPayload>(x.PayloadJson, JsonOptions)?.ContractDraftEventId == contractDraftEventId);
+            if (existingExecution != null)
+            {
+                if (existingExecution.IdempotencyKey == idempotencyKey)
+                    return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementContractExecuted",
+                        payload, actorId, idempotencyKey, token);
+                throw new InvalidOperationException("This contract version has already been executed.");
+            }
+            var executed = await AppendEventAsync(companyId, tenderNoticeId, "ProcurementContractExecuted",
+                payload, actorId, idempotencyKey, token);
+            _audit.Record(companyId, actorId, "Procurement.ContractExecuted", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { executed.Id, draft.ContractReference, draft.ContractVersion, draft.WinningVendorId,
+                    draft.ContractValue, draft.Currency, PerformanceSecurityEventId = security.Event.Id });
+            await _db.SaveChangesAsync(token);
+            return executed;
+        }, ct);
+    }
+
+    /// <summary>Proposes a separately versioned amendment to an executed contract. This records evidence and proposed terms; it does not change the executed instrument.</summary>
+    public Task<ProcurementLifecycleEvent> ProposeContractAmendmentAsync(
+        Guid companyId, Guid tenderNoticeId, Guid contractExecutionEventId, string amendmentReference,
+        string reason, string documentSha256, decimal revisedContractValue, DateOnly revisedContractEndDate,
+        string approvalAuthorityEvidenceReference, string performanceSecurityRevalidationEvidenceReference,
+        Guid proposerId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (contractExecutionEventId == Guid.Empty || string.IsNullOrWhiteSpace(amendmentReference) ||
+            string.IsNullOrWhiteSpace(reason) || !IsSha256(documentSha256) || revisedContractValue <= 0 ||
+            revisedContractEndDate == default || string.IsNullOrWhiteSpace(approvalAuthorityEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The executed contract, amendment reference, reason, document digest, revised value/term, approval authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var priorCommand = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (priorCommand != null)
+            {
+                if (priorCommand.EventType != "ProcurementContractAmendmentProposed" || priorCommand.ActorId != proposerId)
+                    throw new InvalidOperationException("The idempotency key has already been used by another actor or procurement event.");
+                var priorPayload = JsonSerializer.Deserialize<ContractAmendmentProposalPayload>(priorCommand.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored amendment proposal is invalid.");
+                if (priorPayload.OriginalContractExecutionEventId != contractExecutionEventId ||
+                    priorPayload.AmendmentReference != amendmentReference.Trim() ||
+                    priorPayload.Reason != reason.Trim() ||
+                    priorPayload.DocumentSha256 != documentSha256.Trim().ToLowerInvariant() ||
+                    priorPayload.RevisedContractValue != revisedContractValue ||
+                    priorPayload.RevisedContractEndDate != revisedContractEndDate ||
+                    priorPayload.ApprovalAuthorityEvidenceReference != approvalAuthorityEvidenceReference.Trim() ||
+                    priorPayload.PerformanceSecurityRevalidationEvidenceReference != performanceSecurityRevalidationEvidenceReference?.Trim())
+                    throw new InvalidOperationException("The idempotency key was already used with a different amendment proposal payload.");
+                return priorCommand;
+            }
+            var originalExecution = events.SingleOrDefault(x =>
+                x.Id == contractExecutionEventId && x.EventType == "ProcurementContractExecuted")
+                ?? throw new InvalidOperationException("The executed contract event was not found for this tender.");
+            var original = JsonSerializer.Deserialize<ContractExecutedPayload>(originalExecution.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The executed contract snapshot is invalid.");
+            var draftEvent = events.SingleOrDefault(x =>
+                x.Id == original.ContractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
+                ?? throw new InvalidOperationException("The original contract draft event is missing.");
+            var draft = JsonSerializer.Deserialize<ContractDraftPayload>(draftEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The original contract draft snapshot is invalid.");
+
+            var priorAmendments = events.Where(x => x.EventType == "ProcurementContractAmendmentProposed")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentProposalPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.OriginalContractExecutionEventId == contractExecutionEventId)
+                .OrderBy(x => x.Payload!.AmendmentNumber).ToList();
+            var latestProposal = priorAmendments.LastOrDefault();
+            if (latestProposal.Event != null && latestProposal.Event.IdempotencyKey != idempotencyKey &&
+                !events.Any(x => x.EventType == "ProcurementContractAmendmentExecuted" &&
+                    JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == latestProposal.Event.Id))
+                throw new InvalidOperationException("The previous amendment must be independently approved and executed before another amendment is proposed.");
+
+            var latestExecuted = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.OriginalContractExecutionEventId == contractExecutionEventId)
+                .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+            // Once a contract is linked to a public-sector PO, every executed amendment
+            // must be reflected by an independently reviewed and executed PO change order
+            // before another amendment can be proposed. Otherwise the legal contract value
+            // and the encumbered PO/commitment can silently diverge across amendment versions.
+            if (latestExecuted.Event != null)
+            {
+                var acceptedLink = events
+                    .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+                    .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
+                    .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId)
+                    .Select(x => (x.Event, x.Payload, Review: events.FirstOrDefault(r =>
+                        r.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                        JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id)))
+                    .Where(x => x.Review != null &&
+                        JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.Review.PayloadJson, JsonOptions)?.Accepted == true)
+                    .OrderBy(x => x.Event.Sequence)
+                    .LastOrDefault();
+
+                if (acceptedLink.Event != null)
+                {
+                    var latestChangeOrderExecuted = events
+                        .Where(x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted")
+                        .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PurchaseOrderChangeOrderExecutedPayload>(x.PayloadJson, JsonOptions)))
+                        .Where(x => x.Payload != null)
+                        .Select(x => (x.Event, x.Payload, Proposal: events.SingleOrDefault(p =>
+                            p.Id == x.Payload!.ProposalEventId && p.EventType == "ProcurementPurchaseOrderChangeOrderProposed")))
+                        .Where(x => x.Proposal != null)
+                        .Select(x => (x.Event, x.Payload, Proposal: JsonSerializer.Deserialize<PurchaseOrderChangeOrderProposalPayload>(x.Proposal!.PayloadJson, JsonOptions)))
+                        .Where(x => x.Proposal?.ContractAmendmentExecutionEventId == latestExecuted.Event.Id &&
+                            x.Proposal.AcceptedLinkProposalEventId == acceptedLink.Event.Id)
+                        .OrderBy(x => x.Event.Sequence)
+                        .LastOrDefault();
+
+                    if (latestChangeOrderExecuted.Event == null)
+                        throw new InvalidOperationException("The latest executed contract amendment must be reconciled through an independently reviewed and executed PO change order before another contract amendment can be proposed.");
+                }
+            }
+
+            var currentValue = latestExecuted.Payload?.RevisedContractValue ?? original.ContractValue;
+            var currentEndDate = latestExecuted.Payload?.RevisedContractEndDate ?? original.ContractEndDate;
+            if (revisedContractEndDate < draft.ContractStartDate)
+                throw new InvalidOperationException("The amended contract end date cannot precede the original contract start date.");
+            if (revisedContractValue == currentValue && revisedContractEndDate == currentEndDate)
+                throw new InvalidOperationException("An amendment must change at least the contract value or contract term.");
+            if (draft.RequiredSecurityAmount > 0 && string.IsNullOrWhiteSpace(performanceSecurityRevalidationEvidenceReference))
+                throw new InvalidOperationException("A contract with required performance security needs separate evidence that security remains adequate for the amended value and term.");
+
+            var amendmentNumber = (latestExecuted.Payload?.AmendmentNumber ?? 0) + 1;
+            var payload = new ContractAmendmentProposalPayload(1, contractExecutionEventId,
+                latestExecuted.Event?.Id, amendmentNumber, amendmentReference.Trim(), reason.Trim(),
+                documentSha256.Trim().ToLowerInvariant(), revisedContractValue, original.Currency,
+                revisedContractEndDate, approvalAuthorityEvidenceReference.Trim(),
+                performanceSecurityRevalidationEvidenceReference?.Trim());
+            if (priorAmendments.Any(x => x.Payload?.AmendmentReference == payload.AmendmentReference &&
+                x.Event.IdempotencyKey != idempotencyKey))
+                throw new InvalidOperationException("This amendment reference has already been used for the executed contract.");
+            return await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementContractAmendmentProposed", payload, proposerId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records independent acceptance or rejection of an amendment proposal.</summary>
+    public Task<ProcurementLifecycleEvent> ReviewContractAmendmentAsync(
+        Guid companyId, Guid tenderNoticeId, Guid proposalEventId, bool accepted,
+        string reviewReason, string reviewerAuthorityEvidenceReference, Guid reviewerId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (proposalEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
+            string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The amendment proposal, reasoned review, reviewer authority evidence and idempotency key are required.");
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var proposal = events.SingleOrDefault(x =>
+                x.Id == proposalEventId && x.EventType == "ProcurementContractAmendmentProposed")
+                ?? throw new InvalidOperationException("The amendment proposal was not found.");
+            if (proposal.ActorId == reviewerId)
+                throw new InvalidOperationException("The amendment proposer cannot review their own proposal.");
+            var priorReview = events.FirstOrDefault(x => x.EventType == "ProcurementContractAmendmentReviewed" &&
+                JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
+            var payload = new ContractAmendmentReviewPayload(1, proposalEventId, accepted,
+                reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            if (priorReview != null)
+            {
+                var priorPayload = JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(priorReview.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored amendment review is invalid.");
+                if (priorReview.IdempotencyKey != idempotencyKey || priorReview.ActorId != reviewerId ||
+                    priorPayload != payload)
+                    throw new InvalidOperationException("This amendment already has an independent review; retries must exactly match the original reviewer and decision.");
+                return priorReview;
+            }
+            return await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementContractAmendmentReviewed", payload, reviewerId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Executes an accepted amendment as a new signed instrument; the original executed contract event remains unchanged.</summary>
+    public Task<ProcurementLifecycleEvent> ExecuteContractAmendmentAsync(
+        Guid companyId, Guid tenderNoticeId, Guid proposalEventId, string executedDocumentSha256,
+        string signedAmendmentEvidenceReference, string signatoryName, string signatoryRole,
+        string signatoryAuthorityEvidenceReference, Guid executorId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (proposalEventId == Guid.Empty || !IsSha256(executedDocumentSha256) ||
+            string.IsNullOrWhiteSpace(signedAmendmentEvidenceReference) || string.IsNullOrWhiteSpace(signatoryName) ||
+            string.IsNullOrWhiteSpace(signatoryRole) || string.IsNullOrWhiteSpace(signatoryAuthorityEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The amendment, matching signed-document digest, signed evidence, signatory identity/role, authority evidence and idempotency key are required.");
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var proposalEvent = events.SingleOrDefault(x =>
+                x.Id == proposalEventId && x.EventType == "ProcurementContractAmendmentProposed")
+                ?? throw new InvalidOperationException("The amendment proposal was not found.");
+            var proposal = JsonSerializer.Deserialize<ContractAmendmentProposalPayload>(proposalEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The amendment proposal snapshot is invalid.");
+            var reviewEvent = events.SingleOrDefault(x =>
+                x.EventType == "ProcurementContractAmendmentReviewed" &&
+                JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId)
+                ?? throw new InvalidOperationException("Independent amendment review is required before execution.");
+            var review = JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(reviewEvent.PayloadJson, JsonOptions)!;
+            if (!review.Accepted)
+                throw new InvalidOperationException("A rejected contract amendment cannot be executed.");
+            if (executorId == proposalEvent.ActorId || executorId == reviewEvent.ActorId)
+                throw new InvalidOperationException("The amendment proposer, independent reviewer and executing officer must be separate actors.");
+            if (!string.Equals(proposal.DocumentSha256, executedDocumentSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The signed amendment digest does not match the reviewed proposal.");
+            var priorExecution = events.FirstOrDefault(x => x.EventType == "ProcurementContractAmendmentExecuted" &&
+                JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
+            var payload = new ContractAmendmentExecutedPayload(1, proposal.OriginalContractExecutionEventId,
+                proposalEventId, proposal.AmendmentNumber, proposal.AmendmentReference,
+                proposal.DocumentSha256, signedAmendmentEvidenceReference.Trim(), signatoryName.Trim(),
+                signatoryRole.Trim(), signatoryAuthorityEvidenceReference.Trim(), proposal.RevisedContractValue,
+                proposal.Currency, proposal.RevisedContractEndDate, proposal.PerformanceSecurityRevalidationEvidenceReference);
+            if (priorExecution != null)
+            {
+                var priorPayload = JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(priorExecution.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored executed amendment is invalid.");
+                if (priorExecution.IdempotencyKey != idempotencyKey || priorExecution.ActorId != executorId ||
+                    priorPayload != payload)
+                    throw new InvalidOperationException("This amendment has already been executed; retries must exactly match the original executor and signed instrument.");
+                return priorExecution;
+            }
+            var executed = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementContractAmendmentExecuted", payload, executorId, idempotencyKey, token);
+            _audit.Record(companyId, executorId, "Procurement.ContractAmendmentExecuted", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { executed.Id, proposal.AmendmentReference, proposal.AmendmentNumber,
+                    proposal.RevisedContractValue, proposal.RevisedContractEndDate });
+            await _db.SaveChangesAsync(token);
+            return executed;
+        }, ct);
+    }
+
+    /// <summary>
+    /// Proposes an explicit one-contract/one-public-sector-PO financial linkage. Multi-PO
+    /// allocations are deliberately rejected until an independently approved allocation schedule exists.
+    /// </summary>
+    public Task<ProcurementLifecycleEvent> ProposeContractPurchaseOrderLinkAsync(
+        Guid companyId, Guid tenderNoticeId, Guid contractExecutionEventId, Guid purchaseOrderId,
+        string approvalAuthorityEvidenceReference, Guid proposerId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (contractExecutionEventId == Guid.Empty || purchaseOrderId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(approvalAuthorityEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The executed contract, purchase order, approval-authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var priorCommand = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (priorCommand != null)
+            {
+                if (priorCommand.EventType != "ProcurementContractPurchaseOrderLinkProposed" ||
+                    priorCommand.ActorId != proposerId)
+                    throw new InvalidOperationException("The idempotency key has already been used by another actor or procurement event.");
+                var prior = JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(priorCommand.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored contract-to-PO link proposal is invalid.");
+                if (prior.ContractExecutionEventId != contractExecutionEventId ||
+                    prior.PurchaseOrderId != purchaseOrderId ||
+                    prior.ApprovalAuthorityEvidenceReference != approvalAuthorityEvidenceReference.Trim())
+                    throw new InvalidOperationException("The idempotency key was already used with a different contract-to-PO link payload.");
+                return priorCommand;
+            }
+
+            var execution = events.SingleOrDefault(x =>
+                x.Id == contractExecutionEventId && x.EventType == "ProcurementContractExecuted")
+                ?? throw new InvalidOperationException("The executed contract event was not found for this tender.");
+            var executed = JsonSerializer.Deserialize<ContractExecutedPayload>(execution.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The executed contract snapshot is invalid.");
+            var draftEvent = events.SingleOrDefault(x =>
+                x.Id == executed.ContractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
+                ?? throw new InvalidOperationException("The original contract draft event is missing.");
+            var draft = JsonSerializer.Deserialize<ContractDraftPayload>(draftEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The original contract draft snapshot is invalid.");
+            var latestAmendment = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.OriginalContractExecutionEventId == contractExecutionEventId)
+                .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+            var currentContractValue = latestAmendment.Payload?.RevisedContractValue ?? executed.ContractValue;
+            var currentContractCurrency = latestAmendment.Payload?.Currency ?? executed.Currency;
+
+            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
+                x.Id == purchaseOrderId && x.CompanyId == companyId, token)
+                ?? throw new InvalidOperationException("The purchase order was not found in this company.");
+            await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{po.Id:N}", token);
+            po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
+                x.Id == purchaseOrderId && x.CompanyId == companyId, token)
+                ?? throw new InvalidOperationException("The purchase order was not found in this company.");
+            if (po.Status != PurchaseOrderStatus.Approved || !po.FundCentreId.HasValue)
+                throw new InvalidOperationException("Financial linkage requires an approved public-sector purchase order assigned to a fund centre.");
+            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                ?? throw new InvalidOperationException("Company not found.");
+            if (!string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !await _db.FundCentres.AnyAsync(x => x.Id == po.FundCentreId.Value && x.CompanyId == companyId, token))
+                throw new InvalidOperationException("The PO currency must equal company base currency and its fund centre must belong to this company.");
+            if (po.VendorId != draft.WinningVendorId)
+                throw new InvalidOperationException("The purchase-order vendor does not match the executed contract's awarded vendor.");
+            if (string.IsNullOrWhiteSpace(po.Currency) ||
+                !string.Equals(po.Currency, currentContractCurrency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The purchase-order currency does not match the executed contract currency.");
+            if (po.Total != currentContractValue)
+                throw new InvalidOperationException("This linkage currently supports one purchase order only; its approved total must equal the latest executed contract value after amendments.");
+            if (!await _db.Vendors.AnyAsync(x => x.Id == po.VendorId && x.CompanyId == companyId, token))
+                throw new InvalidOperationException("The purchase-order vendor is not registered to this company.");
+            var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.PurchaseOrderId == po.Id, token)
+                ?? throw new InvalidOperationException("The approved purchase order has no company-scoped budget commitment.");
+            await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitment.Id:N}", token);
+            commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == commitment.Id, token)
+                ?? throw new InvalidOperationException("The budget commitment no longer exists.");
+            if (commitment.PurchaseOrderId != po.Id ||
+                commitment.FundCentreId != po.FundCentreId.Value ||
+                commitment.Amount != po.Total ||
+                commitment.Status != CommitmentStatus.Active ||
+                commitment.RealisedAmount < 0m || commitment.RealisedAmount > commitment.Amount)
+                throw new InvalidOperationException("The purchase order's active commitment does not reconcile to its approved fund-centre allocation and PO total.");
+            if (draft.WinningVendorId != executed.WinningVendorId)
+                throw new InvalidOperationException("The executed contract vendor does not match its source contract draft.");
+            var contractLinkProposals = events.Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId).ToList();
+            foreach (var existingLink in contractLinkProposals)
+            {
+                var decision = events.FirstOrDefault(x => x.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                    JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == existingLink.Event.Id);
+                var review = decision == null ? null :
+                    JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(decision.PayloadJson, JsonOptions);
+                if (review?.Accepted != false)
+                    throw new InvalidOperationException("The executed contract already has a pending or accepted purchase-order linkage. A rejected proposal may be replaced.");
+            }
+            var otherTenderLinkEvents = await _db.ProcurementLifecycleEvents.Where(x =>
+                    x.CompanyId == companyId &&
+                    (x.EventType == "ProcurementContractPurchaseOrderLinkProposed" ||
+                     x.EventType == "ProcurementContractPurchaseOrderLinkReviewed"))
+                .ToListAsync(token);
+            var reservedByOtherContract = otherTenderLinkEvents
+                .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.PurchaseOrderId == purchaseOrderId)
+                .Any(x =>
+                {
+                    var decision = otherTenderLinkEvents.FirstOrDefault(y =>
+                        y.TenderNoticeId == x.Event.TenderNoticeId &&
+                        y.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                        JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(y.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id);
+                    var review = decision == null ? null :
+                        JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(decision.PayloadJson, JsonOptions);
+                    return review?.Accepted != false;
+                });
+            if (reservedByOtherContract)
+                throw new InvalidOperationException("This purchase order is already reserved by another pending or accepted contract-link proposal.");
+
+            var payload = new ContractPurchaseOrderLinkProposalPayload(1, contractExecutionEventId,
+                latestAmendment.Event?.Id, purchaseOrderId, commitment.Id, draft.WinningVendorId, commitment.FundCentreId,
+                currentContractValue, currentContractCurrency, po.Total, po.Currency,
+                approvalAuthorityEvidenceReference.Trim());
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementContractPurchaseOrderLinkProposed", payload, proposerId, idempotencyKey, token);
+            _audit.Record(companyId, proposerId, "Procurement.ContractPurchaseOrderLinkProposed",
+                "PublicSector", nameof(TenderNotice), tenderNoticeId, null,
+                new { eventId = row.Id, contractExecutionEventId, purchaseOrderId, commitmentId = commitment.Id, fundCentreId = commitment.FundCentreId });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
+    /// <summary>Independently accepts or rejects a proposed contract-to-PO financial linkage.</summary>
+    public Task<ProcurementLifecycleEvent> ReviewContractPurchaseOrderLinkAsync(
+        Guid companyId, Guid tenderNoticeId, Guid proposalEventId, bool accepted,
+        string reviewReason, string reviewerAuthorityEvidenceReference, Guid reviewerId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (proposalEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
+            string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The link proposal, reasoned decision, reviewer authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var proposalEvent = events.SingleOrDefault(x =>
+                x.Id == proposalEventId && x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+                ?? throw new InvalidOperationException("The contract-to-PO link proposal was not found.");
+            if (proposalEvent.ActorId == reviewerId)
+                throw new InvalidOperationException("The link proposer cannot independently review the financial linkage.");
+            var proposal = JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(proposalEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The contract-to-PO link proposal is invalid.");
+            var priorReview = events.FirstOrDefault(x =>
+                x.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
+            if (priorReview != null)
+            {
+                var priorPayload = JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(priorReview.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored financial-link review is invalid.");
+                var requestedPayload = new ContractPurchaseOrderLinkReviewPayload(1, proposalEventId, accepted,
+                    reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+                if (priorReview.IdempotencyKey != idempotencyKey || priorReview.ActorId != reviewerId ||
+                    priorPayload != requestedPayload)
+                    throw new InvalidOperationException("This financial linkage already has an independent decision; retries must exactly match the original reviewer and decision.");
+                return priorReview;
+            }
+
+            var contractExecution = events.SingleOrDefault(x =>
+                x.Id == proposal.ContractExecutionEventId && x.EventType == "ProcurementContractExecuted")
+                ?? throw new InvalidOperationException("The original executed contract event is missing.");
+            var executedContract = JsonSerializer.Deserialize<ContractExecutedPayload>(contractExecution.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The original executed contract snapshot is invalid.");
+            var contractDraftEvent = events.SingleOrDefault(x =>
+                x.Id == executedContract.ContractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
+                ?? throw new InvalidOperationException("The original contract draft event is missing.");
+            if (reviewerId == contractExecution.ActorId || reviewerId == contractDraftEvent.ActorId)
+                throw new InvalidOperationException("The contract-to-PO financial-link reviewer must be independent of the original contract preparer and executor.");
+            var latestAmendment = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.OriginalContractExecutionEventId == proposal.ContractExecutionEventId)
+                .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+            var currentValue = latestAmendment.Payload?.RevisedContractValue;
+            var currentCurrency = latestAmendment.Payload?.Currency;
+            if (contractExecution == null ||
+                (latestAmendment.Event?.Id ?? (Guid?)null) != proposal.LatestAmendmentExecutionEventId ||
+                (currentValue ?? JsonSerializer.Deserialize<ContractExecutedPayload>(contractExecution.PayloadJson, JsonOptions)!.ContractValue) != proposal.ContractValue ||
+                !string.Equals(currentCurrency ?? JsonSerializer.Deserialize<ContractExecutedPayload>(contractExecution.PayloadJson, JsonOptions)!.Currency,
+                    proposal.ContractCurrency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The executed contract changed after linkage proposal; re-propose against the latest executed amendment.");
+
+            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
+                x.Id == proposal.PurchaseOrderId && x.CompanyId == companyId, token);
+            if (po == null)
+                throw new InvalidOperationException("The purchase order no longer exists in this company.");
+            await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{po.Id:N}", token);
+            po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
+                x.Id == proposal.PurchaseOrderId && x.CompanyId == companyId, token);
+            var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.Id == proposal.CommitmentId && x.CompanyId == companyId, token);
+            if (commitment == null)
+                throw new InvalidOperationException("The budget commitment no longer exists in this company.");
+            await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitment.Id:N}", token);
+            commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.Id == proposal.CommitmentId && x.CompanyId == companyId, token);
+            if (po == null || commitment == null ||
+                po.Status != PurchaseOrderStatus.Approved ||
+                po.VendorId != proposal.WinningVendorId ||
+                !await _db.FundCentres.AnyAsync(x => x.Id == proposal.FundCentreId && x.CompanyId == companyId, token) ||
+                !string.Equals(po.Currency, (await _db.Companies.Where(x => x.Id == companyId)
+                    .Select(x => x.BaseCurrency).SingleOrDefaultAsync(token)), StringComparison.OrdinalIgnoreCase) ||
+                po.FundCentreId != proposal.FundCentreId ||
+                po.Total != proposal.PurchaseOrderTotal ||
+                !string.Equals(po.Currency, proposal.PurchaseOrderCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(proposal.ContractCurrency, proposal.PurchaseOrderCurrency, StringComparison.OrdinalIgnoreCase) ||
+                commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != proposal.FundCentreId ||
+                commitment.Amount != proposal.PurchaseOrderTotal ||
+                commitment.Status != CommitmentStatus.Active ||
+                commitment.RealisedAmount > commitment.Amount ||
+                !await _db.Vendors.AnyAsync(x => x.Id == proposal.WinningVendorId && x.CompanyId == companyId, token))
+                throw new InvalidOperationException("The purchase order or commitment changed after proposal; the financial linkage must be re-proposed against current approved records.");
+
+            var payload = new ContractPurchaseOrderLinkReviewPayload(1, proposalEventId, accepted,
+                reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementContractPurchaseOrderLinkReviewed", payload, reviewerId, idempotencyKey, token);
+            _audit.Record(companyId, reviewerId, "Procurement.ContractPurchaseOrderLinkReviewed",
+                "PublicSector", nameof(TenderNotice), tenderNoticeId, null,
+                new { row.Id, proposalEventId, accepted, proposal.PurchaseOrderId, proposal.CommitmentId });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
+    /// <summary>Proposes a line-level PO change order against the latest executed contract amendment and an accepted contract-to-PO link.</summary>
+    public Task<ProcurementLifecycleEvent> ProposePurchaseOrderChangeOrderAsync(
+        Guid companyId, Guid tenderNoticeId, Guid contractAmendmentExecutionEventId,
+        Guid acceptedLinkProposalEventId, Guid purchaseOrderId,
+        IReadOnlyCollection<ProcurementPurchaseOrderChangeLine> proposedLines,
+        string reason, string documentSha256, string approvalAuthorityEvidenceReference,
+        Guid proposerId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (contractAmendmentExecutionEventId == Guid.Empty || acceptedLinkProposalEventId == Guid.Empty ||
+            purchaseOrderId == Guid.Empty || proposedLines == null || proposedLines.Count == 0 ||
+            string.IsNullOrWhiteSpace(reason) || !IsSha256(documentSha256) ||
+            string.IsNullOrWhiteSpace(approvalAuthorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The executed amendment, accepted contract link, PO, complete line schedule, reason, document digest, authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var priorCommand = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (priorCommand != null)
+            {
+                if (priorCommand.EventType != "ProcurementPurchaseOrderChangeOrderProposed" || priorCommand.ActorId != proposerId)
+                    throw new InvalidOperationException("The idempotency key has already been used by another actor or procurement event.");
+                var prior = JsonSerializer.Deserialize<PurchaseOrderChangeOrderProposalPayload>(priorCommand.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored PO change-order proposal is invalid.");
+                var requested = proposedLines.OrderBy(x => x.PurchaseOrderLineId).ThenBy(x => x.InventoryItemId).ToArray();
+                var stored = prior.Lines.OrderBy(x => x.PurchaseOrderLineId).ThenBy(x => x.InventoryItemId).ToArray();
+                if (prior.ContractAmendmentExecutionEventId != contractAmendmentExecutionEventId ||
+                    prior.AcceptedLinkProposalEventId != acceptedLinkProposalEventId ||
+                    prior.PurchaseOrderId != purchaseOrderId ||
+                    prior.Reason != reason.Trim() ||
+                    prior.DocumentSha256 != documentSha256.Trim().ToLowerInvariant() ||
+                    prior.ApprovalAuthorityEvidenceReference != approvalAuthorityEvidenceReference.Trim() ||
+                    requested.Length != stored.Length ||
+                    requested.Where((line, i) => line.PurchaseOrderLineId != stored[i].PurchaseOrderLineId ||
+                        line.InventoryItemId != stored[i].InventoryItemId ||
+                        line.QuantityOrdered != stored[i].NewQuantityOrdered ||
+                        line.UnitCost != stored[i].NewUnitCost).Any())
+                    throw new InvalidOperationException("The idempotency key was already used with a different PO change-order payload.");
+                return priorCommand;
+            }
+
+            var amendmentEvent = events.SingleOrDefault(x =>
+                x.Id == contractAmendmentExecutionEventId && x.EventType == "ProcurementContractAmendmentExecuted")
+                ?? throw new InvalidOperationException("The executed contract amendment was not found for this tender.");
+            var amendment = JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(amendmentEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The executed amendment snapshot is invalid.");
+            var amendmentReview = events.SingleOrDefault(x =>
+                x.EventType == "ProcurementContractAmendmentReviewed" &&
+                JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == amendment.ProposalEventId);
+            var amendmentReviewPayload = amendmentReview == null ? null :
+                JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(amendmentReview.PayloadJson, JsonOptions);
+            if (amendmentReviewPayload?.Accepted != true || amendmentReview == null)
+                throw new InvalidOperationException("The contract amendment must have an accepted independent review before a PO change order can be proposed.");
+            var amendmentProposalEvent = events.SingleOrDefault(x =>
+                x.Id == amendment.ProposalEventId && x.EventType == "ProcurementContractAmendmentProposed")
+                ?? throw new InvalidOperationException("The reviewed amendment proposal event is missing.");
+            if (proposerId == amendmentEvent.ActorId || proposerId == amendmentProposalEvent.ActorId ||
+                proposerId == amendmentReview.ActorId)
+                throw new InvalidOperationException("The PO change-order proposer must be independent of the amendment proposer, reviewer and executor.");
+
+            var originalExecution = events.SingleOrDefault(x =>
+                x.Id == amendment.OriginalContractExecutionEventId && x.EventType == "ProcurementContractExecuted")
+                ?? throw new InvalidOperationException("The original executed contract event is missing.");
+            var originalContract = JsonSerializer.Deserialize<ContractExecutedPayload>(originalExecution.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The original executed contract snapshot is invalid.");
+            if (proposerId == originalExecution.ActorId)
+                throw new InvalidOperationException("The original contract executor cannot propose the linked PO change order.");
+            var latestAmendment = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.OriginalContractExecutionEventId == amendment.OriginalContractExecutionEventId)
+                .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+            if (latestAmendment.Event?.Id != amendmentEvent.Id)
+                throw new InvalidOperationException("A PO change order must reference the latest executed amendment, not a superseded amendment.");
+
+            var linkEvent = events.SingleOrDefault(x =>
+                x.Id == acceptedLinkProposalEventId && x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+                ?? throw new InvalidOperationException("The accepted contract-to-PO link proposal was not found.");
+            var link = JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(linkEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The contract-to-PO link snapshot is invalid.");
+            var linkReviewEvent = events.SingleOrDefault(x =>
+                x.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == acceptedLinkProposalEventId);
+            var linkReview = linkReviewEvent == null ? null :
+                JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(linkReviewEvent.PayloadJson, JsonOptions);
+            if (linkReview?.Accepted != true || linkReviewEvent == null ||
+                link.ContractExecutionEventId != amendment.OriginalContractExecutionEventId ||
+                link.PurchaseOrderId != purchaseOrderId || link.WinningVendorId != originalContract.WinningVendorId)
+                throw new InvalidOperationException("An independently accepted contract-to-PO link for this executed contract and PO is required.");
+            if (proposerId == linkEvent.ActorId || proposerId == linkReviewEvent.ActorId)
+                throw new InvalidOperationException("The PO change-order proposer must be independent of the original contract-to-PO linkage proposer and reviewer.");
+
+            var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == link.CommitmentId, token)
+                ?? throw new InvalidOperationException("The linked PO commitment no longer exists in this company.");
+            await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{commitment.FundCentreId:N}", token);
+            await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
+            await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitment.Id:N}", token);
+
+            var po = await _db.PurchaseOrders.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == purchaseOrderId, token)
+                ?? throw new InvalidOperationException("The linked purchase order no longer exists in this company.");
+            commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == link.CommitmentId, token)
+                ?? throw new InvalidOperationException("The linked PO commitment no longer exists.");
+            var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                x.Id == companyId && x.TenantId == _db.CurrentTenantId, token)
+                ?? throw new InvalidOperationException("Company not found in the current tenant.");
+            if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial) ||
+                po.VendorId != originalContract.WinningVendorId ||
+                po.FundCentreId != commitment.FundCentreId || po.FundCentreId != link.FundCentreId ||
+                commitment.PurchaseOrderId != po.Id || commitment.Status != CommitmentStatus.Active ||
+                commitment.Amount != po.Total || commitment.RealisedAmount < 0m ||
+                commitment.RealisedAmount > commitment.Amount)
+                throw new InvalidOperationException("The linked PO and active commitment must still reconcile to the awarded vendor and fund centre and remain open for receipt.");
+            if (string.IsNullOrWhiteSpace(po.Currency) ||
+                !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(po.Currency, amendment.Currency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The PO, executed amendment and company base currency must match; FX-funded change orders are not supported.");
+            if (po.Lines.Count == 0 || po.Total != po.Lines.Sum(x => Math.Round(x.LineTotal, 6)))
+                throw new InvalidOperationException("The existing PO line schedule does not reconcile to its approved header total.");
+            if (po.Status == PurchaseOrderStatus.Fulfilled ||
+                po.Lines.All(x => x.QuantityReceived >= x.QuantityOrdered))
+                throw new InvalidOperationException("A fully received purchase order cannot be changed through this workflow.");
+
+            var currentLines = po.Lines.OrderBy(x => x.Id).ToList();
+            var existingIds = currentLines.Select(x => x.Id).ToHashSet();
+            var suppliedExistingIds = proposedLines.Where(x => x.PurchaseOrderLineId.HasValue)
+                .Select(x => x.PurchaseOrderLineId!.Value).ToList();
+            if (suppliedExistingIds.Count != suppliedExistingIds.Distinct().Count() ||
+                !existingIds.SetEquals(suppliedExistingIds))
+                throw new InvalidOperationException("The change order must contain every existing PO line exactly once; existing lines cannot be silently omitted or duplicated.");
+
+            var linePayloads = new List<PurchaseOrderChangeOrderLinePayload>();
+            foreach (var requested in proposedLines)
+            {
+                if (requested.InventoryItemId == Guid.Empty || requested.QuantityOrdered < 0m ||
+                    requested.UnitCost < 0m || (requested.QuantityOrdered == 0m && !requested.PurchaseOrderLineId.HasValue))
+                    throw new InvalidOperationException("PO change-order lines require an active inventory item, non-negative quantity and non-negative unit cost; new lines must have a positive quantity.");
+
+                if (!await _db.InventoryItems.AnyAsync(x =>
+                    x.CompanyId == companyId && x.Id == requested.InventoryItemId && x.IsActive, token))
+                    throw new InvalidOperationException("Every changed or added PO line must reference an active inventory item in this company.");
+
+                if (requested.PurchaseOrderLineId.HasValue)
+                {
+                    var current = currentLines.Single(x => x.Id == requested.PurchaseOrderLineId.Value);
+                    if (current.InventoryItemId != requested.InventoryItemId ||
+                        requested.QuantityOrdered < current.QuantityReceived ||
+                        (current.QuantityReceived > 0m && requested.UnitCost != current.UnitCost))
+                        throw new InvalidOperationException("An existing PO line cannot change item identity, reduce below received quantity, or change unit cost after a receipt has been recorded.");
+                    linePayloads.Add(new PurchaseOrderChangeOrderLinePayload(1, current.Id,
+                        current.InventoryItemId, current.QuantityOrdered, current.QuantityReceived, current.UnitCost,
+                        requested.QuantityOrdered, requested.UnitCost, Math.Round(requested.QuantityOrdered * requested.UnitCost, 6)));
+                }
+                else
+                {
+                    linePayloads.Add(new PurchaseOrderChangeOrderLinePayload(1, null,
+                        requested.InventoryItemId, 0m, 0m, 0m,
+                        requested.QuantityOrdered, requested.UnitCost, Math.Round(requested.QuantityOrdered * requested.UnitCost, 6)));
+                }
+            }
+
+            var revisedTotal = linePayloads.Sum(x => x.NewLineTotal);
+            if (revisedTotal <= 0m || revisedTotal != amendment.RevisedContractValue ||
+                revisedTotal < commitment.RealisedAmount)
+                throw new InvalidOperationException("The proposed PO line schedule must total the latest executed amendment value and cannot fall below realised expenditure.");
+            var originalLineHash = HashPurchaseOrderLines(currentLines);
+            if (linePayloads.All(x => x.PurchaseOrderLineId.HasValue &&
+                x.OriginalQuantityOrdered == x.NewQuantityOrdered && x.OriginalUnitCost == x.NewUnitCost) &&
+                revisedTotal == po.Total)
+                throw new InvalidOperationException("The proposed change order does not change the PO line schedule or total.");
+
+            var priorChangeOrders = events.Where(x => x.EventType == "ProcurementPurchaseOrderChangeOrderProposed")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PurchaseOrderChangeOrderProposalPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.PurchaseOrderId == purchaseOrderId ||
+                    x.Payload?.ContractAmendmentExecutionEventId == contractAmendmentExecutionEventId);
+            foreach (var prior in priorChangeOrders)
+            {
+                var reviewEvent = events.FirstOrDefault(x => x.EventType == "ProcurementPurchaseOrderChangeOrderReviewed" &&
+                    JsonSerializer.Deserialize<PurchaseOrderChangeOrderReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == prior.Event.Id);
+                var review = reviewEvent == null ? null :
+                    JsonSerializer.Deserialize<PurchaseOrderChangeOrderReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
+                var executed = events.Any(x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted" &&
+                    JsonSerializer.Deserialize<PurchaseOrderChangeOrderExecutedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == prior.Event.Id);
+                if (executed || review?.Accepted != false)
+                    throw new InvalidOperationException("This PO or contract amendment already has a pending, accepted or executed change order. A rejected proposal may be replaced.");
+            }
+
+            var payload = new PurchaseOrderChangeOrderProposalPayload(1, amendment.OriginalContractExecutionEventId,
+                contractAmendmentExecutionEventId, acceptedLinkProposalEventId, linkReviewEvent.Id,
+                purchaseOrderId, commitment.Id, commitment.FundCentreId, po.VendorId, po.Currency!,
+                po.Total, revisedTotal, commitment.RealisedAmount, originalLineHash, reason.Trim(),
+                documentSha256.Trim().ToLowerInvariant(), approvalAuthorityEvidenceReference.Trim(),
+                linePayloads.OrderBy(x => x.PurchaseOrderLineId).ThenBy(x => x.InventoryItemId).ToArray());
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementPurchaseOrderChangeOrderProposed", payload, proposerId, idempotencyKey, token);
+            _audit.Record(companyId, proposerId, "Procurement.PurchaseOrderChangeOrderProposed",
+                "PublicSector", nameof(PurchaseOrder), purchaseOrderId, null,
+                new { eventId = row.Id, contractAmendmentExecutionEventId, acceptedLinkProposalEventId,
+                    oldTotal = po.Total, newTotal = revisedTotal, lineCount = linePayloads.Count });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
+    /// <summary>Independently reviews a proposed PO change order after revalidating its amendment, link, lines and commitment.</summary>
+    public Task<ProcurementLifecycleEvent> ReviewPurchaseOrderChangeOrderAsync(
+        Guid companyId, Guid tenderNoticeId, Guid proposalEventId, bool accepted,
+        string reviewReason, string reviewerAuthorityEvidenceReference, Guid reviewerId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (proposalEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
+            string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The change-order proposal, reasoned decision, reviewer authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var proposalEvent = events.SingleOrDefault(x =>
+                x.Id == proposalEventId && x.EventType == "ProcurementPurchaseOrderChangeOrderProposed")
+                ?? throw new InvalidOperationException("The PO change-order proposal was not found.");
+            if (proposalEvent.ActorId == reviewerId)
+                throw new InvalidOperationException("The PO change-order proposer cannot independently review the proposal.");
+            var proposal = JsonSerializer.Deserialize<PurchaseOrderChangeOrderProposalPayload>(proposalEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The PO change-order proposal snapshot is invalid.");
+            var amendmentEvent = events.SingleOrDefault(x =>
+                x.Id == proposal.ContractAmendmentExecutionEventId && x.EventType == "ProcurementContractAmendmentExecuted")
+                ?? throw new InvalidOperationException("The executed amendment referenced by the change order is missing.");
+            var amendment = JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(amendmentEvent.PayloadJson, JsonOptions)!;
+            var amendmentProposalEvent = events.SingleOrDefault(x =>
+                x.Id == amendment.ProposalEventId && x.EventType == "ProcurementContractAmendmentProposed");
+            var amendmentReviewEvent = events.SingleOrDefault(x => x.EventType == "ProcurementContractAmendmentReviewed" &&
+                JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == amendment.ProposalEventId);
+            var linkProposalEvent = events.SingleOrDefault(x =>
+                x.Id == proposal.AcceptedLinkProposalEventId && x.EventType == "ProcurementContractPurchaseOrderLinkProposed");
+            var linkReviewEvent = events.SingleOrDefault(x =>
+                x.Id == proposal.AcceptedLinkReviewEventId && x.EventType == "ProcurementContractPurchaseOrderLinkReviewed");
+            var originalExecutionEvent = events.SingleOrDefault(x =>
+                x.Id == amendment.OriginalContractExecutionEventId && x.EventType == "ProcurementContractExecuted")
+                ?? throw new InvalidOperationException("The original executed contract event is missing.");
+            if (reviewerId == originalExecutionEvent.ActorId || reviewerId == amendmentEvent.ActorId ||
+                reviewerId == amendmentProposalEvent?.ActorId || reviewerId == amendmentReviewEvent?.ActorId ||
+                reviewerId == linkProposalEvent?.ActorId || reviewerId == linkReviewEvent?.ActorId)
+                throw new InvalidOperationException("The PO change-order reviewer must be independent of the original contract executor, contract link proposer/reviewer and amendment proposer/reviewer/executor.");
+            var priorReview = events.FirstOrDefault(x => x.EventType == "ProcurementPurchaseOrderChangeOrderReviewed" &&
+                JsonSerializer.Deserialize<PurchaseOrderChangeOrderReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
+            var payload = new PurchaseOrderChangeOrderReviewPayload(1, proposalEventId, accepted,
+                reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            if (priorReview != null)
+            {
+                var priorPayload = JsonSerializer.Deserialize<PurchaseOrderChangeOrderReviewPayload>(priorReview.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored PO change-order review is invalid.");
+                if (priorReview.IdempotencyKey != idempotencyKey || priorReview.ActorId != reviewerId || priorPayload != payload)
+                    throw new InvalidOperationException("This PO change order already has an independent decision; retries must exactly match the original reviewer and decision.");
+                return priorReview;
+            }
+
+            await ValidatePurchaseOrderChangeOrderSnapshotAsync(companyId, tenderNoticeId, proposal, token);
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementPurchaseOrderChangeOrderReviewed", payload, reviewerId, idempotencyKey, token);
+            _audit.Record(companyId, reviewerId, "Procurement.PurchaseOrderChangeOrderReviewed",
+                "PublicSector", nameof(PurchaseOrder), proposal.PurchaseOrderId, null,
+                new { row.Id, proposalEventId, accepted });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
+    /// <summary>Executes an accepted PO change order, updating PO lines and commitment within one database transaction.</summary>
+    public Task<ProcurementLifecycleEvent> ExecutePurchaseOrderChangeOrderAsync(
+        Guid companyId, Guid tenderNoticeId, Guid proposalEventId, string executedDocumentSha256,
+        string signedChangeOrderEvidenceReference, string signatoryName, string signatoryRole,
+        string signatoryAuthorityEvidenceReference, Guid? budgetOverrideWorkflowId,
+        Guid executorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (proposalEventId == Guid.Empty || !IsSha256(executedDocumentSha256) ||
+            string.IsNullOrWhiteSpace(signedChangeOrderEvidenceReference) ||
+            string.IsNullOrWhiteSpace(signatoryName) || string.IsNullOrWhiteSpace(signatoryRole) ||
+            string.IsNullOrWhiteSpace(signatoryAuthorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The proposal, matching signed change-order digest, signed evidence, signatory identity/role, authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var priorExecution = events.FirstOrDefault(x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted" &&
+                x.IdempotencyKey == idempotencyKey);
+            if (priorExecution != null)
+            {
+                var priorPayload = JsonSerializer.Deserialize<PurchaseOrderChangeOrderExecutedPayload>(priorExecution.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The stored PO change-order execution is invalid.");
+                if (priorExecution.ActorId != executorId || priorPayload.ProposalEventId != proposalEventId ||
+                    priorPayload.ExecutedDocumentSha256 != executedDocumentSha256.Trim().ToLowerInvariant() ||
+                    priorPayload.SignedChangeOrderEvidenceReference != signedChangeOrderEvidenceReference.Trim() ||
+                    priorPayload.SignatoryName != signatoryName.Trim() || priorPayload.SignatoryRole != signatoryRole.Trim() ||
+                    priorPayload.SignatoryAuthorityEvidenceReference != signatoryAuthorityEvidenceReference.Trim() ||
+                    priorPayload.BudgetOverrideWorkflowId != budgetOverrideWorkflowId)
+                    throw new InvalidOperationException("The PO change-order execution idempotency key conflicts with the original actor or signed instrument.");
+                return priorExecution;
+            }
+
+            var proposalEvent = events.SingleOrDefault(x =>
+                x.Id == proposalEventId && x.EventType == "ProcurementPurchaseOrderChangeOrderProposed")
+                ?? throw new InvalidOperationException("The PO change-order proposal was not found.");
+            var proposal = JsonSerializer.Deserialize<PurchaseOrderChangeOrderProposalPayload>(proposalEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The PO change-order proposal snapshot is invalid.");
+            var reviewEvent = events.SingleOrDefault(x => x.EventType == "ProcurementPurchaseOrderChangeOrderReviewed" &&
+                JsonSerializer.Deserialize<PurchaseOrderChangeOrderReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId)
+                ?? throw new InvalidOperationException("Independent PO change-order review is required before execution.");
+            var review = JsonSerializer.Deserialize<PurchaseOrderChangeOrderReviewPayload>(reviewEvent.PayloadJson, JsonOptions)!;
+            if (!review.Accepted)
+                throw new InvalidOperationException("A rejected PO change order cannot be executed.");
+            var amendmentEvent = events.SingleOrDefault(x =>
+                x.Id == proposal.ContractAmendmentExecutionEventId && x.EventType == "ProcurementContractAmendmentExecuted")
+                ?? throw new InvalidOperationException("The executed amendment referenced by the change order is missing.");
+            var amendment = JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(amendmentEvent.PayloadJson, JsonOptions)!;
+            var amendmentProposalEvent = events.SingleOrDefault(x =>
+                x.Id == amendment.ProposalEventId && x.EventType == "ProcurementContractAmendmentProposed");
+            var amendmentReviewEvent = events.SingleOrDefault(x => x.EventType == "ProcurementContractAmendmentReviewed" &&
+                JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == amendment.ProposalEventId);
+            var linkProposalEvent = events.SingleOrDefault(x =>
+                x.Id == proposal.AcceptedLinkProposalEventId && x.EventType == "ProcurementContractPurchaseOrderLinkProposed");
+            var linkReviewEvent = events.SingleOrDefault(x =>
+                x.Id == proposal.AcceptedLinkReviewEventId && x.EventType == "ProcurementContractPurchaseOrderLinkReviewed");
+            var originalExecutionEvent = events.SingleOrDefault(x =>
+                x.Id == proposal.ContractExecutionEventId && x.EventType == "ProcurementContractExecuted");
+            if (executorId == proposalEvent.ActorId || executorId == reviewEvent.ActorId ||
+                executorId == amendmentEvent.ActorId || executorId == amendmentProposalEvent?.ActorId ||
+                executorId == amendmentReviewEvent?.ActorId || executorId == linkProposalEvent?.ActorId ||
+                executorId == linkReviewEvent?.ActorId || executorId == originalExecutionEvent?.ActorId)
+                throw new InvalidOperationException("The PO change-order executor must be independent of the change-order proposer/reviewer, original contract executor, link proposer/reviewer and amendment proposer/reviewer/executor.");
+            if (!string.Equals(proposal.DocumentSha256, executedDocumentSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The signed PO change-order digest does not match the reviewed proposal.");
+
+            await ValidatePurchaseOrderChangeOrderSnapshotAsync(companyId, tenderNoticeId, proposal, token);
+            var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == proposal.CommitmentId, token)
+                ?? throw new InvalidOperationException("The PO change-order commitment no longer exists.");
+            await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{proposal.FundCentreId:N}", token);
+            await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{proposal.PurchaseOrderId:N}", token);
+            await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{proposal.CommitmentId:N}", token);
+
+            var po = await _db.PurchaseOrders.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == proposal.PurchaseOrderId, token)
+                ?? throw new InvalidOperationException("The purchase order no longer exists in this company.");
+            commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == proposal.CommitmentId, token)
+                ?? throw new InvalidOperationException("The PO commitment no longer exists.");
+            if (HashPurchaseOrderLines(po.Lines) != proposal.OriginalLineSnapshotSha256 ||
+                po.Total != proposal.OriginalPurchaseOrderTotal ||
+                po.VendorId != proposal.VendorId || po.FundCentreId != proposal.FundCentreId ||
+                !string.Equals(po.Currency, proposal.Currency, StringComparison.OrdinalIgnoreCase) ||
+                po.Total != po.Lines.Sum(x => Math.Round(x.LineTotal, 6)) ||
+                commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != proposal.FundCentreId ||
+                commitment.Amount != proposal.OriginalPurchaseOrderTotal ||
+                commitment.RealisedAmount != proposal.OriginalRealisedAmount ||
+                commitment.Status != CommitmentStatus.Active ||
+                po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial))
+                throw new InvalidOperationException("The PO lines, header or commitment changed after independent review; re-propose the change order.");
+
+            var lineById = po.Lines.ToDictionary(x => x.Id);
+            foreach (var line in proposal.Lines)
+            {
+                if (line.PurchaseOrderLineId.HasValue)
+                {
+                    var existing = lineById[line.PurchaseOrderLineId.Value];
+                    if (line.NewQuantityOrdered == 0m)
+                        _db.PurchaseOrderLines.Remove(existing);
+                    else
+                    {
+                        existing.QuantityOrdered = line.NewQuantityOrdered;
+                        existing.UnitCost = line.NewUnitCost;
+                        existing.LineTotal = line.NewLineTotal;
+                    }
+                }
+                else
+                {
+                    _db.PurchaseOrderLines.Add(new PurchaseOrderLine
+                    {
+                        PurchaseOrderId = po.Id, InventoryItemId = line.InventoryItemId,
+                        QuantityOrdered = line.NewQuantityOrdered, QuantityReceived = 0m,
+                        UnitCost = line.NewUnitCost, LineTotal = line.NewLineTotal
+                    });
+                }
+            }
+            po.Total = proposal.RevisedPurchaseOrderTotal;
+            var resultingLines = proposal.Lines.Where(x => x.NewQuantityOrdered > 0m).ToList();
+            if (resultingLines.Count == 0)
+                throw new InvalidOperationException("A purchase order must retain at least one line after a change order.");
+            po.Status = resultingLines.All(x => x.NewQuantityOrdered <= x.OriginalQuantityReceived)
+                ? PurchaseOrderStatus.Fulfilled
+                : resultingLines.Any(x => x.OriginalQuantityReceived > 0m)
+                    ? PurchaseOrderStatus.Partial : PurchaseOrderStatus.Approved;
+            await _db.SaveChangesAsync(token);
+
+            var amountDelta = proposal.RevisedPurchaseOrderTotal - proposal.OriginalPurchaseOrderTotal;
+            if (amountDelta != 0m)
+            {
+                if (_publicSector == null)
+                    throw new InvalidOperationException("The public-sector commitment adjustment service is not available; the PO change order was not applied.");
+                await _publicSector.AdjustCommitmentAsync(companyId, commitment.Id, amountDelta,
+                    proposal.Reason, proposal.ApprovalAuthorityEvidenceReference, executorId,
+                    $"PO-CHANGE-ORDER:{proposalEventId:N}", token,
+                    requiredOverrideWorkflowId: budgetOverrideWorkflowId);
+            }
+            else if (budgetOverrideWorkflowId.HasValue)
+            {
+                throw new InvalidOperationException("A budget-override workflow cannot be attached to a zero-value commitment movement.");
+            }
+
+            var payload = new PurchaseOrderChangeOrderExecutedPayload(1, proposalEventId,
+                executedDocumentSha256.Trim().ToLowerInvariant(), signedChangeOrderEvidenceReference.Trim(),
+                signatoryName.Trim(), signatoryRole.Trim(), signatoryAuthorityEvidenceReference.Trim(),
+                budgetOverrideWorkflowId);
+            var executed = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementPurchaseOrderChangeOrderExecuted", payload, executorId, idempotencyKey, token);
+            _audit.Record(companyId, executorId, "Procurement.PurchaseOrderChangeOrderExecuted",
+                "PublicSector", nameof(PurchaseOrder), po.Id, null,
+                new { executed.Id, proposalEventId, oldTotal = proposal.OriginalPurchaseOrderTotal,
+                    newTotal = proposal.RevisedPurchaseOrderTotal, amountDelta, commitmentId = commitment.Id });
+            await _db.SaveChangesAsync(token);
+            return executed;
+        }, ct);
+    }
+
+    private async Task ValidatePurchaseOrderChangeOrderSnapshotAsync(
+        Guid companyId, Guid tenderNoticeId, PurchaseOrderChangeOrderProposalPayload proposal,
+        CancellationToken ct)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var amendmentEvent = events.SingleOrDefault(x =>
+            x.Id == proposal.ContractAmendmentExecutionEventId && x.EventType == "ProcurementContractAmendmentExecuted")
+            ?? throw new InvalidOperationException("The executed amendment referenced by the PO change order is missing.");
+        var amendment = JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(amendmentEvent.PayloadJson, JsonOptions)
+            ?? throw new InvalidOperationException("The executed amendment snapshot is invalid.");
+        var latestAmendment = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
+            .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
+            .Where(x => x.Payload?.OriginalContractExecutionEventId == proposal.ContractExecutionEventId)
+            .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+        if (latestAmendment.Event?.Id != amendmentEvent.Id ||
+            amendment.RevisedContractValue != proposal.RevisedPurchaseOrderTotal)
+            throw new InvalidOperationException("The PO change order no longer matches the latest executed contract amendment.");
+
+        var linkEvent = events.SingleOrDefault(x =>
+            x.Id == proposal.AcceptedLinkProposalEventId && x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+            ?? throw new InvalidOperationException("The accepted contract-to-PO link is missing.");
+        var link = JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(linkEvent.PayloadJson, JsonOptions)
+            ?? throw new InvalidOperationException("The contract-to-PO link snapshot is invalid.");
+        var amendmentReviewEvent = events.SingleOrDefault(x => x.EventType == "ProcurementContractAmendmentReviewed" &&
+            JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == amendment.ProposalEventId);
+        var amendmentReview = amendmentReviewEvent == null ? null :
+            JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(amendmentReviewEvent.PayloadJson, JsonOptions);
+        if (amendmentReview?.Accepted != true)
+            throw new InvalidOperationException("The referenced amendment no longer has an accepted independent review.");
+        var linkReviewEvent = events.SingleOrDefault(x => x.Id == proposal.AcceptedLinkReviewEventId &&
+            x.EventType == "ProcurementContractPurchaseOrderLinkReviewed");
+        var linkReview = linkReviewEvent == null ? null :
+            JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(linkReviewEvent.PayloadJson, JsonOptions);
+        if (linkReview?.Accepted != true || link.PurchaseOrderId != proposal.PurchaseOrderId ||
+            link.CommitmentId != proposal.CommitmentId || link.ContractExecutionEventId != proposal.ContractExecutionEventId ||
+            link.WinningVendorId != proposal.VendorId || link.FundCentreId != proposal.FundCentreId ||
+            amendment.OriginalContractExecutionEventId != proposal.ContractExecutionEventId ||
+            amendment.RevisedContractValue != proposal.RevisedPurchaseOrderTotal ||
+            !string.Equals(amendment.Currency, proposal.Currency, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The accepted contract-to-PO link or latest executed amendment no longer matches the change order.");
+
+        var po = await _db.PurchaseOrders.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+            x.CompanyId == companyId && x.Id == proposal.PurchaseOrderId, ct)
+            ?? throw new InvalidOperationException("The purchase order no longer exists in this company.");
+        var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+            x.Id == companyId && x.TenantId == _db.CurrentTenantId, ct)
+            ?? throw new InvalidOperationException("Company not found in the current tenant.");
+        if (HashPurchaseOrderLines(po.Lines) != proposal.OriginalLineSnapshotSha256 ||
+            po.Total != proposal.OriginalPurchaseOrderTotal ||
+            po.VendorId != proposal.VendorId || po.FundCentreId != proposal.FundCentreId ||
+            !string.Equals(po.Currency, proposal.Currency, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+            po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial))
+            throw new InvalidOperationException("The PO lines, header, vendor, fund centre or currency changed after the change-order proposal; re-propose against current approved records.");
+        var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+            x.CompanyId == companyId && x.Id == proposal.CommitmentId, ct)
+            ?? throw new InvalidOperationException("The linked PO commitment no longer exists.");
+        if (commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != proposal.FundCentreId ||
+            commitment.Amount != proposal.OriginalPurchaseOrderTotal ||
+            commitment.RealisedAmount != proposal.OriginalRealisedAmount ||
+            commitment.Status != CommitmentStatus.Active)
+            throw new InvalidOperationException("The PO commitment changed after proposal; re-propose against current approved records.");
+
+        foreach (var newLine in proposal.Lines.Where(x => !x.PurchaseOrderLineId.HasValue))
+        {
+            if (!await _db.InventoryItems.AnyAsync(x =>
+                x.CompanyId == companyId && x.Id == newLine.InventoryItemId && x.IsActive, ct))
+                throw new InvalidOperationException("A new PO change-order line must still reference an active inventory item in this company at review and execution.");
+        }
+    }
+
+    private static string HashPurchaseOrderLines(IEnumerable<PurchaseOrderLine> lines)
+    {
+        var canonical = string.Join("\n", lines.OrderBy(x => x.Id).Select(x => string.Join("|",
+            x.Id.ToString("N"), x.InventoryItemId.ToString("N"),
+            x.QuantityOrdered.ToString("G29", System.Globalization.CultureInfo.InvariantCulture),
+            x.QuantityReceived.ToString("G29", System.Globalization.CultureInfo.InvariantCulture),
+            x.UnitCost.ToString("G29", System.Globalization.CultureInfo.InvariantCulture),
+            x.LineTotal.ToString("G29", System.Globalization.CultureInfo.InvariantCulture))));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Captures the actual award decision as the first immutable lifecycle event. Called inside
+    /// the tender-award transaction so the tender status and section 68 clock anchor commit atomically.
+    /// </summary>
+    public Task<ProcurementLifecycleEvent> RecordTenderAwardFinalisedAsync(
+        Guid companyId, Guid tenderNoticeId, Guid winningBidId, Guid winningVendorId,
+        Guid approvalWorkflowId, string awardJustification, Guid actorId,
+        CancellationToken ct = default, DateTime? occurredAtUtc = null)
+    {
+        if (winningBidId == Guid.Empty || winningVendorId == Guid.Empty ||
+            approvalWorkflowId == Guid.Empty || actorId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(awardJustification))
+            throw new InvalidOperationException("Award decision, winning bid/vendor, approval workflow, justification and authenticated actor are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var existingEvents = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var idempotencyKey = $"tender-award-finalised:{winningBidId:N}";
+            if (existingEvents.Count > 0 &&
+                !existingEvents.Any(x => x.EventType == "TenderAwardFinalised" && x.IdempotencyKey == idempotencyKey))
+                throw new InvalidOperationException("Tender award finalisation must be the first procurement lifecycle event.");
+
+            var payload = new TenderAwardFinalisedPayload(1, winningBidId, winningVendorId,
+                approvalWorkflowId, awardJustification.Trim());
+            var row = await AppendEventAsync(companyId, tenderNoticeId, "TenderAwardFinalised",
+                payload, actorId, idempotencyKey, token,
+                occurredAtUtc.HasValue ? NormaliseUtc(occurredAtUtc.Value) : NormaliseUtc(_utcNow()));
+            if (existingEvents.Count == 0)
+            {
+                _audit.Record(companyId, actorId, "Procurement.TenderAwardFinalised", "PublicSector",
+                    nameof(TenderNotice), tenderNoticeId, null,
+                    new { row.Id, row.EventAtUtc, WinningBidId = winningBidId,
+                        WinningVendorId = winningVendorId, ApprovalWorkflowId = approvalWorkflowId });
+                await _db.SaveChangesAsync(token);
+            }
+            return row;
+        }, ct);
+    }
+
+    /// <summary>
+    /// Records both section 68 publication duties as one immutable evidence snapshot:
+    /// publication in the same manner as the original procurement notice, and transmission
+    /// of a copy to the Authority. The deadline is one calendar month after the recorded
+    /// award decision date in Zimbabwe, not a fixed 30-day duration.
+    /// </summary>
+    public Task<ProcurementLifecycleEvent> RecordAwardPublicationAsync(
+        Guid companyId, Guid tenderNoticeId, DateTime publishedAtUtc, string publicationChannel,
+        string publicationReference, string publicationEvidenceReference, string publishedContentSha256,
+        string? publicUrl, bool sameMannerAsOriginalConfirmed, DateTime authorityCopySentAtUtc,
+        string authoritySubmissionReference, string authoritySubmissionEvidenceReference,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(publicationChannel) ||
+            string.IsNullOrWhiteSpace(publicationReference) ||
+            string.IsNullOrWhiteSpace(publicationEvidenceReference) ||
+            !IsSha256(publishedContentSha256) ||
+            !sameMannerAsOriginalConfirmed ||
+            string.IsNullOrWhiteSpace(authoritySubmissionReference) ||
+            string.IsNullOrWhiteSpace(authoritySubmissionEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("Publication channel, reference, evidence, SHA-256 content digest, same-manner confirmation and Authority-copy submission evidence are required.");
+
+        var publishedAt = NormaliseUtc(publishedAtUtc);
+        var authoritySentAt = NormaliseUtc(authorityCopySentAtUtc);
+        var now = NormaliseUtc(_utcNow());
+        if (publishedAt > now.AddMinutes(5) || authoritySentAt > now.AddMinutes(5))
+            throw new InvalidOperationException("Publication and Authority-copy submission timestamps cannot be in the future.");
+        if (authoritySentAt < publishedAt)
+            throw new InvalidOperationException("The copy sent to the Authority cannot predate publication of the award notice.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
+                ?? throw new InvalidOperationException("The immutable tender award decision is missing; publication deadline cannot be calculated safely.");
+            var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
+            var dueDate = awardDate.AddMonths(1);
+            var publishedDate = DateOnly.FromDateTime(publishedAt.AddHours(2));
+            var authorityDate = DateOnly.FromDateTime(authoritySentAt.AddHours(2));
+            if (publishedDate < awardDate || authorityDate < awardDate)
+                throw new InvalidOperationException("Publication evidence cannot predate the recorded tender award decision.");
+            var payload = new AwardPublicationPayload(1, award.Id, award.EventAtUtc,
+                awardDate, dueDate, publishedAt, publicationChannel.Trim(),
+                publicationReference.Trim(), publicationEvidenceReference.Trim(),
+                publishedContentSha256.Trim().ToLowerInvariant(), publicUrl?.Trim(),
+                sameMannerAsOriginalConfirmed, authoritySentAt,
+                authoritySubmissionReference.Trim(), authoritySubmissionEvidenceReference.Trim());
+            var priorPublication = events.FirstOrDefault(x => x.EventType == "ProcurementAwardPublicationRecorded");
+            if (priorPublication != null && priorPublication.IdempotencyKey != idempotencyKey)
+                throw new InvalidOperationException("Award publication evidence is already recorded; corrections require a separately reviewed correction event.");
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementAwardPublicationRecorded", payload, actorId, idempotencyKey, token);
+            _audit.Record(companyId, actorId, "Procurement.AwardPublicationRecorded", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { row.Id, AwardDateZimbabwe = awardDate, PublicationDueDate = dueDate,
+                    PublishedAtUtc = publishedAt, AuthorityCopySentAtUtc = authoritySentAt,
+                    PublicationChannel = payload.PublicationChannel, payload.PublicationReference });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
+    /// <summary>Independently reviews the immutable publication and Authority-submission evidence.</summary>
+    public Task<ProcurementLifecycleEvent> ReviewAwardPublicationAsync(
+        Guid companyId, Guid tenderNoticeId, Guid publicationEventId, bool accepted,
+        string reviewReason, string reviewerAuthorityEvidenceReference, Guid reviewerId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (publicationEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
+            string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("Publication event, reasoned review, reviewer authority evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var publication = events.SingleOrDefault(x =>
+                x.Id == publicationEventId && x.EventType == "ProcurementAwardPublicationRecorded")
+                ?? throw new InvalidOperationException("The award-publication evidence event was not found.");
+            if (publication.ActorId == reviewerId)
+                throw new InvalidOperationException("The publication recorder cannot review their own publication evidence.");
+            var payload = new AwardPublicationReviewPayload(1, publicationEventId, accepted,
+                reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            var priorReview = events.FirstOrDefault(x => x.EventType == "ProcurementAwardPublicationReviewed");
+            if (priorReview != null && priorReview.IdempotencyKey != idempotencyKey)
+                throw new InvalidOperationException("Publication evidence already has an independent determination; a correction/review event must be separately authorised.");
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementAwardPublicationReviewed", payload, reviewerId, idempotencyKey, token);
+            _audit.Record(companyId, reviewerId, "Procurement.AwardPublicationReviewed", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { row.Id, PublicationEventId = publicationEventId, Accepted = accepted });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
+    public async Task<ProcurementAwardPublicationStatus> GetAwardPublicationStatusAsync(
+        Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
+            ?? throw new InvalidOperationException("The immutable tender award decision is missing; publication deadline cannot be calculated safely.");
+        var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
+        var dueDate = awardDate.AddMonths(1);
+        var publicationEvent = events.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationRecorded");
+        var reviewEvent = events.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationReviewed");
+        AwardPublicationPayload? publication = publicationEvent == null ? null :
+            JsonSerializer.Deserialize<AwardPublicationPayload>(publicationEvent.PayloadJson, JsonOptions);
+        AwardPublicationReviewPayload? review = reviewEvent == null ? null :
+            JsonSerializer.Deserialize<AwardPublicationReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
+        var blockers = new List<string>();
+        if (publication == null) blockers.Add("Award notice publication and Authority-copy submission have not both been evidenced.");
+        if (review == null) blockers.Add("Independent review of publication evidence is outstanding.");
+        else if (!review.Accepted) blockers.Add("Publication evidence was not accepted by the independent reviewer.");
+        var today = DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2));
+        var overdue = today > dueDate && publication == null;
+        var complete = publication != null && review?.Accepted == true;
+        var late = publication != null &&
+            (DateOnly.FromDateTime(publication.PublishedAtUtc.AddHours(2)) > dueDate ||
+             DateOnly.FromDateTime(publication.AuthorityCopySentAtUtc.AddHours(2)) > dueDate);
+        if (overdue) blockers.Add("The section 68 one-month publication deadline has passed without both obligations being completed on time.");
+        if (late) blockers.Add("One or both section 68 publication obligations were completed after the recorded deadline; the late-publication exception is retained.");
+        return new ProcurementAwardPublicationStatus(tenderNoticeId, awardDate, dueDate,
+            publication != null, publication != null, review != null, review?.Accepted == true,
+            overdue, complete, late, blockers);
+    }
+
+    /// <summary>
+    /// Daily scheduler detector for missed section 68 publication duties. It raises tenant-scoped
+    /// control exceptions for an unrecorded publication after the deadline or for publication/
+    /// Authority transmission evidenced after the deadline. It does not make a legal finding.
+    /// </summary>
+    public Task<ProcurementAwardPublicationMonitoringResult> MonitorAwardPublicationDeadlinesAsync(
+        Guid companyId, DateTime nowUtc, CancellationToken ct = default)
+    {
+        var now = NormaliseUtc(nowUtc);
+        var todayZimbabwe = DateOnly.FromDateTime(now.AddHours(2));
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-publication-deadline-monitor:{companyId:N}", token);
+            var events = await _db.ProcurementLifecycleEvents
+                .Where(x => x.CompanyId == companyId)
+                .OrderBy(x => x.TenderNoticeId).ThenBy(x => x.Sequence)
+                .ToListAsync(token);
+            var findings = new List<ControlException>();
+            var overdue = 0;
+            var late = 0;
+            foreach (var group in events.GroupBy(x => x.TenderNoticeId))
+            {
+                var award = group.SingleOrDefault(x => x.EventType == "TenderAwardFinalised");
+                if (award == null) continue;
+                var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
+                var dueDate = awardDate.AddMonths(1);
+                var publicationEvent = group.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationRecorded");
+                string detector;
+                int score;
+                string description;
+                if (publicationEvent == null)
+                {
+                    if (todayZimbabwe <= dueDate) continue;
+                    detector = "PROCUREMENT_AWARD_PUBLICATION_OVERDUE";
+                    score = 75;
+                    description = $"Tender {group.Key} has no recorded evidence of section 68 award-notice publication and Authority-copy submission. Award date: {awardDate:yyyy-MM-dd}; deadline: {dueDate:yyyy-MM-dd} (Zimbabwe time).";
+                    overdue++;
+                }
+                else
+                {
+                    var publication = JsonSerializer.Deserialize<AwardPublicationPayload>(publicationEvent.PayloadJson, JsonOptions);
+                    if (publication == null)
+                    {
+                        detector = "PROCUREMENT_AWARD_PUBLICATION_EVIDENCE_INVALID";
+                        score = 80;
+                        description = $"Tender {group.Key} has a publication event whose evidence payload cannot be read; independent validation is required.";
+                    }
+                    else
+                    {
+                        var publicationDate = DateOnly.FromDateTime(publication.PublishedAtUtc.AddHours(2));
+                        var authorityDate = DateOnly.FromDateTime(publication.AuthorityCopySentAtUtc.AddHours(2));
+                        if (publicationDate <= dueDate && authorityDate <= dueDate) continue;
+                        detector = "PROCUREMENT_AWARD_PUBLICATION_LATE";
+                        score = 80;
+                        description = $"Tender {group.Key} has late section 68 publication evidence. Deadline: {dueDate:yyyy-MM-dd}; notice published: {publicationDate:yyyy-MM-dd}; Authority copy sent: {authorityDate:yyyy-MM-dd} (Zimbabwe time).";
+                        late++;
+                    }
+                }
+
+                var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    $"{detector}|{companyId:N}|{group.Key:N}|{dueDate:yyyy-MM-dd}"))).ToLowerInvariant()[..40];
+                findings.Add(new ControlException
+                {
+                    CompanyId = companyId, DetectorCode = detector, Fingerprint = fingerprint,
+                    Category = "Public procurement", Severity = "High", RiskScore = score,
+                    SourceType = nameof(TenderNotice), SourceId = group.Key,
+                    Description = description, Status = "CLASSIFIED", DueDate = now.AddDays(5)
+                });
+            }
+
+            var fingerprints = findings.Select(x => x.Fingerprint).Distinct().ToList();
+            var existing = fingerprints.Count == 0 ? new HashSet<string>() :
+                (await _db.ControlExceptions.Where(x => x.CompanyId == companyId &&
+                    fingerprints.Contains(x.Fingerprint)).Select(x => x.Fingerprint).ToListAsync(token)).ToHashSet();
+            var newFindings = findings.Where(x => !existing.Contains(x.Fingerprint))
+                .GroupBy(x => x.Fingerprint).Select(x => x.First()).ToList();
+            if (newFindings.Count > 0)
+            {
+                _db.ControlExceptions.AddRange(newFindings);
+                await _db.SaveChangesAsync(token);
+            }
+            return new ProcurementAwardPublicationMonitoringResult(newFindings.Count,
+                existing.Count, overdue, late);
+        }, ct);
+    }
+
+    private static bool IsSha256(string value) =>
+        value != null && value.Length == 64 && value.All(Uri.IsHexDigit);
+
+    private sealed record TenderAwardFinalisedPayload(int SchemaVersion, Guid WinningBidId,
+        Guid WinningVendorId, Guid ApprovalWorkflowId, string AwardJustification);
+    private sealed record AwardPublicationPayload(int SchemaVersion, Guid AwardEventId,
+        DateTime AwardedAtUtc, DateOnly AwardDateZimbabwe, DateOnly PublicationDueDate,
+        DateTime PublishedAtUtc, string PublicationChannel, string PublicationReference,
+        string PublicationEvidenceReference, string PublishedContentSha256, string? PublicUrl,
+        bool SameMannerAsOriginalConfirmed, DateTime AuthorityCopySentAtUtc,
+        string AuthoritySubmissionReference, string AuthoritySubmissionEvidenceReference);
+    private sealed record AwardPublicationReviewPayload(int SchemaVersion, Guid PublicationEventId,
+        bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
+    private sealed record ContractAmendmentProposalPayload(int SchemaVersion,
+        Guid OriginalContractExecutionEventId, Guid? PreviousAmendmentExecutionEventId, int AmendmentNumber,
+        string AmendmentReference, string Reason, string DocumentSha256, decimal RevisedContractValue,
+        string Currency, DateOnly RevisedContractEndDate, string ApprovalAuthorityEvidenceReference,
+        string? PerformanceSecurityRevalidationEvidenceReference);
+    private sealed record ContractAmendmentReviewPayload(int SchemaVersion, Guid ProposalEventId,
+        bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
+    private sealed record ContractPurchaseOrderLinkProposalPayload(int SchemaVersion,
+        Guid ContractExecutionEventId, Guid? LatestAmendmentExecutionEventId, Guid PurchaseOrderId, Guid CommitmentId, Guid WinningVendorId,
+        Guid FundCentreId, decimal ContractValue, string ContractCurrency, decimal PurchaseOrderTotal,
+        string PurchaseOrderCurrency, string ApprovalAuthorityEvidenceReference);
+    private sealed record ContractPurchaseOrderLinkReviewPayload(int SchemaVersion,
+        Guid ProposalEventId, bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
+    private sealed record PurchaseOrderChangeOrderLinePayload(int SchemaVersion,
+        Guid? PurchaseOrderLineId, Guid InventoryItemId, decimal OriginalQuantityOrdered,
+        decimal OriginalQuantityReceived, decimal OriginalUnitCost, decimal NewQuantityOrdered,
+        decimal NewUnitCost, decimal NewLineTotal);
+    private sealed record PurchaseOrderChangeOrderProposalPayload(int SchemaVersion,
+        Guid ContractExecutionEventId, Guid ContractAmendmentExecutionEventId,
+        Guid AcceptedLinkProposalEventId, Guid AcceptedLinkReviewEventId,
+        Guid PurchaseOrderId, Guid CommitmentId, Guid FundCentreId, Guid VendorId, string Currency,
+        decimal OriginalPurchaseOrderTotal, decimal RevisedPurchaseOrderTotal,
+        decimal OriginalRealisedAmount, string OriginalLineSnapshotSha256, string Reason,
+        string DocumentSha256, string ApprovalAuthorityEvidenceReference,
+        IReadOnlyList<PurchaseOrderChangeOrderLinePayload> Lines);
+    private sealed record PurchaseOrderChangeOrderReviewPayload(int SchemaVersion,
+        Guid ProposalEventId, bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
+    private sealed record PurchaseOrderChangeOrderExecutedPayload(int SchemaVersion,
+        Guid ProposalEventId, string ExecutedDocumentSha256, string SignedChangeOrderEvidenceReference,
+        string SignatoryName, string SignatoryRole, string SignatoryAuthorityEvidenceReference,
+        Guid? BudgetOverrideWorkflowId);
+    private sealed record ContractAmendmentExecutedPayload(int SchemaVersion,
+        Guid OriginalContractExecutionEventId, Guid ProposalEventId, int AmendmentNumber,
+        string AmendmentReference, string DocumentSha256, string SignedAmendmentEvidenceReference,
+        string SignatoryName, string SignatoryRole, string SignatoryAuthorityEvidenceReference,
+        decimal RevisedContractValue, string Currency, DateOnly RevisedContractEndDate,
+        string? PerformanceSecurityRevalidationEvidenceReference);
+    private sealed record ContractDraftPayload(int SchemaVersion, Guid WinningBidId, Guid WinningVendorId,
+        string ContractReference, int ContractVersion, string DocumentSha256, decimal ContractValue,
+        string Currency, DateOnly ContractStartDate, DateOnly ContractEndDate, decimal RequiredSecurityAmount);
+    private sealed record PerformanceSecurityPayload(int SchemaVersion, Guid ContractDraftEventId,
+        string InstrumentType, string InstrumentReference, string IssuingInstitution, decimal SecuredAmount,
+        string Currency, DateOnly ExpiryDate, string EvidenceReference);
+    private sealed record ContractExecutedPayload(int SchemaVersion, Guid ContractDraftEventId,
+        string ContractReference, int ContractVersion, Guid WinningBidId, Guid WinningVendorId,
+        string ExecutedDocumentSha256, string SignedContractEvidenceReference, string SignatoryName,
+        string SignatoryRole, string SignatoryAuthorityEvidenceReference, Guid PerformanceSecurityEventId,
+        decimal ContractValue, string Currency, DateOnly ContractStartDate, DateOnly ContractEndDate);
+
+    /// <summary>Calculates the current standstill state from the immutable event history.
+    /// This is a standstill assessment only, not a complete contract-execution authorisation.</summary>
+    public async Task<ProcurementStandstillStatus> GetStandstillStatusAsync(
+        Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var noticeEvent = events.LastOrDefault(x => x.EventType == "ProposedAwardNoticeIssued")
+            ?? throw new InvalidOperationException("No proposed-award notice has been issued for this tender.");
+        var notice = JsonSerializer.Deserialize<NoticePayload>(noticeEvent.PayloadJson, JsonOptions)
+            ?? throw new InvalidOperationException("The proposed-award notice event is invalid.");
+        var standstillEvent = events.LastOrDefault(x => x.EventType == "StandstillStarted")
+            ?? throw new InvalidOperationException("The standstill commencement event is missing.");
+        var standstill = JsonSerializer.Deserialize<StandstillPayload>(standstillEvent.PayloadJson, JsonOptions)
+            ?? throw new InvalidOperationException("The standstill commencement event is invalid.");
+
+        var requests = events.Where(x => x.EventType == "StandstillInformationRequestReceived")
+            .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<InformationRequestPayload>(x.PayloadJson, JsonOptions)))
+            .Where(x => x.Payload != null).ToList();
+        var determinations = events.Where(x => x.EventType == "StandstillInformationRequestDetermined")
+            .Select(x => JsonSerializer.Deserialize<InformationRequestDeterminationPayload>(x.PayloadJson, JsonOptions))
+            .Where(x => x != null).ToList();
+        var responses = events.Where(x => x.EventType == "StandstillInformationResponseSupplied")
+            .Select(x => JsonSerializer.Deserialize<InformationResponsePayload>(x.PayloadJson, JsonOptions))
+            .Where(x => x != null).ToList();
+
+        var blockers = new List<string>();
+        var unresolvedDeterminations = 0;
+        var unansweredExtensions = 0;
+        var effectiveExpiry = standstill.MinimumExpiryDate;
+        foreach (var request in requests)
+        {
+            var determination = determinations.SingleOrDefault(x => x!.RequestEventId == request.Event.Id);
+            if (determination == null)
+            {
+                unresolvedDeterminations++;
+                blockers.Add($"Information request {request.Payload!.RequestReference} has no authorised legal-effect determination.");
+                continue;
+            }
+            if (!determination.ExtendsStandstill) continue;
+            var response = responses.SingleOrDefault(x => x!.RequestEventId == request.Event.Id);
+            if (response == null)
+            {
+                unansweredExtensions++;
+                blockers.Add($"Information request {request.Payload!.RequestReference} extends the standstill and has no recorded response-supply evidence.");
+                continue;
+            }
+            var suppliedDateZimbabwe = DateOnly.FromDateTime(NormaliseUtc(response.SuppliedAtUtc).AddHours(2));
+            if (suppliedDateZimbabwe > effectiveExpiry) effectiveExpiry = suppliedDateZimbabwe;
+        }
+
+        var challenges = events.Where(x => x.EventType == "ProcurementChallengeFiled").ToList();
+        var challengeDeterminations = events.Where(x => x.EventType == "ProcurementChallengeDetermined")
+            .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ChallengeDeterminationPayload>(x.PayloadJson, JsonOptions)))
+            .Where(x => x.Payload != null).ToList();
+        var liftedChallengeIds = events.Where(x => x.EventType == "ProcurementChallengeHoldLifted")
+            .Select(x => JsonSerializer.Deserialize<ChallengeHoldLiftedPayload>(x.PayloadJson, JsonOptions)?.ChallengeEventId)
+            .Where(x => x.HasValue).Select(x => x!.Value).ToHashSet();
+        var unresolvedChallengeDeterminations = 0;
+        var activeChallengeHolds = 0;
+        foreach (var challenge in challenges)
+        {
+            var determination = challengeDeterminations.SingleOrDefault(x => x.Payload!.ChallengeEventId == challenge.Id);
+            if (determination.Payload == null)
+            {
+                unresolvedChallengeDeterminations++;
+                blockers.Add($"Challenge {challenge.Id} has no authorised determination of its suspensive effect.");
+            }
+            else if (determination.Payload!.SuspendsExecution && !liftedChallengeIds.Contains(challenge.Id))
+            {
+                activeChallengeHolds++;
+                blockers.Add($"Challenge {challenge.Id} has an active procurement suspension/legal hold.");
+            }
+        }
+
+        var todayZimbabwe = DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2));
+        var expired = todayZimbabwe > effectiveExpiry && unresolvedDeterminations == 0 && unansweredExtensions == 0;
+        if (!expired && unresolvedDeterminations == 0 && unansweredExtensions == 0)
+            blockers.Add($"The standstill remains in force through {effectiveExpiry:yyyy-MM-dd} Zimbabwe time.");
+        return new ProcurementStandstillStatus(tenderNoticeId, notice.IssuedDateZimbabwe,
+            standstill.MinimumExpiryDate, effectiveExpiry, standstill.MinimumWorkingDays,
+            requests.Count, unresolvedDeterminations, unansweredExtensions, challenges.Count,
+            unresolvedChallengeDeterminations, activeChallengeHolds, expired,
+            blockers, standstill.CalendarVersions);
+    }
+
+    private static DateTime NormaliseUtc(DateTime value) =>
+        value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+
+    // PostgreSQL timestamps have microsecond precision. Canonical hashes must use the exact
+    // value that will be persisted and read back, otherwise a fresh-context replay can fail
+    // verification when .NET supplied sub-microsecond ticks.
+    private static DateTime NormaliseEventTimestamp(DateTime value)
+    {
+        var utc = NormaliseUtc(value);
+        return new DateTime(utc.Ticks - (utc.Ticks % 10), DateTimeKind.Utc);
+    }
+
+    public async Task<IReadOnlyList<ProcurementLifecycleEvent>> GetEventsAsync(
+        Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
+    {
+        if (!await _db.TenderNotices.AnyAsync(x => x.CompanyId == companyId && x.Id == tenderNoticeId, ct))
+            throw new InvalidOperationException("Tender notice not found.");
+        var events = await _db.ProcurementLifecycleEvents.Where(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId)
+            .OrderBy(x => x.Sequence).ToListAsync(ct);
+        VerifyHashChain(events);
+        return events;
+    }
+
+    private async Task<ProcurementLifecycleEvent> AppendEventAsync<TPayload>(
+        Guid companyId, Guid tenderNoticeId, string eventType, TPayload payload,
+        Guid actorId, string idempotencyKey, CancellationToken ct, DateTime? occurredAt = null)
+    {
+        var payloadJson = JsonSerializer.Serialize(payload, JsonOptions);
+        var existing = await _db.ProcurementLifecycleEvents.FirstOrDefaultAsync(x =>
+            x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
+            x.IdempotencyKey == idempotencyKey, ct);
+        if (existing != null)
+        {
+            if (existing.EventType != eventType || existing.ActorId != actorId ||
+                !string.Equals(existing.PayloadJson, payloadJson, StringComparison.Ordinal))
+                throw new InvalidOperationException("The idempotency key conflicts with an existing event actor or payload.");
+            return existing;
+        }
+
+        var priorEvents = await _db.ProcurementLifecycleEvents.Where(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId)
+            .OrderBy(x => x.Sequence).ToListAsync(ct);
+        VerifyHashChain(priorEvents);
+        var last = priorEvents.LastOrDefault();
+        var sequence = (last?.Sequence ?? 0) + 1;
+        var previousHash = last?.EventHash ?? string.Empty;
+        var eventAt = NormaliseEventTimestamp(occurredAt ?? DateTime.UtcNow);
+        var eventId = Guid.NewGuid();
+        var canonical = string.Join("|", companyId.ToString("N"), tenderNoticeId.ToString("N"),
+            sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), eventType,
+            eventAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            actorId.ToString("N"), idempotencyKey, payloadJson, previousHash);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+        var row = new ProcurementLifecycleEvent
+        {
+            Id = eventId, CompanyId = companyId, TenderNoticeId = tenderNoticeId,
+            Sequence = sequence, EventType = eventType, EventAtUtc = DateTime.SpecifyKind(eventAt, DateTimeKind.Utc),
+            ActorId = actorId, IdempotencyKey = idempotencyKey, PayloadJson = payloadJson,
+            PreviousEventHash = previousHash, EventHash = hash, CreatedBy = actorId
+        };
+        _db.ProcurementLifecycleEvents.Add(row);
+        await _db.SaveChangesAsync(ct);
+        return row;
+    }
+
+    private static bool RecipientsMatch(
+        IReadOnlyList<ProposedAwardRecipient> stored,
+        IReadOnlyList<ProposedAwardRecipient> requested)
+    {
+        if (stored.Count != requested.Count) return false;
+        var left = stored.OrderBy(x => x.VendorId).ToArray();
+        var right = requested.OrderBy(x => x.VendorId).ToArray();
+        for (var i = 0; i < left.Length; i++)
+        {
+            if (left[i].VendorId != right[i].VendorId ||
+                !string.Equals(left[i].DeliveryAddress?.Trim(), right[i].DeliveryAddress?.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(left[i].DeliveryEvidenceReference?.Trim(), right[i].DeliveryEvidenceReference?.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(left[i].DeliveryStatus?.Trim(), right[i].DeliveryStatus?.Trim(), StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return true;
+    }
+
+    private static void VerifyHashChain(IReadOnlyList<ProcurementLifecycleEvent> events)
+    {
+        var previousHash = string.Empty;
+        long expectedSequence = 1;
+        foreach (var row in events)
+        {
+            if (row.Sequence != expectedSequence || row.PreviousEventHash != previousHash)
+                throw new InvalidOperationException("The procurement lifecycle event sequence or hash link is invalid.");
+            var canonical = string.Join("|", row.CompanyId.ToString("N"), row.TenderNoticeId.ToString("N"),
+                row.Sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), row.EventType,
+                row.EventAtUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+                row.ActorId.ToString("N"), row.IdempotencyKey, row.PayloadJson, row.PreviousEventHash);
+            var expectedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+            if (!CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(expectedHash), Encoding.ASCII.GetBytes(row.EventHash)))
+                throw new InvalidOperationException("The procurement lifecycle event hash is invalid.");
+            previousHash = row.EventHash;
+            expectedSequence++;
+        }
+    }
+
+    private sealed record ProcurementChallengePayload(int SchemaVersion, Guid ChallengingVendorId,
+        string ChallengeReference, DateTime FiledAtUtc, string Grounds, string EvidenceReference);
+    private sealed record ChallengeDeterminationPayload(int SchemaVersion, Guid ChallengeEventId,
+        bool SuspendsExecution, string DeterminationReason, string AuthorityEvidenceReference);
+    private sealed record ChallengeHoldLiftedPayload(int SchemaVersion, Guid ChallengeEventId,
+        string LiftReason, string AuthorityEvidenceReference);
+
+    private sealed record InformationRequestPayload(int SchemaVersion, Guid RequestingVendorId,
+        string RequestReference, DateTime ReceivedAtUtc, string EvidenceReference);
+    private sealed record InformationRequestDeterminationPayload(int SchemaVersion, Guid RequestEventId,
+        bool ExtendsStandstill, string DeterminationReason, string AuthorityEvidenceReference);
+    private sealed record InformationResponsePayload(int SchemaVersion, Guid RequestEventId,
+        DateTime SuppliedAtUtc, string ResponseReference, string EvidenceReference);
+
+    private sealed record NoticePayload(int SchemaVersion, Guid WinningBidId, Guid WinningVendorId,
+        string NoticeReference, DateOnly IssuedDateZimbabwe, DateOnly MinimumExpiryDate,
+        IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions,
+        IReadOnlyList<ProposedAwardRecipient> Recipients);
+
+    private sealed record StandstillPayload(int SchemaVersion, Guid NoticeEventId,
+        DateOnly MinimumExpiryDate, int MinimumWorkingDays,
+        IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions);
+}
