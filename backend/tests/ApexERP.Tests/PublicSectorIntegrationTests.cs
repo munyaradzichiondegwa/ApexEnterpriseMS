@@ -3544,7 +3544,7 @@ namespace ApexERP.Tests
                 lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
                     "NOTICE-ST-002", recipients, makerId, "standstill-test-002"));
 
-            var requestReceivedAt = DateTime.UtcNow;
+            var requestReceivedAt = new DateTime(2026, 12, 2, 9, 30, 0, DateTimeKind.Utc);
             var requestEvent = await lifecycle.RecordInformationRequestAsync(companyId, tenderId,
                 otherVendorId, "INFO-REQ-001", requestReceivedAt, "INCOMING-REQUEST-001",
                 makerId, "information-request-001");
