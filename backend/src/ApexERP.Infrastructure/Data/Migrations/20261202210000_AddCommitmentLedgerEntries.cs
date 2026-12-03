@@ -158,15 +158,11 @@ public sealed class AddCommitmentLedgerEntries : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.Sql(
-            """
-            DROP TRIGGER IF EXISTS "TR_CommitmentLedgerEntries_Tenant" ON "CommitmentLedgerEntries";
-            DROP FUNCTION IF EXISTS fn_guard_commitment_ledger_tenant();
-            DROP TRIGGER IF EXISTS "TR_CommitmentLedgerEntries_NoTruncate" ON "CommitmentLedgerEntries";
-            DROP TRIGGER IF EXISTS "TR_CommitmentLedgerEntries_AppendOnly" ON "CommitmentLedgerEntries";
-            DROP FUNCTION IF EXISTS fn_prevent_commitment_ledger_mutation();
-            """
-        );
+        migrationBuilder.Sql("DROP TRIGGER IF EXISTS \"TR_CommitmentLedgerEntries_Tenant\" ON \"CommitmentLedgerEntries\";");
+        migrationBuilder.Sql("DROP FUNCTION IF EXISTS fn_guard_commitment_ledger_tenant();");
+        migrationBuilder.Sql("DROP TRIGGER IF EXISTS \"TR_CommitmentLedgerEntries_NoTruncate\" ON \"CommitmentLedgerEntries\";");
+        migrationBuilder.Sql("DROP TRIGGER IF EXISTS \"TR_CommitmentLedgerEntries_AppendOnly\" ON \"CommitmentLedgerEntries\";");
+        migrationBuilder.Sql("DROP FUNCTION IF EXISTS fn_prevent_commitment_ledger_mutation();");
         migrationBuilder.DropTable(name: "CommitmentLedgerEntries");
     }
 }
