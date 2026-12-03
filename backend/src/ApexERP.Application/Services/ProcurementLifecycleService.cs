@@ -968,7 +968,15 @@ public sealed class ProcurementLifecycleService
             }
 
             var contractExecution = events.SingleOrDefault(x =>
-                x.Id == proposal.ContractExecutionEventId && x.EventType == "ProcurementContractExecuted");
+                x.Id == proposal.ContractExecutionEventId && x.EventType == "ProcurementContractExecuted")
+                ?? throw new InvalidOperationException("The original executed contract event is missing.");
+            var executedContract = JsonSerializer.Deserialize<ContractExecutedPayload>(contractExecution.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The original executed contract snapshot is invalid.");
+            var contractDraftEvent = events.SingleOrDefault(x =>
+                x.Id == executedContract.ContractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
+                ?? throw new InvalidOperationException("The original contract draft event is missing.");
+            if (reviewerId == contractExecution.ActorId || reviewerId == contractDraftEvent.ActorId)
+                throw new InvalidOperationException("The contract-to-PO financial-link reviewer must be independent of the original contract preparer and executor.");
             var latestAmendment = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
                 .Where(x => x.Payload?.OriginalContractExecutionEventId == proposal.ContractExecutionEventId)
