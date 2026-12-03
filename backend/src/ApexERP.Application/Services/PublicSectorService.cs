@@ -3428,6 +3428,22 @@ namespace ApexERP.Application.Services
             });
         }
 
+        private async Task EnsureCommitmentOpeningBalanceAsync(
+            Commitment commitment, Guid actorId, CancellationToken ct)
+        {
+            if (await _db.CommitmentLedgerEntries.AnyAsync(x =>
+                x.CompanyId == commitment.CompanyId && x.CommitmentId == commitment.Id, ct))
+                return;
+
+            var outstanding = commitment.Status == CommitmentStatus.Active
+                ? commitment.Amount - commitment.RealisedAmount : 0m;
+            await AppendCommitmentLedgerEntryAsync(commitment, "OpeningBalance",
+                commitment.Amount, commitment.RealisedAmount, outstanding,
+                "Legacy commitment opening balance captured before the first controlled movement.",
+                $"LEGACY-COMMITMENT:{commitment.Id:D}", actorId, ct);
+            await _db.SaveChangesAsync(ct);
+        }
+
         /// <summary>Creates an encumbrance against a fund centre when a PO is approved. Blocks the
         /// commitment (unless overridden) if it would exceed available budget.</summary>
         public async Task<Commitment> CommitAsync(Guid companyId, Guid fundCentreId, Guid purchaseOrderId, decimal amount,
@@ -3574,8 +3590,12 @@ namespace ApexERP.Application.Services
                     }
                 }
 
+                await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, token);
                 var previousAmount = commitment.Amount;
                 commitment.Amount = revisedAmount;
+                // Persist the aggregate first inside this transaction. The PostgreSQL ledger
+                // trigger validates the new event against the current commitment row.
+                await _db.SaveChangesAsync(token);
                 await AppendCommitmentLedgerEntryAsync(commitment, "Adjusted", amountDelta, 0m,
                     commitment.Amount - commitment.RealisedAmount, reason.Trim(),
                     sourceReference, actorId, token);
@@ -3679,10 +3699,12 @@ namespace ApexERP.Application.Services
 
             var actorId = _db.CurrentUserId
                 ?? throw new InvalidOperationException("An authenticated actor is required to record commitment release.");
+            await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, ct);
             var previousStatus = commitment.Status;
             var previousRealisedAmount = commitment.RealisedAmount;
             commitment.Status = CommitmentStatus.Released;
             commitment.ReleasedDate = DateTime.UtcNow;
+            await _db.SaveChangesAsync(ct);
             await AppendCommitmentLedgerEntryAsync(commitment, "Released", 0m, 0m, 0m,
                 reason, commitment.PurchaseOrderId.ToString("D"), actorId, ct);
             _audit.Record(commitment.CompanyId, actorId, "BudgetCommitment.Released", "PublicSector",
@@ -3715,9 +3737,11 @@ namespace ApexERP.Application.Services
 
                 var actorId = _db.CurrentUserId
                     ?? throw new InvalidOperationException("An authenticated actor is required to record commitment cancellation.");
+                await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, token);
                 var previousStatus = commitment.Status;
                 commitment.Status = CommitmentStatus.Cancelled;
                 commitment.ReleasedDate = DateTime.UtcNow;
+                await _db.SaveChangesAsync(token);
                 await AppendCommitmentLedgerEntryAsync(commitment, "Cancelled", 0m, 0m, 0m,
                     "Purchase order cancellation", commitment.PurchaseOrderId.ToString("D"), actorId, token);
                 _audit.Record(companyId, actorId, "BudgetCommitment.Cancelled", "PublicSector",
