@@ -3775,7 +3775,7 @@ namespace ApexERP.Tests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 publicationService.ExecuteContractAmendmentAsync(companyId, tenderId, amendmentProposal.Id,
                     "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-                    "CHANGED-SIGNED-AMENDMENT", "Authorised Signatory", "Accounting Officer",
+                    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "Authorised Signatory", "Accounting Officer",
                     "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentExecutorId, "contract-amendment-execute-001"));
             var amendmentProposalLateRetry = await publicationService.ProposeContractAmendmentAsync(companyId, tenderId,
                 executedContract.Id, "AMEND-2027-001", "Approved scope and term extension",
