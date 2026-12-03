@@ -257,3 +257,7 @@ This is a controlled commitment adjustment primitive, not yet an integrated cont
 ### 4.2.6 Decision replay integrity
 
 Amendment review, amendment execution and contract-to-PO linkage review retries are now bound to the original actor and complete decision/instrument payload. A retry using the same idempotency key returns the original immutable event only when the actor and payload match exactly. Reusing the key with a different reviewer, executor, acceptance decision, reason, authority evidence, signed-document digest or signatory evidence is rejected. A second independent decision cannot overwrite the first. Regression assertions cover conflicting amendment-review and signed-amendment execution retries. These checks do not replace the outstanding statutory variation assessment, PO change-order workflow or financial orchestration.
+
+### 4.2.7 Commitment adjustment ledger database enforcement
+
+The commitment ledger's amount-delta constraint now permits signed encumbrance adjustments while keeping realised movement and outstanding balance non-negative. The PostgreSQL append-only trigger validates an Adjusted entry against the previous outstanding balance and the current active commitment aggregate. Realisation, release and cancellation retain their separate reconciliation rules. The EF model, migration and model snapshot carry the same check constraint. This is required for reductions to be recorded as negative signed movements rather than falsified positive entries.
