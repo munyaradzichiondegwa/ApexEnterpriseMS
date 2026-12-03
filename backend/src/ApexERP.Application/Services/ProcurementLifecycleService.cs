@@ -1053,6 +1053,8 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The original executed contract event is missing.");
             var originalContract = JsonSerializer.Deserialize<ContractExecutedPayload>(originalExecution.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The original executed contract snapshot is invalid.");
+            if (proposerId == originalExecution.ActorId)
+                throw new InvalidOperationException("The original contract executor cannot propose the linked PO change order.");
             var latestAmendment = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
                 .Where(x => x.Payload?.OriginalContractExecutionEventId == amendment.OriginalContractExecutionEventId)
@@ -1224,10 +1226,13 @@ public sealed class ProcurementLifecycleService
                 x.Id == proposal.AcceptedLinkProposalEventId && x.EventType == "ProcurementContractPurchaseOrderLinkProposed");
             var linkReviewEvent = events.SingleOrDefault(x =>
                 x.Id == proposal.AcceptedLinkReviewEventId && x.EventType == "ProcurementContractPurchaseOrderLinkReviewed");
-            if (reviewerId == amendmentEvent.ActorId || reviewerId == amendmentProposalEvent?.ActorId ||
-                reviewerId == amendmentReviewEvent?.ActorId || reviewerId == linkProposalEvent?.ActorId ||
-                reviewerId == linkReviewEvent?.ActorId)
-                throw new InvalidOperationException("The PO change-order reviewer must be independent of the original contract link and amendment proposer, reviewer and executor.");
+            var originalExecutionEvent = events.SingleOrDefault(x =>
+                x.Id == amendment.OriginalContractExecutionEventId && x.EventType == "ProcurementContractExecuted")
+                ?? throw new InvalidOperationException("The original executed contract event is missing.");
+            if (reviewerId == originalExecutionEvent.ActorId || reviewerId == amendmentEvent.ActorId ||
+                reviewerId == amendmentProposalEvent?.ActorId || reviewerId == amendmentReviewEvent?.ActorId ||
+                reviewerId == linkProposalEvent?.ActorId || reviewerId == linkReviewEvent?.ActorId)
+                throw new InvalidOperationException("The PO change-order reviewer must be independent of the original contract executor, contract link proposer/reviewer and amendment proposer/reviewer/executor.");
             var priorReview = events.FirstOrDefault(x => x.EventType == "ProcurementPurchaseOrderChangeOrderReviewed" &&
                 JsonSerializer.Deserialize<PurchaseOrderChangeOrderReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
             var payload = new PurchaseOrderChangeOrderReviewPayload(1, proposalEventId, accepted,
@@ -1471,6 +1476,13 @@ public sealed class ProcurementLifecycleService
             commitment.RealisedAmount != proposal.OriginalRealisedAmount ||
             commitment.Status != CommitmentStatus.Active)
             throw new InvalidOperationException("The PO commitment changed after proposal; re-propose against current approved records.");
+
+        foreach (var newLine in proposal.Lines.Where(x => !x.PurchaseOrderLineId.HasValue))
+        {
+            if (!await _db.InventoryItems.AnyAsync(x =>
+                x.CompanyId == companyId && x.Id == newLine.InventoryItemId && x.IsActive, ct))
+                throw new InvalidOperationException("A new PO change-order line must still reference an active inventory item in this company at review and execution.");
+        }
     }
 
     private static string HashPurchaseOrderLines(IEnumerable<PurchaseOrderLine> lines)
