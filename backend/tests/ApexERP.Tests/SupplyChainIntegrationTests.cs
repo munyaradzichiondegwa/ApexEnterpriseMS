@@ -395,7 +395,7 @@ public sealed class SupplyChainIntegrationTests
             {
                 Id = poId, CompanyId = companyId, VendorId = vendorId,
                 PoNo = "PO-AP-LINK", IssueDate = new DateTime(2026, 3, 1),
-                Status = PurchaseOrderStatus.Approved, Total = 100m,
+                Status = PurchaseOrderStatus.Approved, Total = 100m, Currency = "USD",
                 FundCentreId = fundCentreId,
                 Lines = new List<PurchaseOrderLine>
                 {
