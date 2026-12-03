@@ -2865,7 +2865,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .HasDatabaseName("UX_CommitmentLedgerEntry_Sequence");
                     b.ToTable("CommitmentLedgerEntries", t =>
                         {
-                            t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"AmountDelta\" >= 0 AND \"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
+                            t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "NOT (\"AmountDelta\" <> 0 AND \"RealisedAmountDelta\" <> 0) AND \"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
                         });
                 });
 
