@@ -1,0 +1,352 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class ProcurementChangeOrderIntegrationTests
+{
+    [PostgresFact]
+    public async Task Purchase_order_change_order_executes_against_latest_amendment_and_reconciles_commitment_atomically()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m, createChangeOrderProposal: true);
+        var review = await scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            true, "Line schedule and contract amendment reconciled", "PO-CO-REVIEW-AUTH-01",
+            scenario.ChangeOrderReviewerId, "po-change-review-001");
+        Assert.Equal("ProcurementPurchaseOrderChangeOrderReviewed", review.EventType);
+
+        var executed = await scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            scenario.ChangeOrderDocumentSha256, "SIGNED-PO-CHANGE-ORDER-001",
+            "Procurement Executive", "Accounting Officer", "AUTH-SIGN-PO-CO-001",
+            null, scenario.ChangeOrderExecutorId, "po-change-execute-001");
+        Assert.Equal("ProcurementPurchaseOrderChangeOrderExecuted", executed.EventType);
+
+        var replay = await scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            scenario.ChangeOrderDocumentSha256, "SIGNED-PO-CHANGE-ORDER-001",
+            "Procurement Executive", "Accounting Officer", "AUTH-SIGN-PO-CO-001",
+            null, scenario.ChangeOrderExecutorId, "po-change-execute-001");
+        Assert.Equal(executed.Id, replay.Id);
+
+        scenario.Context.ChangeTracker.Clear();
+        var po = await scenario.Context.PurchaseOrders.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == scenario.PurchaseOrderId);
+        var commitment = await scenario.Context.Commitments.SingleAsync(x => x.Id == scenario.CommitmentId);
+        var ledger = await scenario.Context.CommitmentLedgerEntries
+            .Where(x => x.CommitmentId == scenario.CommitmentId).OrderBy(x => x.Sequence).ToListAsync();
+        var events = await scenario.Context.ProcurementLifecycleEvents
+            .Where(x => x.TenderNoticeId == scenario.TenderNoticeId).OrderBy(x => x.Sequence).ToListAsync();
+
+        Assert.Equal(120m, po.Total);
+        Assert.Equal(PurchaseOrderStatus.Approved, po.Status);
+        Assert.Single(po.Lines);
+        Assert.Equal(12m, po.Lines.Single().QuantityOrdered);
+        Assert.Equal(10m, po.Lines.Single().UnitCost);
+        Assert.Equal(120m, po.Lines.Single().LineTotal);
+        Assert.Equal(120m, commitment.Amount);
+        Assert.Equal(0m, commitment.RealisedAmount);
+        Assert.Equal(new[] { "Created", "Adjusted" }, ledger.Select(x => x.EventType));
+        Assert.Equal(20m, ledger[1].AmountDelta);
+        Assert.Equal(120m, ledger[1].OutstandingAmount);
+        Assert.Equal(1, events.Count(x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted"));
+        for (var i = 0; i < events.Count; i++)
+        {
+            Assert.Equal(i + 1, events[i].Sequence);
+            if (i > 0) Assert.Equal(events[i - 1].EventHash, events[i].PreviousEventHash);
+        }
+    }
+
+    [PostgresFact]
+    public async Task Failed_budget_override_rolls_back_po_lines_total_and_commitment_together()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 110m, createChangeOrderProposal: true);
+        await scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            true, "Approved subject to available budget", "PO-CO-REVIEW-AUTH-02",
+            scenario.ChangeOrderReviewerId, "po-change-review-002");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+                scenario.ChangeOrderDocumentSha256, "SIGNED-PO-CHANGE-ORDER-002",
+                "Procurement Executive", "Accounting Officer", "AUTH-SIGN-PO-CO-002",
+                null, scenario.ChangeOrderExecutorId, "po-change-execute-002"));
+
+        scenario.Context.ChangeTracker.Clear();
+        var po = await scenario.Context.PurchaseOrders.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == scenario.PurchaseOrderId);
+        var commitment = await scenario.Context.Commitments.SingleAsync(x => x.Id == scenario.CommitmentId);
+        var ledger = await scenario.Context.CommitmentLedgerEntries
+            .Where(x => x.CommitmentId == scenario.CommitmentId).OrderBy(x => x.Sequence).ToListAsync();
+        var executedEvents = await scenario.Context.ProcurementLifecycleEvents
+            .Where(x => x.TenderNoticeId == scenario.TenderNoticeId &&
+                x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted").ToListAsync();
+
+        Assert.Equal(100m, po.Total);
+        Assert.Equal(10m, po.Lines.Single().QuantityOrdered);
+        Assert.Equal(100m, commitment.Amount);
+        Assert.Single(ledger);
+        Assert.Equal("Created", ledger[0].EventType);
+        Assert.Empty(executedEvents);
+    }
+
+    [PostgresFact]
+    public async Task Change_order_cannot_reprice_received_lines_or_reduce_ordered_quantity_below_receipts()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, addPartialReceipt: true);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+                scenario.LinkProposalEventId, scenario.PurchaseOrderId,
+                new[] { new ProcurementPurchaseOrderChangeLine(
+                    scenario.PurchaseOrderLineId, scenario.InventoryItemId, 12m, 11m) },
+                "Reprice unreceived goods", scenario.ChangeOrderDocumentSha256,
+                "PO-CO-AUTH-03", scenario.ChangeOrderProposerId, "po-change-propose-reprice"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+                scenario.LinkProposalEventId, scenario.PurchaseOrderId,
+                new[] { new ProcurementPurchaseOrderChangeLine(
+                    scenario.PurchaseOrderLineId, scenario.InventoryItemId, 4m, 10m) },
+                "Reduce below received quantity", scenario.ChangeOrderDocumentSha256,
+                "PO-CO-AUTH-04", scenario.ChangeOrderProposerId, "po-change-propose-below-received"));
+
+        scenario.Context.ChangeTracker.Clear();
+        var po = await scenario.Context.PurchaseOrders.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == scenario.PurchaseOrderId);
+        Assert.Equal(PurchaseOrderStatus.Partial, po.Status);
+        Assert.Equal(100m, po.Total);
+        Assert.Equal(10m, po.Lines.Single().QuantityOrdered);
+        Assert.Equal(5m, po.Lines.Single().QuantityReceived);
+        Assert.Empty(await scenario.Context.ProcurementLifecycleEvents.Where(x =>
+            x.TenderNoticeId == scenario.TenderNoticeId &&
+            x.EventType == "ProcurementPurchaseOrderChangeOrderProposed").ToListAsync());
+    }
+
+    private sealed record Scenario(
+        ApexErpDbContext Context,
+        ProcurementLifecycleService Lifecycle,
+        Guid CompanyId,
+        Guid TenderNoticeId,
+        Guid PurchaseOrderId,
+        Guid PurchaseOrderLineId,
+        Guid InventoryItemId,
+        Guid CommitmentId,
+        Guid ContractAmendmentExecutionEventId,
+        Guid LinkProposalEventId,
+        Guid ChangeOrderProposalEventId,
+        Guid ChangeOrderProposerId,
+        Guid ChangeOrderReviewerId,
+        Guid ChangeOrderExecutorId,
+        string ChangeOrderDocumentSha256);
+
+    private static async Task<Scenario> CreateScenarioAsync(
+        TestDb db, decimal appropriationAmount, bool createChangeOrderProposal,
+        bool addPartialReceipt = false)
+    {
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var vendorId = Guid.NewGuid();
+        var fundCentreId = Guid.NewGuid();
+        var poId = Guid.NewGuid();
+        var poLineId = Guid.NewGuid();
+        var inventoryItemId = Guid.NewGuid();
+        var tenderId = Guid.NewGuid();
+        var bidId = Guid.NewGuid();
+        var calendarCreator = Guid.NewGuid();
+        var calendarApprover = Guid.NewGuid();
+        var awardActor = Guid.NewGuid();
+        var noticeActor = Guid.NewGuid();
+        var contractPreparer = Guid.NewGuid();
+        var securityVerifier = Guid.NewGuid();
+        var contractExecutor = Guid.NewGuid();
+        var linkProposer = Guid.NewGuid();
+        var linkReviewer = Guid.NewGuid();
+        var amendmentProposer = Guid.NewGuid();
+        var amendmentReviewer = Guid.NewGuid();
+        var amendmentExecutor = Guid.NewGuid();
+        var changeOrderProposer = Guid.NewGuid();
+        var changeOrderReviewer = Guid.NewGuid();
+        var changeOrderExecutor = Guid.NewGuid();
+
+        await using (var setup = db.NewContext(null))
+        {
+            setup.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "PO Change Order Tenant"
+            });
+            setup.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "PO Change Order MDA",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            await setup.SaveChangesAsync();
+        }
+
+        var context = db.NewContext(companyId, userId, tenantId);
+        var audit = new AuditService(context);
+        var assetAccount = new GlAccount
+        {
+            CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset
+        };
+        var cogsAccount = new GlAccount
+        {
+            CompanyId = companyId, Code = "5000", Name = "Cost of Sales", Type = GlAccountType.Expense
+        };
+        context.GlAccounts.AddRange(assetAccount, cogsAccount);
+        var item = new InventoryItem
+        {
+            Id = inventoryItemId, CompanyId = companyId, Sku = "CO-ITEM-01",
+            Name = "Change Order Item", UnitOfMeasure = "EA",
+            AssetAccountId = assetAccount.Id, CogsAccountId = cogsAccount.Id, IsActive = true
+        };
+        var vendor = new Vendor
+        {
+            Id = vendorId, CompanyId = companyId, Code = "CO-VENDOR",
+            Name = "Change Order Vendor", Currency = "USD", IsApproved = true,
+            TaxClearanceValidTo = new DateTime(2027, 12, 31),
+            RegistrationValidTo = new DateTime(2027, 12, 31)
+        };
+        var fundCentre = new FundCentre
+        {
+            Id = fundCentreId, CompanyId = companyId, Code = "CO-VOTE",
+            Name = "Change Order Vote", Level = FundCentreLevel.Vote,
+            FinancialYear = 2026, AppropriationAmount = appropriationAmount
+        };
+        var po = new PurchaseOrder
+        {
+            Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-CHANGE-001",
+            IssueDate = new DateTime(2026, 12, 1), Status = PurchaseOrderStatus.Approved,
+            Total = 100m, Currency = "USD", FundCentreId = fundCentreId,
+            ApprovedBy = Guid.NewGuid()
+        };
+        po.Lines.Add(new PurchaseOrderLine
+        {
+            Id = poLineId, PurchaseOrderId = poId, InventoryItemId = inventoryItemId,
+            QuantityOrdered = 10m, QuantityReceived = 0m, UnitCost = 10m, LineTotal = 100m
+        });
+        var tender = new TenderNotice
+        {
+            Id = tenderId, CompanyId = companyId, TenderNo = "TND-CO-001",
+            Title = "Supply of Change Order Items", SubmissionDeadline = new DateTime(2026, 11, 30),
+            Status = TenderStatus.Awarded, AwardedVendorId = vendorId,
+            AwardJustification = "Highest evaluated responsive bid"
+        };
+        var bid = new TenderBid
+        {
+            Id = bidId, CompanyId = companyId, TenderNoticeId = tenderId, VendorId = vendorId,
+            PriceAmount = 100m, TechnicalScore = 90m, LocalContentScore = 90m,
+            PriceScore = 90m, TotalScore = 90m, SubmittedAt = new DateTime(2026, 11, 29)
+        };
+        context.InventoryItems.Add(item);
+        context.Vendors.Add(vendor);
+        context.FundCentres.Add(fundCentre);
+        context.PurchaseOrders.Add(po);
+        context.TenderNotices.Add(tender);
+        context.TenderBids.Add(bid);
+        await context.SaveChangesAsync();
+
+        var publicSector = new PublicSectorService(context, audit);
+        var commitment = await publicSector.CommitAsync(companyId, fundCentreId, poId,
+            100m, false, null, userId);
+        var calendarService = new ZimbabweProcurementCalendarService(context, audit);
+        await calendarService.Create2026DraftAsync(companyId, calendarCreator);
+        await calendarService.ApproveAsync(companyId, 2026, 1, calendarApprover);
+
+        var noticeClock = new DateTime(2026, 12, 2, 12, 0, 0, DateTimeKind.Utc);
+        var noticeLifecycle = new ProcurementLifecycleService(context, calendarService, audit,
+            () => noticeClock, publicSector);
+        await noticeLifecycle.RecordTenderAwardFinalisedAsync(companyId, tenderId, bidId, vendorId,
+            Guid.NewGuid(), "Approved award decision", awardActor,
+            occurredAtUtc: new DateTime(2026, 12, 2, 10, 0, 0, DateTimeKind.Utc));
+        await noticeLifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, bidId,
+            "NOTICE-CO-001", new[]
+            {
+                new ProposedAwardRecipient(vendorId, "vendor@example.com",
+                    "DELIVERY-EVIDENCE-CO-001", "Delivered")
+            }, noticeActor, "award-notice-co-001");
+
+        var lifecycle = new ProcurementLifecycleService(context, calendarService, audit,
+            () => new DateTime(2027, 1, 15, 12, 0, 0, DateTimeKind.Utc), publicSector);
+        var originalContractDigest = new string('a', 64);
+        var draft = await lifecycle.RecordContractDraftAsync(companyId, tenderId, bidId,
+            "CONTRACT-CO-001", 1, originalContractDigest, 100m, "USD",
+            new DateOnly(2026, 12, 2), new DateOnly(2027, 12, 31), 10m,
+            contractPreparer, "contract-draft-co-001");
+        await lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId, draft.Id,
+            "Bank Guarantee", "BG-CO-001", "Test Bank", 10m, "USD",
+            new DateOnly(2027, 12, 31), "SECURITY-EVIDENCE-CO-001",
+            securityVerifier, "security-verify-co-001");
+        var executedContract = await lifecycle.ExecuteContractAsync(companyId, tenderId, draft.Id,
+            originalContractDigest, "SIGNED-CONTRACT-CO-001", "Accounting Officer",
+            "Accounting Officer", "AUTH-CONTRACT-CO-001", contractExecutor, "contract-execute-co-001");
+
+        var link = await lifecycle.ProposeContractPurchaseOrderLinkAsync(companyId, tenderId,
+            executedContract.Id, poId, "AUTH-CONTRACT-PO-LINK-001", linkProposer, "contract-po-link-co-001");
+        await lifecycle.ReviewContractPurchaseOrderLinkAsync(companyId, tenderId, link.Id, true,
+            "PO and executed contract reconcile", "AUTH-CONTRACT-PO-REVIEW-001",
+            linkReviewer, "contract-po-link-review-co-001");
+
+        var amendmentDigest = new string('b', 64);
+        var amendment = await lifecycle.ProposeContractAmendmentAsync(companyId, tenderId,
+            executedContract.Id, "AMENDMENT-CO-001", "Approved additional scope",
+            amendmentDigest, 120m, new DateOnly(2028, 12, 31),
+            "AUTH-CONTRACT-AMENDMENT-001", "SECURITY-REVALIDATION-001",
+            amendmentProposer, "contract-amendment-propose-co-001");
+        await lifecycle.ReviewContractAmendmentAsync(companyId, tenderId, amendment.Id, true,
+            "Amendment scope and value reviewed", "AUTH-AMENDMENT-REVIEW-001",
+            amendmentReviewer, "contract-amendment-review-co-001");
+        var executedAmendment = await lifecycle.ExecuteContractAmendmentAsync(companyId, tenderId,
+            amendment.Id, amendmentDigest, "SIGNED-AMENDMENT-CO-001",
+            "Accounting Officer", "Accounting Officer", "AUTH-AMENDMENT-SIGN-001",
+            amendmentExecutor, "contract-amendment-execute-co-001");
+
+        if (addPartialReceipt)
+        {
+            var receipt = new GoodsReceipt
+            {
+                CompanyId = companyId, GrnNo = "GRN-CO-001", PurchaseOrderId = poId,
+                ReceiptDate = new DateTime(2026, 12, 10)
+            };
+            receipt.Lines.Add(new GoodsReceiptLine
+            {
+                PurchaseOrderLineId = poLineId, InventoryItemId = inventoryItemId,
+                QuantityReceived = 5m, UnitCost = 10m
+            });
+            context.GoodsReceipts.Add(receipt);
+            var line = await context.PurchaseOrderLines.SingleAsync(x => x.Id == poLineId);
+            line.QuantityReceived = 5m;
+            po.Status = PurchaseOrderStatus.Partial;
+            await context.SaveChangesAsync();
+        }
+
+        var changeOrderDigest = new string('c', 64);
+        var changeOrderProposalEventId = Guid.Empty;
+        if (createChangeOrderProposal)
+        {
+            var proposal = await lifecycle.ProposePurchaseOrderChangeOrderAsync(companyId, tenderId,
+                executedAmendment.Id, link.Id, poId,
+                new[] { new ProcurementPurchaseOrderChangeLine(poLineId, inventoryItemId, 12m, 10m) },
+                "Align PO line schedule to executed contract amendment", changeOrderDigest,
+                "AUTH-PO-CHANGE-ORDER-001", changeOrderProposer, "po-change-propose-001");
+            changeOrderProposalEventId = proposal.Id;
+        }
+
+        return new Scenario(context, lifecycle, companyId, tenderId, poId, poLineId,
+            inventoryItemId, commitment.Id, executedAmendment.Id, link.Id,
+            changeOrderProposalEventId, changeOrderProposer, changeOrderReviewer,
+            changeOrderExecutor, changeOrderDigest);
+    }
+}
