@@ -1703,6 +1703,24 @@ public sealed class ProcurementLifecycleService
         string PurchaseOrderCurrency, string ApprovalAuthorityEvidenceReference);
     private sealed record ContractPurchaseOrderLinkReviewPayload(int SchemaVersion,
         Guid ProposalEventId, bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
+    private sealed record PurchaseOrderChangeOrderLinePayload(int SchemaVersion,
+        Guid? PurchaseOrderLineId, Guid InventoryItemId, decimal OriginalQuantityOrdered,
+        decimal OriginalQuantityReceived, decimal OriginalUnitCost, decimal NewQuantityOrdered,
+        decimal NewUnitCost, decimal NewLineTotal);
+    private sealed record PurchaseOrderChangeOrderProposalPayload(int SchemaVersion,
+        Guid ContractExecutionEventId, Guid ContractAmendmentExecutionEventId,
+        Guid AcceptedLinkProposalEventId, Guid AcceptedLinkReviewEventId,
+        Guid PurchaseOrderId, Guid CommitmentId, Guid FundCentreId, Guid VendorId, string Currency,
+        decimal OriginalPurchaseOrderTotal, decimal RevisedPurchaseOrderTotal,
+        decimal OriginalRealisedAmount, string OriginalLineSnapshotSha256, string Reason,
+        string DocumentSha256, string ApprovalAuthorityEvidenceReference,
+        IReadOnlyList<PurchaseOrderChangeOrderLinePayload> Lines);
+    private sealed record PurchaseOrderChangeOrderReviewPayload(int SchemaVersion,
+        Guid ProposalEventId, bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
+    private sealed record PurchaseOrderChangeOrderExecutedPayload(int SchemaVersion,
+        Guid ProposalEventId, string ExecutedDocumentSha256, string SignedChangeOrderEvidenceReference,
+        string SignatoryName, string SignatoryRole, string SignatoryAuthorityEvidenceReference,
+        Guid? BudgetOverrideWorkflowId);
     private sealed record ContractAmendmentExecutedPayload(int SchemaVersion,
         Guid OriginalContractExecutionEventId, Guid ProposalEventId, int AmendmentNumber,
         string AmendmentReference, string DocumentSha256, string SignedAmendmentEvidenceReference,
