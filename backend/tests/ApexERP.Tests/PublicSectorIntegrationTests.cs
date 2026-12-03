@@ -4182,5 +4182,120 @@ namespace ApexERP.Tests
         }
 
 
+        [PostgresFact]
+        public async Task Commitment_adjustment_is_append_only_idempotent_and_cannot_reduce_below_realised_amount()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Commitment Adjustment MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "ADJ-V", Name = "Adjustment Vendor" });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "ADJ-VOTE",
+                    Name = "Adjustment Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-ADJ",
+                    IssueDate = new DateTime(2026, 1, 1), Status = PurchaseOrderStatus.Approved,
+                    Total = 100m, Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid commitmentId;
+            var actorId = Guid.NewGuid();
+            await using (var apply = db.NewContext(companyId))
+            {
+                var service = new PublicSectorService(apply, new AuditService(apply));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, poId,
+                    100m, false, null, actorId);
+                commitmentId = commitment.Id;
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 30m,
+                    CancellationToken.None, "AP:ADJ-REALISATION");
+                var adjusted = await service.AdjustCommitmentAsync(companyId, commitmentId, -20m,
+                    "Approved scope reduction", "AUTH:PO-ADJ-01", actorId, "adjustment-001");
+                Assert.Equal(80m, adjusted.Amount);
+                Assert.Equal(30m, adjusted.RealisedAmount);
+
+                var replay = await service.AdjustCommitmentAsync(companyId, commitmentId, -20m,
+                    "Approved scope reduction", "AUTH:PO-ADJ-01", actorId, "adjustment-001");
+                Assert.Equal(80m, replay.Amount);
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.AdjustCommitmentAsync(companyId, commitmentId, -60m,
+                        "Attempt to reduce below actuals", "AUTH:PO-ADJ-02", Guid.NewGuid(), "adjustment-002"));
+            }
+
+            await using var verify = db.NewContext(companyId);
+            var entries = await verify.CommitmentLedgerEntries.Where(x => x.CommitmentId == commitmentId)
+                .OrderBy(x => x.Sequence).ToListAsync();
+            Assert.Equal(new[] { "Created", "Realised", "Adjusted" }, entries.Select(x => x.EventType));
+            Assert.Equal(-20m, entries[2].AmountDelta);
+            Assert.Equal(50m, entries[2].OutstandingAmount);
+            Assert.Equal("COMMITMENT-ADJUSTMENT:adjustment-001", entries[2].SourceReference);
+            Assert.Equal(80m, (await verify.Commitments.SingleAsync(x => x.Id == commitmentId)).Amount);
+        }
+
+        [PostgresFact]
+        public async Task Commitment_increase_over_available_budget_requires_exact_independent_override_approval()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Commitment Increase MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "INC-V", Name = "Increase Vendor" });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "INC-VOTE",
+                    Name = "Increase Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 100m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-INC",
+                    IssueDate = new DateTime(2026, 1, 1), Status = PurchaseOrderStatus.Approved,
+                    Total = 80m, Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid commitmentId;
+            await using (var apply = db.NewContext(companyId))
+            {
+                var service = new PublicSectorService(apply, new AuditService(apply));
+                commitmentId = (await service.CommitAsync(companyId, fundCentreId, poId,
+                    80m, false, null, Guid.NewGuid())).Id;
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.AdjustCommitmentAsync(companyId, commitmentId, 30m,
+                        "Approved contract scope increase", "AUTH:PO-INC-01",
+                        Guid.NewGuid(), "increase-001"));
+            }
+
+            await using var verify = db.NewContext(companyId);
+            Assert.Equal(80m, (await verify.Commitments.SingleAsync(x => x.Id == commitmentId)).Amount);
+            Assert.DoesNotContain(await verify.CommitmentLedgerEntries
+                .Where(x => x.CommitmentId == commitmentId).ToListAsync(), x => x.EventType == "Adjusted");
+        }
+
+
     }
 }
