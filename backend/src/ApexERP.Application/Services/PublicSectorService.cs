@@ -3631,6 +3631,7 @@ namespace ApexERP.Application.Services
 
                 var actorId = _db.CurrentUserId
                     ?? throw new InvalidOperationException("An authenticated actor is required to record commitment realisation.");
+                await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, token);
                 var previousRealisedAmount = commitment.RealisedAmount;
                 commitment.RealisedAmount = Math.Min(commitment.Amount, commitment.RealisedAmount + realisedAmount);
                 if (commitment.Amount - commitment.RealisedAmount <= 0.000001m)
