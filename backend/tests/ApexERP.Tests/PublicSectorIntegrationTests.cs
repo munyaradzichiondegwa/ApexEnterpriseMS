@@ -3743,6 +3743,14 @@ namespace ApexERP.Tests
                 amendmentProposal.Id, true, "Independent approval evidence checked.",
                 "AMENDMENT-REVIEW-AUTHORITY-001", amendmentReviewerId, "contract-amendment-review-001");
             Assert.Equal(amendmentReview.Id, amendmentReviewRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewContractAmendmentAsync(companyId, tenderId,
+                    amendmentProposal.Id, true, "Independent approval evidence checked.",
+                    "AMENDMENT-REVIEW-AUTHORITY-001", Guid.NewGuid(), "contract-amendment-review-001"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewContractAmendmentAsync(companyId, tenderId,
+                    amendmentProposal.Id, false, "Changed decision on retry.",
+                    "AMENDMENT-REVIEW-AUTHORITY-001", amendmentReviewerId, "contract-amendment-review-001"));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 publicationService.ExecuteContractAmendmentAsync(companyId, tenderId, amendmentProposal.Id,
@@ -3759,6 +3767,16 @@ namespace ApexERP.Tests
                 "SIGNED-AMENDMENT-001", "Authorised Signatory", "Accounting Officer",
                 "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentExecutorId, "contract-amendment-execute-001");
             Assert.Equal(amendmentExecution.Id, amendmentExecutionRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ExecuteContractAmendmentAsync(companyId, tenderId, amendmentProposal.Id,
+                    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "SIGNED-AMENDMENT-001", "Authorised Signatory", "Accounting Officer",
+                    "AMENDMENT-SIGNATORY-AUTHORITY-001", Guid.NewGuid(), "contract-amendment-execute-001"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ExecuteContractAmendmentAsync(companyId, tenderId, amendmentProposal.Id,
+                    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "CHANGED-SIGNED-AMENDMENT", "Authorised Signatory", "Accounting Officer",
+                    "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentExecutorId, "contract-amendment-execute-001"));
             var amendmentProposalLateRetry = await publicationService.ProposeContractAmendmentAsync(companyId, tenderId,
                 executedContract.Id, "AMEND-2027-001", "Approved scope and term extension",
                 "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
