@@ -232,3 +232,26 @@ The following feature-branch checks are retained as historical evidence only. Th
 - **Commitment-ledger EF drift correction (3 December 2026):** CI identified the convention-created `IX_CommitmentLedgerEntries_CommitmentId` foreign-key index as missing from the migration and model snapshot. Added the index to the migration and snapshot; the existing unique `(CompanyId, CommitmentId, Sequence)` index remains in place. Verification is running in GitHub Actions run #1785. Do not treat migration readiness as passed until drift, clean install and hardening steps complete.
 
 - **Commitment-ledger verification (3 December 2026):** First complete backend execution reached 491 tests: 476 passed, 15 failed. The failures identified regression issues in company base-currency lookup under the tenant EF filter, AP validation ordering for deliberately empty-line negative tests, missing authenticated actor context in older public-sector integration fixtures, and a legacy AP-linked PO fixture without its now-required currency. Corrected the company lookup to use the exact company ID while retaining database RLS, restored PO currency validation precedence, supplied authenticated actors in the affected tests, and set the AP-linked fixture's immutable currency. The standstill date assertion now uses a deterministic 2 December 2026 clock. Run #1792 is verifying the correction set; this area remains unverified until backend and migration jobs pass.
+## Procurement change-order orchestration — verified 3 December 2026
+
+This section supersedes the earlier entries above that describe PO change-order execution and amendment-to-commitment orchestration as outstanding.
+
+- Implemented the end-to-end one-contract/one-PO change-order lifecycle in ProcurementLifecycleService: proposal, independent review, signed execution, append-only lifecycle events and audit records.
+- A proposal is bound to the latest executed contract amendment and an independently accepted contract-to-PO link. It snapshots the PO header, complete line schedule, vendor, fund centre, currency, commitment amount/realised amount and line hash.
+- Existing PO lines must be supplied exactly once. Item identity is retained; received quantities cannot be reduced; a received line cannot be repriced; new lines must reference active company inventory items at review and execution; revised PO total must reconcile to the amendment value and cannot fall below realised AP expenditure.
+- Review is independent of the proposer, original contract executor, contract-link proposer/reviewer and amendment proposer/reviewer/executor. Execution is a further actor, independent of all prior actors, and requires the exact reviewed SHA-256 digest, signed instrument evidence and signatory/authority evidence.
+- Execution revalidates under the existing budget → PO → commitment advisory locks, then applies PO header/line changes and the signed commitment adjustment inside one outer database transaction. Failed budget override and stale snapshots leave the commitment and PO unchanged.
+- Positive increases above available budget require an exact, independently approved PublicSectorBudgetOverride workflow for the same PO, fund centre, executor, delta and reason. Successful increases and reductions append signed Adjusted ledger entries; realised AP expenditure is preserved.
+- Idempotency is actor and signed-instrument-payload bound. PostgreSQL concurrency coverage verifies that concurrent same-key execution attempts create one execution event and one commitment movement.
+- Added eight PostgreSQL integration tests in ProcurementChangeOrderIntegrationTests: successful atomic execution/replay; failed override rollback; exact approved override success; received-line repricing/quantity restrictions; concurrent execution; stale PO snapshot; realised-AP floor; and original contract executor segregation.
+- Added public-sector lifecycle UI actions and frontend source-event mapping/tests for proposal, review and execution. The operational interface remains JSON-backed rather than guided field-by-field forms.
+- The workflow does not create a payment schedule or GL journal. It supports one contract linked to one PO; multi-PO allocation remains unsupported. Legal variation grounds/thresholds, formal delegation-register validation, cryptographic signatory verification, provider-verified performance security and external PRAZ/e-GP integration remain external/legal acceptance gates.
+
+**GitHub Actions run #1822 passed on commit `1a2a4307bd97e738c1fc974843031f9852d79090`:**
+- Backend build and **499/499 unit/PostgreSQL integration tests passed**.
+- Frontend typecheck, tests, production build and dependency audits passed.
+- EF model/migration drift check and clean PostgreSQL database installation passed.
+- Hardening scripts were idempotent; least-privilege runtime role and API boot with RLS passed.
+- Backup/restore round-trip and RLS rollback verification passed.
+
+PR #28 remains draft and unmerged. `main` remains unchanged.
