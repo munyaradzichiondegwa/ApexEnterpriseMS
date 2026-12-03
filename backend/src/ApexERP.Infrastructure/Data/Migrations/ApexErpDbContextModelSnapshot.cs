@@ -2861,6 +2861,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
+                    b.HasIndex("CommitmentId");
                     b.HasIndex("CompanyId", "CommitmentId", "Sequence").IsUnique()
                         .HasDatabaseName("UX_CommitmentLedgerEntry_Sequence");
                     b.ToTable("CommitmentLedgerEntries", t =>
