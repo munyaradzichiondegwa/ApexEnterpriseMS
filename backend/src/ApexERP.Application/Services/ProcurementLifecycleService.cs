@@ -879,7 +879,7 @@ public sealed class ProcurementLifecycleService
                 "ProcurementContractPurchaseOrderLinkProposed", payload, proposerId, idempotencyKey, token);
             _audit.Record(companyId, proposerId, "Procurement.ContractPurchaseOrderLinkProposed",
                 "PublicSector", nameof(TenderNotice), tenderNoticeId, null,
-                new { row.Id, contractExecutionEventId, purchaseOrderId, commitment.Id, commitment.FundCentreId });
+                new { eventId = row.Id, contractExecutionEventId, purchaseOrderId, commitmentId = commitment.Id, fundCentreId = commitment.FundCentreId });
             await _db.SaveChangesAsync(token);
             return row;
         }, ct);
