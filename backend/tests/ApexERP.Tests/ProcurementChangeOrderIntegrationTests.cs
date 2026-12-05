@@ -217,7 +217,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
-            createChangeOrderProposal: false, addPartialReceipt: true);
+            createChangeOrderProposal: false, addPartialReceipt: true, receiptQuantity: 7m);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
@@ -689,7 +689,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var receiptLine = await scenario.Context.GoodsReceiptLines.SingleAsync();
         await new ModifiedCashGoodsReceiptAcceptanceService(
             scenario.Context, new AuditService(scenario.Context)).AcceptAsync(
-                scenario.CompanyId, receiptLine.Id, 5m, 0m,
+                scenario.CompanyId, receiptLine.Id, receiptLine.QuantityReceived, 0m,
                 "INDEPENDENT-INSPECTION-ACCEPTANCE-001", receiptAcceptor);
 
         var supplier = new Supplier
@@ -721,7 +721,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-CERT-001", "Accepted goods delivery",
-            50m, "USD", new DateOnly(2027, 1, 15), milestonePreparer, "milestone-cert-propose");
+            70m, "USD", new DateOnly(2027, 1, 15), milestonePreparer, "milestone-cert-propose");
         await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
             "Delivery evidence and AP claim reconciled", "AUTH-MILESTONE-CERT-REVIEW",
@@ -738,14 +738,42 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Equal(certified.Id, replay.Id);
         var milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
             scenario.CompanyId, scenario.TenderNoticeId));
-        Assert.Equal("Certified", milestone.Status);
-        Assert.Equal(invoice.Id, milestone.ApInvoiceId);
+        Assert.Equal("PartiallyCertified", milestone.Status);
+        Assert.Equal(new[] { invoice.Id }, milestone.ApInvoiceIds);
         Assert.Equal(50m, milestone.CertifiedAmount);
+
+        var secondInvoice = new ApInvoice
+        {
+            CompanyId = scenario.CompanyId, InvoiceNo = "PINV-MILESTONE-002",
+            SupplierId = supplier.Id, InvoiceDate = new DateTime(2026, 12, 13),
+            DueDate = new DateTime(2027, 1, 12), Currency = "USD", ExchangeRate = 1m,
+            Subtotal = 20m, Total = 20m, Outstanding = 20m, Status = InvoiceStatus.Posted,
+            PurchaseOrderId = scenario.PurchaseOrderId, MatchStatus = "Matched",
+            CreatedBy = invoicePreparer
+        };
+        scenario.Context.ApInvoices.Add(secondInvoice);
+        scenario.Context.ApInvoiceLines.Add(new ApInvoiceLine
+        {
+            ApInvoiceId = secondInvoice.Id, Description = "Remaining accepted goods",
+            InventoryItemId = scenario.InventoryItemId, Quantity = 2m, UnitCost = 10m,
+            LineSubtotal = 20m, LineTotal = 20m, GlAccountId = expenseAccountId
+        });
+        await scenario.Context.SaveChangesAsync();
+        var secondCertification = await scenario.Lifecycle.CertifyPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, secondInvoice.Id,
+            "PAYMENT-CERTIFICATE-EVIDENCE-002", certifier, "milestone-certify-002");
+        Assert.Equal("ProcurementPaymentMilestoneCertified", secondCertification.EventType);
+
+        milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
+            scenario.CompanyId, scenario.TenderNoticeId));
+        Assert.Equal("Certified", milestone.Status);
+        Assert.Equal(new[] { invoice.Id, secondInvoice.Id }, milestone.ApInvoiceIds);
+        Assert.Equal(70m, milestone.CertifiedAmount);
 
         var secondProposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-CERT-002", "Second accepted goods delivery",
-            50m, "USD", new DateOnly(2027, 2, 15), Guid.NewGuid(), "milestone-cert-propose-002");
+            30m, "USD", new DateOnly(2027, 2, 15), Guid.NewGuid(), "milestone-cert-propose-002");
         await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, secondProposal.Id, true,
             "Second tranche approved", "AUTH-MILESTONE-CERT-REVIEW-002",
@@ -777,7 +805,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
     private static async Task<Scenario> CreateScenarioAsync(
         TestDb db, decimal appropriationAmount, bool createChangeOrderProposal,
         bool addPartialReceipt = false, decimal revisedContractValue = 120m,
-        decimal realisedAmount = 0m, bool reviewContractPoLink = true, bool createAmendment = true)
+        decimal realisedAmount = 0m, bool reviewContractPoLink = true, bool createAmendment = true, decimal receiptQuantity = 5m)
     {
         var companyId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
@@ -958,12 +986,12 @@ public sealed class ProcurementChangeOrderIntegrationTests
             receipt.Lines.Add(new GoodsReceiptLine
             {
                 PurchaseOrderLineId = poLineId, InventoryItemId = inventoryItemId,
-                QuantityReceived = 5m, UnitCost = 10m,
+                QuantityReceived = receiptQuantity, UnitCost = 10m,
                 CreatedBy = Guid.NewGuid()
             });
             context.GoodsReceipts.Add(receipt);
             var line = await context.PurchaseOrderLines.SingleAsync(x => x.Id == poLineId);
-            line.QuantityReceived = 5m;
+            line.QuantityReceived = receiptQuantity;
             po.Status = PurchaseOrderStatus.Partial;
             await context.SaveChangesAsync();
         }
