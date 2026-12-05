@@ -430,6 +430,53 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Contains(refreshedEvents, x => x.Id == nextAmendment.Id);
     }
 
+    [PostgresFact]
+    public async Task Award_publication_review_rejects_both_award_decision_maker_and_publication_recorder()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, reviewContractPoLink: false);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var award = events.Single(x => x.EventType == "TenderAwardFinalised");
+        var publicationActor = Guid.NewGuid();
+        var publication = await scenario.Lifecycle.RecordAwardPublicationAsync(
+            scenario.CompanyId, scenario.TenderNoticeId,
+            new DateTime(2027, 1, 3, 10, 0, 0, DateTimeKind.Utc),
+            "Official website", "AWARD-PUBLICATION-CO-001",
+            "PUBLICATION-EVIDENCE-CO-001", new string('e', 64),
+            "https://example.invalid/award/CO-001", true,
+            new DateTime(2027, 1, 3, 11, 0, 0, DateTimeKind.Utc),
+            "AUTHORITY-SUBMISSION-CO-001", "AUTHORITY-RECEIPT-CO-001",
+            publicationActor, "award-publication-co-001");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewAwardPublicationAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, publication.Id, true,
+                "Publication evidence checked", "REVIEW-AUTHORITY-EVIDENCE-001",
+                award.ActorId, "award-publication-review-award-actor"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewAwardPublicationAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, publication.Id, true,
+                "Publication evidence checked", "REVIEW-AUTHORITY-EVIDENCE-002",
+                publicationActor, "award-publication-review-publication-actor"));
+
+        var reviewer = Guid.NewGuid();
+        var review = await scenario.Lifecycle.ReviewAwardPublicationAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, publication.Id, true,
+            "Publication and Authority-copy evidence independently verified",
+            "REVIEW-AUTHORITY-EVIDENCE-003", reviewer,
+            "award-publication-review-independent");
+        Assert.Equal("ProcurementAwardPublicationReviewed", review.EventType);
+        Assert.Equal(reviewer, review.ActorId);
+        var status = await scenario.Lifecycle.GetAwardPublicationStatusAsync(
+            scenario.CompanyId, scenario.TenderNoticeId);
+        Assert.True(status.PublicationRecorded);
+        Assert.True(status.IndependentlyReviewed);
+        Assert.True(status.ReviewAccepted);
+        Assert.True(status.IsLate);
+        Assert.True(status.IsComplete);
+    }
+
     private sealed record Scenario(
         ApexErpDbContext Context,
         ProcurementLifecycleService Lifecycle,
