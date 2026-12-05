@@ -1149,6 +1149,12 @@ public sealed class ProcurementLifecycleService
                 contractCurrency = originalContract.Currency;
             }
 
+            var originalContractEventForSeparation = events.Single(x => x.Id == originalContractExecutionEventId);
+            var contractDraftEvent = events.Single(x => x.Id == originalContract.ContractDraftEventId);
+            var performanceSecurityEvent = events.Single(x => x.Id == originalContract.PerformanceSecurityEventId);
+            if (actorId == contractDraftEvent.ActorId || actorId == performanceSecurityEvent.ActorId)
+                throw new InvalidOperationException("The milestone preparer must be independent of the contract draft preparer and performance-security verifier.");
+
             var linkEvent = events.SingleOrDefault(x =>
                 x.Id == acceptedLinkProposalEventId && x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
                 ?? throw new InvalidOperationException("The accepted contract-to-PO link proposal was not found.");
@@ -2092,6 +2098,28 @@ public sealed class ProcurementLifecycleService
             else if (events.Any(x => x.EventType == "ProcurementContractAmendmentExecuted" &&
                 JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)?.OriginalContractExecutionEventId == contractBasisEvent.Id))
                 throw new InvalidOperationException("A later executed amendment exists; review must use a milestone proposal based on the latest contract terms.");
+            ContractExecutedPayload originalContractForReview;
+            if (contractBasisEvent.EventType == "ProcurementContractAmendmentExecuted")
+            {
+                var amendmentForReview = JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(
+                    contractBasisEvent.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The executed amendment snapshot is invalid.");
+                var originalExecutionForReview = events.Single(x => x.Id == amendmentForReview.OriginalContractExecutionEventId);
+                originalContractForReview = JsonSerializer.Deserialize<ContractExecutedPayload>(
+                    originalExecutionForReview.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The original contract snapshot is invalid.");
+            }
+            else
+            {
+                originalContractForReview = JsonSerializer.Deserialize<ContractExecutedPayload>(
+                    contractBasisEvent.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The executed contract snapshot is invalid.");
+            }
+            var draftEventForReview = events.Single(x => x.Id == originalContractForReview.ContractDraftEventId);
+            var securityEventForReview = events.Single(x => x.Id == originalContractForReview.PerformanceSecurityEventId);
+            if (reviewerId == draftEventForReview.ActorId || reviewerId == securityEventForReview.ActorId)
+                throw new InvalidOperationException("The milestone reviewer must be independent of the contract draft preparer and performance-security verifier.");
+
             var review = await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementPaymentMilestoneReviewed", reviewPayload, reviewerId, idempotencyKey, token);
             _audit.Record(companyId, reviewerId, "Procurement.PaymentMilestoneReviewed", "PublicSector",
