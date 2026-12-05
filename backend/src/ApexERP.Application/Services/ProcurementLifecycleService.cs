@@ -1885,13 +1885,14 @@ public sealed class ProcurementLifecycleService
             var proposal = JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(
                 proposalEvent.PayloadJson, JsonOptions);
             if (proposal?.PurchaseOrderId != purchaseOrderId) continue;
-            var review = await _db.ProcurementLifecycleEvents.FirstOrDefaultAsync(x =>
+            var reviews = await _db.ProcurementLifecycleEvents.Where(x =>
                 x.CompanyId == companyId && x.TenderNoticeId == proposalEvent.TenderNoticeId &&
-                x.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
-                x.PayloadJson.Contains(proposalEvent.Id.ToString()), ct);
+                x.EventType == "ProcurementContractPurchaseOrderLinkReviewed").ToListAsync(ct);
+            var review = reviews.FirstOrDefault(x =>
+                JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEvent.Id);
             if (review == null) continue;
             var decision = JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(review.PayloadJson, JsonOptions);
-            if (decision?.ProposalEventId == proposalEvent.Id && decision.Accepted) return true;
+            if (decision?.Accepted == true) return true;
         }
         return false;
     }
