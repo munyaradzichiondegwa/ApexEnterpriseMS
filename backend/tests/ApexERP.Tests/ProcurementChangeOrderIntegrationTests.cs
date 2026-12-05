@@ -524,6 +524,135 @@ public sealed class ProcurementChangeOrderIntegrationTests
             x.CompanyId == overdueScenario.CompanyId).ToListAsync());
     }
 
+
+    [PostgresFact]
+    public async Task Payment_milestone_proposal_is_idempotent_and_appears_in_contract_schedule()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false);
+        var actor = Guid.NewGuid();
+        var due = new DateOnly(2027, 2, 1);
+        var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.LinkProposalEventId, "MILESTONE-001", "Delivery and acceptance tranche",
+            60m, "USD", due, actor, "milestone-propose-001");
+        var replay = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.LinkProposalEventId, "MILESTONE-001", "Delivery and acceptance tranche",
+            60m, "USD", due, actor, "milestone-propose-001");
+
+        Assert.Equal(proposal.Id, replay.Id);
+        var milestones = await scenario.Lifecycle.GetPaymentMilestonesAsync(
+            scenario.CompanyId, scenario.TenderNoticeId);
+        var milestone = Assert.Single(milestones);
+        Assert.Equal(proposal.Id, milestone.ProposalEventId);
+        Assert.Equal("MILESTONE-001", milestone.MilestoneReference);
+        Assert.Equal(60m, milestone.Amount);
+        Assert.Equal("USD", milestone.Currency);
+        Assert.Equal("PendingReview", milestone.Status);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        Assert.Single(events.Where(x => x.EventType == "ProcurementPaymentMilestoneProposed"));
+    }
+
+    [PostgresFact]
+    public async Task Payment_milestone_schedule_reserves_pending_proposals_and_rejects_overcommitment()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false);
+        var actor = Guid.NewGuid();
+        await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.LinkProposalEventId, "MILESTONE-RESERVED", "First tranche",
+            80m, "USD", new DateOnly(2027, 2, 1), actor, "milestone-reserve-001");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ProposePaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+                scenario.LinkProposalEventId, "MILESTONE-OVER", "Excess tranche",
+                21m, "USD", new DateOnly(2027, 3, 1), Guid.NewGuid(), "milestone-over-001"));
+        Assert.Contains("remaining contract/PO schedule capacity", ex.Message);
+        Assert.Equal(80m, (await scenario.Lifecycle.GetPaymentMilestonesAsync(
+            scenario.CompanyId, scenario.TenderNoticeId)).Sum(x => x.Amount));
+    }
+
+    [PostgresFact]
+    public async Task Payment_milestone_requires_independent_one_time_review()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false);
+        var preparer = Guid.NewGuid();
+        var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.LinkProposalEventId, "MILESTONE-REVIEW", "Reviewed tranche",
+            100m, "USD", new DateOnly(2027, 2, 1), preparer, "milestone-review-propose");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewPaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+                "Approved", "AUTH-MILESTONE-REVIEW", preparer, "milestone-review-self"));
+
+        var reviewer = Guid.NewGuid();
+        var review = await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+            "Contract value and PO schedule reconciled", "AUTH-MILESTONE-REVIEW",
+            reviewer, "milestone-review-001");
+        Assert.Equal("ProcurementPaymentMilestoneReviewed", review.EventType);
+        Assert.Equal(reviewer, review.ActorId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewPaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+                "Second approval", "AUTH-MILESTONE-REVIEW-2",
+                Guid.NewGuid(), "milestone-review-002"));
+        Assert.Equal("Approved", Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
+            scenario.CompanyId, scenario.TenderNoticeId)).Status);
+    }
+
+    [PostgresFact]
+    public async Task Rejected_payment_milestone_does_not_consume_contract_schedule_capacity()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false);
+        var proposer = Guid.NewGuid();
+        var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.LinkProposalEventId, "MILESTONE-REJECTED", "Rejected tranche",
+            80m, "USD", new DateOnly(2027, 2, 1), proposer, "milestone-reject-propose");
+        await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, false,
+            "Unsupported deliverable", "AUTH-MILESTONE-REJECT",
+            Guid.NewGuid(), "milestone-reject-review");
+
+        var replacement = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.LinkProposalEventId, "MILESTONE-REPLACEMENT", "Replacement tranche",
+            100m, "USD", new DateOnly(2027, 3, 1), Guid.NewGuid(), "milestone-replacement");
+        Assert.NotEqual(proposal.Id, replacement.Id);
+        var milestones = await scenario.Lifecycle.GetPaymentMilestonesAsync(
+            scenario.CompanyId, scenario.TenderNoticeId);
+        Assert.Equal(new[] { "Rejected", "PendingReview" }, milestones.Select(x => x.Status).OrderBy(x => x));
+    }
+
+    [PostgresFact]
+    public async Task Payment_milestone_cannot_be_certified_before_accepted_review()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false);
+        var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.LinkProposalEventId, "MILESTONE-NO-CERT", "Unreviewed tranche",
+            100m, "USD", new DateOnly(2027, 2, 1), Guid.NewGuid(), "milestone-no-cert-propose");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.CertifyPaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, Guid.NewGuid(),
+                "CERTIFICATION-EVIDENCE-001", Guid.NewGuid(), "milestone-no-certify"));
+        Assert.Contains("not been independently reviewed", ex.Message);
+    }
+
     private sealed record Scenario(
         ApexErpDbContext Context,
         ProcurementLifecycleService Lifecycle,
