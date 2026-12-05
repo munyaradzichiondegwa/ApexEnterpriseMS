@@ -1798,6 +1798,77 @@ public sealed class ProcurementLifecycleService
         }, ct);
     }
 
+    /// <summary>Records independent evidence that one executed contract-payment milestone has been achieved and accepted.</summary>
+    public Task<ProcurementLifecycleEvent> AcceptContractPaymentMilestoneAsync(
+        Guid companyId, Guid tenderNoticeId, Guid scheduleProposalEventId, int milestoneSequence,
+        string acceptanceEvidenceReference, string acceptanceReason,
+        string reviewerAuthorityEvidenceReference, Guid accepterId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (scheduleProposalEventId == Guid.Empty || milestoneSequence < 1 ||
+            string.IsNullOrWhiteSpace(acceptanceEvidenceReference) ||
+            string.IsNullOrWhiteSpace(acceptanceReason) ||
+            string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) ||
+            accepterId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The executed schedule, milestone sequence, acceptance evidence, reason, authority evidence, independent accepter and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var snapshot = await ValidateContractPaymentScheduleSnapshotAsync(
+                companyId, tenderNoticeId, scheduleProposalEventId, token);
+            var proposal = snapshot.Payload;
+            var proposalEvent = snapshot.ProposalEvent;
+            var executionEvent = snapshot.Events.SingleOrDefault(x =>
+                x.EventType == "ProcurementContractPaymentScheduleExecuted" &&
+                JsonSerializer.Deserialize<ContractPaymentScheduleExecutedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == scheduleProposalEventId)
+                ?? throw new InvalidOperationException("The payment schedule must be independently reviewed and executed before milestone acceptance.");
+            var milestone = proposal.Milestones.SingleOrDefault(x => x.Sequence == milestoneSequence)
+                ?? throw new InvalidOperationException("The requested milestone does not exist in the executed payment schedule.");
+            var reviewEvent = snapshot.Events.SingleOrDefault(x =>
+                x.EventType == "ProcurementContractPaymentScheduleReviewed" &&
+                JsonSerializer.Deserialize<ContractPaymentScheduleReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == scheduleProposalEventId)
+                ?? throw new InvalidOperationException("The payment schedule has no independent review.");
+            var review = JsonSerializer.Deserialize<ContractPaymentScheduleReviewPayload>(reviewEvent.PayloadJson, JsonOptions)!;
+            if (!review.Accepted)
+                throw new InvalidOperationException("A rejected payment schedule cannot have an accepted milestone.");
+
+            var excludedActors = snapshot.ExcludedActors;
+            excludedActors.Add(proposalEvent.ActorId);
+            excludedActors.Add(reviewEvent.ActorId);
+            excludedActors.Add(executionEvent.ActorId);
+            if (excludedActors.Contains(accepterId))
+                throw new InvalidOperationException("Milestone acceptance must be performed by an actor independent of the contract, financial-link, schedule proposer, reviewer and executor.");
+
+            var payload = new ContractPaymentMilestoneAcceptedPayload(1, scheduleProposalEventId,
+                executionEvent.Id, milestoneSequence, milestone.Amount, proposal.Currency,
+                NormaliseUtc(_utcNow()), acceptanceEvidenceReference.Trim(),
+                acceptanceReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            var prior = snapshot.Events.SingleOrDefault(x =>
+                x.EventType == "ProcurementContractPaymentMilestoneAccepted" &&
+                JsonSerializer.Deserialize<ContractPaymentMilestoneAcceptedPayload>(x.PayloadJson, JsonOptions) is { } stored &&
+                stored.ScheduleProposalEventId == scheduleProposalEventId &&
+                stored.MilestoneSequence == milestoneSequence);
+            if (prior != null)
+            {
+                var stored = JsonSerializer.Deserialize<ContractPaymentMilestoneAcceptedPayload>(prior.PayloadJson, JsonOptions)!;
+                var requested = payload with { AcceptedAtUtc = stored.AcceptedAtUtc };
+                if (prior.IdempotencyKey != idempotencyKey || prior.ActorId != accepterId ||
+                    JsonSerializer.Serialize(stored) != JsonSerializer.Serialize(requested))
+                    throw new InvalidOperationException("This milestone already has an acceptance decision; retries must exactly match the original accepter and evidence.");
+                return prior;
+            }
+
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementContractPaymentMilestoneAccepted", payload, accepterId, idempotencyKey, token);
+            _audit.Record(companyId, accepterId, "Procurement.ContractPaymentMilestoneAccepted",
+                "PublicSector", nameof(TenderNotice), tenderNoticeId, null,
+                new { EventId = row.Id, scheduleProposalEventId, milestoneSequence, milestone.Amount, proposal.Currency });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
     private async Task<(IReadOnlyList<ProcurementLifecycleEvent> Events,
         ProcurementLifecycleEvent ProposalEvent, ContractPaymentScheduleProposalPayload Payload,
         HashSet<Guid> ExcludedActors)> ValidateContractPaymentScheduleSnapshotAsync(
@@ -2154,7 +2225,12 @@ public sealed class ProcurementLifecycleService
         string ApprovalAuthorityEvidenceReference, IReadOnlyList<ContractPaymentMilestonePayload> Milestones);
     private sealed record ContractPaymentScheduleReviewPayload(int SchemaVersion, Guid ProposalEventId,
         bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
-    private sealed record ContractPaymentScheduleExecutedPayload(int SchemaVersion, Guid ProposalEventId,
+    private sealed record ContractPaymentMilestoneAcceptedPayload(int SchemaVersion,
+        Guid ScheduleProposalEventId, Guid ScheduleExecutionEventId, int MilestoneSequence,
+        decimal AcceptedAmount, string Currency, DateTime AcceptedAtUtc,
+        string AcceptanceEvidenceReference, string AcceptanceReason,
+        string ReviewerAuthorityEvidenceReference);
+        private sealed record ContractPaymentScheduleExecutedPayload(int SchemaVersion, Guid ProposalEventId,
         string ExecutedScheduleSha256, string SignedScheduleEvidenceReference, string SignatoryName,
         string SignatoryRole, string SignatoryAuthorityEvidenceReference);
 
