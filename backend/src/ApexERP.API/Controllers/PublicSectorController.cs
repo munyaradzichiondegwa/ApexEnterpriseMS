@@ -131,6 +131,15 @@ namespace ApexERP.API.Controllers
         string DocumentSha256, string ApprovalAuthorityEvidenceReference, string IdempotencyKey);
     public record ReviewPurchaseOrderChangeOrder(Guid ProposalEventId, bool Accepted,
         string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record ProposeContractPaymentSchedule(Guid ContractExecutionEventId, Guid AcceptedLinkProposalEventId,
+        IReadOnlyCollection<ProcurementPaymentMilestone> Milestones, string Reason, string ScheduleDocumentSha256,
+        string ApprovalAuthorityEvidenceReference, string IdempotencyKey);
+    public record ReviewContractPaymentSchedule(Guid ProposalEventId, bool Accepted, string ReviewReason,
+        string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record ExecuteContractPaymentSchedule(Guid ProposalEventId, string ExecutedScheduleSha256,
+        string SignedScheduleEvidenceReference, string SignatoryName, string SignatoryRole,
+        string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
+
     public record ExecutePurchaseOrderChangeOrder(Guid ProposalEventId, string ExecutedDocumentSha256,
         string SignedChangeOrderEvidenceReference, string SignatoryName, string SignatoryRole,
         string SignatoryAuthorityEvidenceReference, Guid? BudgetOverrideWorkflowId, string IdempotencyKey);
@@ -1454,6 +1463,50 @@ namespace ApexERP.API.Controllers
                     req.ProposalEventId, req.ExecutedDocumentSha256, req.SignedChangeOrderEvidenceReference,
                     req.SignatoryName, req.SignatoryRole, req.SignatoryAuthorityEvidenceReference,
                     req.BudgetOverrideWorkflowId, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/payment-schedules/propose")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposeContractPaymentSchedule(Guid id,
+            ProposeContractPaymentSchedule req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposeContractPaymentScheduleAsync(CompanyId, id,
+                    req.ContractExecutionEventId, req.AcceptedLinkProposalEventId, req.Milestones,
+                    req.Reason, req.ScheduleDocumentSha256, req.ApprovalAuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/payment-schedules/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewContractPaymentSchedule(Guid id,
+            ReviewContractPaymentSchedule req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewContractPaymentScheduleAsync(CompanyId, id,
+                    req.ProposalEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/payment-schedules/execute")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ExecuteContractPaymentSchedule(Guid id,
+            ExecuteContractPaymentSchedule req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ExecuteContractPaymentScheduleAsync(CompanyId, id,
+                    req.ProposalEventId, req.ExecutedScheduleSha256, req.SignedScheduleEvidenceReference,
+                    req.SignatoryName, req.SignatoryRole, req.SignatoryAuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
