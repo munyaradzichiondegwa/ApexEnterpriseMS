@@ -632,7 +632,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.NotEqual(proposal.Id, replacement.Id);
         var milestones = await scenario.Lifecycle.GetPaymentMilestonesAsync(
             scenario.CompanyId, scenario.TenderNoticeId);
-        Assert.Equal(new[] { "Rejected", "PendingReview" }, milestones.Select(x => x.Status).OrderBy(x => x));
+        Assert.Equal(new[] { "PendingReview", "Rejected" }, milestones.Select(x => x.Status).OrderBy(x => x));
     }
 
     [PostgresFact]
