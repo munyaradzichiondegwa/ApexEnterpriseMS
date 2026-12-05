@@ -750,6 +750,16 @@ public sealed class ProcurementChangeOrderIntegrationTests
             "Delivery evidence and AP claim reconciled", "AUTH-MILESTONE-CERT-REVIEW",
             milestoneReviewer, "milestone-cert-review");
 
+        invoice.Total = 49m;
+        await scenario.Context.SaveChangesAsync();
+        var amountMismatch = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.CertifyPaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
+                "PAYMENT-CERTIFICATE-EVIDENCE-001", certifier, "milestone-certify-amount-mismatch"));
+        Assert.Contains("reconcile exactly", amountMismatch.Message);
+
+        invoice.Total = 50m;
+        await scenario.Context.SaveChangesAsync();
         var certified = await scenario.Lifecycle.CertifyPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
             "PAYMENT-CERTIFICATE-EVIDENCE-001", certifier, "milestone-certify-001");
