@@ -378,11 +378,12 @@ namespace ApexERP.Application.Services
 
             // Lock invoices first, then all affected POs in sorted order. This protects partial
             // settlements and serialises payment release against procurement PO/commitment changes.
-            foreach (var invoiceId in allocations.Keys.OrderBy(x => x))
+            var allocationInvoiceIds = allocations.Keys.ToArray();
+            foreach (var invoiceId in allocationInvoiceIds.OrderBy(x => x))
                 await _db.TryAcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", ct);
 
             var paymentPurchaseOrderIds = await _db.ApInvoices
-                .Where(x => x.CompanyId == companyId && allocations.Keys.Contains(x.Id) && x.PurchaseOrderId.HasValue)
+                .Where(x => x.CompanyId == companyId && allocationInvoiceIds.Contains(x.Id) && x.PurchaseOrderId.HasValue)
                 .Select(x => x.PurchaseOrderId!.Value)
                 .Distinct().OrderBy(x => x).ToListAsync(ct);
             foreach (var purchaseOrderId in paymentPurchaseOrderIds)
