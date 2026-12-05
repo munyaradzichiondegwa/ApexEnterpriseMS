@@ -12,7 +12,10 @@ namespace ApexERP.API.Controllers
 {
     public record CreateApInvoiceRequest(Guid SupplierId, DateTime InvoiceDate, string Currency, decimal ExchangeRate,
         List<ApInvoiceLineRequest> Lines, Guid? FundCentreId, Guid? GrantId, Guid? CommitmentId,
-        string? SupplierInvoiceNo = null, Guid? PurchaseOrderId = null);
+        string? SupplierInvoiceNo = null, Guid? PurchaseOrderId = null,
+        Guid? ProcurementPaymentScheduleProposalEventId = null,
+        int? ProcurementPaymentMilestoneSequence = null,
+        Guid? ProcurementPaymentMilestoneAcceptanceEventId = null);
     public record CreateSupplierRequest(string Code, string Name, string? Email, string? Phone, string? Currency, Guid? ApAccountId, string? VatNo,
         int PaymentTermsDays, bool WhtApplicable, decimal WhtRate, string? BankName = null, string? BankAccountNo = null, string? BankBranch = null);
     public record PostApInvoiceRequest(Guid ApControlAccountId, Guid VatInputAccountId, Guid WhtPayableAccountId);
@@ -91,7 +94,10 @@ namespace ApexERP.API.Controllers
                 }
 
                 var invoice = await _ap.CreateInvoiceAsync(CompanyId, req.SupplierId, req.InvoiceDate, req.Currency, req.ExchangeRate,
-                    req.Lines, req.FundCentreId, req.GrantId, req.CommitmentId, default, req.SupplierInvoiceNo, req.PurchaseOrderId);
+                    req.Lines, req.FundCentreId, req.GrantId, req.CommitmentId, default, req.SupplierInvoiceNo,
+                    req.PurchaseOrderId, req.ProcurementPaymentScheduleProposalEventId,
+                    req.ProcurementPaymentMilestoneSequence, req.ProcurementPaymentMilestoneAcceptanceEventId,
+                    UserId);
                 return Ok(invoice);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
