@@ -1960,6 +1960,8 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The original executed contract event is missing.");
             var originalContract = JsonSerializer.Deserialize<ContractExecutedPayload>(originalContractEvent.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The original contract snapshot is invalid.");
+            if (dueDate < originalContract.ContractStartDate || dueDate > amendment.RevisedContractEndDate)
+                throw new InvalidOperationException("The payment milestone due date must fall within the latest executed contract term.");
             if (actorId == amendmentEvent.ActorId || actorId == amendmentReview.Event.ActorId ||
                 actorId == amendmentProposal.ActorId || actorId == originalContractEvent.ActorId)
                 throw new InvalidOperationException("The milestone preparer must be independent of the contract and amendment preparers, reviewer and executor.");
@@ -1979,15 +1981,28 @@ public sealed class ProcurementLifecycleService
             if (actorId == linkEvent.ActorId || actorId == linkReview.Event.ActorId)
                 throw new InvalidOperationException("The milestone preparer must be independent of the contract-to-PO link preparer and reviewer.");
 
+            await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{link.PurchaseOrderId:N}", token);
             var po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
                 x.Id == link.PurchaseOrderId && x.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("The linked purchase order was not found in this company.");
+            await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{link.CommitmentId:N}", token);
+            var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                x.Id == link.CommitmentId && x.CompanyId == companyId, token)
+                ?? throw new InvalidOperationException("The linked PO commitment was not found in this company.");
+            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                ?? throw new InvalidOperationException("Company not found.");
             if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled))
                 throw new InvalidOperationException("Payment milestones require an approved, partially received or fulfilled purchase order.");
-            if (string.IsNullOrWhiteSpace(po.Currency) ||
+            if (po.VendorId != originalContract.WinningVendorId ||
+                po.Total != amendment.RevisedContractValue ||
+                commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != po.FundCentreId ||
+                commitment.Amount != po.Total || commitment.Status != CommitmentStatus.Active ||
+                commitment.RealisedAmount < 0m || commitment.RealisedAmount >= commitment.Amount ||
+                link.FundCentreId != po.FundCentreId ||
+                !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(po.Currency, normalisedCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(amendment.Currency, normalisedCurrency, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("The milestone currency must match both the immutable purchase-order currency and latest executed contract amendment currency.");
+                throw new InvalidOperationException("The approved PO, vendor, currency and active budget commitment must reconcile to the latest executed contract amendment before a payment milestone can be proposed.");
             var scheduleCeiling = Math.Min(amendment.RevisedContractValue, po.Total);
             var existingProposals = events.Where(x => x.EventType == "ProcurementPaymentMilestoneProposed")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PaymentMilestoneProposalPayload>(x.PayloadJson, JsonOptions)))
