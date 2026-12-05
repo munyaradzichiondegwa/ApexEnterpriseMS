@@ -727,6 +727,16 @@ public sealed class ProcurementChangeOrderIntegrationTests
             "Delivery evidence and AP claim reconciled", "AUTH-MILESTONE-CERT-REVIEW",
             milestoneReviewer, "milestone-cert-review");
 
+        var paymentAudit = new AuditService(scenario.Context);
+        var paymentService = new ApService(scenario.Context,
+            new GlPostingService(scenario.Context, paymentAudit, new JournalControlOptions()));
+        var paymentGate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            paymentService.PayAndAllocateAsync(scenario.CompanyId, supplier.Id,
+                new DateTime(2026, 12, 15), "USD", 50m, PaymentMethod.BankTransfer,
+                Guid.NewGuid(), Guid.NewGuid(),
+                new Dictionary<Guid, decimal> { [invoice.Id] = 50m }));
+        Assert.Contains("payment milestone", paymentGate.Message);
+
         var certified = await scenario.Lifecycle.CertifyPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
             "PAYMENT-CERTIFICATE-EVIDENCE-001", certifier, "milestone-certify-001");
