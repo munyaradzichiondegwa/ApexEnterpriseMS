@@ -710,6 +710,106 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Single(finalEvents.Where(x => x.EventType == "ProcurementContractPaymentMilestoneAccepted"));
     }
 
+    [PostgresFact]
+    public async Task Contract_linked_ap_invoice_requires_accepted_milestone_and_enforces_cumulative_schedule_limit_atomically()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, revisedContractValue: 100m);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var contractExecution = events.Single(x => x.EventType == "ProcurementContractExecuted");
+        var milestones = new[]
+        {
+            new ProcurementPaymentMilestone(1, "Mobilisation", 20m,
+                new DateOnly(2027, 1, 15), "Approved mobilisation plan"),
+            new ProcurementPaymentMilestone(2, "Delivery and acceptance", 80m,
+                new DateOnly(2027, 12, 31), "Independent goods receipt and technical acceptance")
+        };
+        var proposal = await scenario.Lifecycle.ProposeContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, contractExecution.Id,
+            scenario.LinkProposalEventId, milestones, "Payment against accepted deliverables",
+            new string('b', 64), "AUTH-AP-MILESTONE-001",
+            Guid.NewGuid(), "ap-milestone-schedule-propose");
+        var scheduleReviewer = Guid.NewGuid();
+        await scenario.Lifecycle.ReviewContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+            "Schedule independently reviewed", "AUTH-AP-MILESTONE-REVIEW",
+            scheduleReviewer, "ap-milestone-schedule-review");
+        await scenario.Lifecycle.ExecuteContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, new string('b', 64),
+            "SIGNED-AP-MILESTONE-SCHEDULE", "Accounting Officer", "Accounting Officer",
+            "AUTH-AP-MILESTONE-SIGN", Guid.NewGuid(), "ap-milestone-schedule-execute");
+        var acceptance = await scenario.Lifecycle.AcceptContractPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, 1,
+            "GRN-MILESTONE-ACCEPTANCE-001", "Mobilisation deliverable independently verified",
+            "AUTH-AP-MILESTONE-ACCEPT", Guid.NewGuid(), "ap-milestone-accept");
+
+        var supplier = new Supplier
+        {
+            CompanyId = scenario.CompanyId, Code = "MILESTONE-SUPPLIER",
+            Name = "Milestone Supplier", Currency = "USD", IsActive = true
+        };
+        scenario.Context.Suppliers.Add(supplier);
+        await scenario.Context.SaveChangesAsync();
+        var audit = new AuditService(scenario.Context);
+        var gl = new GlPostingService(scenario.Context, audit, new JournalControlOptions());
+        var ap = new ApService(scenario.Context, gl, null,
+            new PublicSectorService(scenario.Context, audit), scenario.Lifecycle);
+        var expenseAccountId = await scenario.Context.GlAccounts
+            .Where(x => x.CompanyId == scenario.CompanyId && x.Code == "5000")
+            .Select(x => x.Id).SingleAsync();
+        var invoiceLines = new[]
+        {
+            new ApInvoiceLineRequest("Accepted mobilisation milestone", 1m, 15m,
+                null, expenseAccountId)
+        };
+
+        Assert.True(await scenario.Lifecycle.RequiresPaymentMilestoneLinkAsync(
+            scenario.CompanyId, scenario.PurchaseOrderId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ap.CreateInvoiceAsync(scenario.CompanyId, supplier.Id, new DateTime(2027, 1, 15),
+                "USD", 1m, invoiceLines, purchaseOrderId: scenario.PurchaseOrderId));
+        Assert.Empty(await scenario.Context.ApInvoices.Where(x =>
+            x.CompanyId == scenario.CompanyId).ToListAsync());
+
+        var preparer = Guid.NewGuid();
+        var invoice = await ap.CreateInvoiceAsync(scenario.CompanyId, supplier.Id,
+            new DateTime(2027, 1, 15), "USD", 1m, invoiceLines,
+            purchaseOrderId: scenario.PurchaseOrderId,
+            procurementPaymentScheduleProposalEventId: proposal.Id,
+            procurementPaymentMilestoneSequence: 1,
+            procurementPaymentMilestoneAcceptanceEventId: acceptance.Id,
+            invoicePreparerId: preparer);
+        Assert.Equal(InvoiceStatus.Draft, invoice.Status);
+        Assert.Equal(15m, invoice.Subtotal);
+
+        var linkEvents = await scenario.Context.ProcurementLifecycleEvents.Where(x =>
+            x.CompanyId == scenario.CompanyId &&
+            x.EventType == "ProcurementPaymentMilestoneInvoiceLinked").ToListAsync();
+        Assert.Single(linkEvents);
+        Assert.Contains(invoice.Id.ToString(), linkEvents.Single().PayloadJson);
+
+        var overLimitLines = new[]
+        {
+            new ApInvoiceLineRequest("Excess mobilisation amount", 1m, 6m,
+                null, expenseAccountId)
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ap.CreateInvoiceAsync(scenario.CompanyId, supplier.Id,
+                new DateTime(2027, 1, 16), "USD", 1m, overLimitLines,
+                purchaseOrderId: scenario.PurchaseOrderId,
+                procurementPaymentScheduleProposalEventId: proposal.Id,
+                procurementPaymentMilestoneSequence: 1,
+                procurementPaymentMilestoneAcceptanceEventId: acceptance.Id,
+                invoicePreparerId: Guid.NewGuid()));
+
+        Assert.Single(await scenario.Context.ApInvoices.Where(x =>
+            x.CompanyId == scenario.CompanyId).ToListAsync());
+        Assert.Single(await scenario.Context.ProcurementLifecycleEvents.Where(x =>
+            x.CompanyId == scenario.CompanyId &&
+            x.EventType == "ProcurementPaymentMilestoneInvoiceLinked").ToListAsync());
+    }
+
     private sealed record Scenario(
         ApexErpDbContext Context,
         ProcurementLifecycleService Lifecycle,
