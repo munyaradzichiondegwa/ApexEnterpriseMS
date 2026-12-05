@@ -25,6 +25,9 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
         var contractExecution = events.Single(x => x.EventType == "ProcurementContractExecuted");
         var contractDraft = events.Single(x => x.EventType == "ProcurementContractDraftRecorded");
+        var amendmentExecution = events.Single(x => x.EventType == "ProcurementContractAmendmentExecuted");
+        var amendmentProposal = events.Single(x => x.EventType == "ProcurementContractAmendmentProposed");
+        var amendmentReview = events.Single(x => x.EventType == "ProcurementContractAmendmentReviewed");
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
@@ -36,6 +39,21 @@ public sealed class ProcurementChangeOrderIntegrationTests
                 scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
                 true, "Approve financial linkage", "AUTH-LINK-REVIEW-EXECUTOR",
                 contractExecution.ActorId, "contract-po-link-review-executor"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
+                true, "Approve financial linkage", "AUTH-LINK-REVIEW-AMENDMENT-PREPARER",
+                amendmentProposal.ActorId, "contract-po-link-review-amendment-preparer"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
+                true, "Approve financial linkage", "AUTH-LINK-REVIEW-AMENDMENT-REVIEWER",
+                amendmentReview.ActorId, "contract-po-link-review-amendment-reviewer"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
+                true, "Approve financial linkage", "AUTH-LINK-REVIEW-AMENDMENT-EXECUTOR",
+                amendmentExecution.ActorId, "contract-po-link-review-amendment-executor"));
 
         Assert.Empty(await scenario.Context.ProcurementLifecycleEvents.Where(x =>
             x.TenderNoticeId == scenario.TenderNoticeId &&
