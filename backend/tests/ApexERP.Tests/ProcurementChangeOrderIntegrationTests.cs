@@ -524,6 +524,134 @@ public sealed class ProcurementChangeOrderIntegrationTests
             x.CompanyId == overdueScenario.CompanyId).ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Contract_payment_schedule_requires_independent_review_and_execution_and_is_idempotent()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, revisedContractValue: 100m);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var contractExecution = events.Single(x => x.EventType == "ProcurementContractExecuted");
+        var proposer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var executor = Guid.NewGuid();
+        var milestones = new[]
+        {
+            new ProcurementPaymentMilestone(1, "Mobilisation", 20m,
+                new DateOnly(2027, 1, 15), "Approved mobilisation plan and mobilisation evidence"),
+            new ProcurementPaymentMilestone(2, "Delivery and acceptance", 60m,
+                new DateOnly(2027, 6, 30), "Independent goods receipt and technical acceptance"),
+            new ProcurementPaymentMilestone(3, "Final acceptance", 20m,
+                new DateOnly(2027, 12, 31), "Final acceptance certificate and close-out evidence")
+        };
+
+        var proposal = await scenario.Lifecycle.ProposeContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, contractExecution.Id,
+            scenario.LinkProposalEventId, milestones, "Align payments to measurable contract deliverables",
+            new string('d', 64), "AUTH-PAYMENT-SCHEDULE-001", proposer, "payment-schedule-propose-001");
+        var replayedProposal = await scenario.Lifecycle.ProposeContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, contractExecution.Id,
+            scenario.LinkProposalEventId, milestones, "Align payments to measurable contract deliverables",
+            new string('d', 64), "AUTH-PAYMENT-SCHEDULE-001", proposer, "payment-schedule-propose-001");
+        Assert.Equal(proposal.Id, replayedProposal.Id);
+        Assert.Equal("ProcurementContractPaymentScheduleProposed", proposal.EventType);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewContractPaymentScheduleAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+                "Reviewed", "AUTH-PAYMENT-SCHEDULE-REVIEW-001", proposer,
+                "payment-schedule-review-sod-fail"));
+        var review = await scenario.Lifecycle.ReviewContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+            "Milestones, amounts, evidence and dates independently reviewed",
+            "AUTH-PAYMENT-SCHEDULE-REVIEW-001", reviewer, "payment-schedule-review-001");
+        Assert.Equal("ProcurementContractPaymentScheduleReviewed", review.EventType);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ExecuteContractPaymentScheduleAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, new string('d', 64),
+                "SIGNED-PAYMENT-SCHEDULE-001", "Accounting Officer", "Accounting Officer",
+                "AUTH-PAYMENT-SCHEDULE-SIGN-001", reviewer, "payment-schedule-execute-sod-fail"));
+        var executed = await scenario.Lifecycle.ExecuteContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, new string('d', 64),
+            "SIGNED-PAYMENT-SCHEDULE-001", "Accounting Officer", "Accounting Officer",
+            "AUTH-PAYMENT-SCHEDULE-SIGN-001", executor, "payment-schedule-execute-001");
+        var replayedExecution = await scenario.Lifecycle.ExecuteContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, new string('d', 64),
+            "SIGNED-PAYMENT-SCHEDULE-001", "Accounting Officer", "Accounting Officer",
+            "AUTH-PAYMENT-SCHEDULE-SIGN-001", executor, "payment-schedule-execute-001");
+        Assert.Equal("ProcurementContractPaymentScheduleExecuted", executed.EventType);
+        Assert.Equal(executed.Id, replayedExecution.Id);
+
+        var finalEvents = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        Assert.Single(finalEvents.Where(x => x.EventType == "ProcurementContractPaymentScheduleProposed"));
+        Assert.Single(finalEvents.Where(x => x.EventType == "ProcurementContractPaymentScheduleReviewed"));
+        Assert.Single(finalEvents.Where(x => x.EventType == "ProcurementContractPaymentScheduleExecuted"));
+        for (var i = 0; i < finalEvents.Count; i++)
+        {
+            Assert.Equal(i + 1, finalEvents[i].Sequence);
+            if (i > 0) Assert.Equal(finalEvents[i - 1].EventHash, finalEvents[i].PreviousEventHash);
+        }
+    }
+
+    [PostgresFact]
+    public async Task Contract_payment_schedule_rejects_amounts_that_do_not_reconcile_to_executed_contract()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, revisedContractValue: 100m);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var contractExecution = events.Single(x => x.EventType == "ProcurementContractExecuted");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ProposeContractPaymentScheduleAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, contractExecution.Id,
+                scenario.LinkProposalEventId,
+                new[]
+                {
+                    new ProcurementPaymentMilestone(1, "Mobilisation", 20m,
+                        new DateOnly(2027, 1, 15), "Approved mobilisation plan"),
+                    new ProcurementPaymentMilestone(2, "Final delivery", 70m,
+                        new DateOnly(2027, 12, 31), "Independent acceptance certificate")
+                },
+                "Incomplete schedule", new string('e', 64), "AUTH-PAYMENT-SCHEDULE-002",
+                Guid.NewGuid(), "payment-schedule-invalid-total"));
+
+        Assert.Empty(await scenario.Context.ProcurementLifecycleEvents.Where(x =>
+            x.CompanyId == scenario.CompanyId &&
+            x.TenderNoticeId == scenario.TenderNoticeId &&
+            x.EventType == "ProcurementContractPaymentScheduleProposed").ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Contract_payment_schedule_rejects_a_link_that_no_longer_matches_amended_contract_value()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, revisedContractValue: 120m);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var contractExecution = events.Single(x => x.EventType == "ProcurementContractExecuted");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ProposeContractPaymentScheduleAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, contractExecution.Id,
+                scenario.LinkProposalEventId,
+                new[]
+                {
+                    new ProcurementPaymentMilestone(1, "Mobilisation", 20m,
+                        new DateOnly(2027, 1, 15), "Approved mobilisation plan"),
+                    new ProcurementPaymentMilestone(2, "Delivery and acceptance", 100m,
+                        new DateOnly(2027, 12, 31), "Independent acceptance certificate")
+                },
+                "Stale PO link", new string('f', 64), "AUTH-PAYMENT-SCHEDULE-003",
+                Guid.NewGuid(), "payment-schedule-stale-link"));
+
+        Assert.Empty(await scenario.Context.ProcurementLifecycleEvents.Where(x =>
+            x.CompanyId == scenario.CompanyId &&
+            x.TenderNoticeId == scenario.TenderNoticeId &&
+            x.EventType == "ProcurementContractPaymentScheduleProposed").ToListAsync());
+    }
+
     private sealed record Scenario(
         ApexErpDbContext Context,
         ProcurementLifecycleService Lifecycle,
