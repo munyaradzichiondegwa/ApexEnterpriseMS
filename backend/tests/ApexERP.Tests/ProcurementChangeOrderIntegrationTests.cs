@@ -477,6 +477,53 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.True(status.IsComplete);
     }
 
+    [PostgresFact]
+    public async Task Award_publication_deadline_monitor_is_idempotent_for_overdue_and_late_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var overdueScenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, reviewContractPoLink: false);
+        var monitorTime = new DateTime(2027, 1, 15, 12, 0, 0, DateTimeKind.Utc);
+        var firstOverdue = await overdueScenario.Lifecycle.MonitorAwardPublicationDeadlinesAsync(
+            overdueScenario.CompanyId, monitorTime);
+        var repeatedOverdue = await overdueScenario.Lifecycle.MonitorAwardPublicationDeadlinesAsync(
+            overdueScenario.CompanyId, monitorTime);
+        Assert.Equal(1, firstOverdue.Raised);
+        Assert.Equal(1, firstOverdue.Overdue);
+        Assert.Equal(0, firstOverdue.Late);
+        Assert.Equal(0, repeatedOverdue.Raised);
+        Assert.Equal(1, repeatedOverdue.AlreadyTracked);
+        Assert.Equal(1, repeatedOverdue.Overdue);
+
+        var lateScenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, reviewContractPoLink: false);
+        var award = (await lateScenario.Lifecycle.GetEventsAsync(
+            lateScenario.CompanyId, lateScenario.TenderNoticeId))
+            .Single(x => x.EventType == "TenderAwardFinalised");
+        await lateScenario.Lifecycle.RecordAwardPublicationAsync(
+            lateScenario.CompanyId, lateScenario.TenderNoticeId,
+            new DateTime(2027, 1, 3, 10, 0, 0, DateTimeKind.Utc),
+            "Official website", "AWARD-PUBLICATION-LATE-001",
+            "PUBLICATION-EVIDENCE-LATE-001", new string('f', 64),
+            null, true, new DateTime(2027, 1, 3, 11, 0, 0, DateTimeKind.Utc),
+            "AUTHORITY-SUBMISSION-LATE-001", "AUTHORITY-RECEIPT-LATE-001",
+            Guid.NewGuid(), "award-publication-late-001");
+
+        var firstLate = await lateScenario.Lifecycle.MonitorAwardPublicationDeadlinesAsync(
+            lateScenario.CompanyId, monitorTime);
+        var repeatedLate = await lateScenario.Lifecycle.MonitorAwardPublicationDeadlinesAsync(
+            lateScenario.CompanyId, monitorTime);
+        Assert.Equal(1, firstLate.Raised);
+        Assert.Equal(0, firstLate.Overdue);
+        Assert.Equal(1, firstLate.Late);
+        Assert.Equal(0, repeatedLate.Raised);
+        Assert.Equal(1, repeatedLate.AlreadyTracked);
+        Assert.Equal(1, repeatedLate.Late);
+
+        Assert.Empty(await lateScenario.Context.ControlExceptions.Where(x =>
+            x.CompanyId == overdueScenario.CompanyId).ToListAsync());
+    }
+
     private sealed record Scenario(
         ApexErpDbContext Context,
         ProcurementLifecycleService Lifecycle,
