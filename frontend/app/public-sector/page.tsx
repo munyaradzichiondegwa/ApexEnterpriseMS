@@ -72,6 +72,19 @@ export default function PublicSectorPage() {
   const [lifecycleEvents, setLifecycleEvents] = useState<any[]>([]);
   const [standstillStatus, setStandstillStatus] = useState<any | null>(null);
   const [publicationStatus, setPublicationStatus] = useState<any | null>(null);
+  const [paymentMilestones, setPaymentMilestones] = useState<any[]>([]);
+  const [milestoneAction, setMilestoneAction] = useState<"propose" | "review" | "certify">("propose");
+  const [milestoneRequestJson, setMilestoneRequestJson] = useState(JSON.stringify({
+    contractAmendmentExecutionEventId: "",
+    acceptedLinkProposalEventId: "",
+    milestoneReference: "",
+    description: "",
+    amount: 0,
+    currency: "USD",
+    dueDate: "",
+    idempotencyKey: "",
+  }, null, 2));
+  const [milestoneSubmitting, setMilestoneSubmitting] = useState(false);
   const [lifecycleLoading, setLifecycleLoading] = useState(false);
   const [selectedLifecycleEventId, setSelectedLifecycleEventId] = useState("");
   const [lifecycleAction, setLifecycleAction] = useState<ProcurementLifecycleActionKey>("proposedAward");
@@ -93,15 +106,17 @@ export default function PublicSectorPage() {
     setLifecycleLoading(true);
     setError(null);
     try {
-      const [eventsResult, standstillResult, publicationResult] = await Promise.allSettled([
+      const [eventsResult, standstillResult, publicationResult, milestonesResult] = await Promise.allSettled([
         api.get(`/public-sector/tenders/${tenderId}/procurement-lifecycle`),
         api.get(`/public-sector/tenders/${tenderId}/standstill-status`),
         api.get(`/public-sector/tenders/${tenderId}/award-publication-status`),
+        api.get(`/public-sector/tenders/${tenderId}/contracts/payment-milestones`),
       ]);
       setLifecycleEvents(eventsResult.status === "fulfilled" ? eventsResult.value.data : []);
       setStandstillStatus(standstillResult.status === "fulfilled" ? standstillResult.value.data : null);
       setPublicationStatus(publicationResult.status === "fulfilled" ? publicationResult.value.data : null);
-      const failures = [eventsResult, standstillResult, publicationResult]
+      setPaymentMilestones(milestonesResult.status === "fulfilled" ? milestonesResult.value.data : []);
+      const failures = [eventsResult, standstillResult, publicationResult, milestonesResult]
         .filter((result) => result.status === "rejected") as PromiseRejectedResult[];
       if (failures.length === 3) {
         setError("The lifecycle register could not be loaded. Confirm that the tender is awarded and that you have procurement-award access.");
@@ -129,6 +144,27 @@ export default function PublicSectorPage() {
       setError(err instanceof SyntaxError ? "The lifecycle request is not valid JSON. Correct it and try again." : extractErrorMessage(err));
     } finally {
       setLifecycleSubmitting(false);
+    }
+  }
+
+  async function submitPaymentMilestone(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedLifecycleTenderId) return;
+    setError(null);
+    setMsg(null);
+    setMilestoneSubmitting(true);
+    try {
+      const payload = JSON.parse(milestoneRequestJson);
+      if (!payload.idempotencyKey) payload.idempotencyKey = crypto.randomUUID();
+      setMilestoneRequestJson(JSON.stringify(payload, null, 2));
+      const endpoint = milestoneAction === "propose" ? "propose" : milestoneAction;
+      await api.post(`/public-sector/tenders/${selectedLifecycleTenderId}/contracts/payment-milestones/${endpoint}`, payload);
+      setMsg(`Payment milestone ${milestoneAction === "propose" ? "proposed" : milestoneAction === "review" ? "reviewed" : "certified"}. The idempotency key has been retained.`);
+      await loadProcurementLifecycle(selectedLifecycleTenderId);
+    } catch (err) {
+      setError(err instanceof SyntaxError ? "The payment milestone request is not valid JSON." : extractErrorMessage(err));
+    } finally {
+      setMilestoneSubmitting(false);
     }
   }
 
@@ -948,7 +984,77 @@ export default function PublicSectorPage() {
                     ) : <p className="text-xs text-slate-500">No award-publication assessment is available for this tender.</p>}
                   </div>
                 </div>
-                       <form onSubmit={submitProcurementLifecycleAction} className="rounded-lg border p-4 space-y-3">
+                       <section className="rounded-lg border p-4 space-y-3">
+                  <div>
+                    <h3 className="font-semibold">Contract payment milestones</h3>
+                    <p className="text-xs text-slate-500">Milestones are capped by the executed contract and linked approved PO. Review and AP certification are separate controlled actions. Certification does not release payment.</p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="table-base">
+                      <thead><tr><th>Milestone</th><th>Due</th><th>Amount</th><th>Status</th><th>AP invoice</th></tr></thead>
+                      <tbody>
+                        {paymentMilestones.map((milestone: any) => (
+                          <tr key={milestone.proposalEventId}>
+                            <td><strong>{milestone.milestoneReference}</strong><div className="text-xs text-slate-500">{milestone.description}</div></td>
+                            <td>{milestone.dueDate}</td>
+                            <td>{milestone.amount?.toLocaleString?.() ?? milestone.amount} {milestone.currency}</td>
+                            <td>{milestone.status}</td>
+                            <td className="font-mono text-xs">{milestone.apInvoiceId ?? "—"}</td>
+                          </tr>
+                        ))}
+                        {paymentMilestones.length === 0 && <tr><td colSpan={5} className="text-sm text-slate-500">No payment milestones recorded for this tender.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                  <form onSubmit={submitPaymentMilestone} className="space-y-3 border-t pt-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="label" htmlFor="payment-milestone-action">Milestone action</label>
+                        <select id="payment-milestone-action" className="input" value={milestoneAction}
+                          onChange={(e) => {
+                            const next = e.target.value as "propose" | "review" | "certify";
+                            setMilestoneAction(next);
+                            setMilestoneRequestJson(JSON.stringify(next === "propose" ? {
+                              contractAmendmentExecutionEventId: "",
+                              acceptedLinkProposalEventId: "",
+                              milestoneReference: "",
+                              description: "",
+                              amount: 0,
+                              currency: "USD",
+                              dueDate: "",
+                              idempotencyKey: "",
+                            } : next === "review" ? {
+                              proposalEventId: "",
+                              accepted: true,
+                              reviewReason: "",
+                              reviewerAuthorityEvidenceReference: "",
+                              idempotencyKey: "",
+                            } : {
+                              proposalEventId: "",
+                              apInvoiceId: "",
+                              certificationEvidenceReference: "",
+                              idempotencyKey: "",
+                            }, null, 2));
+                          }}>
+                          <option value="propose">Propose milestone</option>
+                          <option value="review">Review milestone</option>
+                          <option value="certify">Certify AP invoice</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="label" htmlFor="payment-milestone-json">Milestone request fields (JSON)</label>
+                      <textarea id="payment-milestone-json" className="input min-h-40 font-mono text-xs" rows={8}
+                        spellCheck={false} value={milestoneRequestJson}
+                        onChange={(e) => setMilestoneRequestJson(e.target.value)} />
+                      <p className="text-xs text-slate-500">Use event IDs from the immutable history. The authenticated user is recorded as the actor; do not reuse a preparer as reviewer or certifier.</p>
+                    </div>
+                    <button type="submit" className="btn-primary" disabled={milestoneSubmitting || lifecycleLoading || !selectedLifecycleTenderId}>
+                      {milestoneSubmitting ? "Submitting…" : "Submit milestone action"}
+                    </button>
+                  </form>
+                </section>
+                <form onSubmit={submitProcurementLifecycleAction} className="rounded-lg border p-4 space-y-3">
                   <div>
                     <h3 className="font-semibold">Record a procurement lifecycle action</h3>
                     <p className="text-xs text-slate-500">Uses the existing permission-protected API. The acting user comes from the authenticated session; it cannot be entered here. Maker-checker, sequence, standstill and challenge controls remain enforced server-side.</p>
