@@ -32,6 +32,8 @@ namespace ApexERP.Domain.Entities
         public DateTime? ExpectedDelivery { get; set; }
         public PurchaseOrderStatus Status { get; set; } = PurchaseOrderStatus.Draft;
         public decimal Total { get; set; }
+        /// <summary>Immutable currency copied from the vendor at PO creation. Null identifies legacy POs whose denomination has not been reconciled.</summary>
+        public string? Currency { get; set; }
         public Guid? ApprovedBy { get; set; }
 
         /// <summary>Public Sector (Module 16): fund centre this PO commits budget against.

@@ -215,6 +215,16 @@ public sealed class ZimbabweProcurementCalendarService
         return new ZimbabweProcurementDeadline(minimumClosingDate, requiredDays, usedVersions);
     }
 
+    /// <summary>Calculates a statutory working-day period using the latest approved,
+    /// versioned Zimbabwe holiday calendars and returns the exact versions used.</summary>
+    public Task<ZimbabweProcurementDeadline> CalculateWorkingDayDeadlineAsync(Guid companyId,
+        DateOnly triggeringDate, int requiredWorkingDays, CancellationToken ct = default)
+    {
+        if (requiredWorkingDays < 1)
+            throw new InvalidOperationException("The statutory working-day period must be positive.");
+        return CalculateMinimumPeriodAsync(companyId, triggeringDate, requiredWorkingDays, ct);
+    }
+
     public async Task EnsureWorkingClosingDateAsync(Guid companyId, DateOnly closingDate, CancellationToken ct = default)
     {
         if (closingDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)

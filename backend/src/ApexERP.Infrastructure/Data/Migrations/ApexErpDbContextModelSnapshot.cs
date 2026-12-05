@@ -2842,6 +2842,34 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("ApexERP.Domain.Entities.CommitmentLedgerEntry", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<decimal>("AmountDelta").HasColumnType("numeric(20,6)");
+                    b.Property<Guid>("ActorId").HasColumnType("uuid");
+                    b.Property<Guid>("CommitmentId").HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<string>("EventType").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("OccurredAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<decimal>("OutstandingAmount").HasColumnType("numeric(20,6)");
+                    b.Property<string>("Reason").IsRequired().HasColumnType("text");
+                    b.Property<decimal>("RealisedAmountDelta").HasColumnType("numeric(20,6)");
+                    b.Property<long>("Sequence").HasColumnType("bigint");
+                    b.Property<string>("SourceReference").IsRequired().HasColumnType("text");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CommitmentId");
+                    b.HasIndex("CompanyId", "CommitmentId", "Sequence").IsUnique()
+                        .HasDatabaseName("UX_CommitmentLedgerEntry_Sequence");
+                    b.ToTable("CommitmentLedgerEntries", t =>
+                        {
+                            t.HasCheckConstraint("CK_CommitmentLedgerEntry_Amounts", "\"RealisedAmountDelta\" >= 0 AND \"OutstandingAmount\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.CustomerOrganisation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4140,6 +4168,15 @@ namespace ApexERP.Infrastructure.Data.Migrations
                             t.HasCheckConstraint("CK_PublicSectorBudgetVersion_AmendmentNature",
                                 "\"AmendmentNature\" IS NULL OR \"AmendmentNature\" IN (0, 1, 2)");
                         });
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.CommitmentLedgerEntry", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.Commitment", null)
+                        .WithMany().HasForeignKey("CommitmentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_CommitmentLedgerEntry_Commitment")
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.ModifiedCashRecognitionPolicy", b =>
@@ -6813,6 +6850,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("ApprovedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
                     b.Property<Guid>("CompanyId")
                         .HasColumnType("uuid");
 
@@ -7770,6 +7811,47 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("TenderNoticeId");
 
                     b.ToTable("TenderBids");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ProcurementLifecycleEvent", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("TenderNoticeId").HasColumnType("uuid");
+                    b.Property<long>("Sequence").HasColumnType("bigint");
+                    b.Property<string>("EventType").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("EventAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("ActorId").HasColumnType("uuid");
+                    b.Property<string>("IdempotencyKey").IsRequired().HasColumnType("text");
+                    b.Property<string>("PayloadJson").IsRequired().HasColumnType("text");
+                    b.Property<string>("PreviousEventHash").IsRequired().HasColumnType("text");
+                    b.Property<string>("EventHash").IsRequired().HasColumnType("text");
+                    b.Property<DateTime>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
+                    b.Property<DateTime?>("UpdatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("TenderNoticeId");
+                    b.HasIndex("CompanyId", "TenderNoticeId", "Sequence").IsUnique()
+                        .HasDatabaseName("UX_ProcurementLifecycleEvent_TenderSequence");
+                    b.HasIndex("CompanyId", "TenderNoticeId", "IdempotencyKey").IsUnique()
+                        .HasDatabaseName("UX_ProcurementLifecycleEvent_Idempotency");
+                    b.ToTable("ProcurementLifecycleEvents", t =>
+                        {
+                            t.HasCheckConstraint("CK_ProcurementLifecycleEvent_Sequence", "\"Sequence\" > 0");
+                            t.HasCheckConstraint("CK_ProcurementLifecycleEvent_Identity",
+                                "length(trim(\"EventType\")) > 0 AND length(trim(\"IdempotencyKey\")) > 0 AND length(\"EventHash\") = 64 AND (length(\"PreviousEventHash\") = 0 OR length(\"PreviousEventHash\") = 64)");
+                        });
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.ProcurementLifecycleEvent", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.TenderNotice", null)
+                        .WithMany()
+                        .HasForeignKey("TenderNoticeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_ProcurementLifecycleEvents_TenderNotices")
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.TenderNotice", b =>

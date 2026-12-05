@@ -61,14 +61,17 @@ namespace ApexERP.Application.Services
         private readonly ApprovalChainService _approvalChains;
         private readonly AuditService _audit;
         private readonly ZimbabweProcurementCalendarService _procurementCalendar;
+        private readonly ProcurementLifecycleService _procurementLifecycle;
 
         public TenderService(ApexErpDbContext db, ApprovalChainService approvalChains, AuditService? audit = null,
-            ZimbabweProcurementCalendarService? procurementCalendar = null)
+            ZimbabweProcurementCalendarService? procurementCalendar = null,
+            ProcurementLifecycleService? procurementLifecycle = null)
         {
             _db = db;
             _approvalChains = approvalChains;
             _audit = audit ?? new AuditService(db);
             _procurementCalendar = procurementCalendar ?? new ZimbabweProcurementCalendarService(db, _audit);
+            _procurementLifecycle = procurementLifecycle ?? new ProcurementLifecycleService(db, _procurementCalendar, _audit);
         }
 
         /// <summary>
@@ -587,6 +590,13 @@ namespace ApexERP.Application.Services
                 tender.Status = TenderStatus.Awarded;
                 tender.AwardedVendorId = winningVendorId;
                 tender.AwardJustification = justification;
+
+                // Capture the actual award decision in the immutable lifecycle register
+                // in this same transaction; it is the section 68 one-month deadline anchor.
+                var awardActorId = _db.CurrentUserId ?? throw new InvalidOperationException("An authenticated award actor is required to finalise a procurement award.");
+                await _procurementLifecycle.RecordTenderAwardFinalisedAsync(companyId, tenderNoticeId,
+                    winningBid.Id, winningVendorId, approvedWorkflow.Id, justification, awardActorId, token);
+
                 _audit.Record(companyId, _db.CurrentUserId, "Tender.Awarded", "PublicSector",
                     nameof(TenderNotice), tender.Id, beforeAward,
                     new { tender.Status, tender.AwardedVendorId, tender.AwardJustification,

@@ -54,7 +54,7 @@ namespace ApexERP.Tests
         {
             await using var db = await TestDb.CreateAsync();
             var companyId = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -66,7 +66,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var vote = await service.CreateFundCentreAsync(companyId, "VOTE-01", "Ministry Vote",
                 FundCentreLevel.Vote, null, 2026, 1000m, 0m);
@@ -100,7 +100,7 @@ namespace ApexERP.Tests
             var overBudgetPoId = Guid.NewGuid();
             var validPoId = Guid.NewGuid();
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -130,6 +130,7 @@ namespace ApexERP.Tests
                         IssueDate = new DateTime(2026, 1, 1),
                         Status = PurchaseOrderStatus.Draft,
                         Total = 125m,
+                        Currency = "USD",
                         FundCentreId = fundCentreId
                     },
                     new PurchaseOrder
@@ -141,12 +142,13 @@ namespace ApexERP.Tests
                         IssueDate = new DateTime(2026, 1, 2),
                         Status = PurchaseOrderStatus.Draft,
                         Total = 80m,
+                        Currency = "USD",
                         FundCentreId = fundCentreId
                     });
                 await seed.SaveChangesAsync();
             }
 
-            await using (var ctx = db.NewContext(companyId))
+            await using (var ctx = db.NewContext(companyId, Guid.NewGuid()))
             {
                 var service = new PublicSectorService(ctx, new AuditService(ctx));
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -161,14 +163,14 @@ namespace ApexERP.Tests
                     }));
             }
 
-            await using (var verifyRollback = db.NewContext(companyId))
+            await using (var verifyRollback = db.NewContext(companyId, Guid.NewGuid()))
             {
                 Assert.Equal(PurchaseOrderStatus.Draft,
                     (await verifyRollback.PurchaseOrders.SingleAsync(x => x.Id == overBudgetPoId)).Status);
                 Assert.Empty(await verifyRollback.Commitments.Where(x => x.PurchaseOrderId == overBudgetPoId).ToListAsync());
             }
 
-            await using (var ctx = db.NewContext(companyId))
+            await using (var ctx = db.NewContext(companyId, Guid.NewGuid()))
             {
                 var service = new PublicSectorService(ctx, new AuditService(ctx));
                 await ctx.InTransactionAsync(async token =>
@@ -182,7 +184,7 @@ namespace ApexERP.Tests
                 });
             }
 
-            await using (var verify = db.NewContext(companyId))
+            await using (var verify = db.NewContext(companyId, Guid.NewGuid()))
             {
                 var commitment = await verify.Commitments.SingleAsync(x => x.PurchaseOrderId == validPoId);
                 Assert.Equal(80m, commitment.Amount);
@@ -224,7 +226,7 @@ namespace ApexERP.Tests
         {
             await using var db = await TestDb.CreateAsync();
             var companyId = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -236,7 +238,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var vote = await service.CreateFundCentreAsync(companyId, "VOTE-YE", "Vote",
                 FundCentreLevel.Vote, null, 2026, 1000m, 0m);
@@ -279,7 +281,7 @@ namespace ApexERP.Tests
             var submitterId = Guid.NewGuid();
             var approverId = Guid.NewGuid();
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -300,7 +302,7 @@ namespace ApexERP.Tests
                 {
                     Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-OVERRIDE",
                     IssueDate = new DateTime(2026, 1, 1), Status = PurchaseOrderStatus.Approved,
-                    Total = 125m, FundCentreId = fundCentreId
+                    Total = 125m, Currency = "USD", FundCentreId = fundCentreId
                 });
                 seed.ApprovalChains.Add(new ApprovalChain
                 {
@@ -311,7 +313,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CommitAsync(companyId, fundCentreId, purchaseOrderId, 125m, true,
@@ -351,7 +353,7 @@ namespace ApexERP.Tests
             var approverRoleId = Guid.NewGuid();
             var submitterId = Guid.NewGuid();
             var approverId = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -413,7 +415,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, approverId);
             var service = new TenderService(ctx, new ApprovalChainService(ctx));
             var sealedList = await service.GetTenderListAsync(companyId);
             Assert.Null(Assert.Single(sealedList).BidCount);
@@ -509,7 +511,7 @@ namespace ApexERP.Tests
             var makerId = Guid.NewGuid();
             var approverId = Guid.NewGuid();
             var roleId = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -523,7 +525,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var calendars = new ZimbabweProcurementCalendarService(ctx);
             var draft = await calendars.Create2026DraftAsync(companyId, makerId);
             Assert.Equal("Draft", draft.Status);
@@ -565,7 +567,7 @@ namespace ApexERP.Tests
             await using var db = await TestDb.CreateAsync();
             var companyId = Guid.NewGuid();
             var vendorId = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -578,7 +580,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var tenderService = new TenderService(ctx, new ApprovalChainService(ctx));
             var tender = await tenderService.CreateTenderAsync(companyId, "Office supplies",
                 "Stationery and office consumables", DateTime.UtcNow.AddMinutes(-1));
@@ -606,7 +608,7 @@ namespace ApexERP.Tests
             var cashAccountId = Guid.NewGuid();
             var periodId = Guid.NewGuid();
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -633,7 +635,7 @@ namespace ApexERP.Tests
                 {
                     Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
                     PoNo = "PO-REPORT", IssueDate = new DateTime(2026, 2, 1),
-                    Status = PurchaseOrderStatus.Approved, Total = 60m, FundCentreId = programId
+                    Status = PurchaseOrderStatus.Approved, Total = 60m, Currency = "USD", FundCentreId = programId
                 });
                 seed.GlAccounts.AddRange(
                     new GlAccount
@@ -687,7 +689,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var commitment = await service.CommitAsync(companyId, programId, purchaseOrderId,
                 60m, false, null, Guid.NewGuid());
@@ -768,7 +770,7 @@ namespace ApexERP.Tests
             var removedExpenseId = Guid.NewGuid();
             var periodId = Guid.NewGuid();
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -805,7 +807,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -948,7 +950,7 @@ namespace ApexERP.Tests
             var versionId = Guid.NewGuid();
             var lineId = Guid.NewGuid();
             var periodId = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -1007,7 +1009,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var report = await service.GetBudgetComparisonAsync(companyId, 2026);
             Assert.True(report.FinalBudgetAvailable);
@@ -1020,7 +1022,7 @@ namespace ApexERP.Tests
 
             // Posted journal lines are immutable. Add a separate posted transaction with
             // an intentionally missing Fund Centre to verify that the comparison detects it.
-            await using (var untaggedContext = db.NewContext(companyId))
+            await using (var untaggedContext = db.NewContext(companyId, Guid.NewGuid()))
             {
                 var untaggedJournal = new JournalEntry
                 {
@@ -1050,7 +1052,7 @@ namespace ApexERP.Tests
             var companyId = Guid.NewGuid();
             var fundCentreId = Guid.NewGuid();
             var expenseId = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company { Id = companyId, Name = "Cash Basis MDA", BaseCurrency = "USD", FunctionalCurrency = "USD" });
                 seed.FundCentres.Add(new FundCentre
@@ -1065,7 +1067,7 @@ namespace ApexERP.Tests
                 });
                 await seed.SaveChangesAsync();
             }
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var version = await service.CreateBudgetVersionAsync(companyId, 2026,
                 PublicSectorBudgetVersionKind.Original, "USD", AccountingBasis.Cash,
@@ -1102,7 +1104,7 @@ namespace ApexERP.Tests
             var pendingAllocationId = Guid.NewGuid();
             var workflowId = Guid.NewGuid();
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -1177,7 +1179,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var report = await service.GetBudgetVarianceReportAsync(companyId, 2026, fundCentreId);
             var line = Assert.Single(report);
@@ -1216,7 +1218,7 @@ namespace ApexERP.Tests
             await using var db = await TestDb.CreateAsync();
             var companyId = Guid.NewGuid();
             var voteId = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -1232,7 +1234,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var result = await service.CloseYearEndAsync(companyId, voteId, carryForward: false);
 
@@ -1261,7 +1263,7 @@ namespace ApexERP.Tests
             var fundCentreId = Guid.NewGuid();
             var commitmentId = Guid.NewGuid();
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -1283,7 +1285,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             await service.ReleaseCommitmentAsync(companyId, commitmentId);
             await service.ReleaseCommitmentAsync(companyId, commitmentId);
@@ -1330,7 +1332,7 @@ namespace ApexERP.Tests
             var certifierId = Guid.NewGuid();
             var effectiveDate = new DateTime(2026, 6, 30, 0, 0, 0, DateTimeKind.Utc);
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -1465,7 +1467,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             // A reconciliation must not be prepared before certified actuals and the
             // complete independently reviewed source register make the comparison current.
@@ -1558,7 +1560,7 @@ namespace ApexERP.Tests
 
             // The PostgreSQL trigger independently rejects a chained reversal even if
             // a caller bypasses the application service.
-            await using (var chainContext = db.NewContext(companyId))
+            await using (var chainContext = db.NewContext(companyId, Guid.NewGuid()))
             {
                 chainContext.PublicSectorBudgetExecutionActuals.Add(new PublicSectorBudgetExecutionActual
                 {
@@ -1725,7 +1727,7 @@ namespace ApexERP.Tests
             var fundCentreId = Guid.NewGuid();
             var assetAccountId = Guid.NewGuid();
             var actorId = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -1747,7 +1749,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var version = await service.CreateBudgetVersionAsync(companyId, 2026,
                 PublicSectorBudgetVersionKind.Original, "USD", AccountingBasis.Cash,
@@ -1815,7 +1817,7 @@ namespace ApexERP.Tests
             var certifierId = Guid.NewGuid();
             var effectiveDate = new DateTime(2026, 6, 30, 0, 0, 0, DateTimeKind.Utc);
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -2025,7 +2027,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var arActual = await service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId,
                 arBudgetLineId, PublicSectorBudgetActualEventKind.CashReceipt,
@@ -2130,7 +2132,7 @@ namespace ApexERP.Tests
             // AR/AP settlements that have not been captured in the IPSAS 24 source ledger.
             var omittedArJournalId = Guid.NewGuid();
             var omittedApJournalId = Guid.NewGuid();
-            await using (var omittedSources = db.NewContext(companyId))
+            await using (var omittedSources = db.NewContext(companyId, Guid.NewGuid()))
             {
                 omittedSources.JournalEntries.AddRange(
                     new JournalEntry
@@ -2185,7 +2187,7 @@ namespace ApexERP.Tests
             var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -2239,7 +2241,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var cashFlowService = new CashFlowStatementService(ctx, new ReportingService(ctx));
             var service = new PublicSectorService(ctx, new AuditService(ctx), cashFlowService);
             var blocked = await service.GetBudgetComparisonAsync(companyId, 2026);
@@ -2359,7 +2361,7 @@ namespace ApexERP.Tests
 
             // Certification is not a permanent assertion that later source activity cannot occur.
             // The bridge and comparison must re-count source populations on every read.
-            await using (var lateActivity = db.NewContext(companyId))
+            await using (var lateActivity = db.NewContext(companyId, Guid.NewGuid()))
             {
                 lateActivity.ArReceipts.Add(new ArReceipt
                 {
@@ -2391,7 +2393,7 @@ namespace ApexERP.Tests
             var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -2416,13 +2418,13 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var attestation = await service.CreateCashPeriodAttestationAsync(companyId,
                 budgetVersionId, "Nil return evidence", preparerId);
             await service.SubmitCashPeriodAttestationAsync(companyId, attestation.Id, preparerId);
 
-            await using (var activity = db.NewContext(companyId))
+            await using (var activity = db.NewContext(companyId, Guid.NewGuid()))
             {
                 activity.ArReceipts.Add(new ArReceipt
                 {
@@ -2455,7 +2457,7 @@ namespace ApexERP.Tests
             var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -2496,7 +2498,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -2548,7 +2550,7 @@ namespace ApexERP.Tests
             var batchId = Guid.NewGuid();
             var reviewWorkflowId = Guid.NewGuid();
             var externalReceiptId = Guid.NewGuid();
-            await using (var import = db.NewContext(companyId))
+            await using (var import = db.NewContext(companyId, Guid.NewGuid()))
             {
                 import.WorkflowRequests.Add(new WorkflowRequest
                 {
@@ -2739,7 +2741,7 @@ namespace ApexERP.Tests
             var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -2774,7 +2776,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var source = await service.CreateExpectedCashSourceAsync(companyId, budgetVersionId,
                 "BankAccount", "BANK-OPERATING-01", "Operating account", bankAccountId.ToString(),
@@ -2841,17 +2843,17 @@ namespace ApexERP.Tests
             reviewed.ControlTotal = 999999m;
             await Assert.ThrowsAsync<DbUpdateException>(() => ctx.SaveChangesAsync());
 
-            await using var immutableContext = db.NewContext(companyId);
+            await using var immutableContext = db.NewContext(companyId, Guid.NewGuid());
             var immutableSource = await immutableContext.PublicSectorExpectedCashSources.SingleAsync(x => x.Id == approved.Id);
             immutableSource.SourceName = "Silently altered account";
             await Assert.ThrowsAsync<InvalidOperationException>(() => immutableContext.SaveChangesAsync());
 
-            await using var directSqlContext = db.NewContext(companyId);
+            await using var directSqlContext = db.NewContext(companyId, Guid.NewGuid());
             await Assert.ThrowsAsync<PostgresException>(() => directSqlContext.Database.ExecuteSqlRawAsync(
                 "UPDATE \"PublicSectorExpectedCashSources\" SET \"SourceName\" = 'Direct SQL tampering' WHERE \"Id\" = {0}",
                 approved.Id));
 
-            await using var frozenContext = db.NewContext(companyId);
+            await using var frozenContext = db.NewContext(companyId, Guid.NewGuid());
             // Bypass application validation to exercise the database trigger itself:
             // a certified completeness attestation must prevent direct inserts too.
             frozenContext.PublicSectorExpectedCashSources.Add(new PublicSectorExpectedCashSource
@@ -2882,7 +2884,7 @@ namespace ApexERP.Tests
             var certifierId = Guid.NewGuid();
             var effectiveDate = new DateTime(2026, 6, 30, 0, 0, 0, DateTimeKind.Utc);
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -2963,7 +2965,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.CreateBudgetExecutionActualAsync(companyId, budgetVersionId,
@@ -3026,7 +3028,7 @@ namespace ApexERP.Tests
             var periodStart = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
             var periodEnd = new DateTime(2026, 7, 1, 0, 0, 0, DateTimeKind.Utc);
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -3164,7 +3166,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
             var arExpected = await service.CreateExpectedCashSourceAsync(companyId, budgetVersionId,
                 "ReceivablesControl", "AR-CONTROL", "Trade receivables control account",
@@ -3229,7 +3231,7 @@ namespace ApexERP.Tests
             var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -3288,11 +3290,11 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var audit = new AuditService(ctx);
             var cashFlow = new CashFlowStatementService(ctx, new ReportingService(ctx));
             var publicSector = new PublicSectorService(ctx, audit, cashFlow);
-            var controller = new PublicSectorController(ctx, publicSector, null!, null!, null!, cashFlow, audit);
+            var controller = new PublicSectorController(ctx, publicSector, null!, null!, null!, null!, cashFlow, audit);
             void SetActor(Guid actorId)
             {
                 var http = new DefaultHttpContext();
@@ -3379,7 +3381,7 @@ namespace ApexERP.Tests
             var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var periodEnd = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
-            await using (var seed = db.NewContext(companyId))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
                 {
@@ -3399,7 +3401,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId);
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
             var service = new PublicSectorService(ctx, new AuditService(ctx));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -3448,6 +3450,871 @@ namespace ApexERP.Tests
             Assert.Equal("USD", approved.ExternalCurrency);
             Assert.True(approved.ExternalCreditsIncreaseBalance);
         }
+
+        [PostgresFact]
+        public async Task Proposed_award_notice_requires_delivery_to_every_eligible_bidder_and_starts_a_hash_chained_standstill()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var makerId = Guid.NewGuid();
+            var reviewerId = Guid.NewGuid();
+            var winningVendorId = Guid.NewGuid();
+            var otherVendorId = Guid.NewGuid();
+            var tenderId = Guid.NewGuid();
+            var winningBidId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Standstill Test MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.AddRange(
+                    new Vendor { Id = winningVendorId, CompanyId = companyId, Code = "ST-001",
+                        Name = "Winning Supplier", IsApproved = true,
+                        TaxClearanceValidTo = DateTime.UtcNow.AddDays(60), RegistrationValidTo = DateTime.UtcNow.AddDays(60) },
+                    new Vendor { Id = otherVendorId, CompanyId = companyId, Code = "ST-002",
+                        Name = "Unsuccessful Supplier", IsApproved = true,
+                        TaxClearanceValidTo = DateTime.UtcNow.AddDays(60), RegistrationValidTo = DateTime.UtcNow.AddDays(60) });
+                seed.TenderNotices.Add(new TenderNotice
+                {
+                    Id = tenderId, CompanyId = companyId, TenderNo = "ST-2026-001",
+                    Title = "Standstill acceptance test", SubmissionDeadline = DateTime.UtcNow.AddDays(-10),
+                    Status = TenderStatus.Awarded, AwardedVendorId = winningVendorId,
+                    AwardJustification = "Approved highest-ranked bid"
+                });
+                seed.TenderBids.AddRange(
+                    new TenderBid { Id = winningBidId, CompanyId = companyId, TenderNoticeId = tenderId,
+                        VendorId = winningVendorId, PriceAmount = 1000m, TotalScore = 90m },
+                    new TenderBid { CompanyId = companyId, TenderNoticeId = tenderId,
+                        VendorId = otherVendorId, PriceAmount = 1100m, TotalScore = 80m });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
+            var calendar = new ZimbabweProcurementCalendarService(ctx);
+            await calendar.Create2026DraftAsync(companyId, makerId);
+            await calendar.ApproveAsync(companyId, 2026, 1, reviewerId);
+            var lifecycle = new ProcurementLifecycleService(ctx, calendar,
+                utcNow: () => new DateTime(2026, 12, 2, 18, 0, 0, DateTimeKind.Utc));
+            var awardAtUtc = new DateTime(2026, 12, 1, 8, 0, 0, DateTimeKind.Utc);
+            await lifecycle.RecordTenderAwardFinalisedAsync(companyId, tenderId, winningBidId,
+                winningVendorId, Guid.NewGuid(), "Approved highest-ranked bid", makerId,
+                occurredAtUtc: awardAtUtc);
+            var incompleteRecipients = new[]
+            {
+                new ProposedAwardRecipient(winningVendorId, "winning@example.invalid",
+                    "DELIVERY-WIN-001", "Delivered")
+            };
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
+                    "NOTICE-ST-001", incompleteRecipients, makerId, "standstill-test-incomplete"));
+
+            var recipients = new[]
+            {
+                new ProposedAwardRecipient(winningVendorId, "winning@example.invalid",
+                    "DELIVERY-WIN-001", "Delivered"),
+                new ProposedAwardRecipient(otherVendorId, "unsuccessful@example.invalid",
+                    "DELIVERY-UNSUCCESSFUL-001", "Delivered")
+            };
+            var issued = await lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId,
+                winningBidId, "NOTICE-ST-001", recipients, makerId, "standstill-test-001");
+
+            Assert.Equal(14, issued.MinimumWorkingDays);
+            Assert.Equal(2, issued.RecipientCount);
+            Assert.Equal(new DateOnly(2026, 12, 23), issued.MinimumStandstillExpiryDate);
+            Assert.Contains(issued.CalendarVersions, x => x.Year == 2026 && x.Version == 1);
+
+            var retry = await lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId,
+                winningBidId, "NOTICE-ST-001", recipients, makerId, "standstill-test-001");
+            Assert.Equal(issued.NoticeEventId, retry.NoticeEventId);
+            Assert.Equal(issued.StandstillEventId, retry.StandstillEventId);
+
+            var alteredRecipients = new[]
+            {
+                new ProposedAwardRecipient(winningVendorId, "changed-winning@example.invalid",
+                    "DELIVERY-WIN-001", "Delivered"),
+                recipients[1]
+            };
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
+                    "NOTICE-ST-001", alteredRecipients, makerId, "standstill-test-001"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
+                    "NOTICE-ST-002", recipients, makerId, "standstill-test-002"));
+
+            var requestReceivedAt = new DateTime(2026, 12, 2, 18, 30, 0, DateTimeKind.Utc);
+            var requestEvent = await lifecycle.RecordInformationRequestAsync(companyId, tenderId,
+                otherVendorId, "INFO-REQ-001", requestReceivedAt, "INCOMING-REQUEST-001",
+                makerId, "information-request-001");
+            var requestRetry = await lifecycle.RecordInformationRequestAsync(companyId, tenderId,
+                otherVendorId, "INFO-REQ-001", requestReceivedAt, "INCOMING-REQUEST-001",
+                makerId, "information-request-001");
+            Assert.Equal(requestEvent.Id, requestRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.DetermineInformationRequestEffectAsync(companyId, tenderId,
+                    requestEvent.Id, true, "Request is within the statutory period.",
+                    "LEGAL-REVIEW-001", makerId, "information-determination-self"));
+            var determination = await lifecycle.DetermineInformationRequestEffectAsync(companyId, tenderId,
+                requestEvent.Id, true, "Request is within the statutory period.",
+                "LEGAL-REVIEW-001", reviewerId, "information-determination-001");
+            var determinationRetry = await lifecycle.DetermineInformationRequestEffectAsync(companyId, tenderId,
+                requestEvent.Id, true, "Request is within the statutory period.",
+                "LEGAL-REVIEW-001", reviewerId, "information-determination-001");
+            Assert.Equal(determination.Id, determinationRetry.Id);
+            Assert.Equal("StandstillInformationRequestDetermined", determination.EventType);
+            var responseSuppliedAt = new DateTime(2026, 12, 2, 19, 0, 0, DateTimeKind.Utc);
+            var response = await lifecycle.RecordInformationResponseSuppliedAsync(companyId, tenderId,
+                requestEvent.Id, responseSuppliedAt, "RESPONSE-001", "OUTGOING-RESPONSE-001",
+                makerId, "information-response-001");
+            var responseRetry = await lifecycle.RecordInformationResponseSuppliedAsync(companyId, tenderId,
+                requestEvent.Id, responseSuppliedAt, "RESPONSE-001", "OUTGOING-RESPONSE-001",
+                makerId, "information-response-001");
+            Assert.Equal(response.Id, responseRetry.Id);
+            Assert.Equal("StandstillInformationResponseSupplied", response.EventType);
+
+            var standstillStatus = await lifecycle.GetStandstillStatusAsync(companyId, tenderId);
+            Assert.Equal(new DateOnly(2026, 12, 23), standstillStatus.MinimumExpiryDate);
+            Assert.Equal(standstillStatus.MinimumExpiryDate, standstillStatus.EffectiveExpiryDate);
+            Assert.Equal(1, standstillStatus.InformationRequestCount);
+            Assert.Equal(0, standstillStatus.UnresolvedDeterminationCount);
+            Assert.Equal(0, standstillStatus.UnansweredExtendingRequestCount);
+            Assert.False(standstillStatus.StandstillPeriodExpired);
+            Assert.NotEmpty(standstillStatus.Blockers);
+
+            var challengeEvent = await lifecycle.RecordChallengeAsync(companyId, tenderId,
+                otherVendorId, "CHALLENGE-001", new DateTime(2026, 12, 2, 18, 3, 0, DateTimeKind.Utc),
+                "Challenge to the proposed award evaluation.", "CHALLENGE-FILING-001",
+                makerId, "challenge-filed-001");
+            var pendingChallengeStatus = await lifecycle.GetStandstillStatusAsync(companyId, tenderId);
+            Assert.Equal(1, pendingChallengeStatus.UnresolvedChallengeDeterminationCount);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.DetermineChallengeEffectAsync(companyId, tenderId, challengeEvent.Id,
+                    true, "Interim suspension applies.", "AUTHORITY-ORDER-001",
+                    makerId, "challenge-determination-self"));
+            var challengeDetermination = await lifecycle.DetermineChallengeEffectAsync(companyId, tenderId,
+                challengeEvent.Id, true, "Interim suspension applies.",
+                "AUTHORITY-ORDER-001", reviewerId, "challenge-determination-001");
+            Assert.Equal("ProcurementChallengeDetermined", challengeDetermination.EventType);
+            var activeHoldStatus = await lifecycle.GetStandstillStatusAsync(companyId, tenderId);
+            Assert.Equal(1, activeHoldStatus.ActiveChallengeHoldCount);
+            var liftedHold = await lifecycle.LiftChallengeHoldAsync(companyId, tenderId,
+                challengeEvent.Id, "Competent authority has lifted the interim suspension.",
+                "AUTHORITY-LIFT-001", makerId, "challenge-hold-lifted-001");
+            Assert.Equal("ProcurementChallengeHoldLifted", liftedHold.EventType);
+            var finalStandstillStatus = await lifecycle.GetStandstillStatusAsync(companyId, tenderId);
+            Assert.Equal(1, finalStandstillStatus.ChallengeCount);
+            Assert.Equal(0, finalStandstillStatus.UnresolvedChallengeDeterminationCount);
+            Assert.Equal(0, finalStandstillStatus.ActiveChallengeHoldCount);
+
+            var contractDraft = await lifecycle.RecordContractDraftAsync(companyId, tenderId,
+                winningBidId, "CONTRACT-2026-001", 1,
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                1000m, "USD", new DateOnly(2027, 1, 1), new DateOnly(2027, 12, 31),
+                100m, makerId, "contract-draft-001");
+            Assert.Equal("ProcurementContractDraftRecorded", contractDraft.EventType);
+            var contractDraftRetry = await lifecycle.RecordContractDraftAsync(companyId, tenderId,
+                winningBidId, "CONTRACT-2026-001", 1,
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                1000m, "USD", new DateOnly(2027, 1, 1), new DateOnly(2027, 12, 31),
+                100m, makerId, "contract-draft-001");
+            Assert.Equal(contractDraft.Id, contractDraftRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId, contractDraft.Id,
+                    "Bank Guarantee", "BG-001", "Test Bank", 100m, "USD",
+                    new DateOnly(2027, 12, 31), "BG-EVIDENCE-001", makerId,
+                    "performance-security-self"));
+            var security = await lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId,
+                contractDraft.Id, "Bank Guarantee", "BG-001", "Test Bank", 100m, "USD",
+                new DateOnly(2027, 12, 31), "BG-EVIDENCE-001", reviewerId,
+                "performance-security-verified-001");
+            Assert.Equal("PerformanceSecurityVerified", security.EventType);
+            var securityRetry = await lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId,
+                contractDraft.Id, "Bank Guarantee", "BG-001", "Test Bank", 100m, "USD",
+                new DateOnly(2027, 12, 31), "BG-EVIDENCE-001", reviewerId,
+                "performance-security-verified-001");
+            Assert.Equal(security.Id, securityRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId, contractDraft.Id,
+                    "Bank Guarantee", "BG-002", "Test Bank", 100m, "USD",
+                    new DateOnly(2027, 12, 31), "BG-EVIDENCE-002", reviewerId,
+                    "performance-security-verified-002"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.ExecuteContractAsync(companyId, tenderId, contractDraft.Id,
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
+                    "SIGNATORY-AUTHORITY-001", Guid.NewGuid(), "contract-execute-blocked-001"));
+
+            var executionActorId = Guid.NewGuid();
+            await using var executionContext1 = db.NewContext(companyId, executionActorId);
+            await using var executionContext2 = db.NewContext(companyId, executionActorId);
+            var executionService1 = new ProcurementLifecycleService(executionContext1,
+                new ZimbabweProcurementCalendarService(executionContext1),
+                utcNow: () => new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
+            var executionService2 = new ProcurementLifecycleService(executionContext2,
+                new ZimbabweProcurementCalendarService(executionContext2),
+                utcNow: () => new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
+            async Task<ProcurementLifecycleEvent> Execute(ProcurementLifecycleService service) =>
+                await service.ExecuteContractAsync(companyId, tenderId, contractDraft.Id,
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
+                    "SIGNATORY-AUTHORITY-001", executionActorId, "contract-execute-001");
+            var concurrentExecutions = await Task.WhenAll(
+                Execute(executionService1), Execute(executionService2));
+            var executedContract = concurrentExecutions[0];
+            Assert.Equal("ProcurementContractExecuted", executedContract.EventType);
+            Assert.Equal(executedContract.Id, concurrentExecutions[1].Id);
+            var executionRetry = await executionService1.ExecuteContractAsync(companyId, tenderId,
+                contractDraft.Id, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
+                "SIGNATORY-AUTHORITY-001", executionActorId, "contract-execute-001");
+            Assert.Equal(executedContract.Id, executionRetry.Id);
+
+            var publicationService = new ProcurementLifecycleService(ctx, calendar,
+                utcNow: () => new DateTime(2027, 1, 2, 12, 0, 0, DateTimeKind.Utc));
+            var publicationActorId = Guid.NewGuid();
+            var publicationAt = new DateTime(2027, 1, 2, 8, 0, 0, DateTimeKind.Utc);
+            var authorityCopyAt = new DateTime(2027, 1, 2, 9, 0, 0, DateTimeKind.Utc);
+            var publication = await publicationService.RecordAwardPublicationAsync(companyId, tenderId,
+                publicationAt, "Gazette", "GAZETTE-AWARD-001", "GAZETTE-PDF-EVIDENCE-001",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "https://example.invalid/award/001", true, authorityCopyAt,
+                "PRAZ-SUBMISSION-001", "PRAZ-TRANSMISSION-EVIDENCE-001",
+                publicationActorId, "award-publication-001");
+            Assert.Equal("ProcurementAwardPublicationRecorded", publication.EventType);
+            var publicationRetry = await publicationService.RecordAwardPublicationAsync(companyId, tenderId,
+                publicationAt, "Gazette", "GAZETTE-AWARD-001", "GAZETTE-PDF-EVIDENCE-001",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "https://example.invalid/award/001", true, authorityCopyAt,
+                "PRAZ-SUBMISSION-001", "PRAZ-TRANSMISSION-EVIDENCE-001",
+                publicationActorId, "award-publication-001");
+            Assert.Equal(publication.Id, publicationRetry.Id);
+            var publicationReviewerId = Guid.NewGuid();
+            var publicationReview = await publicationService.ReviewAwardPublicationAsync(companyId, tenderId,
+                publication.Id, true, "Publication and Authority-copy evidence checked.",
+                "INDEPENDENT-REVIEW-AUTHORITY-001", publicationReviewerId, "award-publication-review-001");
+            Assert.Equal("ProcurementAwardPublicationReviewed", publicationReview.EventType);
+            var publicationReviewRetry = await publicationService.ReviewAwardPublicationAsync(companyId, tenderId,
+                publication.Id, true, "Publication and Authority-copy evidence checked.",
+                "INDEPENDENT-REVIEW-AUTHORITY-001", publicationReviewerId, "award-publication-review-001");
+            Assert.Equal(publicationReview.Id, publicationReviewRetry.Id);
+            var publicationStatus = await publicationService.GetAwardPublicationStatusAsync(companyId, tenderId);
+            Assert.Equal(new DateOnly(2026, 12, 1), publicationStatus.AwardDateZimbabwe);
+            Assert.Equal(new DateOnly(2027, 1, 1), publicationStatus.PublicationDueDate);
+            Assert.True(publicationStatus.IsComplete);
+            Assert.True(publicationStatus.IsLate);
+            Assert.False(publicationStatus.IsOverdue);
+
+            var firstMonitoringRun = await publicationService.MonitorAwardPublicationDeadlinesAsync(
+                companyId, new DateTime(2027, 1, 2, 12, 0, 0, DateTimeKind.Utc));
+            Assert.Equal(1, firstMonitoringRun.Raised);
+            Assert.Equal(1, firstMonitoringRun.Late);
+            Assert.Equal(0, firstMonitoringRun.Overdue);
+            var repeatedMonitoringRun = await publicationService.MonitorAwardPublicationDeadlinesAsync(
+                companyId, new DateTime(2027, 1, 3, 12, 0, 0, DateTimeKind.Utc));
+            Assert.Equal(0, repeatedMonitoringRun.Raised);
+            Assert.Equal(1, repeatedMonitoringRun.AlreadyTracked);
+            var publicationException = await ctx.ControlExceptions.SingleAsync(x =>
+                x.CompanyId == companyId && x.DetectorCode == "PROCUREMENT_AWARD_PUBLICATION_LATE");
+            Assert.Equal("High", publicationException.Severity);
+            Assert.Equal(tenderId, publicationException.SourceId);
+
+            var amendmentProposerId = Guid.NewGuid();
+            var amendmentReviewerId = Guid.NewGuid();
+            var amendmentExecutorId = Guid.NewGuid();
+            var amendmentProposal = await publicationService.ProposeContractAmendmentAsync(companyId, tenderId,
+                executedContract.Id, "AMEND-2027-001", "Approved scope and term extension",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                1100m, new DateOnly(2028, 12, 31), "AMENDMENT-APPROVAL-AUTHORITY-001",
+                "PERFORMANCE-SECURITY-REVALIDATION-001", amendmentProposerId, "contract-amendment-001");
+            Assert.Equal("ProcurementContractAmendmentProposed", amendmentProposal.EventType);
+            var amendmentProposalRetry = await publicationService.ProposeContractAmendmentAsync(companyId, tenderId,
+                executedContract.Id, "AMEND-2027-001", "Approved scope and term extension",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                1100m, new DateOnly(2028, 12, 31), "AMENDMENT-APPROVAL-AUTHORITY-001",
+                "PERFORMANCE-SECURITY-REVALIDATION-001", amendmentProposerId, "contract-amendment-001");
+            Assert.Equal(amendmentProposal.Id, amendmentProposalRetry.Id);
+
+            var amendmentReview = await publicationService.ReviewContractAmendmentAsync(companyId, tenderId,
+                amendmentProposal.Id, true, "Independent approval evidence checked.",
+                "AMENDMENT-REVIEW-AUTHORITY-001", amendmentReviewerId, "contract-amendment-review-001");
+            Assert.Equal("ProcurementContractAmendmentReviewed", amendmentReview.EventType);
+            var amendmentReviewRetry = await publicationService.ReviewContractAmendmentAsync(companyId, tenderId,
+                amendmentProposal.Id, true, "Independent approval evidence checked.",
+                "AMENDMENT-REVIEW-AUTHORITY-001", amendmentReviewerId, "contract-amendment-review-001");
+            Assert.Equal(amendmentReview.Id, amendmentReviewRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewContractAmendmentAsync(companyId, tenderId,
+                    amendmentProposal.Id, true, "Independent approval evidence checked.",
+                    "AMENDMENT-REVIEW-AUTHORITY-001", Guid.NewGuid(), "contract-amendment-review-001"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewContractAmendmentAsync(companyId, tenderId,
+                    amendmentProposal.Id, false, "Changed decision on retry.",
+                    "AMENDMENT-REVIEW-AUTHORITY-001", amendmentReviewerId, "contract-amendment-review-001"));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ExecuteContractAmendmentAsync(companyId, tenderId, amendmentProposal.Id,
+                    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "SIGNED-AMENDMENT-001", "Authorised Signatory", "Accounting Officer",
+                    "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentReviewerId, "contract-amendment-execute-blocked"));
+            var amendmentExecution = await publicationService.ExecuteContractAmendmentAsync(companyId, tenderId,
+                amendmentProposal.Id, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "SIGNED-AMENDMENT-001", "Authorised Signatory", "Accounting Officer",
+                "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentExecutorId, "contract-amendment-execute-001");
+            Assert.Equal("ProcurementContractAmendmentExecuted", amendmentExecution.EventType);
+            var amendmentExecutionRetry = await publicationService.ExecuteContractAmendmentAsync(companyId, tenderId,
+                amendmentProposal.Id, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "SIGNED-AMENDMENT-001", "Authorised Signatory", "Accounting Officer",
+                "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentExecutorId, "contract-amendment-execute-001");
+            Assert.Equal(amendmentExecution.Id, amendmentExecutionRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ExecuteContractAmendmentAsync(companyId, tenderId, amendmentProposal.Id,
+                    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "SIGNED-AMENDMENT-001", "Authorised Signatory", "Accounting Officer",
+                    "AMENDMENT-SIGNATORY-AUTHORITY-001", Guid.NewGuid(), "contract-amendment-execute-001"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ExecuteContractAmendmentAsync(companyId, tenderId, amendmentProposal.Id,
+                    "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "Authorised Signatory", "Accounting Officer",
+                    "AMENDMENT-SIGNATORY-AUTHORITY-001", amendmentExecutorId, "contract-amendment-execute-001"));
+            var amendmentProposalLateRetry = await publicationService.ProposeContractAmendmentAsync(companyId, tenderId,
+                executedContract.Id, "AMEND-2027-001", "Approved scope and term extension",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                1100m, new DateOnly(2028, 12, 31), "AMENDMENT-APPROVAL-AUTHORITY-001",
+                "PERFORMANCE-SECURITY-REVALIDATION-001", amendmentProposerId, "contract-amendment-001");
+            Assert.Equal(amendmentProposal.Id, amendmentProposalLateRetry.Id);
+
+            var events = await lifecycle.GetEventsAsync(companyId, tenderId);
+            Assert.Equal(17, events.Count);
+            Assert.Equal("TenderAwardFinalised", events[0].EventType);
+            Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
+            Assert.Equal("StandstillStarted", events[2].EventType);
+            Assert.Equal("StandstillInformationRequestReceived", events[3].EventType);
+            Assert.Equal("StandstillInformationRequestDetermined", events[4].EventType);
+            Assert.Equal("StandstillInformationResponseSupplied", events[5].EventType);
+            Assert.Equal("ProcurementChallengeFiled", events[6].EventType);
+            Assert.Equal("ProcurementChallengeDetermined", events[7].EventType);
+            Assert.Equal("ProcurementChallengeHoldLifted", events[8].EventType);
+            Assert.Equal("ProcurementContractDraftRecorded", events[9].EventType);
+            Assert.Equal("PerformanceSecurityVerified", events[10].EventType);
+            Assert.Equal("ProcurementContractExecuted", events[11].EventType);
+            Assert.Equal("ProcurementAwardPublicationRecorded", events[12].EventType);
+            Assert.Equal("ProcurementAwardPublicationReviewed", events[13].EventType);
+            Assert.Equal("ProcurementContractAmendmentProposed", events[14].EventType);
+            Assert.Equal("ProcurementContractAmendmentReviewed", events[15].EventType);
+            Assert.Equal("ProcurementContractAmendmentExecuted", events[16].EventType);
+            Assert.Equal(1, events[0].Sequence);
+            Assert.Equal(2, events[1].Sequence);
+            Assert.Equal(string.Empty, events[0].PreviousEventHash);
+            Assert.Equal(events[0].EventHash, events[1].PreviousEventHash);
+            Assert.All(events, e => Assert.Equal(64, e.EventHash.Length));
+
+            await using var tamper = db.NewContext(companyId, Guid.NewGuid());
+            var immutableEvent = await tamper.ProcurementLifecycleEvents.SingleAsync(x => x.Id == issued.NoticeEventId);
+            immutableEvent.PayloadJson += " ";
+            var tamperFailure = await Assert.ThrowsAsync<DbUpdateException>(() => tamper.SaveChangesAsync());
+            Assert.IsType<PostgresException>(tamperFailure.InnerException);
+        }
+
+        [PostgresFact]
+        public async Task Commitment_movements_are_recorded_in_an_append_only_sequenced_ledger()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var purchaseOrderId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Commitment Ledger MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "LEDGER-V",
+                    Name = "Ledger Vendor", IsApproved = true
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "LEDGER-VOTE",
+                    Name = "Ledger Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
+                    PoNo = "PO-LEDGER-001", IssueDate = new DateTime(2026, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 100m, Currency = "USD",
+                    FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid commitmentId;
+            await using (var ctx = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                var service = new PublicSectorService(ctx, new AuditService(ctx));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, purchaseOrderId,
+                    100m, false, null, Guid.NewGuid());
+                commitmentId = commitment.Id;
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 35m);
+            }
+
+            await using (var ctx = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                var service = new PublicSectorService(ctx, new AuditService(ctx));
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 65m);
+            }
+
+            await using (var verify = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                var service = new PublicSectorService(verify, new AuditService(verify));
+                var entries = await service.GetCommitmentLedgerAsync(companyId, commitmentId);
+                Assert.Equal(3, entries.Count);
+                Assert.Equal(new long[] { 3, 2, 1 }, entries.Select(x => x.Sequence));
+                Assert.Equal(new[] { "Realised", "Realised", "Created" }, entries.Select(x => x.EventType));
+                Assert.Equal(100m, entries[2].AmountDelta);
+                Assert.Equal(35m, entries[1].RealisedAmountDelta);
+                Assert.Equal(65m, entries[0].RealisedAmountDelta);
+                Assert.Equal(65m, entries[1].OutstandingAmount);
+                Assert.Equal(0m, entries[0].OutstandingAmount);
+
+                var newestFirstPage = await service.GetCommitmentLedgerAsync(companyId, commitmentId,
+                    CancellationToken.None, page: 1, pageSize: 2);
+                Assert.Equal(new long[] { 3, 2 }, newestFirstPage.Select(x => x.Sequence));
+                var secondPage = await service.GetCommitmentLedgerAsync(companyId, commitmentId,
+                    CancellationToken.None, page: 2, pageSize: 2);
+                Assert.Equal(new long[] { 1 }, secondPage.Select(x => x.Sequence));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.GetCommitmentLedgerAsync(companyId, commitmentId, CancellationToken.None, page: 0));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.GetCommitmentLedgerAsync(companyId, commitmentId, CancellationToken.None, pageSize: 501));
+
+                var tamper = await verify.CommitmentLedgerEntries.SingleAsync(x => x.Id == entries[0].Id);
+                tamper.Reason = "tampered";
+                var failure = await Assert.ThrowsAsync<DbUpdateException>(() => verify.SaveChangesAsync());
+                Assert.IsType<PostgresException>(failure.InnerException);
+            }
+
+            await using (var truncate = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                var truncateFailure = await Assert.ThrowsAsync<PostgresException>(() =>
+                    truncate.Database.ExecuteSqlRawAsync("TRUNCATE TABLE \"CommitmentLedgerEntries\""));
+                Assert.Contains("append-only", truncateFailure.Message.ToLowerInvariant());
+            }
+
+            await using (var invalidSequence = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                invalidSequence.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+                {
+                    CompanyId = companyId, CommitmentId = commitmentId, Sequence = 5,
+                    EventType = "Released", AmountDelta = 0m, RealisedAmountDelta = 0m,
+                    OutstandingAmount = 0m, Reason = "Attempt to skip a sequence",
+                    SourceReference = "PO-LEDGER-001", ActorId = Guid.NewGuid(), OccurredAtUtc = DateTime.UtcNow
+                });
+                var sequenceFailure = await Assert.ThrowsAsync<DbUpdateException>(() => invalidSequence.SaveChangesAsync());
+                Assert.IsType<PostgresException>(sequenceFailure.InnerException);
+            }
+
+            await using (var invalidBalance = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                invalidBalance.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+                {
+                    CompanyId = companyId, CommitmentId = commitmentId, Sequence = 4,
+                    EventType = "Realised", AmountDelta = 0m, RealisedAmountDelta = 1m,
+                    OutstandingAmount = 1m, Reason = "Attempt to falsify balance",
+                    SourceReference = "PO-LEDGER-001", ActorId = Guid.NewGuid(), OccurredAtUtc = DateTime.UtcNow
+                });
+                var balanceFailure = await Assert.ThrowsAsync<DbUpdateException>(() => invalidBalance.SaveChangesAsync());
+                Assert.IsType<PostgresException>(balanceFailure.InnerException);
+            }
+
+            var foreignCompanyId = Guid.NewGuid();
+            await using (var foreignTenant = db.NewContext(foreignCompanyId))
+            {
+                var foreignService = new PublicSectorService(foreignTenant, new AuditService(foreignTenant));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    foreignService.GetCommitmentLedgerAsync(foreignCompanyId, commitmentId));
+                foreignTenant.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+                {
+                    CompanyId = foreignCompanyId,
+                    CommitmentId = commitmentId,
+                    Sequence = 1,
+                    EventType = "ForgedCrossTenantEntry",
+                    AmountDelta = 1m,
+                    RealisedAmountDelta = 0m,
+                    OutstandingAmount = 1m,
+                    Reason = "Cross-tenant insertion test",
+                    SourceReference = "FOREIGN-PO-REFERENCE",
+                    ActorId = Guid.NewGuid(),
+                    OccurredAtUtc = DateTime.UtcNow
+                });
+                var tenantFailure = await Assert.ThrowsAsync<DbUpdateException>(() => foreignTenant.SaveChangesAsync());
+                Assert.IsType<PostgresException>(tenantFailure.InnerException);
+            }
+        }
+
+
+        [PostgresFact]
+        public async Task Public_sector_commitment_rejects_functional_currency_without_base_currency_fx_provenance()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var purchaseOrderId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Foreign Functional Currency MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "ZWG", IsPublicSectorEntity = true
+                });
+                seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "FX-V", Name = "FX Vendor" });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "FX-VOTE",
+                    Name = "FX Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = purchaseOrderId, CompanyId = companyId, VendorId = vendorId,
+                    PoNo = "PO-FX-UNPROVEN", IssueDate = new DateTime(2026, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 100m,
+                    Currency = "ZWG", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
+            var service = new PublicSectorService(ctx, new AuditService(ctx));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.CommitAsync(companyId, fundCentreId, purchaseOrderId, 100m,
+                    false, null, Guid.NewGuid()));
+            Assert.Contains("base currency", error.Message.ToLowerInvariant());
+            Assert.Empty(await ctx.Commitments.Where(x => x.PurchaseOrderId == purchaseOrderId).ToListAsync());
+            Assert.Empty(await ctx.CommitmentLedgerEntries.Where(x => x.SourceReference == "PO-FX-UNPROVEN").ToListAsync());
+        }
+
+
+        [PostgresFact]
+        public async Task Commitment_ledger_records_explicit_release_and_purchase_order_cancellation()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var releasePoId = Guid.NewGuid();
+            var cancelPoId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Commitment Closure MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "CLOSE-V",
+                    Name = "Closure Vendor"
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "CLOSE-VOTE",
+                    Name = "Closure Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.AddRange(
+                    new PurchaseOrder
+                    {
+                        Id = releasePoId, CompanyId = companyId, VendorId = vendorId,
+                        PoNo = "PO-RELEASE-001", IssueDate = new DateTime(2026, 1, 1),
+                        Status = PurchaseOrderStatus.Approved, Total = 100m,
+                        Currency = "USD", FundCentreId = fundCentreId
+                    },
+                    new PurchaseOrder
+                    {
+                        Id = cancelPoId, CompanyId = companyId, VendorId = vendorId,
+                        PoNo = "PO-CANCEL-001", IssueDate = new DateTime(2026, 1, 1),
+                        Status = PurchaseOrderStatus.Approved, Total = 150m,
+                        Currency = "USD", FundCentreId = fundCentreId
+                    });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid releaseCommitmentId;
+            await using (var ctx = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                var service = new PublicSectorService(ctx, new AuditService(ctx));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, releasePoId,
+                    100m, false, null, Guid.NewGuid());
+                releaseCommitmentId = commitment.Id;
+                await service.ReleaseCommitmentAsync(companyId, commitment.Id);
+            }
+
+            Guid cancelCommitmentId;
+            await using (var ctx = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                var service = new PublicSectorService(ctx, new AuditService(ctx));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, cancelPoId,
+                    150m, false, null, Guid.NewGuid());
+                cancelCommitmentId = commitment.Id;
+                await service.CancelCommitmentForPoAsync(companyId, cancelPoId);
+            }
+
+            await using var verify = db.NewContext(companyId, Guid.NewGuid());
+            var releaseEvents = await verify.CommitmentLedgerEntries
+                .Where(x => x.CommitmentId == releaseCommitmentId)
+                .OrderBy(x => x.Sequence).Select(x => x.EventType).ToListAsync();
+            var cancelEvents = await verify.CommitmentLedgerEntries
+                .Where(x => x.CommitmentId == cancelCommitmentId)
+                .OrderBy(x => x.Sequence).Select(x => x.EventType).ToListAsync();
+            Assert.Equal(new[] { "Created", "Released" }, releaseEvents);
+            Assert.Equal(new[] { "Created", "Cancelled" }, cancelEvents);
+        }
+
+
+        [PostgresFact]
+        public async Task Commitment_ledger_realisation_retains_posted_AP_invoice_reference()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "AP Source Reference MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "AP-REF", Name = "AP Reference Vendor" });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "AP-REF-VOTE",
+                    Name = "AP Reference Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-AP-REF",
+                    IssueDate = new DateTime(2026, 1, 1), Status = PurchaseOrderStatus.Approved,
+                    Total = 100m, Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid commitmentId;
+            await using (var ctx = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                var service = new PublicSectorService(ctx, new AuditService(ctx));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, poId, 100m,
+                    false, null, Guid.NewGuid());
+                commitmentId = commitment.Id;
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 40m,
+                    CancellationToken.None, "AP:INV-2026-0042:" + Guid.NewGuid().ToString("D"));
+            }
+
+            await using var verify = db.NewContext(companyId, Guid.NewGuid());
+            var entry = await verify.CommitmentLedgerEntries.SingleAsync(x =>
+                x.CommitmentId == commitmentId && x.EventType == "Realised");
+            Assert.StartsWith("AP:INV-2026-0042:", entry.SourceReference);
+        }
+
+
+        [PostgresFact]
+        public async Task Legacy_commitment_is_represented_by_a_reconciled_opening_balance()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+            var commitmentId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Legacy Commitment MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "LEGACY-C", Name = "Legacy Vendor" });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "LEGACY-VOTE",
+                    Name = "Legacy Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-LEGACY-C",
+                    IssueDate = new DateTime(2026, 1, 1), Status = PurchaseOrderStatus.Approved,
+                    Total = 100m, Currency = "USD", FundCentreId = fundCentreId
+                });
+                seed.Commitments.Add(new Commitment
+                {
+                    Id = commitmentId, CompanyId = companyId, FundCentreId = fundCentreId,
+                    PurchaseOrderId = poId, Amount = 100m, RealisedAmount = 30m,
+                    Status = CommitmentStatus.Active, CommittedDate = new DateTime(2026, 2, 1)
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using (var opening = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                opening.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+                {
+                    CompanyId = companyId, CommitmentId = commitmentId, Sequence = 1,
+                    EventType = "OpeningBalance", AmountDelta = 100m,
+                    RealisedAmountDelta = 30m, OutstandingAmount = 70m,
+                    Reason = "Legacy opening balance imported for migration compatibility.",
+                    SourceReference = "LEGACY-COMMITMENT:" + commitmentId.ToString("D"),
+                    ActorId = Guid.Empty, OccurredAtUtc = DateTime.UtcNow
+                });
+                await opening.SaveChangesAsync();
+            }
+
+            await using (var apply = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                var service = new PublicSectorService(apply, new AuditService(apply));
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 20m,
+                    CancellationToken.None, "AP:LEGACY-INV:" + Guid.NewGuid().ToString("D"));
+            }
+
+            await using var verify = db.NewContext(companyId, Guid.NewGuid());
+            var entries = await verify.CommitmentLedgerEntries.Where(x => x.CommitmentId == commitmentId)
+                .OrderBy(x => x.Sequence).ToListAsync();
+            Assert.Equal(new[] { "OpeningBalance", "Realised" }, entries.Select(x => x.EventType));
+            Assert.Equal(70m, entries[0].OutstandingAmount);
+            Assert.Equal(50m, entries[1].OutstandingAmount);
+            Assert.Equal(20m, entries[1].RealisedAmountDelta);
+        }
+
+
+        [PostgresFact]
+        public async Task Commitment_adjustment_is_append_only_idempotent_and_cannot_reduce_below_realised_amount()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Commitment Adjustment MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "ADJ-V", Name = "Adjustment Vendor" });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "ADJ-VOTE",
+                    Name = "Adjustment Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-ADJ",
+                    IssueDate = new DateTime(2026, 1, 1), Status = PurchaseOrderStatus.Approved,
+                    Total = 100m, Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid commitmentId;
+            var actorId = Guid.NewGuid();
+            await using (var apply = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                var service = new PublicSectorService(apply, new AuditService(apply));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, poId,
+                    100m, false, null, actorId);
+                commitmentId = commitment.Id;
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 30m,
+                    CancellationToken.None, "AP:ADJ-REALISATION");
+                var adjusted = await service.AdjustCommitmentAsync(companyId, commitmentId, -20m,
+                    "Approved scope reduction", "AUTH:PO-ADJ-01", actorId, "adjustment-001");
+                Assert.Equal(80m, adjusted.Amount);
+                Assert.Equal(30m, adjusted.RealisedAmount);
+
+                var replay = await service.AdjustCommitmentAsync(companyId, commitmentId, -20m,
+                    "Approved scope reduction", "AUTH:PO-ADJ-01", actorId, "adjustment-001");
+                Assert.Equal(80m, replay.Amount);
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.AdjustCommitmentAsync(companyId, commitmentId, -60m,
+                        "Attempt to reduce below actuals", "AUTH:PO-ADJ-02", Guid.NewGuid(), "adjustment-002"));
+            }
+
+            await using var verify = db.NewContext(companyId, Guid.NewGuid());
+            var entries = await verify.CommitmentLedgerEntries.Where(x => x.CommitmentId == commitmentId)
+                .OrderBy(x => x.Sequence).ToListAsync();
+            Assert.Equal(new[] { "Created", "Realised", "Adjusted" }, entries.Select(x => x.EventType));
+            Assert.Equal(-20m, entries[2].AmountDelta);
+            Assert.Equal(50m, entries[2].OutstandingAmount);
+            Assert.Equal("COMMITMENT-ADJUSTMENT:adjustment-001", entries[2].SourceReference);
+            Assert.Equal(80m, (await verify.Commitments.SingleAsync(x => x.Id == commitmentId)).Amount);
+        }
+
+        [PostgresFact]
+        public async Task Commitment_increase_over_available_budget_requires_exact_independent_override_approval()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Commitment Increase MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "INC-V", Name = "Increase Vendor" });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "INC-VOTE",
+                    Name = "Increase Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 100m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-INC",
+                    IssueDate = new DateTime(2026, 1, 1), Status = PurchaseOrderStatus.Approved,
+                    Total = 80m, Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid commitmentId;
+            await using (var apply = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                var service = new PublicSectorService(apply, new AuditService(apply));
+                commitmentId = (await service.CommitAsync(companyId, fundCentreId, poId,
+                    80m, false, null, Guid.NewGuid())).Id;
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.AdjustCommitmentAsync(companyId, commitmentId, 30m,
+                        "Approved contract scope increase", "AUTH:PO-INC-01",
+                        Guid.NewGuid(), "increase-001"));
+            }
+
+            await using var verify = db.NewContext(companyId, Guid.NewGuid());
+            Assert.Equal(80m, (await verify.Commitments.SingleAsync(x => x.Id == commitmentId)).Amount);
+            Assert.DoesNotContain(await verify.CommitmentLedgerEntries
+                .Where(x => x.CommitmentId == commitmentId).ToListAsync(), x => x.EventType == "Adjusted");
+        }
+
 
     }
 }

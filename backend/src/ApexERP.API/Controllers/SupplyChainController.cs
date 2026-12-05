@@ -130,14 +130,45 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("purchase-orders/{id}/cancel")]
-        public async Task<IActionResult> CancelPo(Guid id)
+        public async Task<IActionResult> CancelPo(Guid id, CancellationToken ct)
         {
-            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == CompanyId);
-            if (po == null) return NotFound();
-            po.Status = Domain.Common.PurchaseOrderStatus.Cancelled;
-            await _publicSector.CancelCommitmentForPoAsync(CompanyId, id);
-            await _db.SaveChangesAsync();
-            return Ok(po);
+            try
+            {
+                var cancelled = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"purchase-order:{CompanyId:N}:{id:N}", token);
+                    var po = await _db.PurchaseOrders.FirstOrDefaultAsync(
+                        p => p.Id == id && p.CompanyId == CompanyId, token);
+                    if (po == null) return null;
+
+                    if (po.Status == Domain.Common.PurchaseOrderStatus.Cancelled)
+                        return po;
+                    if (po.Status is not (Domain.Common.PurchaseOrderStatus.Draft or
+                        Domain.Common.PurchaseOrderStatus.Submitted or Domain.Common.PurchaseOrderStatus.Approved))
+                        throw new InvalidOperationException(
+                            "Only draft, submitted or approved purchase orders with no receipts or invoices can be cancelled.");
+
+                    if (await _db.GoodsReceipts.AnyAsync(g =>
+                        g.CompanyId == CompanyId && g.PurchaseOrderId == id, token))
+                        throw new InvalidOperationException(
+                            "A purchase order with a goods receipt cannot be cancelled. Process a controlled return or reversal.");
+
+                    if (await _db.ApInvoices.AnyAsync(i =>
+                        i.CompanyId == CompanyId && i.PurchaseOrderId == id, token))
+                        throw new InvalidOperationException(
+                            "A purchase order linked to an AP invoice cannot be cancelled. Resolve or reverse the invoice through AP controls.");
+
+                    po.Status = Domain.Common.PurchaseOrderStatus.Cancelled;
+                    await _publicSector.CancelCommitmentForPoAsync(CompanyId, id, token);
+                    await _db.SaveChangesAsync(token);
+                    return po;
+                }, ct);
+                return cancelled == null ? NotFound() : Ok(cancelled);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { error = ex.Message });
+            }
         }
     }
 }
