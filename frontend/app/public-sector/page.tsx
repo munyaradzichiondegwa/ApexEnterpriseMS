@@ -999,7 +999,7 @@ export default function PublicSectorPage() {
                             <td>{milestone.dueDate}</td>
                             <td>{milestone.amount?.toLocaleString?.() ?? milestone.amount} {milestone.currency}</td>
                             <td>{milestone.status}</td>
-                            <td className="font-mono text-xs">{milestone.apInvoiceId ?? "—"}</td>
+                            <td className="font-mono text-xs">{milestone.apInvoiceIds?.length ? milestone.apInvoiceIds.join(", ") : "—"}</td>
                           </tr>
                         ))}
                         {paymentMilestones.length === 0 && <tr><td colSpan={5} className="text-sm text-slate-500">No payment milestones recorded for this tender.</td></tr>}
