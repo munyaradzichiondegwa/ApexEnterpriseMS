@@ -135,7 +135,7 @@ namespace ApexERP.API.Controllers
         string SignedChangeOrderEvidenceReference, string SignatoryName, string SignatoryRole,
         string SignatoryAuthorityEvidenceReference, Guid? BudgetOverrideWorkflowId, string IdempotencyKey);
 
-    public record ProposeProcurementPaymentMilestone(Guid ContractAmendmentExecutionEventId,
+    public record ProposeProcurementPaymentMilestone(Guid ContractBasisEventId,
         Guid AcceptedLinkProposalEventId, string MilestoneReference, string Description,
         decimal Amount, string Currency, DateOnly DueDate, string IdempotencyKey);
     public record ReviewProcurementPaymentMilestone(Guid ProposalEventId, bool Accepted,
@@ -1430,7 +1430,7 @@ namespace ApexERP.API.Controllers
             try
             {
                 return Ok(await _procurementLifecycle.ProposePurchaseOrderChangeOrderAsync(CompanyId, id,
-                    req.ContractAmendmentExecutionEventId, req.AcceptedLinkProposalEventId,
+                    req.ContractBasisEventId, req.AcceptedLinkProposalEventId,
                     req.PurchaseOrderId, req.Lines, req.Reason, req.DocumentSha256,
                     req.ApprovalAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
             }
