@@ -653,6 +653,76 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Contains("not been independently reviewed", ex.Message);
     }
 
+
+    [PostgresFact]
+    public async Task Accepted_payment_milestone_certifies_only_a_posted_three_way_matched_invoice_with_independent_receipt_acceptance()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, addPartialReceipt: true);
+        var invoicePreparer = Guid.NewGuid();
+        var receiptAcceptor = Guid.NewGuid();
+        var milestonePreparer = Guid.NewGuid();
+        var milestoneReviewer = Guid.NewGuid();
+        var certifier = Guid.NewGuid();
+
+        var receiptLine = await scenario.Context.GoodsReceiptLines.SingleAsync();
+        await new ModifiedCashGoodsReceiptAcceptanceService(
+            scenario.Context, new AuditService(scenario.Context)).AcceptAsync(
+                scenario.CompanyId, receiptLine.Id, 5m, 0m,
+                "INDEPENDENT-INSPECTION-ACCEPTANCE-001", receiptAcceptor);
+
+        var supplier = new Supplier
+        {
+            CompanyId = scenario.CompanyId, Code = "MILESTONE-SUP-001",
+            Name = "Milestone Test Supplier", Currency = "USD", IsActive = true
+        };
+        scenario.Context.Suppliers.Add(supplier);
+        await scenario.Context.SaveChangesAsync();
+        var expenseAccountId = await scenario.Context.GlAccounts.Select(x => x.Id).FirstAsync();
+        var invoice = new ApInvoice
+        {
+            CompanyId = scenario.CompanyId, InvoiceNo = "PINV-MILESTONE-001",
+            SupplierId = supplier.Id, InvoiceDate = new DateTime(2026, 12, 12),
+            DueDate = new DateTime(2027, 1, 11), Currency = "USD", ExchangeRate = 1m,
+            Subtotal = 50m, Total = 50m, Outstanding = 50m, Status = InvoiceStatus.Posted,
+            PurchaseOrderId = scenario.PurchaseOrderId, MatchStatus = "Matched",
+            CreatedBy = invoicePreparer
+        };
+        scenario.Context.ApInvoices.Add(invoice);
+        scenario.Context.ApInvoiceLines.Add(new ApInvoiceLine
+        {
+            ApInvoiceId = invoice.Id, Description = "Accepted goods",
+            InventoryItemId = scenario.InventoryItemId, Quantity = 5m, UnitCost = 10m,
+            LineSubtotal = 50m, LineTotal = 50m, GlAccountId = expenseAccountId
+        });
+        await scenario.Context.SaveChangesAsync();
+
+        var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.LinkProposalEventId, "MILESTONE-CERT-001", "Accepted goods delivery",
+            50m, "USD", new DateOnly(2027, 1, 15), milestonePreparer, "milestone-cert-propose");
+        await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+            "Delivery evidence and AP claim reconciled", "AUTH-MILESTONE-CERT-REVIEW",
+            milestoneReviewer, "milestone-cert-review");
+
+        var certified = await scenario.Lifecycle.CertifyPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
+            "PAYMENT-CERTIFICATE-EVIDENCE-001", certifier, "milestone-certify-001");
+        var replay = await scenario.Lifecycle.CertifyPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
+            "PAYMENT-CERTIFICATE-EVIDENCE-001", certifier, "milestone-certify-001");
+
+        Assert.Equal("ProcurementPaymentMilestoneCertified", certified.EventType);
+        Assert.Equal(certified.Id, replay.Id);
+        var milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
+            scenario.CompanyId, scenario.TenderNoticeId));
+        Assert.Equal("Certified", milestone.Status);
+        Assert.Equal(invoice.Id, milestone.ApInvoiceId);
+        Assert.Equal(50m, milestone.CertifiedAmount);
+    }
+
     private sealed record Scenario(
         ApexErpDbContext Context,
         ProcurementLifecycleService Lifecycle,
@@ -847,7 +917,8 @@ public sealed class ProcurementChangeOrderIntegrationTests
             receipt.Lines.Add(new GoodsReceiptLine
             {
                 PurchaseOrderLineId = poLineId, InventoryItemId = inventoryItemId,
-                QuantityReceived = 5m, UnitCost = 10m
+                QuantityReceived = 5m, UnitCost = 10m,
+                CreatedBy = Guid.NewGuid()
             });
             context.GoodsReceipts.Add(receipt);
             var line = await context.PurchaseOrderLines.SingleAsync(x => x.Id == poLineId);
