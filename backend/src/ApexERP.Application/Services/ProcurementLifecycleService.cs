@@ -2003,6 +2003,25 @@ public sealed class ProcurementLifecycleService
                 !string.Equals(po.Currency, normalisedCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(amendment.Currency, normalisedCurrency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The approved PO, vendor, currency and active budget commitment must reconcile to the latest executed contract amendment before a payment milestone can be proposed.");
+            if (link.LatestAmendmentExecutionEventId != amendmentEvent.Id ||
+                link.ContractValue != amendment.RevisedContractValue || link.PurchaseOrderTotal != po.Total)
+            {
+                var hasExecutedChangeOrder = events.Where(x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted")
+                    .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PurchaseOrderChangeOrderExecutedPayload>(x.PayloadJson, JsonOptions)))
+                    .Where(x => x.Payload != null)
+                    .Select(x => (x.Event, x.Payload, ProposalEvent: events.SingleOrDefault(p =>
+                        p.Id == x.Payload!.ProposalEventId && p.EventType == "ProcurementPurchaseOrderChangeOrderProposed")))
+                    .Where(x => x.ProposalEvent != null)
+                    .Select(x => (x.Event, x.Payload, Proposal: JsonSerializer.Deserialize<PurchaseOrderChangeOrderProposalPayload>(x.ProposalEvent!.PayloadJson, JsonOptions)))
+                    .Any(x => x.Proposal?.ContractAmendmentExecutionEventId == amendmentEvent.Id &&
+                        x.Proposal.AcceptedLinkProposalEventId == linkEvent.Id &&
+                        x.Proposal.PurchaseOrderId == po.Id &&
+                        x.Proposal.RevisedPurchaseOrderTotal == po.Total &&
+                        string.Equals(x.Proposal.Currency, po.Currency, StringComparison.OrdinalIgnoreCase));
+                if (!hasExecutedChangeOrder)
+                    throw new InvalidOperationException("The latest contract amendment must be reflected in an executed PO change order before payment milestones can be proposed.");
+            }
+
             var scheduleCeiling = Math.Min(amendment.RevisedContractValue, po.Total);
             var existingProposals = events.Where(x => x.EventType == "ProcurementPaymentMilestoneProposed")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PaymentMilestoneProposalPayload>(x.PayloadJson, JsonOptions)))
@@ -2300,7 +2319,6 @@ public sealed class ProcurementLifecycleService
             !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
             po.FundCentreId != link.FundCentreId ||
             link.PurchaseOrderId != po.Id || link.CommitmentId != commitment.Id ||
-            link.PurchaseOrderTotal != po.Total ||
             !string.Equals(link.PurchaseOrderCurrency, po.Currency, StringComparison.OrdinalIgnoreCase) ||
             commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != po.FundCentreId ||
             commitment.Amount != po.Total || !commitmentValid ||
@@ -2308,7 +2326,7 @@ public sealed class ProcurementLifecycleService
             throw new InvalidOperationException("The approved PO and active or fully realised commitment no longer reconcile to the contract-backed payment milestone.");
 
         if (link.LatestAmendmentExecutionEventId != amendmentEvent.Id ||
-            link.ContractValue != amendment.RevisedContractValue)
+            link.ContractValue != amendment.RevisedContractValue || link.PurchaseOrderTotal != po.Total)
         {
             var executedChangeOrders = events.Where(x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PurchaseOrderChangeOrderExecutedPayload>(x.PayloadJson, JsonOptions)))
