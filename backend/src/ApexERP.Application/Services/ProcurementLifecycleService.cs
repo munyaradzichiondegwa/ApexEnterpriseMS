@@ -2192,9 +2192,6 @@ public sealed class ProcurementLifecycleService
             var review = JsonSerializer.Deserialize<PaymentMilestoneReviewPayload>(reviewEvent.PayloadJson, JsonOptions)!;
             if (!review.Accepted)
                 throw new InvalidOperationException("A rejected payment milestone cannot be certified.");
-            if (events.Any(x => x.EventType == "ProcurementPaymentMilestoneCertified" &&
-                JsonSerializer.Deserialize<PaymentMilestoneCertifiedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId))
-                throw new InvalidOperationException("This payment milestone has already been certified.");
             if (certifierId == proposal.ActorId || certifierId == reviewEvent.ActorId)
                 throw new InvalidOperationException("The milestone preparer or reviewer cannot certify its payment claim.");
 
@@ -2255,6 +2252,11 @@ public sealed class ProcurementLifecycleService
                     throw new InvalidOperationException("The idempotency key conflicts with an existing procurement event.");
                 return prior;
             }
+            var certifiedAmountToDate = events.Where(x => x.EventType == "ProcurementPaymentMilestoneCertified")
+                .Select(x => JsonSerializer.Deserialize<PaymentMilestoneCertifiedPayload>(x.PayloadJson, JsonOptions))
+                .Where(x => x?.ProposalEventId == proposalEventId).Sum(x => x!.InvoiceAmount);
+            if (certifiedAmountToDate + invoice.Total > payload.Amount)
+                throw new InvalidOperationException($"The AP invoice would exceed the remaining milestone claim capacity of {payload.Amount - certifiedAmountToDate:0.00} {payload.Currency}.");
             var priorCertificationPayloads = await _db.ProcurementLifecycleEvents
                 .Where(x => x.CompanyId == companyId && x.EventType == "ProcurementPaymentMilestoneCertified")
                 .Select(x => x.PayloadJson).ToListAsync(token);
@@ -2285,16 +2287,17 @@ public sealed class ProcurementLifecycleService
                 JsonSerializer.Deserialize<PaymentMilestoneReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposal.Id);
             var review = reviewEvent == null ? null :
                 JsonSerializer.Deserialize<PaymentMilestoneReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
-            var certifiedEvent = events.SingleOrDefault(x => x.EventType == "ProcurementPaymentMilestoneCertified" &&
-                JsonSerializer.Deserialize<PaymentMilestoneCertifiedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposal.Id);
-            var certified = certifiedEvent == null ? null :
-                JsonSerializer.Deserialize<PaymentMilestoneCertifiedPayload>(certifiedEvent.PayloadJson, JsonOptions);
-            var status = certified != null ? "Certified" : review == null ? "PendingReview" :
-                review.Accepted ? "Approved" : "Rejected";
+            var certifications = events.Where(x => x.EventType == "ProcurementPaymentMilestoneCertified")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PaymentMilestoneCertifiedPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.ProposalEventId == proposal.Id).ToList();
+            var certifiedAmount = certifications.Sum(x => x.Payload!.InvoiceAmount);
+            var status = certifiedAmount >= payload.Amount ? "Certified" : certifiedAmount > 0m ? "PartiallyCertified" :
+                review == null ? "PendingReview" : review.Accepted ? "Approved" : "Rejected";
             result.Add(new ProcurementPaymentMilestone(proposal.Id, tenderNoticeId,
                 payload.MilestoneReference, payload.Description, payload.Amount, payload.Currency,
-                payload.DueDate, status, certified?.ApInvoiceId, certified?.InvoiceAmount,
-                proposal.ActorId, reviewEvent?.ActorId, certifiedEvent?.ActorId));
+                payload.DueDate, status, certifications.Select(x => x.Payload!.ApInvoiceId).ToList(),
+                certifiedAmount > 0m ? certifiedAmount : null,
+                proposal.ActorId, reviewEvent?.ActorId, certifications.LastOrDefault().Event?.ActorId));
         }
         return result.OrderBy(x => x.DueDate).ThenBy(x => x.MilestoneReference).ToList();
     }
