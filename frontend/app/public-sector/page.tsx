@@ -75,7 +75,7 @@ export default function PublicSectorPage() {
   const [paymentMilestones, setPaymentMilestones] = useState<any[]>([]);
   const [milestoneAction, setMilestoneAction] = useState<"propose" | "review" | "certify">("propose");
   const [milestoneRequestJson, setMilestoneRequestJson] = useState(JSON.stringify({
-    contractAmendmentExecutionEventId: "",
+    contractBasisEventId: "",
     acceptedLinkProposalEventId: "",
     milestoneReference: "",
     description: "",
@@ -1015,7 +1015,7 @@ export default function PublicSectorPage() {
                             const next = e.target.value as "propose" | "review" | "certify";
                             setMilestoneAction(next);
                             setMilestoneRequestJson(JSON.stringify(next === "propose" ? {
-                              contractAmendmentExecutionEventId: "",
+                              contractBasisEventId: "",
                               acceptedLinkProposalEventId: "",
                               milestoneReference: "",
                               description: "",
