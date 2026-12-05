@@ -1869,6 +1869,125 @@ public sealed class ProcurementLifecycleService
         }, ct);
     }
 
+    /// <summary>Returns true when a PO is governed by an independently accepted contract-to-PO link.</summary>
+    public async Task<bool> RequiresPaymentMilestoneLinkAsync(
+        Guid companyId, Guid purchaseOrderId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || purchaseOrderId == Guid.Empty)
+            throw new InvalidOperationException("A company and purchase order are required.");
+        var proposals = await _db.ProcurementLifecycleEvents
+            .Where(x => x.CompanyId == companyId &&
+                x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+            .OrderBy(x => x.TenderNoticeId).ThenBy(x => x.Sequence)
+            .ToListAsync(ct);
+        foreach (var proposalEvent in proposals)
+        {
+            var proposal = JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(
+                proposalEvent.PayloadJson, JsonOptions);
+            if (proposal?.PurchaseOrderId != purchaseOrderId) continue;
+            var review = await _db.ProcurementLifecycleEvents.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == proposalEvent.TenderNoticeId &&
+                x.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                x.PayloadJson.Contains(proposalEvent.Id.ToString()), ct);
+            if (review == null) continue;
+            var decision = JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(review.PayloadJson, JsonOptions);
+            if (decision?.ProposalEventId == proposalEvent.Id && decision.Accepted) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Links a draft AP invoice to one independently accepted milestone in the same transaction as invoice creation.</summary>
+    public Task<ProcurementLifecycleEvent> RecordPaymentMilestoneInvoiceLinkedAsync(
+        Guid companyId, Guid invoiceId, Guid scheduleProposalEventId, int milestoneSequence,
+        Guid milestoneAcceptanceEventId, Guid invoicePreparerId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (invoiceId == Guid.Empty || scheduleProposalEventId == Guid.Empty ||
+            milestoneSequence < 1 || milestoneAcceptanceEventId == Guid.Empty ||
+            invoicePreparerId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The AP invoice, executed payment schedule, milestone, acceptance event, preparer and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            var scheduleEvent = await _db.ProcurementLifecycleEvents.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == scheduleProposalEventId &&
+                x.EventType == "ProcurementContractPaymentScheduleProposed", token)
+                ?? throw new InvalidOperationException("The payment-schedule proposal was not found in this company.");
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{scheduleEvent.TenderNoticeId:N}", token);
+            var snapshot = await ValidateContractPaymentScheduleSnapshotAsync(
+                companyId, scheduleEvent.TenderNoticeId, scheduleProposalEventId, token);
+            var proposal = snapshot.Payload;
+            var scheduleExecution = snapshot.Events.SingleOrDefault(x =>
+                x.EventType == "ProcurementContractPaymentScheduleExecuted" &&
+                JsonSerializer.Deserialize<ContractPaymentScheduleExecutedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == scheduleProposalEventId)
+                ?? throw new InvalidOperationException("The payment schedule must be executed before an AP invoice can be linked to a milestone.");
+            var acceptanceEvent = snapshot.Events.SingleOrDefault(x =>
+                x.Id == milestoneAcceptanceEventId && x.EventType == "ProcurementContractPaymentMilestoneAccepted")
+                ?? throw new InvalidOperationException("The milestone acceptance evidence event was not found.");
+            var acceptance = JsonSerializer.Deserialize<ContractPaymentMilestoneAcceptedPayload>(acceptanceEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The milestone acceptance event is invalid.");
+            if (acceptance.ScheduleProposalEventId != scheduleProposalEventId ||
+                acceptance.ScheduleExecutionEventId != scheduleExecution.Id ||
+                acceptance.MilestoneSequence != milestoneSequence)
+                throw new InvalidOperationException("The acceptance event does not belong to the selected executed schedule milestone.");
+            var milestone = proposal.Milestones.SingleOrDefault(x => x.Sequence == milestoneSequence)
+                ?? throw new InvalidOperationException("The selected milestone does not exist in the executed schedule.");
+
+            var invoice = await _db.ApInvoices.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == invoiceId, token)
+                ?? throw new InvalidOperationException("The AP invoice was not found in this company.");
+            if (invoice.Status != InvoiceStatus.Draft || invoice.PurchaseOrderId != proposal.PurchaseOrderId ||
+                !string.Equals(invoice.Currency, proposal.Currency, StringComparison.OrdinalIgnoreCase) ||
+                invoice.Subtotal <= 0m)
+                throw new InvalidOperationException("Only a positive draft AP invoice in the linked PO and contract currency can be assigned to this milestone.");
+
+            var excludedActors = snapshot.ExcludedActors;
+            excludedActors.Add(snapshot.ProposalEvent.ActorId);
+            excludedActors.Add(acceptanceEvent.ActorId);
+            if (excludedActors.Contains(invoicePreparerId))
+                throw new InvalidOperationException("The AP invoice preparer must be independent of contract, financial-link, schedule and milestone-acceptance actors.");
+
+            var priorCommand = snapshot.Events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            var payload = new ContractPaymentMilestoneInvoiceLinkedPayload(1,
+                scheduleProposalEventId, scheduleExecution.Id, milestoneAcceptanceEventId,
+                milestoneSequence, invoiceId, invoice.InvoiceNo, invoice.SupplierId,
+                invoice.PurchaseOrderId.Value, invoice.Subtotal, invoice.Currency,
+                NormaliseUtc(_utcNow()));
+            if (priorCommand != null)
+            {
+                var priorPayload = priorCommand.EventType == "ProcurementPaymentMilestoneInvoiceLinked"
+                    ? JsonSerializer.Deserialize<ContractPaymentMilestoneInvoiceLinkedPayload>(priorCommand.PayloadJson, JsonOptions) : null;
+                if (priorPayload == null || priorCommand.ActorId != invoicePreparerId ||
+                    JsonSerializer.Serialize(priorPayload) != JsonSerializer.Serialize(payload with { LinkedAtUtc = priorPayload.LinkedAtUtc }))
+                    throw new InvalidOperationException("The invoice-link idempotency key has already been used for a different actor or invoice payload.");
+                return priorCommand;
+            }
+
+            var existingInvoiceLink = snapshot.Events.FirstOrDefault(x =>
+                x.EventType == "ProcurementPaymentMilestoneInvoiceLinked" &&
+                JsonSerializer.Deserialize<ContractPaymentMilestoneInvoiceLinkedPayload>(x.PayloadJson, JsonOptions)?.InvoiceId == invoiceId);
+            if (existingInvoiceLink != null)
+                throw new InvalidOperationException("This AP invoice is already linked to a procurement payment milestone.");
+
+            var linkedForMilestone = snapshot.Events.Where(x =>
+                x.EventType == "ProcurementPaymentMilestoneInvoiceLinked")
+                .Select(x => JsonSerializer.Deserialize<ContractPaymentMilestoneInvoiceLinkedPayload>(x.PayloadJson, JsonOptions))
+                .Where(x => x != null && x.ScheduleProposalEventId == scheduleProposalEventId &&
+                    x.MilestoneSequence == milestoneSequence).ToList();
+            if (linkedForMilestone.Sum(x => x!.InvoiceSubtotal) + invoice.Subtotal > milestone.Amount)
+                throw new InvalidOperationException("The linked AP invoice would exceed the approved payment milestone amount.");
+
+            var row = await AppendEventAsync(companyId, scheduleEvent.TenderNoticeId,
+                "ProcurementPaymentMilestoneInvoiceLinked", payload, invoicePreparerId, idempotencyKey, token);
+            _audit.Record(companyId, invoicePreparerId, "Procurement.PaymentMilestoneInvoiceLinked",
+                "AccountsPayable", nameof(ApInvoice), invoiceId, null,
+                new { EventId = row.Id, scheduleProposalEventId, milestoneSequence,
+                    invoice.InvoiceNo, invoice.Subtotal, invoice.Currency });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
     private async Task<(IReadOnlyList<ProcurementLifecycleEvent> Events,
         ProcurementLifecycleEvent ProposalEvent, ContractPaymentScheduleProposalPayload Payload,
         HashSet<Guid> ExcludedActors)> ValidateContractPaymentScheduleSnapshotAsync(
@@ -2225,7 +2344,11 @@ public sealed class ProcurementLifecycleService
         string ApprovalAuthorityEvidenceReference, IReadOnlyList<ContractPaymentMilestonePayload> Milestones);
     private sealed record ContractPaymentScheduleReviewPayload(int SchemaVersion, Guid ProposalEventId,
         bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
-    private sealed record ContractPaymentMilestoneAcceptedPayload(int SchemaVersion,
+    private sealed record ContractPaymentMilestoneInvoiceLinkedPayload(int SchemaVersion,
+        Guid ScheduleProposalEventId, Guid ScheduleExecutionEventId, Guid MilestoneAcceptanceEventId,
+        int MilestoneSequence, Guid InvoiceId, string InvoiceNo, Guid SupplierId,
+        Guid PurchaseOrderId, decimal InvoiceSubtotal, string Currency, DateTime LinkedAtUtc);
+        private sealed record ContractPaymentMilestoneAcceptedPayload(int SchemaVersion,
         Guid ScheduleProposalEventId, Guid ScheduleExecutionEventId, int MilestoneSequence,
         decimal AcceptedAmount, string Currency, DateTime AcceptedAtUtc,
         string AcceptanceEvidenceReference, string AcceptanceReason,
