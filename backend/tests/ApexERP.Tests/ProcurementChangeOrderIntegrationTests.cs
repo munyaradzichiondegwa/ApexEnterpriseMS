@@ -17,6 +17,50 @@ public sealed class ProcurementChangeOrderIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Contract_to_po_link_review_rejects_original_contract_preparer_and_executor()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, reviewContractPoLink: false);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var contractExecution = events.Single(x => x.EventType == "ProcurementContractExecuted");
+        var contractDraft = events.Single(x => x.EventType == "ProcurementContractDraftRecorded");
+        var amendmentExecution = events.Single(x => x.EventType == "ProcurementContractAmendmentExecuted");
+        var amendmentProposal = events.Single(x => x.EventType == "ProcurementContractAmendmentProposed");
+        var amendmentReview = events.Single(x => x.EventType == "ProcurementContractAmendmentReviewed");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
+                true, "Approve financial linkage", "AUTH-LINK-REVIEW-PREPARER",
+                contractDraft.ActorId, "contract-po-link-review-preparer"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
+                true, "Approve financial linkage", "AUTH-LINK-REVIEW-EXECUTOR",
+                contractExecution.ActorId, "contract-po-link-review-executor"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
+                true, "Approve financial linkage", "AUTH-LINK-REVIEW-AMENDMENT-PREPARER",
+                amendmentProposal.ActorId, "contract-po-link-review-amendment-preparer"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
+                true, "Approve financial linkage", "AUTH-LINK-REVIEW-AMENDMENT-REVIEWER",
+                amendmentReview.ActorId, "contract-po-link-review-amendment-reviewer"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
+                true, "Approve financial linkage", "AUTH-LINK-REVIEW-AMENDMENT-EXECUTOR",
+                amendmentExecution.ActorId, "contract-po-link-review-amendment-executor"));
+
+        Assert.Empty(await scenario.Context.ProcurementLifecycleEvents.Where(x =>
+            x.TenderNoticeId == scenario.TenderNoticeId &&
+            x.EventType == "ProcurementContractPurchaseOrderLinkReviewed").ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Purchase_order_change_order_executes_against_latest_amendment_and_reconciles_commitment_atomically()
     {
         await using var db = await TestDb.CreateAsync();
@@ -347,6 +391,139 @@ public sealed class ProcurementChangeOrderIntegrationTests
             x.EventType == "ProcurementPurchaseOrderChangeOrderReviewed").ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Next_contract_amendment_is_blocked_until_the_previous_amendment_is_executed_against_its_linked_po()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m, createChangeOrderProposal: true);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var originalContractExecution = events.Single(x => x.EventType == "ProcurementContractExecuted");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ProposeContractAmendmentAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, originalContractExecution.Id,
+                "AMENDMENT-CO-002", "Second amendment before PO reconciliation",
+                new string('d', 64), 130m, new DateOnly(2029, 12, 31),
+                "AUTH-CONTRACT-AMENDMENT-002", "SECURITY-REVALIDATION-002",
+                Guid.NewGuid(), "contract-amendment-propose-too-early"));
+
+        await scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            true, "Reconcile first amendment to the linked PO", "PO-CO-REVIEW-BEFORE-NEXT-AMENDMENT",
+            scenario.ChangeOrderReviewerId, "po-change-review-before-next-amendment");
+        await scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            scenario.ChangeOrderDocumentSha256, "SIGNED-PO-CHANGE-ORDER-BEFORE-NEXT-AMENDMENT",
+            "Procurement Executive", "Accounting Officer", "AUTH-PO-CHANGE-BEFORE-NEXT-AMENDMENT",
+            null, scenario.ChangeOrderExecutorId, "po-change-execute-before-next-amendment");
+
+        var nextAmendment = await scenario.Lifecycle.ProposeContractAmendmentAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, originalContractExecution.Id,
+            "AMENDMENT-CO-002", "Second amendment after PO reconciliation",
+            new string('d', 64), 130m, new DateOnly(2029, 12, 31),
+            "AUTH-CONTRACT-AMENDMENT-002", "SECURITY-REVALIDATION-002",
+            Guid.NewGuid(), "contract-amendment-propose-after-po-sync");
+
+        Assert.Equal("ProcurementContractAmendmentProposed", nextAmendment.EventType);
+        var refreshedEvents = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        Assert.Contains(refreshedEvents, x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted");
+        Assert.Contains(refreshedEvents, x => x.Id == nextAmendment.Id);
+    }
+
+    [PostgresFact]
+    public async Task Award_publication_review_rejects_both_award_decision_maker_and_publication_recorder()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, reviewContractPoLink: false);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var award = events.Single(x => x.EventType == "TenderAwardFinalised");
+        var publicationActor = Guid.NewGuid();
+        var publication = await scenario.Lifecycle.RecordAwardPublicationAsync(
+            scenario.CompanyId, scenario.TenderNoticeId,
+            new DateTime(2027, 1, 3, 10, 0, 0, DateTimeKind.Utc),
+            "Official website", "AWARD-PUBLICATION-CO-001",
+            "PUBLICATION-EVIDENCE-CO-001", new string('e', 64),
+            "https://example.invalid/award/CO-001", true,
+            new DateTime(2027, 1, 3, 11, 0, 0, DateTimeKind.Utc),
+            "AUTHORITY-SUBMISSION-CO-001", "AUTHORITY-RECEIPT-CO-001",
+            publicationActor, "award-publication-co-001");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewAwardPublicationAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, publication.Id, true,
+                "Publication evidence checked", "REVIEW-AUTHORITY-EVIDENCE-001",
+                award.ActorId, "award-publication-review-award-actor"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewAwardPublicationAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, publication.Id, true,
+                "Publication evidence checked", "REVIEW-AUTHORITY-EVIDENCE-002",
+                publicationActor, "award-publication-review-publication-actor"));
+
+        var reviewer = Guid.NewGuid();
+        var review = await scenario.Lifecycle.ReviewAwardPublicationAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, publication.Id, true,
+            "Publication and Authority-copy evidence independently verified",
+            "REVIEW-AUTHORITY-EVIDENCE-003", reviewer,
+            "award-publication-review-independent");
+        Assert.Equal("ProcurementAwardPublicationReviewed", review.EventType);
+        Assert.Equal(reviewer, review.ActorId);
+        var status = await scenario.Lifecycle.GetAwardPublicationStatusAsync(
+            scenario.CompanyId, scenario.TenderNoticeId);
+        Assert.True(status.PublicationRecorded);
+        Assert.True(status.IndependentlyReviewed);
+        Assert.True(status.ReviewAccepted);
+        Assert.True(status.IsLate);
+        Assert.True(status.IsComplete);
+    }
+
+    [PostgresFact]
+    public async Task Award_publication_deadline_monitor_is_idempotent_for_overdue_and_late_evidence()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var overdueScenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, reviewContractPoLink: false);
+        var monitorTime = new DateTime(2027, 1, 15, 12, 0, 0, DateTimeKind.Utc);
+        var firstOverdue = await overdueScenario.Lifecycle.MonitorAwardPublicationDeadlinesAsync(
+            overdueScenario.CompanyId, monitorTime);
+        var repeatedOverdue = await overdueScenario.Lifecycle.MonitorAwardPublicationDeadlinesAsync(
+            overdueScenario.CompanyId, monitorTime);
+        Assert.Equal(1, firstOverdue.Raised);
+        Assert.Equal(1, firstOverdue.Overdue);
+        Assert.Equal(0, firstOverdue.Late);
+        Assert.Equal(0, repeatedOverdue.Raised);
+        Assert.Equal(1, repeatedOverdue.AlreadyTracked);
+        Assert.Equal(1, repeatedOverdue.Overdue);
+
+        var lateScenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, reviewContractPoLink: false);
+        var award = (await lateScenario.Lifecycle.GetEventsAsync(
+            lateScenario.CompanyId, lateScenario.TenderNoticeId))
+            .Single(x => x.EventType == "TenderAwardFinalised");
+        await lateScenario.Lifecycle.RecordAwardPublicationAsync(
+            lateScenario.CompanyId, lateScenario.TenderNoticeId,
+            new DateTime(2027, 1, 3, 10, 0, 0, DateTimeKind.Utc),
+            "Official website", "AWARD-PUBLICATION-LATE-001",
+            "PUBLICATION-EVIDENCE-LATE-001", new string('f', 64),
+            null, true, new DateTime(2027, 1, 3, 11, 0, 0, DateTimeKind.Utc),
+            "AUTHORITY-SUBMISSION-LATE-001", "AUTHORITY-RECEIPT-LATE-001",
+            Guid.NewGuid(), "award-publication-late-001");
+
+        var firstLate = await lateScenario.Lifecycle.MonitorAwardPublicationDeadlinesAsync(
+            lateScenario.CompanyId, monitorTime);
+        var repeatedLate = await lateScenario.Lifecycle.MonitorAwardPublicationDeadlinesAsync(
+            lateScenario.CompanyId, monitorTime);
+        Assert.Equal(1, firstLate.Raised);
+        Assert.Equal(0, firstLate.Overdue);
+        Assert.Equal(1, firstLate.Late);
+        Assert.Equal(0, repeatedLate.Raised);
+        Assert.Equal(1, repeatedLate.AlreadyTracked);
+        Assert.Equal(1, repeatedLate.Late);
+
+        Assert.Empty(await lateScenario.Context.ControlExceptions.Where(x =>
+            x.CompanyId == overdueScenario.CompanyId).ToListAsync());
+    }
+
     private sealed record Scenario(
         ApexErpDbContext Context,
         ProcurementLifecycleService Lifecycle,
@@ -367,7 +544,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
     private static async Task<Scenario> CreateScenarioAsync(
         TestDb db, decimal appropriationAmount, bool createChangeOrderProposal,
         bool addPartialReceipt = false, decimal revisedContractValue = 120m,
-        decimal realisedAmount = 0m)
+        decimal realisedAmount = 0m, bool reviewContractPoLink = true)
     {
         var companyId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
@@ -512,9 +689,10 @@ public sealed class ProcurementChangeOrderIntegrationTests
 
         var link = await lifecycle.ProposeContractPurchaseOrderLinkAsync(companyId, tenderId,
             executedContract.Id, poId, "AUTH-CONTRACT-PO-LINK-001", linkProposer, "contract-po-link-co-001");
-        await lifecycle.ReviewContractPurchaseOrderLinkAsync(companyId, tenderId, link.Id, true,
-            "PO and executed contract reconcile", "AUTH-CONTRACT-PO-REVIEW-001",
-            linkReviewer, "contract-po-link-review-co-001");
+        if (reviewContractPoLink)
+            await lifecycle.ReviewContractPurchaseOrderLinkAsync(companyId, tenderId, link.Id, true,
+                "PO and executed contract reconcile", "AUTH-CONTRACT-PO-REVIEW-001",
+                linkReviewer, "contract-po-link-review-co-001");
 
         var amendmentDigest = new string('b', 64);
         var amendment = await lifecycle.ProposeContractAmendmentAsync(companyId, tenderId,
