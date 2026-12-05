@@ -362,13 +362,32 @@ namespace ApexERP.Application.Services
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null,
             string? bankReference = null)
         {
+            if (amount <= 0m || string.IsNullOrWhiteSpace(currency) ||
+                allocations.Count == 0 || allocations.Any(x => x.Value <= 0m))
+                throw new InvalidOperationException("An AP payment requires a positive amount, currency and positive allocation for at least one invoice.");
             if (allocations.Values.Sum() > amount)
                 throw new InvalidOperationException("Total allocated amount exceeds the payment amount.");
 
-            // Lock every affected invoice in deterministic order so concurrent partial payments
-            // cannot consume the same remaining line/tax-component balance.
+            var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == supplierId, ct)
+                ?? throw new InvalidOperationException("Supplier not found.");
+            if (!supplier.IsActive)
+                throw new InvalidOperationException($"Supplier {supplier.Name} is inactive.");
+            if (supplier.PaymentHold)
+                throw new InvalidOperationException($"Payments to {supplier.Name} are on hold while bank details are verified.");
+
+            // Lock invoices first, then all affected POs in sorted order. This protects partial
+            // settlements and serialises payment release against procurement PO/commitment changes.
             foreach (var invoiceId in allocations.Keys.OrderBy(x => x))
                 await _db.TryAcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", ct);
+
+            var paymentPurchaseOrderIds = await _db.ApInvoices
+                .Where(x => x.CompanyId == companyId && allocations.Keys.Contains(x.Id) && x.PurchaseOrderId.HasValue)
+                .Select(x => x.PurchaseOrderId!.Value)
+                .Distinct().OrderBy(x => x).ToListAsync(ct);
+            foreach (var purchaseOrderId in paymentPurchaseOrderIds)
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", ct);
 
             var paymentNo = await GenerateNoAsync(companyId, "PAY", ct);
             var payment = new ApPayment
@@ -403,11 +422,19 @@ namespace ApexERP.Application.Services
             {
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, ct)
                     ?? throw new InvalidOperationException($"Invoice {invoiceId} not found.");
+                if (invoice.SupplierId != supplierId)
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} belongs to a different supplier.");
+                if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} is not in a payable posted state.");
+                if (!string.Equals(invoice.Currency, currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} currency does not match the AP payment currency.");
+                if (invoice.MatchStatus == "Discrepancy")
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} has an unresolved matching discrepancy: {invoice.MatchNotes}");
                 if (invoice.PurchaseOrderId.HasValue)
                     await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
                         _db, companyId, invoice.PurchaseOrderId.Value, invoice.Id, invoice.Total, ct);
-                if (appliedAmount > invoice.Outstanding)
-                    throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo}.");
+                if (appliedAmount <= 0m || appliedAmount > invoice.Outstanding)
+                    throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo} or is not positive.");
 
                 invoice.Outstanding -= appliedAmount;
                 invoice.Status = invoice.Outstanding == 0 ? InvoiceStatus.Paid : InvoiceStatus.Partial;
