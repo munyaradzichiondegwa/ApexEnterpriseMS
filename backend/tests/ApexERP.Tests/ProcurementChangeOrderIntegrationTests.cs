@@ -780,7 +780,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
             Guid.NewGuid(), "milestone-cert-review-002");
         var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scenario.Lifecycle.CertifyPaymentMilestoneAsync(
-                scenario.CompanyId, scenario.TenderNoticeId, secondProposal.Id, invoice.Id,
+                scenario.CompanyId, scenario.TenderNoticeId, secondProposal.Id, secondInvoice.Id,
                 "DUPLICATE-INVOICE-CERTIFICATION", Guid.NewGuid(), "milestone-certify-duplicate"));
         Assert.Contains("already been certified", duplicate.Message);
     }
