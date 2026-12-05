@@ -727,6 +727,11 @@ public sealed class ProcurementChangeOrderIntegrationTests
             "Delivery evidence and AP claim reconciled", "AUTH-MILESTONE-CERT-REVIEW",
             milestoneReviewer, "milestone-cert-review");
 
+        var paymentBlocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
+                scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id, invoice.Total));
+        Assert.Contains("not fully certified", paymentBlocked.Message);
+
         var certified = await scenario.Lifecycle.CertifyPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
             "PAYMENT-CERTIFICATE-EVIDENCE-001", certifier, "milestone-certify-001");
@@ -736,6 +741,8 @@ public sealed class ProcurementChangeOrderIntegrationTests
 
         Assert.Equal("ProcurementPaymentMilestoneCertified", certified.EventType);
         Assert.Equal(certified.Id, replay.Id);
+        await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
+            scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id, invoice.Total);
         var milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
             scenario.CompanyId, scenario.TenderNoticeId));
         Assert.Equal("PartiallyCertified", milestone.Status);
@@ -759,10 +766,16 @@ public sealed class ProcurementChangeOrderIntegrationTests
             LineSubtotal = 20m, LineTotal = 20m, GlAccountId = expenseAccountId
         });
         await scenario.Context.SaveChangesAsync();
+        var secondInvoiceBlocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
+                scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, secondInvoice.Id, secondInvoice.Total));
+        Assert.Contains("not fully certified", secondInvoiceBlocked.Message);
         var secondCertification = await scenario.Lifecycle.CertifyPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, secondInvoice.Id,
             "PAYMENT-CERTIFICATE-EVIDENCE-002", certifier, "milestone-certify-002");
         Assert.Equal("ProcurementPaymentMilestoneCertified", secondCertification.EventType);
+        await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
+            scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, secondInvoice.Id, secondInvoice.Total);
 
         milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
             scenario.CompanyId, scenario.TenderNoticeId));
