@@ -636,6 +636,49 @@ public sealed class ProcurementChangeOrderIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Payment_milestone_due_date_must_fall_within_latest_executed_contract_term()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ProposePaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+                scenario.LinkProposalEventId, "MILESTONE-OUTSIDE-TERM", "Late final tranche",
+                20m, "USD", new DateOnly(2029, 1, 1), Guid.NewGuid(), "milestone-outside-term"));
+        Assert.Contains("within the latest executed contract term", ex.Message);
+        Assert.Empty(await scenario.Context.ProcurementLifecycleEvents.Where(x =>
+            x.CompanyId == scenario.CompanyId &&
+            x.EventType == "ProcurementPaymentMilestoneProposed").ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Payment_milestone_review_rejects_purchase_order_snapshot_drift_after_proposal()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false);
+        var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.LinkProposalEventId, "MILESTONE-STALE-PO", "Stale PO tranche",
+            40m, "USD", new DateOnly(2027, 2, 1), Guid.NewGuid(), "milestone-stale-po-propose");
+
+        var po = await scenario.Context.PurchaseOrders.SingleAsync(x => x.Id == scenario.PurchaseOrderId);
+        po.Total = 90m;
+        await scenario.Context.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.ReviewPaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+                "Approve stale PO", "AUTH-MILESTONE-STALE-PO",
+                Guid.NewGuid(), "milestone-stale-po-review"));
+        Assert.Empty(await scenario.Context.ProcurementLifecycleEvents.Where(x =>
+            x.CompanyId == scenario.CompanyId &&
+            x.EventType == "ProcurementPaymentMilestoneReviewed").ToListAsync());
+    }
+
+    [PostgresFact]
     public async Task Payment_milestone_cannot_be_certified_before_accepted_review()
     {
         await using var db = await TestDb.CreateAsync();
