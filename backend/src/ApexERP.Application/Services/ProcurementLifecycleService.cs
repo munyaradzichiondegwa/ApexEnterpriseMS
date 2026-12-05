@@ -1929,7 +1929,7 @@ public sealed class ProcurementLifecycleService
     {
         var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
         if (companyId == Guid.Empty || tenderNoticeId == Guid.Empty ||
-            contractAmendmentExecutionEventId == Guid.Empty || acceptedLinkProposalEventId == Guid.Empty ||
+            contractBasisEventId == Guid.Empty || acceptedLinkProposalEventId == Guid.Empty ||
             actorId == Guid.Empty || string.IsNullOrWhiteSpace(milestoneReference) ||
             string.IsNullOrWhiteSpace(description) || amount <= 0m ||
             normalisedCurrency.Length != 3 || normalisedCurrency.Any(x => x < 'A' || x > 'Z') ||
