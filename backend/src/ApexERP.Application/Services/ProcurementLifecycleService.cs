@@ -1892,7 +1892,7 @@ public sealed class ProcurementLifecycleService
     private sealed record PaymentMilestoneReviewPayload(int SchemaVersion, Guid ProposalEventId,
         bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
     private sealed record PaymentMilestoneCertifiedPayload(int SchemaVersion, Guid ProposalEventId,
-        Guid ApInvoiceId, string CertificationEvidenceReference);
+        Guid ApInvoiceId, decimal InvoiceAmount, string CertificationEvidenceReference);
 
 
     /// <summary>
@@ -2096,19 +2096,6 @@ public sealed class ProcurementLifecycleService
             var review = JsonSerializer.Deserialize<PaymentMilestoneReviewPayload>(reviewEvent.PayloadJson, JsonOptions)!;
             if (!review.Accepted)
                 throw new InvalidOperationException("A rejected payment milestone cannot be certified.");
-            var prior = events.SingleOrDefault(x => x.IdempotencyKey == idempotencyKey);
-            var certPayload = new PaymentMilestoneCertifiedPayload(1, proposalEventId, apInvoiceId,
-                certificationEvidenceReference.Trim());
-            if (prior != null)
-            {
-                if (prior.EventType != "ProcurementPaymentMilestoneCertified" || prior.ActorId != certifierId ||
-                    prior.PayloadJson != JsonSerializer.Serialize(certPayload, JsonOptions))
-                    throw new InvalidOperationException("The idempotency key conflicts with an existing procurement event.");
-                return prior;
-            }
-            if (events.Any(x => x.EventType == "ProcurementPaymentMilestoneCertified" &&
-                JsonSerializer.Deserialize<PaymentMilestoneCertifiedPayload>(x.PayloadJson, JsonOptions)?.ApInvoiceId == apInvoiceId))
-                throw new InvalidOperationException("This AP invoice has already been certified against a procurement payment milestone.");
             if (events.Any(x => x.EventType == "ProcurementPaymentMilestoneCertified" &&
                 JsonSerializer.Deserialize<PaymentMilestoneCertifiedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId))
                 throw new InvalidOperationException("This payment milestone has already been certified.");
@@ -2162,6 +2149,23 @@ public sealed class ProcurementLifecycleService
             if (certifierId == invoice.CreatedBy)
                 throw new InvalidOperationException("The AP invoice preparer cannot certify its payment milestone claim.");
 
+            var certPayload = new PaymentMilestoneCertifiedPayload(1, proposalEventId, apInvoiceId,
+                invoice.Total, certificationEvidenceReference.Trim());
+            var prior = events.SingleOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (prior != null)
+            {
+                if (prior.EventType != "ProcurementPaymentMilestoneCertified" || prior.ActorId != certifierId ||
+                    prior.PayloadJson != JsonSerializer.Serialize(certPayload, JsonOptions))
+                    throw new InvalidOperationException("The idempotency key conflicts with an existing procurement event.");
+                return prior;
+            }
+            var priorCertificationPayloads = await _db.ProcurementLifecycleEvents
+                .Where(x => x.CompanyId == companyId && x.EventType == "ProcurementPaymentMilestoneCertified")
+                .Select(x => x.PayloadJson).ToListAsync(token);
+            if (priorCertificationPayloads.Any(json =>
+                JsonSerializer.Deserialize<PaymentMilestoneCertifiedPayload>(json, JsonOptions)?.ApInvoiceId == apInvoiceId))
+                throw new InvalidOperationException("This AP invoice has already been certified against a procurement payment milestone anywhere in this company.");
+
             var certified = await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementPaymentMilestoneCertified", certPayload, certifierId, idempotencyKey, token);
             _audit.Record(companyId, certifierId, "Procurement.PaymentMilestoneCertified", "PublicSector",
@@ -2193,7 +2197,7 @@ public sealed class ProcurementLifecycleService
                 review.Accepted ? "Approved" : "Rejected";
             result.Add(new ProcurementPaymentMilestone(proposal.Id, tenderNoticeId,
                 payload.MilestoneReference, payload.Description, payload.Amount, payload.Currency,
-                payload.DueDate, status, certified?.ApInvoiceId, certified == null ? null : payload.Amount,
+                payload.DueDate, status, certified?.ApInvoiceId, certified?.InvoiceAmount,
                 proposal.ActorId, reviewEvent?.ActorId, certifiedEvent?.ActorId));
         }
         return result.OrderBy(x => x.DueDate).ThenBy(x => x.MilestoneReference).ToList();
