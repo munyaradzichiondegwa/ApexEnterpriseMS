@@ -1841,15 +1841,22 @@ public sealed class ProcurementLifecycleService
             !string.Equals(link.ContractCurrency, proposal.Currency, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The accepted financial link no longer reconciles to the payment schedule.");
 
+        await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{proposal.PurchaseOrderId:N}", ct);
         var po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
             x.CompanyId == companyId && x.Id == proposal.PurchaseOrderId, ct)
             ?? throw new InvalidOperationException("The linked purchase order no longer exists in this company.");
+        await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{proposal.CommitmentId:N}", ct);
         var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
             x.CompanyId == companyId && x.Id == proposal.CommitmentId, ct)
             ?? throw new InvalidOperationException("The linked PO commitment no longer exists in this company.");
+        var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, ct)
+            ?? throw new InvalidOperationException("Company not found.");
         if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled) ||
             po.VendorId != proposal.VendorId || po.FundCentreId != proposal.FundCentreId ||
             po.Total != proposal.ContractValue || !string.Equals(po.Currency, proposal.Currency, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
+            !await _db.FundCentres.AnyAsync(x => x.CompanyId == companyId && x.Id == proposal.FundCentreId, ct) ||
+            !await _db.Vendors.AnyAsync(x => x.CompanyId == companyId && x.Id == proposal.VendorId, ct) ||
             commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != proposal.FundCentreId ||
             commitment.Amount != po.Total || commitment.Status != CommitmentStatus.Active ||
             commitment.RealisedAmount < 0m || commitment.RealisedAmount > commitment.Amount)
