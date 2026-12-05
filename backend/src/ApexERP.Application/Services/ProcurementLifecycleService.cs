@@ -30,7 +30,7 @@ public sealed record ProcurementAwardPublicationMonitoringResult(
 public sealed record ProcurementPaymentMilestone(
     Guid ProposalEventId, Guid TenderNoticeId, string MilestoneReference, string Description,
     decimal Amount, string Currency, DateOnly DueDate, string Status,
-    Guid? ApInvoiceId, decimal? CertifiedAmount, Guid PreparedBy, Guid? ReviewedBy,
+    IReadOnlyList<Guid> ApInvoiceIds, decimal? CertifiedAmount, Guid PreparedBy, Guid? ReviewedBy,
     Guid? CertifiedBy);
 
 /// <summary>Requested line schedule for a controlled public-sector PO change order.
