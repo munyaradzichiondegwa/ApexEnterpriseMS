@@ -1430,7 +1430,7 @@ namespace ApexERP.API.Controllers
             try
             {
                 return Ok(await _procurementLifecycle.ProposePurchaseOrderChangeOrderAsync(CompanyId, id,
-                    req.ContractBasisEventId, req.AcceptedLinkProposalEventId,
+                    req.ContractAmendmentExecutionEventId, req.AcceptedLinkProposalEventId,
                     req.PurchaseOrderId, req.Lines, req.Reason, req.DocumentSha256,
                     req.ApprovalAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
             }
@@ -1540,7 +1540,7 @@ namespace ApexERP.API.Controllers
             try
             {
                 return Ok(await _procurementLifecycle.ProposePaymentMilestoneAsync(CompanyId, id,
-                    req.ContractAmendmentExecutionEventId, req.AcceptedLinkProposalEventId,
+                    req.ContractBasisEventId, req.AcceptedLinkProposalEventId,
                     req.MilestoneReference, req.Description, req.Amount, req.Currency,
                     req.DueDate, UserId, req.IdempotencyKey, ct));
             }
