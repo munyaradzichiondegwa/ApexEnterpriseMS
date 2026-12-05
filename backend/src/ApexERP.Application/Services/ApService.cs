@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -364,6 +365,10 @@ namespace ApexERP.Application.Services
         {
             if (allocations.Values.Sum() > amount)
                 throw new InvalidOperationException("Total allocated amount exceeds the payment amount.");
+            if (allocations.Count == 0 || allocations.Any(x => x.Value <= 0m))
+                throw new InvalidOperationException("An AP payment must allocate a positive amount to at least one invoice.");
+            if (amount <= 0m || string.IsNullOrWhiteSpace(currency))
+                throw new InvalidOperationException("A positive payment amount and currency are required.");
 
             // Lock every affected invoice in deterministic order so concurrent partial payments
             // cannot consume the same remaining line/tax-component balance.
@@ -403,6 +408,20 @@ namespace ApexERP.Application.Services
             {
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, ct)
                     ?? throw new InvalidOperationException($"Invoice {invoiceId} not found.");
+                if (invoice.SupplierId != supplierId)
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} belongs to a different supplier.");
+                if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} is not in a payable posted state.");
+                if (!string.Equals(invoice.Currency, currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} currency does not match the AP payment currency.");
+                if (invoice.PurchaseOrderId.HasValue)
+                {
+                    await _db.AcquireTransactionLockAsync(
+                        $"public-sector-po-commitment:{companyId:N}:{invoice.PurchaseOrderId.Value:N}", ct);
+                    if (!await IsInvoiceMilestoneCertifiedForPaymentAsync(
+                        companyId, invoice.PurchaseOrderId.Value, invoice.Id, ct))
+                        throw new InvalidOperationException($"Contract-linked public-sector invoice {invoice.InvoiceNo} cannot be paid until its payment milestone has been independently certified.");
+                }
                 if (appliedAmount > invoice.Outstanding)
                     throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo}.");
 
