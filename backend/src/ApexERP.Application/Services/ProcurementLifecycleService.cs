@@ -1688,7 +1688,7 @@ public sealed class ProcurementLifecycleService
                 "ProcurementContractPaymentScheduleProposed", payload, proposerId, idempotencyKey, token);
             _audit.Record(companyId, proposerId, "Procurement.ContractPaymentScheduleProposed",
                 "PublicSector", nameof(TenderNotice), tenderNoticeId, null,
-                new { row.Id, contractExecutionEventId, po.Id, commitment.Id, contractValue, currency, MilestoneCount = ordered.Length });
+                new { EventId = row.Id, ContractExecutionEventId = contractExecutionEventId, PurchaseOrderId = po.Id, CommitmentId = commitment.Id, ContractValue = contractValue, Currency = currency, MilestoneCount = ordered.Length });
             await _db.SaveChangesAsync(token);
             return row;
         }, ct);
