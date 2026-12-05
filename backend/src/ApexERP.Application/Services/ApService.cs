@@ -375,6 +375,14 @@ namespace ApexERP.Application.Services
             foreach (var invoiceId in allocations.Keys.OrderBy(x => x))
                 await _db.TryAcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", ct);
 
+            var paymentPurchaseOrderIds = await _db.ApInvoices
+                .Where(x => x.CompanyId == companyId && allocations.Keys.Contains(x.Id) && x.PurchaseOrderId.HasValue)
+                .Select(x => x.PurchaseOrderId!.Value)
+                .Distinct().OrderBy(x => x).ToListAsync(ct);
+            foreach (var purchaseOrderId in paymentPurchaseOrderIds)
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", ct);
+
             var paymentNo = await GenerateNoAsync(companyId, "PAY", ct);
             var payment = new ApPayment
             {
@@ -416,8 +424,6 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} currency does not match the AP payment currency.");
                 if (invoice.PurchaseOrderId.HasValue)
                 {
-                    await _db.AcquireTransactionLockAsync(
-                        $"public-sector-po-commitment:{companyId:N}:{invoice.PurchaseOrderId.Value:N}", ct);
                     if (!await IsInvoiceMilestoneCertifiedForPaymentAsync(
                         companyId, invoice.PurchaseOrderId.Value, invoice.Id, ct))
                         throw new InvalidOperationException($"Contract-linked public-sector invoice {invoice.InvoiceNo} cannot be paid until its payment milestone has been independently certified.");
