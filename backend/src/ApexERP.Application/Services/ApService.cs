@@ -357,6 +357,78 @@ namespace ApexERP.Application.Services
                     apControlAccountId, allocations, token, componentAllocations, bankReference), ct);
         }
 
+        private async Task<bool> IsInvoiceMilestoneCertifiedForPaymentAsync(
+            Guid companyId, Guid purchaseOrderId, Guid invoiceId, CancellationToken ct)
+        {
+            var events = await _db.ProcurementLifecycleEvents
+                .Where(x => x.CompanyId == companyId)
+                .OrderBy(x => x.TenderNoticeId).ThenBy(x => x.Sequence)
+                .ToListAsync(ct);
+            var acceptedLinkProposalIds = new HashSet<Guid>();
+            foreach (var linkEvent in events.Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed"))
+            {
+                using var linkDocument = JsonDocument.Parse(linkEvent.PayloadJson);
+                if (!TryReadGuid(linkDocument.RootElement, "purchaseOrderId", out var linkedPurchaseOrderId) ||
+                    linkedPurchaseOrderId != purchaseOrderId)
+                    continue;
+                var reviewEvent = events.FirstOrDefault(x =>
+                    x.TenderNoticeId == linkEvent.TenderNoticeId &&
+                    x.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                    TryReadGuidFromJson(x.PayloadJson, "proposalEventId", out var proposalId) &&
+                    proposalId == linkEvent.Id);
+                if (reviewEvent == null) continue;
+                using var reviewDocument = JsonDocument.Parse(reviewEvent.PayloadJson);
+                if (reviewDocument.RootElement.TryGetProperty("accepted", out var accepted) &&
+                    accepted.ValueKind == JsonValueKind.True)
+                    acceptedLinkProposalIds.Add(linkEvent.Id);
+            }
+
+            if (acceptedLinkProposalIds.Count == 0)
+                return true;
+
+            var relevantMilestoneProposalIds = new HashSet<Guid>();
+            foreach (var milestoneEvent in events.Where(x => x.EventType == "ProcurementPaymentMilestoneProposed"))
+            {
+                using var milestoneDocument = JsonDocument.Parse(milestoneEvent.PayloadJson);
+                var root = milestoneDocument.RootElement;
+                if (TryReadGuid(root, "purchaseOrderId", out var milestonePurchaseOrderId) &&
+                    milestonePurchaseOrderId == purchaseOrderId &&
+                    TryReadGuid(root, "acceptedLinkProposalEventId", out var acceptedLinkId) &&
+                    acceptedLinkProposalIds.Contains(acceptedLinkId))
+                    relevantMilestoneProposalIds.Add(milestoneEvent.Id);
+            }
+
+            if (relevantMilestoneProposalIds.Count == 0)
+                return false;
+
+            foreach (var certificationEvent in events.Where(x => x.EventType == "ProcurementPaymentMilestoneCertified"))
+            {
+                using var certificationDocument = JsonDocument.Parse(certificationEvent.PayloadJson);
+                var root = certificationDocument.RootElement;
+                if (TryReadGuid(root, "apInvoiceId", out var certifiedInvoiceId) &&
+                    certifiedInvoiceId == invoiceId &&
+                    TryReadGuid(root, "proposalEventId", out var proposalEventId) &&
+                    relevantMilestoneProposalIds.Contains(proposalEventId) &&
+                    events.Any(x => x.Id == proposalEventId && x.TenderNoticeId == certificationEvent.TenderNoticeId))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool TryReadGuidFromJson(string json, string propertyName, out Guid value)
+        {
+            using var document = JsonDocument.Parse(json);
+            return TryReadGuid(document.RootElement, propertyName, out value);
+        }
+
+        private static bool TryReadGuid(JsonElement root, string propertyName, out Guid value)
+        {
+            value = Guid.Empty;
+            return root.TryGetProperty(propertyName, out var element) &&
+                element.ValueKind == JsonValueKind.String &&
+                Guid.TryParse(element.GetString(), out value);
+        }
+
         private async Task<ApPayment> PayAndAllocateCoreAsync(Guid companyId, Guid supplierId, DateTime paymentDate,
             string currency, decimal amount, PaymentMethod method, Guid bankGlAccountId, Guid apControlAccountId,
             Dictionary<Guid, decimal> allocations, CancellationToken ct,
