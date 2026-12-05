@@ -15,20 +15,52 @@ namespace ApexERP.Application.Services
         private readonly GlPostingService _gl;
         private readonly ApMatchService? _match;
         private readonly PublicSectorService? _publicSector;
+        private readonly ProcurementLifecycleService? _procurementLifecycle;
 
-        public ApService(ApexErpDbContext db, GlPostingService gl, ApMatchService? match = null, PublicSectorService? publicSector = null)
+        public ApService(ApexErpDbContext db, GlPostingService gl, ApMatchService? match = null, PublicSectorService? publicSector = null, ProcurementLifecycleService? procurementLifecycle = null)
         {
             _db = db;
             _gl = gl;
             _match = match;
             _publicSector = publicSector;
+            _procurementLifecycle = procurementLifecycle;
         }
 
-        public async Task<ApInvoice> CreateInvoiceAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
+        public Task<ApInvoice> CreateInvoiceAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
             string currency, decimal exchangeRate, IEnumerable<ApInvoiceLineRequest> lineRequests,
             Guid? fundCentreId = null, Guid? grantId = null, Guid? commitmentId = null, CancellationToken ct = default,
-            string? supplierInvoiceNo = null, Guid? purchaseOrderId = null)
+            string? supplierInvoiceNo = null, Guid? purchaseOrderId = null,
+            Guid? procurementPaymentScheduleProposalEventId = null, int? procurementPaymentMilestoneSequence = null,
+            Guid? procurementPaymentMilestoneAcceptanceEventId = null, Guid? invoicePreparerId = null)
         {
+            return _db.InTransactionAsync(token => CreateInvoiceCoreAsync(companyId, supplierId, invoiceDate,
+                currency, exchangeRate, lineRequests, fundCentreId, grantId, commitmentId, token,
+                supplierInvoiceNo, purchaseOrderId, procurementPaymentScheduleProposalEventId,
+                procurementPaymentMilestoneSequence, procurementPaymentMilestoneAcceptanceEventId,
+                invoicePreparerId), ct);
+        }
+
+        private async Task<ApInvoice> CreateInvoiceCoreAsync(Guid companyId, Guid supplierId, DateTime invoiceDate,
+            string currency, decimal exchangeRate, IEnumerable<ApInvoiceLineRequest> lineRequests,
+            Guid? fundCentreId, Guid? grantId, Guid? commitmentId, CancellationToken ct,
+            string? supplierInvoiceNo, Guid? purchaseOrderId,
+            Guid? procurementPaymentScheduleProposalEventId, int? procurementPaymentMilestoneSequence,
+            Guid? procurementPaymentMilestoneAcceptanceEventId, Guid? invoicePreparerId)
+        {
+            var hasAnyMilestoneLink = procurementPaymentScheduleProposalEventId.HasValue ||
+                procurementPaymentMilestoneSequence.HasValue || procurementPaymentMilestoneAcceptanceEventId.HasValue;
+            var hasCompleteMilestoneLink = procurementPaymentScheduleProposalEventId.HasValue &&
+                procurementPaymentMilestoneSequence.HasValue && procurementPaymentMilestoneSequence.Value > 0 &&
+                procurementPaymentMilestoneAcceptanceEventId.HasValue && invoicePreparerId.HasValue &&
+                invoicePreparerId.Value != Guid.Empty;
+            if (hasAnyMilestoneLink && !hasCompleteMilestoneLink)
+                throw new InvalidOperationException("A procurement invoice must identify its executed payment schedule, milestone sequence, accepted milestone event and authenticated preparer together.");
+            if (purchaseOrderId.HasValue && _procurementLifecycle != null &&
+                await _procurementLifecycle.RequiresPaymentMilestoneLinkAsync(companyId, purchaseOrderId.Value, ct) &&
+                !hasCompleteMilestoneLink)
+                throw new InvalidOperationException("This contract-linked public-sector PO requires an independently accepted payment milestone before an AP invoice can be captured.");
+            if (hasCompleteMilestoneLink && _procurementLifecycle == null)
+                throw new InvalidOperationException("Procurement payment milestone validation is not configured.");
             var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (normalisedCurrency.Length != 3 || normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
                 throw new InvalidOperationException("AP invoice currency must be a valid three-letter ISO currency code.");
@@ -172,6 +204,13 @@ namespace ApexERP.Application.Services
             };
             _db.ApInvoices.Add(invoice);
             await _db.SaveChangesAsync(ct);
+            if (hasCompleteMilestoneLink)
+            {
+                await _procurementLifecycle!.RecordPaymentMilestoneInvoiceLinkedAsync(companyId, invoice.Id,
+                    procurementPaymentScheduleProposalEventId!.Value, procurementPaymentMilestoneSequence!.Value,
+                    procurementPaymentMilestoneAcceptanceEventId!.Value, invoicePreparerId!.Value,
+                    $"ap-invoice-milestone-link:{invoice.Id:N}", ct);
+            }
             return invoice;
         }
 
