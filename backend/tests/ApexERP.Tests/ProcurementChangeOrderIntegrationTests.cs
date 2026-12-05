@@ -221,7 +221,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
-                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
                 scenario.LinkProposalEventId, scenario.PurchaseOrderId,
                 new[] { new ProcurementPurchaseOrderChangeLine(
                     scenario.PurchaseOrderLineId, scenario.InventoryItemId, 12m, 11m) },
@@ -230,7 +230,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
-                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
                 scenario.LinkProposalEventId, scenario.PurchaseOrderId,
                 new[] { new ProcurementPurchaseOrderChangeLine(
                     scenario.PurchaseOrderLineId, scenario.InventoryItemId, 4m, 10m) },
@@ -332,7 +332,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
-                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
                 scenario.LinkProposalEventId, scenario.PurchaseOrderId,
                 new[] { new ProcurementPurchaseOrderChangeLine(
                     scenario.PurchaseOrderLineId, scenario.InventoryItemId, 5m, 10m) },
@@ -363,7 +363,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
-                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
                 scenario.LinkProposalEventId, scenario.PurchaseOrderId,
                 new[] { new ProcurementPurchaseOrderChangeLine(
                     scenario.PurchaseOrderLineId, scenario.InventoryItemId, 12m, 10m) },
@@ -372,7 +372,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
                 "po-change-propose-original-executor"));
 
         var proposal = await scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
-            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, scenario.PurchaseOrderId,
             new[] { new ProcurementPurchaseOrderChangeLine(
                 scenario.PurchaseOrderLineId, scenario.InventoryItemId, 12m, 10m) },
@@ -526,6 +526,26 @@ public sealed class ProcurementChangeOrderIntegrationTests
 
 
     [PostgresFact]
+    public async Task Payment_milestones_support_an_executed_contract_without_any_amendment()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, createAmendment: false);
+        var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
+            scenario.LinkProposalEventId, "ORIGINAL-CONTRACT-MILESTONE", "Initial contract delivery",
+            50m, "USD", new DateOnly(2027, 2, 1), Guid.NewGuid(), "original-contract-milestone");
+        var review = await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+            "Original executed contract and linked PO reviewed", "AUTH-ORIGINAL-CONTRACT-MILESTONE",
+            Guid.NewGuid(), "original-contract-milestone-review");
+
+        Assert.Equal("ProcurementPaymentMilestoneReviewed", review.EventType);
+        Assert.Equal("Approved", Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
+            scenario.CompanyId, scenario.TenderNoticeId)).Status);
+    }
+
+    [PostgresFact]
     public async Task Payment_milestone_proposal_is_idempotent_and_appears_in_contract_schedule()
     {
         await using var db = await TestDb.CreateAsync();
@@ -534,11 +554,11 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var actor = Guid.NewGuid();
         var due = new DateOnly(2027, 2, 1);
         var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
-            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-001", "Delivery and acceptance tranche",
             60m, "USD", due, actor, "milestone-propose-001");
         var replay = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
-            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-001", "Delivery and acceptance tranche",
             60m, "USD", due, actor, "milestone-propose-001");
 
@@ -563,13 +583,13 @@ public sealed class ProcurementChangeOrderIntegrationTests
             createChangeOrderProposal: false);
         var actor = Guid.NewGuid();
         await scenario.Lifecycle.ProposePaymentMilestoneAsync(
-            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-RESERVED", "First tranche",
             80m, "USD", new DateOnly(2027, 2, 1), actor, "milestone-reserve-001");
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scenario.Lifecycle.ProposePaymentMilestoneAsync(
-                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
                 scenario.LinkProposalEventId, "MILESTONE-OVER", "Excess tranche",
                 21m, "USD", new DateOnly(2027, 3, 1), Guid.NewGuid(), "milestone-over-001"));
         Assert.Contains("remaining contract/PO schedule capacity", ex.Message);
@@ -585,7 +605,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
             createChangeOrderProposal: false);
         var preparer = Guid.NewGuid();
         var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
-            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-REVIEW", "Reviewed tranche",
             100m, "USD", new DateOnly(2027, 2, 1), preparer, "milestone-review-propose");
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -617,7 +637,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
             createChangeOrderProposal: false);
         var proposer = Guid.NewGuid();
         var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
-            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-REJECTED", "Rejected tranche",
             80m, "USD", new DateOnly(2027, 2, 1), proposer, "milestone-reject-propose");
         await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
@@ -626,7 +646,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
             Guid.NewGuid(), "milestone-reject-review");
 
         var replacement = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
-            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-REPLACEMENT", "Replacement tranche",
             100m, "USD", new DateOnly(2027, 3, 1), Guid.NewGuid(), "milestone-replacement");
         Assert.NotEqual(proposal.Id, replacement.Id);
@@ -642,7 +662,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
             createChangeOrderProposal: false);
         var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
-            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-NO-CERT", "Unreviewed tranche",
             100m, "USD", new DateOnly(2027, 2, 1), Guid.NewGuid(), "milestone-no-cert-propose");
 
@@ -699,7 +719,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         await scenario.Context.SaveChangesAsync();
 
         var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
-            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractAmendmentExecutionEventId,
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-CERT-001", "Accepted goods delivery",
             50m, "USD", new DateOnly(2027, 1, 15), milestonePreparer, "milestone-cert-propose");
         await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
@@ -732,7 +752,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Guid PurchaseOrderLineId,
         Guid InventoryItemId,
         Guid CommitmentId,
-        Guid ContractAmendmentExecutionEventId,
+        Guid ContractBasisEventId,
         Guid LinkProposalEventId,
         Guid ChangeOrderProposalEventId,
         Guid ChangeOrderProposerId,
@@ -743,7 +763,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
     private static async Task<Scenario> CreateScenarioAsync(
         TestDb db, decimal appropriationAmount, bool createChangeOrderProposal,
         bool addPartialReceipt = false, decimal revisedContractValue = 120m,
-        decimal realisedAmount = 0m, bool reviewContractPoLink = true)
+        decimal realisedAmount = 0m, bool reviewContractPoLink = true, bool createAmendment = true)
     {
         var companyId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
@@ -893,19 +913,26 @@ public sealed class ProcurementChangeOrderIntegrationTests
                 "PO and executed contract reconcile", "AUTH-CONTRACT-PO-REVIEW-001",
                 linkReviewer, "contract-po-link-review-co-001");
 
-        var amendmentDigest = new string('b', 64);
-        var amendment = await lifecycle.ProposeContractAmendmentAsync(companyId, tenderId,
-            executedContract.Id, "AMENDMENT-CO-001", "Approved additional scope",
-            amendmentDigest, revisedContractValue, new DateOnly(2028, 12, 31),
-            "AUTH-CONTRACT-AMENDMENT-001", "SECURITY-REVALIDATION-001",
-            amendmentProposer, "contract-amendment-propose-co-001");
-        await lifecycle.ReviewContractAmendmentAsync(companyId, tenderId, amendment.Id, true,
-            "Amendment scope and value reviewed", "AUTH-AMENDMENT-REVIEW-001",
-            amendmentReviewer, "contract-amendment-review-co-001");
-        var executedAmendment = await lifecycle.ExecuteContractAmendmentAsync(companyId, tenderId,
-            amendment.Id, amendmentDigest, "SIGNED-AMENDMENT-CO-001",
-            "Accounting Officer", "Accounting Officer", "AUTH-AMENDMENT-SIGN-001",
-            amendmentExecutor, "contract-amendment-execute-co-001");
+        var contractBasisEventId = executedContract.Id;
+        var executedAmendmentEventId = Guid.Empty;
+        if (createAmendment)
+        {
+            var amendmentDigest = new string('b', 64);
+            var amendment = await lifecycle.ProposeContractAmendmentAsync(companyId, tenderId,
+                executedContract.Id, "AMENDMENT-CO-001", "Approved additional scope",
+                amendmentDigest, revisedContractValue, new DateOnly(2028, 12, 31),
+                "AUTH-CONTRACT-AMENDMENT-001", "SECURITY-REVALIDATION-001",
+                amendmentProposer, "contract-amendment-propose-co-001");
+            await lifecycle.ReviewContractAmendmentAsync(companyId, tenderId, amendment.Id, true,
+                "Amendment scope and value reviewed", "AUTH-AMENDMENT-REVIEW-001",
+                amendmentReviewer, "contract-amendment-review-co-001");
+            var executedAmendment = await lifecycle.ExecuteContractAmendmentAsync(companyId, tenderId,
+                amendment.Id, amendmentDigest, "SIGNED-AMENDMENT-CO-001",
+                "Accounting Officer", "Accounting Officer", "AUTH-AMENDMENT-SIGN-001",
+                amendmentExecutor, "contract-amendment-execute-co-001");
+            executedAmendmentEventId = executedAmendment.Id;
+            contractBasisEventId = executedAmendment.Id;
+        }
 
         if (addPartialReceipt)
         {
@@ -931,8 +958,10 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var changeOrderProposalEventId = Guid.Empty;
         if (createChangeOrderProposal)
         {
+            if (executedAmendmentEventId == Guid.Empty)
+                throw new InvalidOperationException("A change-order scenario requires an executed contract amendment.");
             var proposal = await lifecycle.ProposePurchaseOrderChangeOrderAsync(companyId, tenderId,
-                executedAmendment.Id, link.Id, poId,
+                executedAmendmentEventId, link.Id, poId,
                 new[] { new ProcurementPurchaseOrderChangeLine(poLineId, inventoryItemId, revisedContractValue / 10m, 10m) },
                 "Align PO line schedule to executed contract amendment", changeOrderDigest,
                 "AUTH-PO-CHANGE-ORDER-001", changeOrderProposer, "po-change-propose-001");
@@ -940,7 +969,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         }
 
         return new Scenario(context, lifecycle, companyId, tenderId, poId, poLineId,
-            inventoryItemId, commitment.Id, executedAmendment.Id, link.Id,
+            inventoryItemId, commitment.Id, contractBasisEventId, link.Id,
             changeOrderProposalEventId, changeOrderProposer, changeOrderReviewer,
             changeOrderExecutor, changeOrderDigest);
     }
