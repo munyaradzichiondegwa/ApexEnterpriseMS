@@ -403,6 +403,9 @@ namespace ApexERP.Application.Services
             {
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, ct)
                     ?? throw new InvalidOperationException($"Invoice {invoiceId} not found.");
+                if (invoice.PurchaseOrderId.HasValue)
+                    await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
+                        _db, companyId, invoice.PurchaseOrderId.Value, invoice.Id, invoice.Total, ct);
                 if (appliedAmount > invoice.Outstanding)
                     throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo}.");
 
