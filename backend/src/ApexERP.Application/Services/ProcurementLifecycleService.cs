@@ -981,6 +981,20 @@ public sealed class ProcurementLifecycleService
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
                 .Where(x => x.Payload?.OriginalContractExecutionEventId == proposal.ContractExecutionEventId)
                 .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+            if (latestAmendment.Event != null && latestAmendment.Payload != null)
+            {
+                var amendmentProposalEvent = events.SingleOrDefault(x =>
+                    x.Id == latestAmendment.Payload.ProposalEventId &&
+                    x.EventType == "ProcurementContractAmendmentProposed");
+                var amendmentReviewEvent = events.SingleOrDefault(x =>
+                    x.EventType == "ProcurementContractAmendmentReviewed" &&
+                    JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId ==
+                    latestAmendment.Payload.ProposalEventId);
+                if (reviewerId == latestAmendment.Event.ActorId ||
+                    reviewerId == amendmentProposalEvent?.ActorId ||
+                    reviewerId == amendmentReviewEvent?.ActorId)
+                    throw new InvalidOperationException("The contract-to-PO financial-link reviewer must be independent of the latest contract-amendment preparer, reviewer and executor.");
+            }
             var currentValue = latestAmendment.Payload?.RevisedContractValue;
             var currentCurrency = latestAmendment.Payload?.Currency;
             if (contractExecution == null ||
