@@ -1994,11 +1994,14 @@ public sealed class ProcurementLifecycleService
             if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled))
                 throw new InvalidOperationException("Payment milestones require an approved, partially received or fulfilled purchase order.");
             if (po.VendorId != originalContract.WinningVendorId ||
+                link.WinningVendorId != po.VendorId || link.FundCentreId != po.FundCentreId ||
+                link.CommitmentId != commitment.Id ||
+                !string.Equals(link.PurchaseOrderCurrency, po.Currency, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(link.ContractCurrency, amendment.Currency, StringComparison.OrdinalIgnoreCase) ||
                 po.Total <= 0m ||
                 commitment.PurchaseOrderId != po.Id || commitment.FundCentreId != po.FundCentreId ||
                 commitment.Amount != po.Total || commitment.Status != CommitmentStatus.Active ||
                 commitment.RealisedAmount < 0m || commitment.RealisedAmount >= commitment.Amount ||
-                link.FundCentreId != po.FundCentreId ||
                 !string.Equals(po.Currency, company.BaseCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(po.Currency, normalisedCurrency, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(amendment.Currency, normalisedCurrency, StringComparison.OrdinalIgnoreCase))
