@@ -217,7 +217,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
-            createChangeOrderProposal: false, addPartialReceipt: true, receiptQuantity: 7m);
+            createChangeOrderProposal: false, addPartialReceipt: true);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
@@ -679,7 +679,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
-            createChangeOrderProposal: false, addPartialReceipt: true);
+            createChangeOrderProposal: false, addPartialReceipt: true, receiptQuantity: 7m);
         var invoicePreparer = Guid.NewGuid();
         var receiptAcceptor = Guid.NewGuid();
         var milestonePreparer = Guid.NewGuid();
