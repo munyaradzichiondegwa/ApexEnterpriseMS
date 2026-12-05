@@ -1149,11 +1149,6 @@ public sealed class ProcurementLifecycleService
                 contractCurrency = originalContract.Currency;
             }
 
-            var contractDraftEvent = events.Single(x => x.Id == originalContract.ContractDraftEventId);
-            var performanceSecurityEvent = events.Single(x => x.Id == originalContract.PerformanceSecurityEventId);
-            if (actorId == contractDraftEvent.ActorId || actorId == performanceSecurityEvent.ActorId)
-                throw new InvalidOperationException("The milestone preparer must be independent of the contract draft preparer and performance-security verifier.");
-
             var linkEvent = events.SingleOrDefault(x =>
                 x.Id == acceptedLinkProposalEventId && x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
                 ?? throw new InvalidOperationException("The accepted contract-to-PO link proposal was not found.");
@@ -1989,6 +1984,11 @@ public sealed class ProcurementLifecycleService
             if (actorId == amendmentEvent.ActorId || actorId == amendmentReview.Event.ActorId ||
                 actorId == amendmentProposal.ActorId || actorId == originalContractEvent.ActorId)
                 throw new InvalidOperationException("The milestone preparer must be independent of the contract and amendment preparers, reviewer and executor.");
+
+            var contractDraftEvent = events.Single(x => x.Id == originalContract.ContractDraftEventId);
+            var performanceSecurityEvent = events.Single(x => x.Id == originalContract.PerformanceSecurityEventId);
+            if (actorId == contractDraftEvent.ActorId || actorId == performanceSecurityEvent.ActorId)
+                throw new InvalidOperationException("The milestone preparer must be independent of the contract draft preparer and performance-security verifier.");
 
             var linkEvent = events.SingleOrDefault(x =>
                 x.Id == acceptedLinkProposalEventId && x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
