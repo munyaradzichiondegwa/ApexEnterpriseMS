@@ -1562,7 +1562,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("tenders/{id:guid}/contracts/payment-milestones/certify")]
-        [HasPermission(Permissions.PublicSectorTendersAward)]
+        [HasPermission(Permissions.ApInvoicesPost)]
         public async Task<IActionResult> CertifyProcurementPaymentMilestone(Guid id,
             CertifyProcurementPaymentMilestone req, CancellationToken ct)
         {
