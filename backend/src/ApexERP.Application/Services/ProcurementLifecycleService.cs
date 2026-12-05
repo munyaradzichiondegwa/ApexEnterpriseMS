@@ -1678,8 +1678,12 @@ public sealed class ProcurementLifecycleService
             var publication = events.SingleOrDefault(x =>
                 x.Id == publicationEventId && x.EventType == "ProcurementAwardPublicationRecorded")
                 ?? throw new InvalidOperationException("The award-publication evidence event was not found.");
+            var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
+                ?? throw new InvalidOperationException("The immutable tender award decision is missing; publication review cannot be completed safely.");
             if (publication.ActorId == reviewerId)
                 throw new InvalidOperationException("The publication recorder cannot review their own publication evidence.");
+            if (award.ActorId == reviewerId)
+                throw new InvalidOperationException("The tender award decision-maker cannot independently review the resulting award-publication evidence.");
             var payload = new AwardPublicationReviewPayload(1, publicationEventId, accepted,
                 reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
             var priorReview = events.FirstOrDefault(x => x.EventType == "ProcurementAwardPublicationReviewed");
