@@ -638,6 +638,44 @@ public sealed class ProcurementLifecycleService
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
                 .Where(x => x.Payload?.OriginalContractExecutionEventId == contractExecutionEventId)
                 .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+            // Once a contract is linked to a public-sector PO, every executed amendment
+            // must be reflected by an independently reviewed and executed PO change order
+            // before another amendment can be proposed. Otherwise the legal contract value
+            // and the encumbered PO/commitment can silently diverge across amendment versions.
+            if (latestExecuted.Event != null)
+            {
+                var acceptedLink = events
+                    .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+                    .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
+                    .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId)
+                    .Select(x => (x.Event, x.Payload, Review: events.FirstOrDefault(r =>
+                        r.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                        JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id)))
+                    .Where(x => x.Review != null &&
+                        JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.Review.PayloadJson, JsonOptions)?.Accepted == true)
+                    .OrderBy(x => x.Event.Sequence)
+                    .LastOrDefault();
+
+                if (acceptedLink.Event != null)
+                {
+                    var latestChangeOrderExecuted = events
+                        .Where(x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted")
+                        .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PurchaseOrderChangeOrderExecutedPayload>(x.PayloadJson, JsonOptions)))
+                        .Where(x => x.Payload != null)
+                        .Select(x => (x.Event, x.Payload, Proposal: events.SingleOrDefault(p =>
+                            p.Id == x.Payload!.ProposalEventId && p.EventType == "ProcurementPurchaseOrderChangeOrderProposed")))
+                        .Where(x => x.Proposal != null)
+                        .Select(x => (x.Event, x.Payload, Proposal: JsonSerializer.Deserialize<PurchaseOrderChangeOrderProposalPayload>(x.Proposal!.PayloadJson, JsonOptions)))
+                        .Where(x => x.Proposal?.ContractAmendmentExecutionEventId == latestExecuted.Event.Id &&
+                            x.Proposal.AcceptedLinkProposalEventId == acceptedLink.Event.Id)
+                        .OrderBy(x => x.Event.Sequence)
+                        .LastOrDefault();
+
+                    if (latestChangeOrderExecuted.Event == null)
+                        throw new InvalidOperationException("The latest executed contract amendment must be reconciled through an independently reviewed and executed PO change order before another contract amendment can be proposed.");
+                }
+            }
+
             var currentValue = latestExecuted.Payload?.RevisedContractValue ?? original.ContractValue;
             var currentEndDate = latestExecuted.Payload?.RevisedContractEndDate ?? original.ContractEndDate;
             if (revisedContractEndDate < draft.ContractStartDate)
@@ -930,11 +968,33 @@ public sealed class ProcurementLifecycleService
             }
 
             var contractExecution = events.SingleOrDefault(x =>
-                x.Id == proposal.ContractExecutionEventId && x.EventType == "ProcurementContractExecuted");
+                x.Id == proposal.ContractExecutionEventId && x.EventType == "ProcurementContractExecuted")
+                ?? throw new InvalidOperationException("The original executed contract event is missing.");
+            var executedContract = JsonSerializer.Deserialize<ContractExecutedPayload>(contractExecution.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The original executed contract snapshot is invalid.");
+            var contractDraftEvent = events.SingleOrDefault(x =>
+                x.Id == executedContract.ContractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
+                ?? throw new InvalidOperationException("The original contract draft event is missing.");
+            if (reviewerId == contractExecution.ActorId || reviewerId == contractDraftEvent.ActorId)
+                throw new InvalidOperationException("The contract-to-PO financial-link reviewer must be independent of the original contract preparer and executor.");
             var latestAmendment = events.Where(x => x.EventType == "ProcurementContractAmendmentExecuted")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractAmendmentExecutedPayload>(x.PayloadJson, JsonOptions)))
                 .Where(x => x.Payload?.OriginalContractExecutionEventId == proposal.ContractExecutionEventId)
                 .OrderBy(x => x.Payload!.AmendmentNumber).LastOrDefault();
+            if (latestAmendment.Event != null && latestAmendment.Payload != null)
+            {
+                var amendmentProposalEvent = events.SingleOrDefault(x =>
+                    x.Id == latestAmendment.Payload.ProposalEventId &&
+                    x.EventType == "ProcurementContractAmendmentProposed");
+                var amendmentReviewEvent = events.SingleOrDefault(x =>
+                    x.EventType == "ProcurementContractAmendmentReviewed" &&
+                    JsonSerializer.Deserialize<ContractAmendmentReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId ==
+                    latestAmendment.Payload.ProposalEventId);
+                if (reviewerId == latestAmendment.Event.ActorId ||
+                    reviewerId == amendmentProposalEvent?.ActorId ||
+                    reviewerId == amendmentReviewEvent?.ActorId)
+                    throw new InvalidOperationException("The contract-to-PO financial-link reviewer must be independent of the latest contract-amendment preparer, reviewer and executor.");
+            }
             var currentValue = latestAmendment.Payload?.RevisedContractValue;
             var currentCurrency = latestAmendment.Payload?.Currency;
             if (contractExecution == null ||
@@ -1618,8 +1678,12 @@ public sealed class ProcurementLifecycleService
             var publication = events.SingleOrDefault(x =>
                 x.Id == publicationEventId && x.EventType == "ProcurementAwardPublicationRecorded")
                 ?? throw new InvalidOperationException("The award-publication evidence event was not found.");
+            var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
+                ?? throw new InvalidOperationException("The immutable tender award decision is missing; publication review cannot be completed safely.");
             if (publication.ActorId == reviewerId)
                 throw new InvalidOperationException("The publication recorder cannot review their own publication evidence.");
+            if (award.ActorId == reviewerId)
+                throw new InvalidOperationException("The tender award decision-maker cannot independently review the resulting award-publication evidence.");
             var payload = new AwardPublicationReviewPayload(1, publicationEventId, accepted,
                 reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
             var priorReview = events.FirstOrDefault(x => x.EventType == "ProcurementAwardPublicationReviewed");
