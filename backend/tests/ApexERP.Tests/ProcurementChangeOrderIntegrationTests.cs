@@ -741,6 +741,20 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Equal("Certified", milestone.Status);
         Assert.Equal(invoice.Id, milestone.ApInvoiceId);
         Assert.Equal(50m, milestone.CertifiedAmount);
+
+        var secondProposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
+            scenario.LinkProposalEventId, "MILESTONE-CERT-002", "Second accepted goods delivery",
+            50m, "USD", new DateOnly(2027, 2, 15), Guid.NewGuid(), "milestone-cert-propose-002");
+        await scenario.Lifecycle.ReviewPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, secondProposal.Id, true,
+            "Second tranche approved", "AUTH-MILESTONE-CERT-REVIEW-002",
+            Guid.NewGuid(), "milestone-cert-review-002");
+        var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            scenario.Lifecycle.CertifyPaymentMilestoneAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, secondProposal.Id, invoice.Id,
+                "DUPLICATE-INVOICE-CERTIFICATION", Guid.NewGuid(), "milestone-certify-duplicate"));
+        Assert.Contains("already been certified", duplicate.Message);
     }
 
     private sealed record Scenario(
