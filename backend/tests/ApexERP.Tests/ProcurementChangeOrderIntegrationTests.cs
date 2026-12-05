@@ -652,6 +652,64 @@ public sealed class ProcurementChangeOrderIntegrationTests
             x.EventType == "ProcurementContractPaymentScheduleProposed").ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Contract_payment_milestone_acceptance_requires_executed_schedule_and_independent_acceptor()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, revisedContractValue: 100m);
+        var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        var contractExecution = events.Single(x => x.EventType == "ProcurementContractExecuted");
+        var proposer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var executor = Guid.NewGuid();
+        var milestones = new[]
+        {
+            new ProcurementPaymentMilestone(1, "Mobilisation", 20m,
+                new DateOnly(2027, 1, 15), "Approved mobilisation plan"),
+            new ProcurementPaymentMilestone(2, "Delivery and acceptance", 80m,
+                new DateOnly(2027, 12, 31), "Independent goods receipt and technical acceptance")
+        };
+        var proposal = await scenario.Lifecycle.ProposeContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, contractExecution.Id,
+            scenario.LinkProposalEventId, milestones, "Payment against accepted deliverables",
+            new string('a', 64), "AUTH-PAYMENT-SCHEDULE-ACCEPT-001",
+            proposer, "payment-schedule-accept-propose");
+        await scenario.Lifecycle.ReviewContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
+            "Schedule independently reviewed", "AUTH-PAYMENT-SCHEDULE-ACCEPT-REVIEW",
+            reviewer, "payment-schedule-accept-review");
+        await scenario.Lifecycle.ExecuteContractPaymentScheduleAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, new string('a', 64),
+            "SIGNED-PAYMENT-SCHEDULE-ACCEPT", "Accounting Officer", "Accounting Officer",
+            "AUTH-PAYMENT-SCHEDULE-ACCEPT-SIGN", executor, "payment-schedule-accept-execute");
+
+        foreach (var conflictedActor in new[] { proposer, reviewer, executor })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                scenario.Lifecycle.AcceptContractPaymentMilestoneAsync(
+                    scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, 1,
+                    "GRN-ACCEPTANCE-EVIDENCE-001", "Mobilisation deliverable independently verified",
+                    "AUTH-MILESTONE-ACCEPT-001", conflictedActor,
+                    $"payment-milestone-sod-{conflictedActor:N}"));
+        }
+
+        var acceptor = Guid.NewGuid();
+        var accepted = await scenario.Lifecycle.AcceptContractPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, 1,
+            "GRN-ACCEPTANCE-EVIDENCE-001", "Mobilisation deliverable independently verified",
+            "AUTH-MILESTONE-ACCEPT-001", acceptor, "payment-milestone-accept-001");
+        var replay = await scenario.Lifecycle.AcceptContractPaymentMilestoneAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, 1,
+            "GRN-ACCEPTANCE-EVIDENCE-001", "Mobilisation deliverable independently verified",
+            "AUTH-MILESTONE-ACCEPT-001", acceptor, "payment-milestone-accept-001");
+        Assert.Equal("ProcurementContractPaymentMilestoneAccepted", accepted.EventType);
+        Assert.Equal(accepted.Id, replay.Id);
+
+        var finalEvents = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
+        Assert.Single(finalEvents.Where(x => x.EventType == "ProcurementContractPaymentMilestoneAccepted"));
+    }
+
     private sealed record Scenario(
         ApexErpDbContext Context,
         ProcurementLifecycleService Lifecycle,
