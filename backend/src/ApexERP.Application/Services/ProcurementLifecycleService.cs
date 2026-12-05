@@ -1149,7 +1149,6 @@ public sealed class ProcurementLifecycleService
                 contractCurrency = originalContract.Currency;
             }
 
-            var originalContractEventForSeparation = events.Single(x => x.Id == originalContractExecutionEventId);
             var contractDraftEvent = events.Single(x => x.Id == originalContract.ContractDraftEventId);
             var performanceSecurityEvent = events.Single(x => x.Id == originalContract.PerformanceSecurityEventId);
             if (actorId == contractDraftEvent.ActorId || actorId == performanceSecurityEvent.ActorId)
