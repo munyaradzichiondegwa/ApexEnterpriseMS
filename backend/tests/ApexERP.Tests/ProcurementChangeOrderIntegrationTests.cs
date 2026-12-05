@@ -732,6 +732,15 @@ public sealed class ProcurementChangeOrderIntegrationTests
                 scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id, invoice.Total));
         Assert.Contains("not fully certified", paymentBlocked.Message);
 
+        var apPaymentService = new ApService(scenario.Context,
+            new GlPostingService(scenario.Context, new AuditService(scenario.Context), new JournalControlOptions()));
+        var directPaymentBlocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            apPaymentService.PayAndAllocateAsync(scenario.CompanyId, supplier.Id,
+                new DateTime(2027, 1, 15), "USD", 50m, PaymentMethod.BankTransfer,
+                Guid.NewGuid(), Guid.NewGuid(),
+                new Dictionary<Guid, decimal> { [invoice.Id] = 50m }));
+        Assert.Contains("not fully certified", directPaymentBlocked.Message);
+
         var certified = await scenario.Lifecycle.CertifyPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, invoice.Id,
             "PAYMENT-CERTIFICATE-EVIDENCE-001", certifier, "milestone-certify-001");
@@ -743,6 +752,12 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Equal(certified.Id, replay.Id);
         await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
             scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id, invoice.Total);
+        var currencyMismatch = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            apPaymentService.PayAndAllocateAsync(scenario.CompanyId, supplier.Id,
+                new DateTime(2027, 1, 15), "EUR", 10m, PaymentMethod.BankTransfer,
+                Guid.NewGuid(), Guid.NewGuid(),
+                new Dictionary<Guid, decimal> { [invoice.Id] = 10m }));
+        Assert.Contains("currency does not match", currencyMismatch.Message);
         var milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
             scenario.CompanyId, scenario.TenderNoticeId));
         Assert.Equal("PartiallyCertified", milestone.Status);
