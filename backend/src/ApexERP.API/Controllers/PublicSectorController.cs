@@ -136,6 +136,10 @@ namespace ApexERP.API.Controllers
         string ApprovalAuthorityEvidenceReference, string IdempotencyKey);
     public record ReviewContractPaymentSchedule(Guid ProposalEventId, bool Accepted, string ReviewReason,
         string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record AcceptContractPaymentMilestone(Guid ScheduleProposalEventId, int MilestoneSequence,
+        string AcceptanceEvidenceReference, string AcceptanceReason,
+        string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+
     public record ExecuteContractPaymentSchedule(Guid ProposalEventId, string ExecutedScheduleSha256,
         string SignedScheduleEvidenceReference, string SignatoryName, string SignatoryRole,
         string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
@@ -1507,6 +1511,21 @@ namespace ApexERP.API.Controllers
                     req.ProposalEventId, req.ExecutedScheduleSha256, req.SignedScheduleEvidenceReference,
                     req.SignatoryName, req.SignatoryRole, req.SignatoryAuthorityEvidenceReference,
                     UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/payment-schedules/milestones/accept")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> AcceptContractPaymentMilestone(Guid id,
+            AcceptContractPaymentMilestone req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.AcceptContractPaymentMilestoneAsync(CompanyId, id,
+                    req.ScheduleProposalEventId, req.MilestoneSequence, req.AcceptanceEvidenceReference,
+                    req.AcceptanceReason, req.ReviewerAuthorityEvidenceReference, UserId,
+                    req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
