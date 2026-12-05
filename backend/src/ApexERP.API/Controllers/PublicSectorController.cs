@@ -134,6 +134,14 @@ namespace ApexERP.API.Controllers
     public record ExecutePurchaseOrderChangeOrder(Guid ProposalEventId, string ExecutedDocumentSha256,
         string SignedChangeOrderEvidenceReference, string SignatoryName, string SignatoryRole,
         string SignatoryAuthorityEvidenceReference, Guid? BudgetOverrideWorkflowId, string IdempotencyKey);
+
+    public record ProposeProcurementPaymentMilestone(Guid ContractAmendmentExecutionEventId,
+        Guid AcceptedLinkProposalEventId, string MilestoneReference, string Description,
+        decimal Amount, string Currency, DateOnly DueDate, string IdempotencyKey);
+    public record ReviewProcurementPaymentMilestone(Guid ProposalEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record CertifyProcurementPaymentMilestone(Guid ProposalEventId, Guid ApInvoiceId,
+        string CertificationEvidenceReference, string IdempotencyKey);
     public record ExecuteProcurementContractAmendment(Guid ProposalEventId, string ExecutedDocumentSha256,
         string SignedAmendmentEvidenceReference, string SignatoryName, string SignatoryRole,
         string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
@@ -1514,6 +1522,58 @@ namespace ApexERP.API.Controllers
         }
 
         // ---- Asset Verification ----
+
+
+        [HttpGet("tenders/{id:guid}/contracts/payment-milestones")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementPaymentMilestones(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetPaymentMilestonesAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/contracts/payment-milestones/propose")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposeProcurementPaymentMilestone(Guid id,
+            ProposeProcurementPaymentMilestone req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposePaymentMilestoneAsync(CompanyId, id,
+                    req.ContractAmendmentExecutionEventId, req.AcceptedLinkProposalEventId,
+                    req.MilestoneReference, req.Description, req.Amount, req.Currency,
+                    req.DueDate, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/contracts/payment-milestones/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementPaymentMilestone(Guid id,
+            ReviewProcurementPaymentMilestone req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewPaymentMilestoneAsync(CompanyId, id,
+                    req.ProposalEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/contracts/payment-milestones/certify")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> CertifyProcurementPaymentMilestone(Guid id,
+            CertifyProcurementPaymentMilestone req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.CertifyPaymentMilestoneAsync(CompanyId, id,
+                    req.ProposalEventId, req.ApInvoiceId, req.CertificationEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
         [HttpPost("asset-verification/batches")]
         public async Task<IActionResult> StartVerificationBatch([FromQuery] string? location) =>
