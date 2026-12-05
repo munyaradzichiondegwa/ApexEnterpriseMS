@@ -2049,6 +2049,8 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("Payment milestone proposal not found.");
             var payload = JsonSerializer.Deserialize<PaymentMilestoneProposalPayload>(proposal.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The payment milestone proposal is invalid.");
+            var snapshot = await ValidatePaymentMilestoneSnapshotAsync(companyId, tenderNoticeId, proposalEventId, token);
+            events = snapshot.Events;
             var prior = events.SingleOrDefault(x => x.IdempotencyKey == idempotencyKey);
             var reviewPayload = new PaymentMilestoneReviewPayload(1, proposalEventId, accepted,
                 reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
@@ -2072,7 +2074,8 @@ public sealed class ProcurementLifecycleService
             var linkReview = events.Single(x => x.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
                 JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == link.Id);
             if (reviewerId == amendment.ActorId || reviewerId == amendmentReview.ActorId ||
-                reviewerId == link.ActorId || reviewerId == linkReview.ActorId)
+                reviewerId == link.ActorId || reviewerId == linkReview.ActorId ||
+                snapshot.ExcludedActors.Contains(reviewerId))
                 throw new InvalidOperationException("The milestone reviewer must be independent of the contract amendment and contract-to-PO linkage actors.");
             var review = await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementPaymentMilestoneReviewed", reviewPayload, reviewerId, idempotencyKey, token);
@@ -2105,6 +2108,8 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("Payment milestone proposal not found.");
             var payload = JsonSerializer.Deserialize<PaymentMilestoneProposalPayload>(proposal.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The payment milestone proposal is invalid.");
+            var snapshot = await ValidatePaymentMilestoneSnapshotAsync(companyId, tenderNoticeId, proposalEventId, token);
+            events = snapshot.Events;
             var reviewEvent = events.SingleOrDefault(x => x.EventType == "ProcurementPaymentMilestoneReviewed" &&
                 JsonSerializer.Deserialize<PaymentMilestoneReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId)
                 ?? throw new InvalidOperationException("The payment milestone has not been independently reviewed.");
@@ -2127,17 +2132,18 @@ public sealed class ProcurementLifecycleService
             if (events.Any(x => x.EventType == "ProcurementPaymentMilestoneCertified" &&
                 JsonSerializer.Deserialize<PaymentMilestoneCertifiedPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId))
                 throw new InvalidOperationException("This payment milestone has already been certified.");
-            if (certifierId == proposal.ActorId || certifierId == reviewEvent.ActorId)
-                throw new InvalidOperationException("The milestone preparer or reviewer cannot certify its payment claim.");
+            if (certifierId == proposal.ActorId || certifierId == reviewEvent.ActorId ||
+                snapshot.ExcludedActors.Contains(certifierId))
+                throw new InvalidOperationException("The milestone preparer, reviewer, contract and financial-link actors cannot certify its payment claim.");
 
             var invoice = await _db.ApInvoices.Include(x => x.Lines).FirstOrDefaultAsync(x =>
                 x.Id == apInvoiceId && x.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("AP invoice not found in this company.");
             if (invoice.Status != InvoiceStatus.Posted || invoice.PurchaseOrderId != payload.PurchaseOrderId ||
                 !string.Equals(invoice.Currency, payload.Currency, StringComparison.OrdinalIgnoreCase) ||
-                invoice.Total <= 0m || invoice.Total > payload.Amount ||
+                invoice.Total <= 0m || invoice.Total != payload.Amount ||
                 invoice.MatchStatus is not ("Matched" or "WithinTolerance"))
-                throw new InvalidOperationException("The AP invoice must be posted, matched to the milestone PO, in the contract currency, within the milestone value and have a successful three-way match.");
+                throw new InvalidOperationException("The AP invoice must be posted, matched to the milestone PO, in the contract currency, and reconcile exactly to the approved milestone value after successful three-way matching.");
             if (invoice.CreatedBy == certifierId)
                 throw new InvalidOperationException("The AP invoice preparer cannot certify its payment milestone claim.");
 
