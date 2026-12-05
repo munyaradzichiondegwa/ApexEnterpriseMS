@@ -718,6 +718,15 @@ public sealed class ProcurementChangeOrderIntegrationTests
         });
         await scenario.Context.SaveChangesAsync();
 
+        var audit = new AuditService(scenario.Context);
+        var settings = new SettingsService(scenario.Context);
+        var governance = new GovernanceService(scenario.Context, audit, settings);
+        var matchService = new ApMatchService(scenario.Context, settings, audit, governance);
+        var apService = new ApService(scenario.Context,
+            new GlPostingService(scenario.Context, audit, new JournalControlOptions()),
+            matchService, new PublicSectorService(scenario.Context, audit));
+        var apControls = new ApControlsService(scenario.Context, apService, governance, settings, audit);
+
         var proposal = await scenario.Lifecycle.ProposePaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, scenario.ContractBasisEventId,
             scenario.LinkProposalEventId, "MILESTONE-CERT-001", "Accepted goods delivery",
@@ -726,6 +735,14 @@ public sealed class ProcurementChangeOrderIntegrationTests
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, true,
             "Delivery evidence and AP claim reconciled", "AUTH-MILESTONE-CERT-REVIEW",
             milestoneReviewer, "milestone-cert-review");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            apControls.ValidatePaymentAsync(scenario.CompanyId, supplier.Id,
+                new Dictionary<Guid, decimal> { [invoice.Id] = 1m }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            apService.PayAndAllocateAsync(scenario.CompanyId, supplier.Id, new DateTime(2027, 1, 20),
+                "USD", 1m, PaymentMethod.BankTransfer, Guid.NewGuid(), Guid.NewGuid(),
+                new Dictionary<Guid, decimal> { [invoice.Id] = 1m }));
 
         var paymentBlocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
@@ -743,6 +760,8 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Equal(certified.Id, replay.Id);
         await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
             scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id, invoice.Total);
+        await apControls.ValidatePaymentAsync(scenario.CompanyId, supplier.Id,
+            new Dictionary<Guid, decimal> { [invoice.Id] = 1m });
         var milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
             scenario.CompanyId, scenario.TenderNoticeId));
         Assert.Equal("PartiallyCertified", milestone.Status);
@@ -770,12 +789,17 @@ public sealed class ProcurementChangeOrderIntegrationTests
             ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
                 scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, secondInvoice.Id, secondInvoice.Total));
         Assert.Contains("not fully certified", secondInvoiceBlocked.Message);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            apControls.ValidatePaymentAsync(scenario.CompanyId, supplier.Id,
+                new Dictionary<Guid, decimal> { [secondInvoice.Id] = 1m }));
         var secondCertification = await scenario.Lifecycle.CertifyPaymentMilestoneAsync(
             scenario.CompanyId, scenario.TenderNoticeId, proposal.Id, secondInvoice.Id,
             "PAYMENT-CERTIFICATE-EVIDENCE-002", certifier, "milestone-certify-002");
         Assert.Equal("ProcurementPaymentMilestoneCertified", secondCertification.EventType);
         await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
             scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, secondInvoice.Id, secondInvoice.Total);
+        await apControls.ValidatePaymentAsync(scenario.CompanyId, supplier.Id,
+            new Dictionary<Guid, decimal> { [secondInvoice.Id] = 1m });
 
         milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
             scenario.CompanyId, scenario.TenderNoticeId));
