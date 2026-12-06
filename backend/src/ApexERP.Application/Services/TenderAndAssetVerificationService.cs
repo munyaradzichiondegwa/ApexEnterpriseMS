@@ -668,8 +668,10 @@ namespace ApexERP.Application.Services
                     if (submitted.BidSecurityProvided &&
                         (string.IsNullOrWhiteSpace(submitted.BidSecurityForm) ||
                          string.IsNullOrWhiteSpace(submitted.BidSecurityCurrency) ||
+                         submitted.BidSecurityCurrency.Trim().Length != 3 ||
+                         submitted.BidSecurityCurrency.Trim().Any(ch => ch < 'A' || ch > 'Z') ||
                          !submitted.BidSecurityAmount.HasValue || submitted.BidSecurityAmount.Value <= 0))
-                        throw new InvalidOperationException("When bid security is provided, its form, currency and positive amount must be recorded.");
+                        throw new InvalidOperationException("When bid security is provided, its form, three-letter uppercase currency code and positive amount must be recorded.");
                     if (!submitted.BidSecurityProvided &&
                         (submitted.BidSecurityForm != null || submitted.BidSecurityCurrency != null || submitted.BidSecurityAmount.HasValue))
                         throw new InvalidOperationException("Bid-security details cannot be supplied when the bid is recorded as having no bid security.");
