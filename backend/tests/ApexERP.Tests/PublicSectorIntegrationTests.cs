@@ -5138,22 +5138,6 @@ namespace ApexERP.Tests
             Assert.Equal("Accepted", accepted.Status);
             Assert.Equal(accepted.ProposalEventId, acceptedReplay.ProposalEventId);
 
-            var rejected = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
-                "BiddingDocument", "TND-2026-SEC69/BD-REJECTED", "Rejected registration must never be disposed", 1,
-                new string('e', 64), today, "Confidential",
-                "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-REJECTED",
-                proposerId, "sec69-file-rejected", default, "TEST-DMS");
-            var rejectedReview = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
-                rejected.ProposalEventId, false, "The submitted evidence does not meet the records requirements",
-                "AUTH/RECORDS/REVIEW-REJECTED", reviewerId, "sec69-file-review-rejected", default, "TEST-AUTHORITY");
-            Assert.Equal("Rejected", rejectedReview.Status);
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                lifecycle.IsProcurementFileDisposalPermittedAsync(companyId, tenderId, rejected.ProposalEventId));
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                lifecycle.DisposeProcurementFileAsync(companyId, tenderId, rejected.ProposalEventId,
-                    "Attempt to dispose a rejected registration", "AUTH/RECORDS/DISPOSAL-REJECTED",
-                    reviewerId, "sec69-file-disposal-rejected", default, "TEST-AUTHORITY"));
-
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.ReviewProcurementFileAsync(companyId, tenderId, first.ProposalEventId,
                     false, "Attempt to reverse acceptance", "AUTH/RECORDS/REVIEW-002",
@@ -5213,6 +5197,23 @@ namespace ApexERP.Tests
                     "AUTH/LEGAL/HOLD-RELEASE-001", proposerId, "sec69-hold-release", default, "TEST-AUTHORITY"));
             var releasedRegister = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
             Assert.All(releasedRegister, x => Assert.False(x.UnderLegalHold));
+
+            var rejected = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                "BiddingDocument", "TND-2026-SEC69/BD-REJECTED", "Rejected registration must never be disposed", 1,
+                new string('e', 64), today, "Confidential",
+                "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-REJECTED",
+                proposerId, "sec69-file-rejected", default, "TEST-DMS");
+            var rejectedReview = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                rejected.ProposalEventId, false, "The submitted evidence does not meet the records requirements",
+                "AUTH/RECORDS/REVIEW-REJECTED", reviewerId, "sec69-file-review-rejected", default, "TEST-AUTHORITY");
+            Assert.Equal("Rejected", rejectedReview.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.IsProcurementFileDisposalPermittedAsync(companyId, tenderId, rejected.ProposalEventId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.DisposeProcurementFileAsync(companyId, tenderId, rejected.ProposalEventId,
+                    "Attempt to dispose a rejected registration", "AUTH/RECORDS/DISPOSAL-REJECTED",
+                    reviewerId, "sec69-file-disposal-rejected", default, "TEST-AUTHORITY"));
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
             Assert.Equal(6, events.Count(x => x.EventType == "ProcurementFileProposed" ||
                 x.EventType == "ProcurementFileReviewed"));
