@@ -109,6 +109,8 @@ namespace ApexERP.API.Controllers
         string AuthorityEvidenceReference, string? DocumentReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record ReleaseProcurementLegalHoldRequest(string ReleaseReason,
         string AuthorityEvidenceReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
+    public record DisposeProcurementFileRequest(string Reason, string AuthorityEvidenceReference,
+        string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record ReviewProcurementFileRequest(Guid ProposalEventId, bool Accepted,
         string ReviewReason, string ReviewerAuthorityEvidenceReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
@@ -1297,6 +1299,22 @@ namespace ApexERP.API.Controllers
                 return Ok(new { proposalEventId, disposalPermitted = permitted,
                     reason = permitted ? "Retention period has expired and no active legal hold applies."
                         : "Retention period has not expired or an active legal hold prevents disposal." });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-files/{proposalEventId}/dispose")]
+        [HasPermission(Permissions.PublicSectorProcurementRetentionManage)]
+        public async Task<IActionResult> DisposeProcurementFile(Guid id, Guid proposalEventId,
+            DisposeProcurementFileRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var result = await _procurementLifecycle.DisposeProcurementFileAsync(CompanyId, id,
+                    proposalEventId, req.Reason, req.AuthorityEvidenceReference, UserId,
+                    req.IdempotencyKey, ct, req.AuthorityVerifierProviderCode);
+                return Ok(new { proposalEventId, disposed = true, disposalEventId = result.Id,
+                    eventHash = result.EventHash, result.Sequence });
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
