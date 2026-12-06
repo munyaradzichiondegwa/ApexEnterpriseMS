@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ApexERP.Application.Services;
 using ApexERP.API.Authorization;
 using ApexERP.Application.Security;
@@ -66,6 +67,25 @@ namespace ApexERP.API.Controllers
             var today = DateTime.UtcNow.Date;
             if (request.IsBlacklisted && string.IsNullOrWhiteSpace(request.BlacklistedReason))
                 return BadRequest(new { error = "A documented reason is required when blacklisting a vendor." });
+            if (request.IsApproved && vendor.Code.StartsWith("SELF-", StringComparison.OrdinalIgnoreCase))
+            {
+                var verificationSetting = await _db.CompanySettings.IgnoreQueryFilters().SingleOrDefaultAsync(
+                    x => x.CompanyId == CompanyId &&
+                         x.Key == "procurement.vendor-registration.email-verification:" + vendor.Id.ToString("N"));
+                var emailVerified = false;
+                if (verificationSetting != null)
+                {
+                    try
+                    {
+                        using var verification = JsonDocument.Parse(verificationSetting.Value);
+                        emailVerified = verification.RootElement.TryGetProperty("status", out var status) &&
+                            string.Equals(status.GetString(), "Verified", StringComparison.Ordinal);
+                    }
+                    catch (JsonException) { emailVerified = false; }
+                }
+                if (!emailVerified)
+                    return Conflict(new { error = "A self-registered supplier's email address must be verified before eligibility approval." });
+            }
             if (request.IsApproved && vendor.CreatedBy.HasValue && vendor.CreatedBy.Value == UserId)
                 return Conflict(new { error = "The vendor creator cannot independently approve the same vendor record." });
             if (request.IsApproved && (!request.TaxClearanceValidTo.HasValue || request.TaxClearanceValidTo.Value.Date < today ||
