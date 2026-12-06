@@ -3962,6 +3962,11 @@ namespace ApexERP.Tests
                     correction.Id, true, "Submitter cannot approve own correction.",
                     "INDEPENDENT-CORRECTION-REVIEW-001", correctionActorId,
                     "award-publication-correction-review-self"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewAwardPublicationCorrectionAsync(companyId, tenderId,
+                    correction.Id, true, "Prior publication reviewer cannot approve the correction.",
+                    "INDEPENDENT-CORRECTION-REVIEW-001", publicationReviewerId,
+                    "award-publication-correction-review-prior-reviewer"));
             var correctionReview = await publicationService.ReviewAwardPublicationCorrectionAsync(companyId, tenderId,
                 correction.Id, true, "Corrected evidence independently checked and accepted.",
                 "INDEPENDENT-CORRECTION-REVIEW-001", correctionReviewerId,
