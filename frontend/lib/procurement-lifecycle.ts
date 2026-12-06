@@ -31,6 +31,8 @@ export type ProcurementLifecycleActionKey = keyof typeof procurementLifecycleAct
 
 export function getLifecycleActionSourceEventType(action: ProcurementLifecycleActionKey): string | null {
   switch (action) {
+    case "reviewProcurementFile":
+      return "ProcurementFileProposed";
     case "fulfilOpeningMinutesRequest":
       return "TenderOpeningMinutesRequested";
     case "informationDetermination":
