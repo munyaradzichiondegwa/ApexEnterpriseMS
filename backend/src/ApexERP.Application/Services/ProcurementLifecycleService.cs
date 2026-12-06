@@ -4050,8 +4050,10 @@ public sealed class ProcurementLifecycleService
         if (file == null || file.Status != "Accepted" || file.Disposed || file.UnderLegalHold)
             throw new InvalidOperationException("The evaluation report must be the independently accepted, retained and non-held Section 69 file version.");
         var today = DateOnly.FromDateTime(_utcNow().AddHours(2)); // Zimbabwe legal-record date, aligned with disposal eligibility.
-        if (!file.RetentionExpiresOn.HasValue || file.RetentionExpiresOn.Value <= today)
-            throw new InvalidOperationException("The evaluation report's approved retention period has expired or cannot be established; an expired or unscheduled report cannot support award approval.");
+        if (!file.RetentionExpiresOn.HasValue)
+            throw new InvalidOperationException("No effective retention schedule applies to this evaluation-report file version.");
+        if (file.RetentionExpiresOn.Value <= today)
+            throw new InvalidOperationException($"The evaluation report's retention expired on {file.RetentionExpiresOn.Value:yyyy-MM-dd}; the Zimbabwe legal-record date is {today:yyyy-MM-dd}.");
         var latest = files.Where(x => x.DocumentType == "EvaluationReport" &&
                 string.Equals(x.DocumentReference, file.DocumentReference, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(x => x.VersionNumber).FirstOrDefault();
