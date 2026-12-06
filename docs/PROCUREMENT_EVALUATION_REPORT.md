@@ -44,3 +44,10 @@ Do not treat an accepted internal attestation as external signature verification
 An accepted Section 69 file-register review is not, by itself, proof that the report remains within its authorised retention period. The award-gating helper now requires an applicable retention schedule and rejects a report whose calculated expiry date is earlier than the current Zimbabwe legal-record date. The date calculation uses UTC time plus the Zimbabwe UTC+2 offset, matching the file-disposal eligibility calculation; the retention window ends at the start of the expiry date, which is also when the existing disposal rule first permits disposal.
 
 A PostgreSQL regression assertion registers and independently reviews an expired evaluation report, then verifies that the report cannot be attested or used to support award approval. The implementation is not considered verified until the current branch's backend/PostgreSQL workflow completes successfully.
+
+
+## Bid currency evidence and snapshot integrity — 6 December 2026
+
+The structured report snapshot now records the currency alongside each bid amount. For a tender with a public-opening register, the snapshot builder reconciles the opening register to the full timely bid population, vendor IDs, read-out amounts and the approved procurement estimate currency. It refuses report attestation if the opening record is missing bids, contains duplicates, is bound to another tender, or uses a different currency. The report-current check repeats this comparison; altering bid currency after independent acceptance makes the attestation stale.
+
+The opening and evaluation workflow does not perform implicit currency conversion. Multi-currency bids require an independently approved, date-specific FX conversion source and evidence workflow before they can be evaluated. The legacy PMU direct-evaluation path with an explicit empty opening-register sentinel remains supported; its report snapshot uses the approved estimate currency.
