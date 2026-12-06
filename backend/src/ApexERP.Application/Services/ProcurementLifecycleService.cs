@@ -56,7 +56,7 @@ public sealed record ProcurementPrequalificationApplication(
     DateTime SubmittedAtUtc, string EvidenceReference, string Status, Guid SubmittedBy,
     Guid? ReviewedBy, string? DecisionReason);
 public sealed record EvaluationReportBidSnapshot(
-    Guid BidId, Guid VendorId, decimal PriceAmount, DateTime SubmittedAtUtc,
+    Guid BidId, Guid VendorId, decimal PriceAmount, string Currency, DateTime SubmittedAtUtc,
     decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal TotalScore,
     decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
 
@@ -4079,6 +4079,25 @@ public sealed class ProcurementLifecycleService
             .OrderBy(x => x.Id).ToListAsync(ct);
         if (bids.Count == 0 || bids.Any(x => x.TotalScore <= 0))
             throw new InvalidOperationException("Every eligible bid must have a completed evaluation score before the report can be attested.");
+
+        var scheduleRow = await _db.CompanySettings.AsNoTracking().SingleOrDefaultAsync(x =>
+            x.CompanyId == companyId && x.Key == $"procurement.tender.schedule:{tenderNoticeId:N}", ct);
+        var schedule = scheduleRow == null ? null :
+            JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(scheduleRow.Value, JsonOptions);
+        var openingRow = await _db.CompanySettings.AsNoTracking().SingleOrDefaultAsync(x =>
+            x.CompanyId == companyId && x.Key == $"procurement.tender.opening:{tenderNoticeId:N}", ct);
+        var opening = openingRow == null ? null :
+            JsonSerializer.Deserialize<TenderBidOpeningDocument>(openingRow.Value, JsonOptions);
+        var estimateCurrency = schedule?.EstimateCurrency?.Trim().ToUpperInvariant();
+        var openingByBid = opening?.BidEntries?.ToDictionary(x => x.BidId);
+        if (string.IsNullOrWhiteSpace(estimateCurrency) ||
+            (opening != null && (opening.TenderNoticeId != tenderNoticeId || openingByBid == null ||
+                openingByBid.Count != bids.Count || !openingByBid.Keys.ToHashSet().SetEquals(bids.Select(x => x.Id)) ||
+                bids.Any(b => !openingByBid.TryGetValue(b.Id, out var entry) ||
+                    entry.VendorId != b.VendorId || entry.ReadOutAmount != b.PriceAmount ||
+                    !string.Equals(entry.Currency?.Trim(), estimateCurrency, StringComparison.OrdinalIgnoreCase)))))
+            throw new InvalidOperationException("The evaluation report cannot be attested because the bid currency and opening register do not reconcile to the approved tender estimate currency.");
+
         var snapshots = new List<EvaluationReportBidSnapshot>();
         foreach (var bid in bids)
         {
@@ -4086,7 +4105,10 @@ public sealed class ProcurementLifecycleService
                 (bid.TechnicalScore * weights.Technical) + (bid.LocalContentScore * weights.LocalContent);
             if (bid.TotalScore != calculated)
                 throw new InvalidOperationException("A stored bid total does not reconcile to the locked evaluation criteria weights.");
-            snapshots.Add(new EvaluationReportBidSnapshot(bid.Id, bid.VendorId, bid.PriceAmount,
+            var currency = openingByBid != null && openingByBid.TryGetValue(bid.Id, out var openingEntry)
+                ? openingEntry.Currency.Trim().ToUpperInvariant()
+                : estimateCurrency;
+            snapshots.Add(new EvaluationReportBidSnapshot(bid.Id, bid.VendorId, bid.PriceAmount, currency,
                 DateTime.SpecifyKind(bid.SubmittedAt, DateTimeKind.Utc), bid.PriceScore,
                 bid.TechnicalScore, bid.LocalContentScore, bid.TotalScore,
                 weights.Price, weights.Technical, weights.LocalContent));
