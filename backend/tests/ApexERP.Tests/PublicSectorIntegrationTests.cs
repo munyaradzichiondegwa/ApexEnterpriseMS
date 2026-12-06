@@ -813,6 +813,18 @@ namespace ApexERP.Tests
             await ctx.SaveChangesAsync();
             Assert.True(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
                 companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)));
+            await using var isolatedReportContext = db.NewContext(companyId, submitterId);
+            var isolatedReportLifecycle = new ProcurementLifecycleService(isolatedReportContext,
+                new ZimbabweProcurementCalendarService(isolatedReportContext));
+            var isolatedReportFile = (await isolatedReportLifecycle.GetProcurementFileRegisterAsync(companyId, tenderId))
+                .Single(x => x.ProposalEventId == pendingEvaluationReportRevision.ProposalEventId);
+            Assert.True(isolatedReportFile.RetentionExpiresOn.HasValue,
+                "The approved EvaluationReport retention schedule must be visible to a fresh company-scoped DbContext.");
+            var isolatedReportStatus = await isolatedReportLifecycle.GetEvaluationReportAttestationStatusAsync(
+                companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64));
+            Assert.True(isolatedReportStatus.Accepted && isolatedReportStatus.SnapshotCurrent,
+                isolatedReportStatus.FailureReason ?? "The accepted report attestation must remain current across DbContexts.");
+
 
 
 
