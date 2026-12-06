@@ -558,9 +558,89 @@ namespace ApexERP.Application.Services
                 if (existing != null)
                     return existing;
 
+                var rejectedPrior = await _db.WorkflowRequests.AnyAsync(w =>
+                    w.CompanyId == companyId && w.RequestType == "TenderAward" &&
+                    w.ReferenceTable == "TenderBid" && w.ReferenceId == selected.Id &&
+                    w.Amount == selected.PriceAmount && w.FundCentreId == null &&
+                    w.Status == WorkflowStatus.Rejected, token);
+                if (rejectedPrior)
+                    throw new InvalidOperationException("A prior award submission was rejected. Resubmit it through the explicit rejected-award resubmission process so the previous decision and corrective rationale remain linked.");
+
                 return await _approvalChains.SubmitForApprovalAsync(companyId, "TenderAward", selected.Id,
                     "TenderBid", submittedBy, selected.PriceAmount, null,
                     $"Approve award of tender {tender.TenderNo} to vendor {winningVendorId}.", token);
+            }, ct);
+        }
+
+        /// <summary>
+        /// Creates a new approval request for the same still-ranked winning bid after a prior
+        /// rejection. The rejected request and its approval decisions remain unchanged; the new
+        /// request explicitly links back to the rejected workflow and records the corrective rationale.
+        /// </summary>
+        public Task<WorkflowRequest> ResubmitRejectedAwardForApprovalAsync(
+            Guid companyId, Guid tenderNoticeId, Guid winningVendorId, Guid rejectedWorkflowId,
+            Guid submittedBy, string resubmissionReason, CancellationToken ct = default)
+        {
+            if (rejectedWorkflowId == Guid.Empty || string.IsNullOrWhiteSpace(resubmissionReason))
+                throw new InvalidOperationException("The rejected workflow and a substantive corrective resubmission reason are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync(
+                    $"tender-award-submission:{companyId:N}:{tenderNoticeId:N}", token);
+                var tender = await _db.TenderNotices.FirstOrDefaultAsync(t =>
+                    t.Id == tenderNoticeId && t.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Tender notice not found.");
+                if (tender.Status != TenderStatus.Evaluation)
+                    throw new InvalidOperationException("Only a tender under evaluation can be resubmitted for award approval.");
+
+                var rejected = await _db.WorkflowRequests.Include(w => w.Approvals)
+                    .FirstOrDefaultAsync(w => w.CompanyId == companyId && w.Id == rejectedWorkflowId &&
+                        w.RequestType == "TenderAward" && w.ReferenceTable == "TenderBid" &&
+                        w.Status == WorkflowStatus.Rejected, token)
+                    ?? throw new InvalidOperationException("The referenced award workflow is not a rejected tender-award request in this company.");
+                if (rejected.Approvals.Count == 0 || !rejected.Approvals.Any(a => !a.Approved))
+                    throw new InvalidOperationException("The referenced rejected award workflow has no immutable rejection decision.");
+                var selected = await _db.TenderBids.FirstOrDefaultAsync(b =>
+                    b.CompanyId == companyId && b.TenderNoticeId == tenderNoticeId &&
+                    b.Id == rejected.ReferenceId && b.VendorId == winningVendorId && !b.IsLateRejected, token)
+                    ?? throw new InvalidOperationException("The rejected workflow does not reference this tender's eligible bid and selected vendor.");
+                if (selected.PriceAmount != rejected.Amount)
+                    throw new InvalidOperationException("The rejected workflow amount no longer matches the bid.");
+                var eligibleBids = await _db.TenderBids.Where(b => b.CompanyId == companyId &&
+                    b.TenderNoticeId == tenderNoticeId && !b.IsLateRejected).ToListAsync(token);
+                if (eligibleBids.Count == 0 || eligibleBids.Any(b => b.TotalScore <= 0))
+                    throw new InvalidOperationException("Every eligible bid must be scored before award approval can be resubmitted.");
+                var highest = eligibleBids.OrderByDescending(b => b.TotalScore).ThenBy(b => b.PriceAmount)
+                    .ThenBy(b => b.SubmittedAt).First();
+                if (highest.Id != selected.Id)
+                    throw new InvalidOperationException("The previously rejected bid is no longer the highest-scoring eligible bid and cannot be resubmitted for award.");
+                var vendor = await _db.Vendors.FirstOrDefaultAsync(v =>
+                    v.Id == winningVendorId && v.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The selected vendor is not registered in this company.");
+                EnsureVendorEligible(vendor);
+
+                var resubmissionNotes = $"Resubmission of rejected workflow {rejected.Id:D}. Reason: {resubmissionReason.Trim()}";
+                var latestLive = await _db.WorkflowRequests
+                    .Where(w => w.CompanyId == companyId && w.RequestType == "TenderAward" &&
+                        w.ReferenceTable == "TenderBid" && w.ReferenceId == selected.Id &&
+                        w.Amount == selected.PriceAmount && w.FundCentreId == null &&
+                        (w.Status == WorkflowStatus.Pending || w.Status == WorkflowStatus.Approved))
+                    .OrderByDescending(w => w.CreatedAt).FirstOrDefaultAsync(token);
+                if (latestLive != null)
+                {
+                    if (latestLive.Notes == resubmissionNotes)
+                        return latestLive;
+                    throw new InvalidOperationException("A live award approval request already exists for this bid.");
+                }
+
+                var workflow = await _approvalChains.SubmitForApprovalAsync(companyId, "TenderAward",
+                    selected.Id, "TenderBid", submittedBy, selected.PriceAmount, null, resubmissionNotes, token);
+                _audit?.Record(companyId, submittedBy, "Tender.AwardResubmittedForApproval", "PublicSector",
+                    nameof(TenderBid), selected.Id, new { RejectedWorkflowId = rejected.Id },
+                    new { ResubmittedWorkflowId = workflow.Id, ResubmissionReason = resubmissionReason.Trim() });
+                await _db.SaveChangesAsync(token);
+                return workflow;
             }, ct);
         }
 

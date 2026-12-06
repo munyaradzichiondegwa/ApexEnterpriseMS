@@ -496,8 +496,37 @@ namespace ApexERP.Tests
             Assert.Single(await ctx.WorkflowRequests.Where(x => x.CompanyId == companyId &&
                 x.RequestType == "TenderAward" && x.ReferenceId == bidId).ToListAsync());
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                approvalService.DecideAsync(companyId, approvalRequest.Id, approverId, false, " "));
+            await approvalService.DecideAsync(companyId, approvalRequest.Id, approverId, false,
+                "The evaluation report omitted the mandatory local-content verification evidence.");
+            var rejectedWorkflow = await ctx.WorkflowRequests.Include(x => x.Approvals)
+                .SingleAsync(x => x.Id == approvalRequest.Id);
+            Assert.Equal(WorkflowStatus.Rejected, rejectedWorkflow.Status);
+            Assert.Contains(rejectedWorkflow.Approvals, x => !x.Approved);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ResubmitRejectedAwardForApprovalAsync(companyId, tenderId, vendorId,
+                    Guid.NewGuid(), submitterId, "Attempt to reference an unrelated workflow."));
+            var resubmissionReason = "Completed independent local-content verification and attached the signed assessment.";
+            var resubmittedWorkflow = await service.ResubmitRejectedAwardForApprovalAsync(
+                companyId, tenderId, vendorId, approvalRequest.Id, submitterId, resubmissionReason);
+            Assert.Equal(WorkflowStatus.Pending, resubmittedWorkflow.Status);
+            Assert.Contains(approvalRequest.Id.ToString("D"), resubmittedWorkflow.Notes);
+            Assert.Contains(resubmissionReason, resubmittedWorkflow.Notes);
+            var repeatedResubmission = await service.ResubmitRejectedAwardForApprovalAsync(
+                companyId, tenderId, vendorId, approvalRequest.Id, submitterId, resubmissionReason);
+            Assert.Equal(resubmittedWorkflow.Id, repeatedResubmission.Id);
+            var preservedRejectedWorkflow = await ctx.WorkflowRequests.Include(x => x.Approvals)
+                .SingleAsync(x => x.Id == approvalRequest.Id);
+            Assert.Equal(WorkflowStatus.Rejected, preservedRejectedWorkflow.Status);
+            Assert.Single(preservedRejectedWorkflow.Approvals);
+            Assert.Equal(2, await ctx.WorkflowRequests.CountAsync(x => x.CompanyId == companyId &&
+                x.RequestType == "TenderAward" && x.ReferenceId == bidId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.AwardAsync(companyId, tenderId, vendorId, "Award must not bypass approval."));
-            await approvalService.DecideAsync(companyId, approvalRequest.Id, approverId, true, "Reviewed evaluation matrix and eligibility.");
+            await approvalService.DecideAsync(companyId, resubmittedWorkflow.Id, approverId, true,
+                "Corrected evaluation evidence independently verified and accepted.");
             var awarded = await service.AwardAsync(companyId, tenderId, vendorId, "Highest evaluated compliant bid.");
             Assert.Equal(TenderStatus.Awarded, awarded.Status);
             Assert.Equal(vendorId, awarded.AwardedVendorId);
@@ -3470,22 +3499,122 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Tender_award_cancellation_is_independent_immutable_idempotent_and_blocks_downstream_processing()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var tenderId = Guid.NewGuid();
+            var winningVendorId = Guid.NewGuid();
+            var winningBidId = Guid.NewGuid();
+            var awardMakerId = Guid.NewGuid();
+            var cancellationReviewerId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Award Cancellation Control Test",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.TenderNotices.Add(new TenderNotice
+                {
+                    Id = tenderId, CompanyId = companyId, TenderNo = "AC-2026-001",
+                    Title = "Award cancellation control", SubmissionDeadline = DateTime.UtcNow.AddDays(-5),
+                    Status = TenderStatus.Awarded, AwardedVendorId = winningVendorId,
+                    AwardJustification = "Initial approved decision"
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
+            var calendar = new ZimbabweProcurementCalendarService(ctx);
+            var lifecycle = new ProcurementLifecycleService(ctx, calendar);
+            var award = await lifecycle.RecordTenderAwardFinalisedAsync(companyId, tenderId,
+                winningBidId, winningVendorId, Guid.NewGuid(), "Initial approved decision",
+                awardMakerId);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.CancelTenderAwardAsync(companyId, tenderId,
+                    "Material evaluation error", "AUTHORITY-CANCEL-001",
+                    awardMakerId, "award-cancel-001"));
+
+            var cancelled = await lifecycle.CancelTenderAwardAsync(companyId, tenderId,
+                "Material evaluation error", "AUTHORITY-CANCEL-001",
+                cancellationReviewerId, "award-cancel-001");
+            Assert.Equal("TenderAwardCancelled", cancelled.EventType);
+            Assert.NotEqual(award.ActorId, cancelled.ActorId);
+            var persistedTender = await ctx.TenderNotices.SingleAsync(x => x.Id == tenderId);
+            Assert.Equal(TenderStatus.Cancelled, persistedTender.Status);
+            Assert.Equal(winningVendorId, persistedTender.AwardedVendorId);
+
+            var cancellationAuditCount = await ctx.AuditLogs.CountAsync(x =>
+                x.CompanyId == companyId && x.EntityId == tenderId &&
+                x.Action == "Procurement.TenderAwardCancelled");
+            var retry = await lifecycle.CancelTenderAwardAsync(companyId, tenderId,
+                "Material evaluation error", "AUTHORITY-CANCEL-001",
+                cancellationReviewerId, "award-cancel-001");
+            Assert.Equal(cancelled.Id, retry.Id);
+            Assert.Equal(cancellationAuditCount, await ctx.AuditLogs.CountAsync(x =>
+                x.CompanyId == companyId && x.EntityId == tenderId &&
+                x.Action == "Procurement.TenderAwardCancelled"));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.CancelTenderAwardAsync(companyId, tenderId,
+                    "Changed cancellation reason", "AUTHORITY-CANCEL-001",
+                    cancellationReviewerId, "award-cancel-001"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.CancelTenderAwardAsync(companyId, tenderId,
+                    "Second cancellation", "AUTHORITY-CANCEL-002",
+                    cancellationReviewerId, "award-cancel-002"));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
+                    "NOTICE-AC-001",
+                    new[] { new ProposedAwardRecipient(winningVendorId,
+                        "supplier@example.invalid", "DELIVERY-AC-001", "Delivered") },
+                    cancellationReviewerId, "award-cancel-notice-blocked"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordAwardPublicationAsync(companyId, tenderId,
+                    DateTime.UtcNow, "Official Gazette", "PUB-AC-001", "PUB-EVIDENCE-001",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    null, true, DateTime.UtcNow.AddMinutes(1), "AUTHORITY-AC-001",
+                    "AUTHORITY-EVIDENCE-001", cancellationReviewerId, "award-cancel-publication-blocked"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordContractDraftAsync(companyId, tenderId, winningBidId,
+                    "CONTRACT-AC-001", 1,
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    1000m, "USD", new DateOnly(2027, 1, 1), new DateOnly(2027, 12, 31),
+                    100m, cancellationReviewerId, "award-cancel-contract-blocked"));
+
+            var events = await lifecycle.GetEventsAsync(companyId, tenderId);
+            Assert.Equal(2, events.Count);
+            Assert.Equal("TenderAwardFinalised", events[0].EventType);
+            Assert.Equal("TenderAwardCancelled", events[1].EventType);
+            Assert.Equal(events[0].EventHash, events[1].PreviousEventHash);
+        }
+
+        [PostgresFact]
         public async Task Proposed_award_notice_requires_delivery_to_every_eligible_bidder_and_starts_a_hash_chained_standstill()
         {
             await using var db = await TestDb.CreateAsync();
             var companyId = Guid.NewGuid();
+            var tenantId = Guid.NewGuid();
             var makerId = Guid.NewGuid();
             var reviewerId = Guid.NewGuid();
             var winningVendorId = Guid.NewGuid();
             var otherVendorId = Guid.NewGuid();
             var tenderId = Guid.NewGuid();
             var winningBidId = Guid.NewGuid();
+            var contractFundCentreId = Guid.NewGuid();
+            var contractPurchaseOrderId = Guid.NewGuid();
+            var contractCommitmentId = Guid.NewGuid();
 
-            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid(), tenantId))
             {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Standstill Test Tenant" });
                 seed.Companies.Add(new Company
                 {
-                    Id = companyId, Name = "Standstill Test MDA",
+                    Id = companyId, TenantId = tenantId, Name = "Standstill Test MDA",
                     BaseCurrency = "USD", FunctionalCurrency = "USD"
                 });
                 seed.Vendors.AddRange(
@@ -3507,10 +3636,30 @@ namespace ApexERP.Tests
                         VendorId = winningVendorId, PriceAmount = 1000m, TotalScore = 90m },
                     new TenderBid { CompanyId = companyId, TenderNoticeId = tenderId,
                         VendorId = otherVendorId, PriceAmount = 1100m, TotalScore = 80m });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = contractFundCentreId, CompanyId = companyId, Code = "ST-LINK-VOTE",
+                    Name = "Contract linkage vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2027, AppropriationAmount = 5000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = contractPurchaseOrderId, CompanyId = companyId, VendorId = winningVendorId,
+                    PoNo = "ST-LINK-PO-001", IssueDate = new DateTime(2027, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 1100m, Currency = "USD",
+                    FundCentreId = contractFundCentreId
+                });
+                seed.Commitments.Add(new Commitment
+                {
+                    Id = contractCommitmentId, CompanyId = companyId,
+                    FundCentreId = contractFundCentreId, PurchaseOrderId = contractPurchaseOrderId,
+                    Amount = 1100m, RealisedAmount = 0m, Status = CommitmentStatus.Active,
+                    CommittedDate = new DateTime(2027, 1, 1)
+                });
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid(), tenantId);
             var calendar = new ZimbabweProcurementCalendarService(ctx);
             await calendar.Create2026DraftAsync(companyId, makerId);
             await calendar.ApproveAsync(companyId, 2026, 1, reviewerId);
@@ -3658,6 +3807,44 @@ namespace ApexERP.Tests
                     "Bank Guarantee", "BG-002", "Test Bank", 100m, "USD",
                     new DateOnly(2027, 12, 31), "BG-EVIDENCE-002", reviewerId,
                     "performance-security-verified-002"));
+
+            async Task AssertContractExecutionBlockedForVendorAsync(string key, string expectedMessage)
+            {
+                await using var validationContext = db.NewContext(companyId, Guid.NewGuid(), tenantId);
+                var validationService = new ProcurementLifecycleService(validationContext,
+                    new ZimbabweProcurementCalendarService(validationContext),
+                    utcNow: () => new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
+                var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    validationService.ExecuteContractAsync(companyId, tenderId, contractDraft.Id,
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
+                        "SIGNATORY-AUTHORITY-001", Guid.NewGuid(), key));
+                Assert.Contains(expectedMessage, failure.Message);
+            }
+
+            var contractVendor = await ctx.Vendors.SingleAsync(x => x.Id == winningVendorId);
+            contractVendor.IsApproved = false;
+            await ctx.SaveChangesAsync();
+            await AssertContractExecutionBlockedForVendorAsync(
+                "contract-vendor-revoked", "approval is no longer valid");
+            contractVendor.IsApproved = true;
+            contractVendor.IsBlacklisted = true;
+            await ctx.SaveChangesAsync();
+            await AssertContractExecutionBlockedForVendorAsync(
+                "contract-vendor-blacklisted", "vendor is blacklisted");
+            contractVendor.IsBlacklisted = false;
+            contractVendor.TaxClearanceValidTo = DateTime.UtcNow.AddDays(-1);
+            await ctx.SaveChangesAsync();
+            await AssertContractExecutionBlockedForVendorAsync(
+                "contract-vendor-tax-expired", "tax-clearance certificate has expired");
+            contractVendor.TaxClearanceValidTo = DateTime.UtcNow.AddDays(60);
+            contractVendor.RegistrationValidTo = DateTime.UtcNow.AddDays(-1);
+            await ctx.SaveChangesAsync();
+            await AssertContractExecutionBlockedForVendorAsync(
+                "contract-vendor-registration-expired", "company registration has expired");
+            contractVendor.RegistrationValidTo = DateTime.UtcNow.AddDays(60);
+            await ctx.SaveChangesAsync();
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.ExecuteContractAsync(companyId, tenderId, contractDraft.Id,
                     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -3665,8 +3852,8 @@ namespace ApexERP.Tests
                     "SIGNATORY-AUTHORITY-001", Guid.NewGuid(), "contract-execute-blocked-001"));
 
             var executionActorId = Guid.NewGuid();
-            await using var executionContext1 = db.NewContext(companyId, executionActorId);
-            await using var executionContext2 = db.NewContext(companyId, executionActorId);
+            await using var executionContext1 = db.NewContext(companyId, executionActorId, tenantId);
+            await using var executionContext2 = db.NewContext(companyId, executionActorId, tenantId);
             var executionService1 = new ProcurementLifecycleService(executionContext1,
                 new ZimbabweProcurementCalendarService(executionContext1),
                 utcNow: () => new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
@@ -3803,8 +3990,33 @@ namespace ApexERP.Tests
                 "PERFORMANCE-SECURITY-REVALIDATION-001", amendmentProposerId, "contract-amendment-001");
             Assert.Equal(amendmentProposal.Id, amendmentProposalLateRetry.Id);
 
+            var linkProposerId = Guid.NewGuid();
+            var linkReviewerId = Guid.NewGuid();
+            var linkProposal = await publicationService.ProposeContractPurchaseOrderLinkAsync(
+                companyId, tenderId, executedContract.Id, contractPurchaseOrderId,
+                "PO-LINK-AUTHORITY-001", linkProposerId, "contract-po-link-001");
+            Assert.Equal("ProcurementContractPurchaseOrderLinkProposed", linkProposal.EventType);
+            var linkProposalRetry = await publicationService.ProposeContractPurchaseOrderLinkAsync(
+                companyId, tenderId, executedContract.Id, contractPurchaseOrderId,
+                "PO-LINK-AUTHORITY-001", linkProposerId, "contract-po-link-001");
+            Assert.Equal(linkProposal.Id, linkProposalRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewContractPurchaseOrderLinkAsync(companyId, tenderId,
+                    linkProposal.Id, true, "Approved", "PO-LINK-REVIEW-AUTHORITY-001",
+                    linkProposerId, "contract-po-link-review-self"));
+            var linkReview = await publicationService.ReviewContractPurchaseOrderLinkAsync(
+                companyId, tenderId, linkProposal.Id, true,
+                "The executed amendment, approved PO, vendor, fund centre and active commitment reconcile.",
+                "PO-LINK-REVIEW-AUTHORITY-001", linkReviewerId, "contract-po-link-review-001");
+            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", linkReview.EventType);
+            var linkReviewRetry = await publicationService.ReviewContractPurchaseOrderLinkAsync(
+                companyId, tenderId, linkProposal.Id, true,
+                "The executed amendment, approved PO, vendor, fund centre and active commitment reconcile.",
+                "PO-LINK-REVIEW-AUTHORITY-001", linkReviewerId, "contract-po-link-review-001");
+            Assert.Equal(linkReview.Id, linkReviewRetry.Id);
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(17, events.Count);
+            Assert.Equal(19, events.Count);
             Assert.Equal("TenderAwardFinalised", events[0].EventType);
             Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
             Assert.Equal("StandstillStarted", events[2].EventType);
@@ -3822,13 +4034,15 @@ namespace ApexERP.Tests
             Assert.Equal("ProcurementContractAmendmentProposed", events[14].EventType);
             Assert.Equal("ProcurementContractAmendmentReviewed", events[15].EventType);
             Assert.Equal("ProcurementContractAmendmentExecuted", events[16].EventType);
+            Assert.Equal("ProcurementContractPurchaseOrderLinkProposed", events[17].EventType);
+            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", events[18].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
             Assert.Equal(events[0].EventHash, events[1].PreviousEventHash);
             Assert.All(events, e => Assert.Equal(64, e.EventHash.Length));
 
-            await using var tamper = db.NewContext(companyId, Guid.NewGuid());
+            await using var tamper = db.NewContext(companyId, Guid.NewGuid(), tenantId);
             var immutableEvent = await tamper.ProcurementLifecycleEvents.SingleAsync(x => x.Id == issued.NoticeEventId);
             immutableEvent.PayloadJson += " ";
             var tamperFailure = await Assert.ThrowsAsync<DbUpdateException>(() => tamper.SaveChangesAsync());

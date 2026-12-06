@@ -137,6 +137,11 @@ public sealed class ProcurementLifecycleService
                 x.EventType == "ProposedAwardNoticeIssued", token))
                 throw new InvalidOperationException("A proposed-award notice has already been issued for this tender; a replacement requires a separately authorised correction or cancellation event.");
 
+            if (await _db.ProcurementLifecycleEvents.AnyAsync(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
+                x.EventType == "TenderAwardCancelled", token))
+                throw new InvalidOperationException("The tender award has been cancelled; proposed-award notification is prohibited.");
+
             var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
                 x.Id == tenderNoticeId && x.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("Tender notice not found.");
@@ -202,6 +207,8 @@ public sealed class ProcurementLifecycleService
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            if (events.Any(x => x.EventType == "TenderAwardCancelled"))
+                throw new InvalidOperationException("The tender award has been cancelled; contract drafting is prohibited.");
             var noticeEvent = events.LastOrDefault(x => x.EventType == "ProposedAwardNoticeIssued")
                 ?? throw new InvalidOperationException("A proposed-award notice must exist before an information request can be recorded.");
             var notice = JsonSerializer.Deserialize<NoticePayload>(noticeEvent.PayloadJson, JsonOptions)
@@ -481,6 +488,8 @@ public sealed class ProcurementLifecycleService
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            if (events.Any(x => x.EventType == "TenderAwardCancelled"))
+                throw new InvalidOperationException("The tender award has been cancelled; contract execution is prohibited.");
             var draftEvent = events.SingleOrDefault(x =>
                 x.Id == contractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
                 ?? throw new InvalidOperationException("The contract draft event was not found.");
@@ -544,6 +553,28 @@ public sealed class ProcurementLifecycleService
                     x.TenderNoticeId == tenderNoticeId && x.Id == draft.WinningBidId &&
                     x.VendorId == draft.WinningVendorId && !x.IsLateRejected, token))
                 throw new InvalidOperationException("The tender award or winning bid no longer matches the contract draft.");
+
+            // Revalidate the supplier at the point the contract becomes legally executable.
+            // Bid-stage eligibility is not a permanent guarantee: approval can be revoked,
+            // a blacklist can be imposed, or statutory certificates can expire during standstill.
+            // A retry of an already-recorded command remains a replay, not a new execution.
+            if (!replayingExecution)
+            {
+                var contractVendor = await _db.Vendors.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == draft.WinningVendorId, token)
+                    ?? throw new InvalidOperationException("The awarded vendor is no longer registered in this company.");
+                if (!contractVendor.IsApproved)
+                    throw new InvalidOperationException("The awarded vendor's approval is no longer valid; contract execution is blocked.");
+                if (contractVendor.IsBlacklisted)
+                    throw new InvalidOperationException("The awarded vendor is blacklisted; contract execution is blocked.");
+                var eligibilityDate = _utcNow().Date;
+                if (!contractVendor.TaxClearanceValidTo.HasValue ||
+                    contractVendor.TaxClearanceValidTo.Value.Date < eligibilityDate)
+                    throw new InvalidOperationException("The awarded vendor's tax-clearance certificate has expired; contract execution is blocked.");
+                if (!contractVendor.RegistrationValidTo.HasValue ||
+                    contractVendor.RegistrationValidTo.Value.Date < eligibilityDate)
+                    throw new InvalidOperationException("The awarded vendor's company registration has expired; contract execution is blocked.");
+            }
 
             var standstill = await GetStandstillStatusAsync(companyId, tenderNoticeId, token);
             if (!standstill.StandstillPeriodExpired || standstill.UnresolvedDeterminationCount > 0 ||
@@ -1603,6 +1634,71 @@ public sealed class ProcurementLifecycleService
     }
 
     /// <summary>
+    /// Cancels an award decision before any proposed-award notice or contract action has begun.
+    /// The cancellation is an immutable, independently authorised lifecycle event; the original
+    /// decision is never edited or deleted. Once notice/standstill or contract processing starts,
+    /// this early cancellation path is deliberately closed and a separately governed remedy is required.
+    /// </summary>
+    public Task<ProcurementLifecycleEvent> CancelTenderAwardAsync(
+        Guid companyId, Guid tenderNoticeId, string cancellationReason,
+        string authorityEvidenceReference, Guid authorisedReviewerId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(cancellationReason) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) ||
+            authorisedReviewerId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A reasoned award cancellation, authority evidence, independent reviewer and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
+                ?? throw new InvalidOperationException("An award decision must exist before it can be cancelled.");
+            if (award.ActorId == authorisedReviewerId)
+                throw new InvalidOperationException("The original award decision-maker cannot authorise cancellation of their own award.");
+            if (events.Any(x => x.EventType is "ProposedAwardNoticeIssued" or "StandstillStarted" or
+                "ProcurementContractDraftRecorded" or "ProcurementContractExecuted"))
+                throw new InvalidOperationException("The award has entered notification, standstill or contract processing; use the separately governed procurement remedy rather than early award cancellation.");
+            var priorCancellation = events.FirstOrDefault(x => x.EventType == "TenderAwardCancelled");
+            if (priorCancellation != null && priorCancellation.IdempotencyKey != idempotencyKey)
+                throw new InvalidOperationException("The award already has a cancellation decision; a second cancellation requires a formal correction process.");
+
+            var awardDecision = JsonSerializer.Deserialize<TenderAwardFinalisedPayload>(award.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The immutable award decision payload is invalid.");
+            var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (priorCancellation == null &&
+                (tender.Status != ApexERP.Domain.Common.TenderStatus.Awarded ||
+                 tender.AwardedVendorId != awardDecision.WinningVendorId))
+                throw new InvalidOperationException("The live tender award no longer matches the immutable award decision; cancellation cannot safely proceed.");
+
+            var payload = new TenderAwardCancelledPayload(1, award.Id,
+                cancellationReason.Trim(), authorityEvidenceReference.Trim());
+            if (priorCancellation != null)
+            {
+                if (tender.Status != ApexERP.Domain.Common.TenderStatus.Cancelled)
+                    throw new InvalidOperationException("The cancellation event and tender status disagree; reconcile the procurement record before retrying.");
+                // Validate actor, key and payload against the immutable original command without
+                // writing a duplicate audit entry for an idempotent replay.
+                return await AppendEventAsync(companyId, tenderNoticeId,
+                    "TenderAwardCancelled", payload, authorisedReviewerId, idempotencyKey, token);
+            }
+
+            var beforeCancellation = new { tender.Status, tender.AwardedVendorId, tender.AwardJustification };
+            var cancelled = await AppendEventAsync(companyId, tenderNoticeId,
+                "TenderAwardCancelled", payload, authorisedReviewerId, idempotencyKey, token);
+            tender.Status = ApexERP.Domain.Common.TenderStatus.Cancelled;
+            _audit.Record(companyId, authorisedReviewerId, "Procurement.TenderAwardCancelled", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, beforeCancellation,
+                new { tender.Status, tender.AwardedVendorId, AwardEventId = award.Id, Reason = cancellationReason.Trim() });
+            await _db.SaveChangesAsync(token);
+            return cancelled;
+        }, ct);
+    }
+
+    /// <summary>
     /// Records both section 68 publication duties as one immutable evidence snapshot:
     /// publication in the same manner as the original procurement notice, and transmission
     /// of a copy to the Authority. The deadline is one calendar month after the recorded
@@ -1637,6 +1733,8 @@ public sealed class ProcurementLifecycleService
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            if (events.Any(x => x.EventType == "TenderAwardCancelled"))
+                throw new InvalidOperationException("The tender award has been cancelled; award publication cannot be recorded.");
             var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
                 ?? throw new InvalidOperationException("The immutable tender award decision is missing; publication deadline cannot be calculated safely.");
             var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
@@ -1681,6 +1779,8 @@ public sealed class ProcurementLifecycleService
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            if (events.Any(x => x.EventType == "TenderAwardCancelled"))
+                throw new InvalidOperationException("The tender award has been cancelled; award publication review is prohibited.");
             var publication = events.SingleOrDefault(x =>
                 x.Id == publicationEventId && x.EventType == "ProcurementAwardPublicationRecorded")
                 ?? throw new InvalidOperationException("The award-publication evidence event was not found.");
@@ -1827,6 +1927,8 @@ public sealed class ProcurementLifecycleService
 
     private sealed record TenderAwardFinalisedPayload(int SchemaVersion, Guid WinningBidId,
         Guid WinningVendorId, Guid ApprovalWorkflowId, string AwardJustification);
+    private sealed record TenderAwardCancelledPayload(int SchemaVersion, Guid AwardEventId,
+        string CancellationReason, string AuthorityEvidenceReference);
     private sealed record AwardPublicationPayload(int SchemaVersion, Guid AwardEventId,
         DateTime AwardedAtUtc, DateOnly AwardDateZimbabwe, DateOnly PublicationDueDate,
         DateTime PublishedAtUtc, string PublicationChannel, string PublicationReference,

@@ -99,6 +99,9 @@ namespace ApexERP.Application.Services
         public Task<WorkflowRequest> DecideAsync(Guid companyId, Guid workflowRequestId, Guid approverId,
             bool approved, string? comments, CancellationToken ct = default)
         {
+            if (!approved && string.IsNullOrWhiteSpace(comments))
+                throw new InvalidOperationException("A rejection must include a substantive reason so the decision history is auditable.");
+
             return _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync($"workflow-request:{companyId:N}:{workflowRequestId:N}", token);

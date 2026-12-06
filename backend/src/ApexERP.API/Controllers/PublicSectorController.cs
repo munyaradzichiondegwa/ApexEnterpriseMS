@@ -91,6 +91,7 @@ namespace ApexERP.API.Controllers
     public record ScoreBidRequest(decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
     public record AwardTenderRequest(Guid WinningVendorId, string Justification);
     public record SubmitTenderAwardApprovalRequest(Guid WinningVendorId);
+    public record ResubmitRejectedTenderAwardRequest(Guid WinningVendorId, Guid RejectedWorkflowId, string ResubmissionReason);
     public record IssueProposedAwardNoticeRequest(Guid WinningBidId, string NoticeReference,
         IReadOnlyCollection<ProposedAwardRecipient> Recipients, string IdempotencyKey);
     public record RecordStandstillInformationRequest(Guid RequestingVendorId, string RequestReference,
@@ -1190,6 +1191,20 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> SubmitTenderAwardForApproval(Guid id, SubmitTenderAwardApprovalRequest req)
         {
             try { return Ok(await _tender.SubmitAwardForApprovalAsync(CompanyId, id, req.WinningVendorId, UserId)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/award/resubmit-rejected")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ResubmitRejectedTenderAward(Guid id,
+            ResubmitRejectedTenderAwardRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _tender.ResubmitRejectedAwardForApprovalAsync(
+                    CompanyId, id, req.WinningVendorId, req.RejectedWorkflowId,
+                    UserId, req.ResubmissionReason, ct));
+            }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
