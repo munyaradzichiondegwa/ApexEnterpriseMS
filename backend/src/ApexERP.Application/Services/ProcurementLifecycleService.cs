@@ -1366,8 +1366,8 @@ public sealed class ProcurementLifecycleService
             if (string.IsNullOrWhiteSpace(po.Currency) ||
                 !string.Equals(po.Currency, currentContractCurrency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The purchase-order currency does not match the executed contract currency.");
-            if (po.Total != currentContractValue)
-                throw new InvalidOperationException("This linkage currently supports one purchase order only; its approved total must equal the latest executed contract value after amendments.");
+            if (po.Total <= 0m || po.Total > currentContractValue)
+                throw new InvalidOperationException("Each allocated purchase order must have a positive approved total no greater than the latest executed contract value.");
             if (!await _db.Vendors.AnyAsync(x => x.Id == po.VendorId && x.CompanyId == companyId, token))
                 throw new InvalidOperationException("The purchase-order vendor is not registered to this company.");
             var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
@@ -1387,16 +1387,21 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The executed contract vendor does not match its source contract draft.");
             var contractLinkProposals = events.Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
-                .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId).ToList();
-            foreach (var existingLink in contractLinkProposals)
+                .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId &&
+                    x.Payload.LatestAmendmentExecutionEventId == latestAmendment.Event?.Id).ToList();
+            var activeAllocations = contractLinkProposals.Select(x =>
             {
-                var decision = events.FirstOrDefault(x => x.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
-                    JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == existingLink.Event.Id);
+                var decision = events.FirstOrDefault(y => y.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                    JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(y.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id);
                 var review = decision == null ? null :
                     JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(decision.PayloadJson, JsonOptions);
-                if (review?.Accepted != false)
-                    throw new InvalidOperationException("The executed contract already has a pending or accepted purchase-order linkage. A rejected proposal may be replaced.");
-            }
+                return new { x.Event, x.Payload, Review = review };
+            }).Where(x => x.Review?.Accepted != false).ToList();
+            if (activeAllocations.Any(x => x.Payload!.PurchaseOrderId == purchaseOrderId))
+                throw new InvalidOperationException("This purchase order already has a pending or accepted allocation to the executed contract.");
+            var allocatedAmount = activeAllocations.Sum(x => x.Payload!.PurchaseOrderTotal);
+            if (allocatedAmount + po.Total > currentContractValue)
+                throw new InvalidOperationException("The proposed purchase-order allocation would exceed the latest executed contract value.");
             var otherTenderLinkEvents = await _db.ProcurementLifecycleEvents.Where(x =>
                     x.CompanyId == companyId &&
                     (x.EventType == "ProcurementContractPurchaseOrderLinkProposed" ||
