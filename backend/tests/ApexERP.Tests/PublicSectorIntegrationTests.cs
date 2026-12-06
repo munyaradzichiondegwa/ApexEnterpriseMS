@@ -3598,6 +3598,9 @@ namespace ApexERP.Tests
             var otherVendorId = Guid.NewGuid();
             var tenderId = Guid.NewGuid();
             var winningBidId = Guid.NewGuid();
+            var contractFundCentreId = Guid.NewGuid();
+            var contractPurchaseOrderId = Guid.NewGuid();
+            var contractCommitmentId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
@@ -3625,6 +3628,26 @@ namespace ApexERP.Tests
                         VendorId = winningVendorId, PriceAmount = 1000m, TotalScore = 90m },
                     new TenderBid { CompanyId = companyId, TenderNoticeId = tenderId,
                         VendorId = otherVendorId, PriceAmount = 1100m, TotalScore = 80m });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = contractFundCentreId, CompanyId = companyId, Code = "ST-LINK-VOTE",
+                    Name = "Contract linkage vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2027, AppropriationAmount = 5000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = contractPurchaseOrderId, CompanyId = companyId, VendorId = winningVendorId,
+                    PoNo = "ST-LINK-PO-001", IssueDate = new DateTime(2027, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 1100m, Currency = "USD",
+                    FundCentreId = contractFundCentreId
+                });
+                seed.Commitments.Add(new Commitment
+                {
+                    Id = contractCommitmentId, CompanyId = companyId,
+                    FundCentreId = contractFundCentreId, PurchaseOrderId = contractPurchaseOrderId,
+                    Amount = 1100m, RealisedAmount = 0m, Status = CommitmentStatus.Active,
+                    CommittedDate = new DateTime(2027, 1, 1)
+                });
                 await seed.SaveChangesAsync();
             }
 
@@ -3959,8 +3982,33 @@ namespace ApexERP.Tests
                 "PERFORMANCE-SECURITY-REVALIDATION-001", amendmentProposerId, "contract-amendment-001");
             Assert.Equal(amendmentProposal.Id, amendmentProposalLateRetry.Id);
 
+            var linkProposerId = Guid.NewGuid();
+            var linkReviewerId = Guid.NewGuid();
+            var linkProposal = await publicationService.ProposeContractPurchaseOrderLinkAsync(
+                companyId, tenderId, executedContract.Id, contractPurchaseOrderId,
+                "PO-LINK-AUTHORITY-001", linkProposerId, "contract-po-link-001");
+            Assert.Equal("ProcurementContractPurchaseOrderLinkProposed", linkProposal.EventType);
+            var linkProposalRetry = await publicationService.ProposeContractPurchaseOrderLinkAsync(
+                companyId, tenderId, executedContract.Id, contractPurchaseOrderId,
+                "PO-LINK-AUTHORITY-001", linkProposerId, "contract-po-link-001");
+            Assert.Equal(linkProposal.Id, linkProposalRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewContractPurchaseOrderLinkAsync(companyId, tenderId,
+                    linkProposal.Id, true, "Approved", "PO-LINK-REVIEW-AUTHORITY-001",
+                    linkProposerId, "contract-po-link-review-self"));
+            var linkReview = await publicationService.ReviewContractPurchaseOrderLinkAsync(
+                companyId, tenderId, linkProposal.Id, true,
+                "The executed amendment, approved PO, vendor, fund centre and active commitment reconcile.",
+                "PO-LINK-REVIEW-AUTHORITY-001", linkReviewerId, "contract-po-link-review-001");
+            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", linkReview.EventType);
+            var linkReviewRetry = await publicationService.ReviewContractPurchaseOrderLinkAsync(
+                companyId, tenderId, linkProposal.Id, true,
+                "The executed amendment, approved PO, vendor, fund centre and active commitment reconcile.",
+                "PO-LINK-REVIEW-AUTHORITY-001", linkReviewerId, "contract-po-link-review-001");
+            Assert.Equal(linkReview.Id, linkReviewRetry.Id);
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(17, events.Count);
+            Assert.Equal(19, events.Count);
             Assert.Equal("TenderAwardFinalised", events[0].EventType);
             Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
             Assert.Equal("StandstillStarted", events[2].EventType);
@@ -3978,6 +4026,8 @@ namespace ApexERP.Tests
             Assert.Equal("ProcurementContractAmendmentProposed", events[14].EventType);
             Assert.Equal("ProcurementContractAmendmentReviewed", events[15].EventType);
             Assert.Equal("ProcurementContractAmendmentExecuted", events[16].EventType);
+            Assert.Equal("ProcurementContractPurchaseOrderLinkProposed", events[17].EventType);
+            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", events[18].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
