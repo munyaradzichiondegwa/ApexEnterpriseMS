@@ -2543,8 +2543,6 @@ public sealed class ProcurementLifecycleService
             var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == tenderNoticeId, token)
                 ?? throw new InvalidOperationException("Tender notice not found.");
-            if (tender.Status != TenderStatus.Open)
-                throw new InvalidOperationException("A prequalification notice can only be recorded before tender evaluation.");
             if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
                 throw new InvalidOperationException("The notice issuer must be an active user of the procuring company.");
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
@@ -2561,6 +2559,8 @@ public sealed class ProcurementLifecycleService
                     throw new InvalidOperationException("The prequalification notice idempotency key conflicts with an existing event actor or payload.");
                 return prior;
             }
+            if (tender.Status != TenderStatus.Open)
+                throw new InvalidOperationException("A prequalification notice can only be recorded before tender evaluation.");
             if (events.Any(x => x.EventType == "PrequalificationNoticeIssued"))
                 throw new InvalidOperationException("A prequalification notice is already recorded for this tender; publish a formally corrected notice through a separately approved process.");
             if (gazettePublicationDate > DateOnly.FromDateTime(_utcNow().AddHours(2)))
@@ -2597,8 +2597,6 @@ public sealed class ProcurementLifecycleService
             var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == tenderNoticeId, token)
                 ?? throw new InvalidOperationException("Tender notice not found.");
-            if (tender.Status != TenderStatus.Open)
-                throw new InvalidOperationException("Prequalification applications are closed once tender evaluation begins.");
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var noticeEvent = events.SingleOrDefault(x => x.EventType == "PrequalificationNoticeIssued")
                 ?? throw new InvalidOperationException("A prequalification notice must be recorded before applications are accepted.");
@@ -2621,6 +2619,8 @@ public sealed class ProcurementLifecycleService
                     throw new InvalidOperationException("The application idempotency key conflicts with an existing event actor or payload.");
                 return prior;
             }
+            if (tender.Status != TenderStatus.Open)
+                throw new InvalidOperationException("Prequalification applications are closed once tender evaluation begins.");
             if (events.Where(x => x.EventType == "PrequalificationApplicationSubmitted")
                 .Select(x => JsonSerializer.Deserialize<PrequalificationApplicationPayload>(x.PayloadJson, JsonOptions))
                 .Any(x => x?.VendorId == vendorId))
