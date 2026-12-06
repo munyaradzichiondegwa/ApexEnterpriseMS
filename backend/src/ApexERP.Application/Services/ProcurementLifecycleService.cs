@@ -515,13 +515,17 @@ public sealed class ProcurementLifecycleService
     /// statutory committee threshold. The decision and evidence remain in the lifecycle register.</summary>
     public Task<ProcurementLifecycleEvent> RecordPmuEvaluationRouteAsync(
         Guid companyId, Guid tenderNoticeId, string pmuUnitReference, string evaluationBasisReference,
-        string accountingOfficerAuthorityEvidenceReference, Guid actorId, string idempotencyKey,
-        CancellationToken ct = default)
+        string accountingOfficerAuthorityEvidenceReference, IReadOnlyList<Guid> pmuEvaluationMemberUserIds,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(pmuUnitReference) || string.IsNullOrWhiteSpace(evaluationBasisReference) ||
             string.IsNullOrWhiteSpace(accountingOfficerAuthorityEvidenceReference) ||
+            pmuEvaluationMemberUserIds == null || pmuEvaluationMemberUserIds.Count == 0 ||
+            pmuEvaluationMemberUserIds.Contains(Guid.Empty) ||
+            pmuEvaluationMemberUserIds.Distinct().Count() != pmuEvaluationMemberUserIds.Count ||
+            !pmuEvaluationMemberUserIds.Contains(actorId) ||
             actorId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
-            throw new InvalidOperationException("The PMU reference, evaluation-basis evidence, accounting-officer authority evidence and idempotency key are required.");
+            throw new InvalidOperationException("The PMU reference, evaluation-basis evidence, accounting-officer authority evidence and a unique active PMU member roster containing the authenticated lead are required.");
 
         return _db.InTransactionAsync(async token =>
         {
@@ -541,11 +545,14 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The PMU evaluation route must be recorded before evaluation begins.");
             if (tender.CreatedBy == actorId)
                 throw new InvalidOperationException("The tender creator cannot independently authorise the PMU evaluation route.");
-            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
-                throw new InvalidOperationException("The PMU evaluation route must be recorded by an active procuring-company user.");
+            var activePmuMembers = await _db.Users.Where(x => x.CompanyId == companyId &&
+                pmuEvaluationMemberUserIds.Contains(x.Id) && x.IsActive).Select(x => x.Id).ToListAsync(token);
+            if (activePmuMembers.Count != pmuEvaluationMemberUserIds.Count)
+                throw new InvalidOperationException("Every PMU evaluation participant must be an active user of the procuring company.");
             var payload = new PmuEvaluationRoutePayload(1, pmuUnitReference.Trim(),
                 evaluationBasisReference.Trim(), accountingOfficerAuthorityEvidenceReference.Trim(),
-                schedule.EstimatedPriceUsd.Value, schedule.EvaluationCommitteeThresholdUsd.Value);
+                schedule.EstimatedPriceUsd.Value, schedule.EvaluationCommitteeThresholdUsd.Value,
+                pmuEvaluationMemberUserIds);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             if (events.Any(x => x.IdempotencyKey == idempotencyKey))
                 return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementPmuEvaluationRouteRecorded",
@@ -577,7 +584,9 @@ public sealed class ProcurementLifecycleService
     {
         var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
         var route = events.LastOrDefault(x => x.EventType == "ProcurementPmuEvaluationRouteRecorded");
-        return route?.ActorId == userId;
+        var payload = route == null ? null :
+            JsonSerializer.Deserialize<PmuEvaluationRoutePayload>(route.PayloadJson, JsonOptions);
+        return payload?.PmuEvaluationMemberUserIds.Contains(userId) == true;
     }
 
     /// <summary>Records a bidder challenge. The filing alone does not automatically
@@ -3087,7 +3096,8 @@ public sealed class ProcurementLifecycleService
         decimal CommitteeThresholdUsd, IReadOnlyList<ProcurementEvaluationCommitteeMember> Members);
     private sealed record PmuEvaluationRoutePayload(int SchemaVersion, string PmuUnitReference,
         string EvaluationBasisReference, string AccountingOfficerAuthorityEvidenceReference,
-        decimal EstimatedPriceUsd, decimal CommitteeThresholdUsd);
+        decimal EstimatedPriceUsd, decimal CommitteeThresholdUsd,
+        IReadOnlyList<Guid> PmuEvaluationMemberUserIds);
 
     private sealed record OpeningMinutesRequestPayload(int SchemaVersion, Guid RequestingVendorId,
         string RequestReference, DateTime ReceivedAtUtc, string EvidenceReference, string OriginalMinutesEvidenceReference);
