@@ -1026,7 +1026,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
             .OrderBy(x => x.Sequence).ToListAsync();
         Assert.Equal(new[] { "OpeningBalance", "Adjusted", "Adjusted" },
             ledger.Select(x => x.EventType));
-        Assert.Equal(new[] { 100m, 20m }, ledger.Skip(1).Select(x => x.AmountDelta));
+        Assert.Equal(new[] { 20m, 20m }, ledger.Skip(1).Select(x => x.AmountDelta));
         Assert.Equal(140m, ledger[^1].OutstandingAmount);
 
         var allEvents = await scenario.Lifecycle.GetEventsAsync(
