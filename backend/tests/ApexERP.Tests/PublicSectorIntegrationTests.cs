@@ -600,6 +600,19 @@ namespace ApexERP.Tests
                 "Verified signed report, approved criteria version, individual scores, moderation and award recommendation.",
                 "AUTH/EVALUATION-REPORT/INDEPENDENT-REVIEW-001", accountingOfficerId,
                 "evaluation-report-review-001", default, "TEST-AUTHORITY");
+            var pendingEvaluationReportRevision = await committeeLifecycle.ProposeProcurementFileAsync(
+                companyId, tenderId, "EvaluationReport", "TND-2026-TEST/EVALUATION-REPORT",
+                "Signed criteria-versioned evaluation report — CRITERIA-V1 revision 2", 2,
+                new string('f', 64), evaluationReportDate, "Confidential",
+                evaluationReportSchedule, "DMS/EVALUATION-REPORT/002", submitterId,
+                "evaluation-report-proposal-002", default, "TEST-DMS");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId));
+            await committeeLifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                pendingEvaluationReportRevision.ProposalEventId, true,
+                "Independently verified the revised signed report and reconciled the complete evaluation matrix.",
+                "AUTH/EVALUATION-REPORT/INDEPENDENT-REVIEW-002", accountingOfficerId,
+                "evaluation-report-review-002", default, "TEST-AUTHORITY");
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.AwardAsync(companyId, tenderId, Guid.NewGuid(), "Unsupported supplier"));
