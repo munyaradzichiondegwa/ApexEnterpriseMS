@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ApexERP.API.Authorization;
+using ApexERP.API.Services;
 using ApexERP.Application.Security;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
@@ -30,11 +31,16 @@ public sealed class VendorPortalController : ApiControllerBase
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ApexErpDbContext _db;
     private readonly TenderService _tender;
+    private readonly IEmailDeliveryService? _email;
+    private readonly IConfiguration? _configuration;
 
-    public VendorPortalController(ApexErpDbContext db, TenderService tender)
+    public VendorPortalController(ApexErpDbContext db, TenderService tender,
+        IEmailDeliveryService? email = null, IConfiguration? configuration = null)
     {
         _db = db;
         _tender = tender;
+        _email = email;
+        _configuration = configuration;
     }
 
     [HttpPost("invitations")]
@@ -106,8 +112,28 @@ public sealed class VendorPortalController : ApiControllerBase
         _auditPortalInvitation(UserId, request.TenderNoticeId, request.VendorId, expires);
         await _db.SaveChangesAsync(ct);
 
+        var emailDispatchStatus = "NotConfigured";
+        var portalBaseUrl = _configuration?["VendorPortal:BaseUrl"]?.TrimEnd('/');
+        if (_email != null && !string.IsNullOrWhiteSpace(portalBaseUrl))
+        {
+            var body = $"You have been invited to submit a bid for {tender.TenderNo} — {tender.Title}. " +
+                $"Open {portalBaseUrl}/vendor-portal and enter this one-time access token: {secret}. " +
+                $"The token expires at {expires:O}. Do not forward it to another supplier.";
+            try
+            {
+                emailDispatchStatus = await _email.SendAsync(vendor.Email.Trim(),
+                    $"ApexERP tender invitation: {tender.TenderNo}", body, ct)
+                    ? "AcceptedBySmtpRelay"
+                    : "NotConfiguredOrRejected";
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                emailDispatchStatus = "DeliveryAttemptFailed";
+            }
+        }
+
         // The secret is returned once to the authorised procurement officer. It is never stored
-        // in plaintext. Transfer it to the supplier through the organisation's approved channel.
+        // in plaintext. SMTP relay acceptance is not represented as final recipient delivery.
         return Ok(new
         {
             vendorId = vendor.Id,
@@ -117,6 +143,7 @@ public sealed class VendorPortalController : ApiControllerBase
             tenderNo = tender.TenderNo,
             accessToken = secret,
             expiresAtUtc = expires,
+            emailDispatchStatus,
             tokenTransport = "One-time display; transmit through an approved secure channel."
         });
     }
