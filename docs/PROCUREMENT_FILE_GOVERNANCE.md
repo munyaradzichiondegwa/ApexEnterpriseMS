@@ -1,0 +1,39 @@
+# Procurement file governance – operating the first-party evidence repository
+
+PR #53 provides a first-party procurement DMS adapter backed by the tenant-scoped `AuditEvidenceReferences` repository. It is registered by the API as `APEX-EVIDENCE`; authority checks use `APEX-EVIDENCE-AUTHORITY`. Both adapters re-read the persisted record and validate its company/tender scope and stored bytes.
+
+## Upload and register a procurement document
+
+1. Upload the file to the tender using the existing evidence endpoint:
+   `POST /api/v1/controls/evidence/TenderNotice/{tenderNoticeId}`
+   Send the file as multipart form data and set the description to the exact value
+   `procurement-document:{documentReference}:{versionNumber}`.
+2. Retain the returned evidence record ID. Supply that ID as `StorageEvidenceReference`, set `StorageProviderCode` to `APEX-EVIDENCE`, and submit the file proposal.
+3. The server retrieves the stored bytes, checks the stored byte count and recomputes SHA-256. The hash supplied in the proposal must match the actual bytes.
+
+## Upload authority evidence
+
+Upload each authority document to the same tender evidence endpoint. Set the description to one exact action binding:
+
+- `procurement-authority:RetentionSchedule.Record`
+- `procurement-authority:ProcurementFile.Review`
+- `procurement-authority:LegalHold.Place`
+- `procurement-authority:LegalHold.Release`
+- `procurement-authority:ProcurementFile.Dispose`
+
+Use the returned evidence ID as the request's authority evidence reference and set `AuthorityVerifierProviderCode` to `APEX-EVIDENCE-AUTHORITY`.
+
+The authority adapter requires an active user in the procuring company and the `public-sector.procurement-evidence.verify` permission, either directly or through a current, unrevoked, action-scoped delegation from an active permission holder. It also checks that the referenced evidence belongs to the same company and tender, matches the exact action, and passes content-integrity checks. This establishes ApexERP's internal identity and delegation control; it does not query an external statutory or government identity registry.
+
+## Disposal workflow
+
+1. Confirm the register entry has an independent review decision and an applicable approved retention schedule.
+2. Check `GET /api/v1/public-sector/tenders/{tenderNoticeId}/procurement-files/{proposalEventId}/disposal-eligibility`.
+3. If eligible, submit `POST /api/v1/public-sector/tenders/{tenderNoticeId}/procurement-files/{proposalEventId}/dispose` with a documented reason (at least 15 characters), action-bound disposal authority evidence, the authority provider code and an idempotency key.
+4. The command locks the tender lifecycle, rechecks retention and active legal holds, verifies the stored bytes again, and erases the content bytes in the same database transaction as the immutable disposal event. The evidence row, original SHA-256, byte count and disposal event remain as a tombstone.
+
+Disposal is not available for pending-review records, unexpired retention, active legal holds, altered/missing objects, invalid authority or unsupported storage-provider references. Online content erasure does not itself rewrite database backups, WAL archives or external backup copies; those remain subject to the organisation's approved backup-retention and secure-erasure policy.
+
+## External DMS and authority systems
+
+The first-party adapters make the internal records repository usable without a third-party vendor. An organisation with a separate DMS or authoritative external identity/delegation registry can register an implementation of `IProcurementDocumentStorageVerifier` or `IProcurementAuthorityEvidenceVerifier` and select its provider code in the API request. A custom storage provider must also implement an approved deletion lifecycle before its objects can be disposed; the first-party disposal command deliberately refuses to treat an arbitrary external URI as a deletable object.
