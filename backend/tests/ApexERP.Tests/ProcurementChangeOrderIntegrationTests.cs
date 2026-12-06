@@ -859,6 +859,11 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Equal(certified.Id, replay.Id);
         await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
             scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id, invoice.Total);
+        var currencyMismatch = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            apService.PayAndAllocateAsync(scenario.CompanyId, supplier.Id, new DateTime(2027, 1, 20),
+                "EUR", 1m, PaymentMethod.BankTransfer, Guid.NewGuid(), Guid.NewGuid(),
+                new Dictionary<Guid, decimal> { [invoice.Id] = 1m }));
+        Assert.Contains("currency does not match", currencyMismatch.Message);
         await apControls.ValidatePaymentAsync(scenario.CompanyId, supplier.Id,
             new Dictionary<Guid, decimal> { [invoice.Id] = 1m });
         var milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
