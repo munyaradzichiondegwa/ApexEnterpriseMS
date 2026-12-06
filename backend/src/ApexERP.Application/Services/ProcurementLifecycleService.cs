@@ -455,6 +455,8 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The complete public-opening record must exist before the evaluation committee appointment is recorded.");
             if (appointmentDate > DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2)))
                 throw new InvalidOperationException("The committee appointment date cannot be in the future.");
+            if (appointmentDate < schedule.GazettePublicationDate)
+                throw new InvalidOperationException("The committee appointment cannot predate publication of the tender notice.");
             if (members.Count < 4 || members.Any(x => x.UserId == Guid.Empty ||
                 string.IsNullOrWhiteSpace(x.FullName) || string.IsNullOrWhiteSpace(x.Role) ||
                 string.IsNullOrWhiteSpace(x.ExpertiseArea) ||
@@ -468,15 +470,15 @@ public sealed class ProcurementLifecycleService
             if (pmuAdvisers.Count != 1 || pmuAdvisers[0].HasVotingRights ||
                 members.Any(x => x.IsPmuAdviser && x.HasVotingRights))
                 throw new InvalidOperationException("Section 18 requires one procurement-management-unit member to attend as a non-voting adviser.");
-            if (votingMembers.Count < 3 ||
-                !votingMembers.Any(x => x.IsRequirementsOrTechnicalSpecificationsExpert) ||
-                !votingMembers.Any(x => x.IsFinancialOfficer) ||
-                !votingMembers.Any(x => x.IsAdditionalExpertiseMember))
-                throw new InvalidOperationException("Section 18 requires at least three voting members, including a requirements/technical-specifications expert, a financial officer and an additional technical, legal, financial or commercial expert.");
-            if (votingMembers.Where(x => x.IsRequirementsOrTechnicalSpecificationsExpert).Select(x => x.UserId).Distinct().Count() < 1 ||
-                votingMembers.Where(x => x.IsFinancialOfficer).Select(x => x.UserId).Distinct().Count() < 1 ||
-                votingMembers.Where(x => x.IsAdditionalExpertiseMember).Select(x => x.UserId).Distinct().Count() < 1)
-                throw new InvalidOperationException("The statutory expertise categories must be represented by appointed voting members.");
+            var technicalMember = votingMembers.FirstOrDefault(x => x.IsRequirementsOrTechnicalSpecificationsExpert);
+            var financialMember = votingMembers.FirstOrDefault(x => x.IsFinancialOfficer &&
+                (technicalMember == null || x.UserId != technicalMember.UserId));
+            var additionalExpert = votingMembers.FirstOrDefault(x => x.IsAdditionalExpertiseMember &&
+                (technicalMember == null || x.UserId != technicalMember.UserId) &&
+                (financialMember == null || x.UserId != financialMember.UserId) &&
+                new[] { "technical", "legal", "financial", "commercial" }.Contains(x.ExpertiseArea.Trim(), StringComparer.OrdinalIgnoreCase));
+            if (votingMembers.Count < 3 || technicalMember == null || financialMember == null || additionalExpert == null)
+                throw new InvalidOperationException("Section 18 requires at least three distinct voting members: a requirements/technical-specifications expert, a financial officer and a further member with technical, legal, financial or commercial expertise.");
             if (members.Any(x => x.ConflictDeclared &&
                 (x.HasVotingRights || string.IsNullOrWhiteSpace(x.RecusalEvidenceReference))))
                 throw new InvalidOperationException("A member who declares a conflict must be recused from voting and must have recusal evidence recorded.");
@@ -539,6 +541,8 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The PMU evaluation route must be recorded before evaluation begins.");
             if (tender.CreatedBy == actorId)
                 throw new InvalidOperationException("The tender creator cannot independently authorise the PMU evaluation route.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The PMU evaluation route must be recorded by an active procuring-company user.");
             var payload = new PmuEvaluationRoutePayload(1, pmuUnitReference.Trim(),
                 evaluationBasisReference.Trim(), accountingOfficerAuthorityEvidenceReference.Trim(),
                 schedule.EstimatedPriceUsd.Value, schedule.EvaluationCommitteeThresholdUsd.Value);
