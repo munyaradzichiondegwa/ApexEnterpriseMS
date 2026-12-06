@@ -18,6 +18,8 @@ namespace ApexERP.API.Controllers;
 
 public sealed record CreateVendorPortalInvitationRequest(Guid TenderNoticeId, Guid VendorId, int ValidityHours = 72);
 public sealed record VendorSelfRegistrationRequest(Guid CompanyId, string Name, string Email, string? Contact = null, string? Phone = null, string? Address = null, string? Category = null);
+public sealed record VerifyVendorRegistrationEmailRequest(string Token);
+public sealed record ResendVendorRegistrationVerificationRequest(Guid RegistrationId, string Email);
 public sealed record VendorPortalBidSubmissionRequest(decimal PriceAmount, string SubmissionEvidenceReference, string SubmissionDocumentSha256);
 
 /// <summary>
@@ -29,6 +31,7 @@ public sealed record VendorPortalBidSubmissionRequest(decimal PriceAmount, strin
 public sealed class VendorPortalController : ApiControllerBase
 {
     private const string InvitationKeyPrefix = "procurement.vendor-portal.invitation:";
+    private const string RegistrationVerificationKeyPrefix = "procurement.vendor-registration.email-verification:";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ApexErpDbContext _db;
     private readonly TenderService _tender;
@@ -115,14 +118,135 @@ public sealed class VendorPortalController : ApiControllerBase
                 BankDetailsProvided = false
             }, JsonOptions)
         });
+        var verificationToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))
+            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
+        var verificationHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(verificationToken)));
+        var verification = new VendorRegistrationEmailVerificationDocument(1, vendor.Id, company.Id,
+            email, verificationHash, DateTime.UtcNow.AddHours(24), "Pending", null);
+        _db.CompanySettings.Add(new CompanySetting
+        {
+            CompanyId = company.Id,
+            Key = RegistrationVerificationKeyPrefix + vendor.Id.ToString("N"),
+            Value = JsonSerializer.Serialize(verification, JsonOptions),
+            CreatedBy = null
+        });
         await _db.SaveChangesAsync(ct);
+
+        var emailStatus = "NotConfigured";
+        if (_email != null)
+        {
+            try
+            {
+                var sent = await _email.SendAsync(email, "Verify your supplier registration",
+                    $"Your supplier registration with {company.Name} has been received. " +
+                    $"To verify ownership of this email address, submit this one-time token at the supplier portal: {verificationToken}. " +
+                    "The token expires in 24 hours. Verification does not approve your supplier or grant tender access.", ct);
+                emailStatus = sent ? "AcceptedBySmtpRelay" : "NotConfigured";
+            }
+            catch { emailStatus = "DeliveryFailed"; }
+        }
         return Accepted(new
         {
             registrationId = vendor.Id,
             supplierCode = vendor.Code,
-            status = "PendingApproval",
-            message = "Registration received. Procurement eligibility remains disabled until an authorised officer independently verifies the statutory documents and approves the supplier."
+            status = "PendingEmailVerification",
+            emailDispatchStatus = emailStatus,
+            message = emailStatus == "AcceptedBySmtpRelay"
+                ? "Registration received. Verify the email address using the token sent to that address. Supplier eligibility remains pending independent approval."
+                : "Registration received but email verification could not be dispatched. Request a new verification email or contact the procuring organisation. Supplier eligibility remains disabled."
         });
+    }
+
+    [HttpPost("registrations/verify-email")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> VerifySupplierRegistrationEmail(
+        VerifyVendorRegistrationEmailRequest request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.Token) || request.Token.Length > 256)
+            return BadRequest(new { error = "A valid email-verification token is required." });
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Token.Trim())));
+        using var systemAccess = _db.SystemAccessScope("vendor portal: verify supplier registration email");
+        var setting = await _db.CompanySettings.IgnoreQueryFilters().SingleOrDefaultAsync(
+            x => x.Key.StartsWith(RegistrationVerificationKeyPrefix) &&
+                 x.Value.Contains(hash), ct);
+        if (setting == null) return BadRequest(new { error = "The verification token is invalid or has expired." });
+        VendorRegistrationEmailVerificationDocument? document;
+        try { document = JsonSerializer.Deserialize<VendorRegistrationEmailVerificationDocument>(setting.Value, JsonOptions); }
+        catch (JsonException) { return BadRequest(new { error = "The verification record is invalid; contact the procuring organisation." }); }
+        if (document == null || document.SchemaVersion != 1 ||
+            !CryptographicOperations.FixedTimeEquals(
+                Convert.FromHexString(document.TokenSha256), Convert.FromHexString(hash)))
+            return BadRequest(new { error = "The verification token is invalid or has expired." });
+        if (document.Status == "Verified")
+            return Ok(new { status = "Verified", message = "This supplier email address has already been verified." });
+        if (document.Status != "Pending" || document.ExpiresAtUtc <= DateTime.UtcNow)
+            return BadRequest(new { error = "The verification token is invalid or has expired." });
+        var company = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(
+            x => x.Id == document.CompanyId && x.IsActive && x.TenantId.HasValue, ct);
+        var vendor = await _db.Vendors.IgnoreQueryFilters().SingleOrDefaultAsync(
+            x => x.Id == document.VendorId && x.CompanyId == document.CompanyId, ct);
+        if (company == null || vendor == null ||
+            !string.Equals(vendor.Email, document.Email, StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { error = "The supplier registration is no longer valid." });
+        setting.Value = JsonSerializer.Serialize(document with
+        {
+            Status = "Verified",
+            VerifiedAtUtc = DateTime.UtcNow
+        }, JsonOptions);
+        _db.AuditLogs.Add(new AuditLogEntry
+        {
+            CompanyId = document.CompanyId, UserId = null,
+            Action = "Vendor.SelfRegistrationEmailVerified", Module = "Procurement",
+            EntityType = nameof(Vendor), EntityId = vendor.Id,
+            AfterValueJson = JsonSerializer.Serialize(new { vendor.Code, EmailSha256 = hash, Status = "Verified" }, JsonOptions)
+        });
+        await _db.SaveChangesAsync(ct);
+        return Ok(new { status = "Verified", message = "Email ownership verified. Supplier eligibility remains pending independent approval." });
+    }
+
+    [HttpPost("registrations/resend-verification")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> ResendSupplierRegistrationVerification(
+        ResendVendorRegistrationVerificationRequest request, CancellationToken ct)
+    {
+        if (request.RegistrationId == Guid.Empty || string.IsNullOrWhiteSpace(request.Email) ||
+            request.Email.Trim().Length > 254)
+            return BadRequest(new { error = "A registration identifier and email address are required." });
+        using var systemAccess = _db.SystemAccessScope("vendor portal: resend supplier email verification");
+        var vendor = await _db.Vendors.IgnoreQueryFilters().SingleOrDefaultAsync(
+            x => x.Id == request.RegistrationId && x.Code.StartsWith("SELF-") &&
+                 x.Email != null && x.Email.ToUpper() == request.Email.Trim().ToUpper(), ct);
+        if (vendor != null && !vendor.IsApproved)
+        {
+            var setting = await _db.CompanySettings.IgnoreQueryFilters().SingleOrDefaultAsync(
+                x => x.CompanyId == vendor.CompanyId &&
+                     x.Key == RegistrationVerificationKeyPrefix + vendor.Id.ToString("N"), ct);
+            if (setting != null)
+            {
+                VendorRegistrationEmailVerificationDocument? current = null;
+                try { current = JsonSerializer.Deserialize<VendorRegistrationEmailVerificationDocument>(setting.Value, JsonOptions); }
+                catch (JsonException) { }
+                if (current?.Status != "Verified")
+                {
+                    var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))
+                        .Replace("+", "-").Replace("/", "_").TrimEnd('=');
+                    var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+                    var next = new VendorRegistrationEmailVerificationDocument(1, vendor.Id, vendor.CompanyId,
+                        vendor.Email!, hash, DateTime.UtcNow.AddHours(24), "Pending", null);
+                    setting.Value = JsonSerializer.Serialize(next, JsonOptions);
+                    await _db.SaveChangesAsync(ct);
+                    if (_email != null)
+                    {
+                        try { await _email.SendAsync(vendor.Email!, "Verify your supplier registration",
+                            $"Submit this one-time supplier email-verification token at the supplier portal: {token}. It expires in 24 hours.", ct); }
+                        catch { /* Do not disclose registration existence or email delivery details. */ }
+                    }
+                }
+            }
+        }
+        return Accepted(new { message = "If the registration is eligible for verification, a new email will be sent." });
     }
 
     [HttpPost("invitations")]
@@ -473,6 +597,9 @@ public sealed class VendorPortalController : ApiControllerBase
     private static bool IsSha256(string? value) =>
         value != null && value.Length == 64 && value.All(Uri.IsHexDigit);
 
+    private sealed record VendorRegistrationEmailVerificationDocument(int SchemaVersion,
+        Guid VendorId, Guid CompanyId, string Email, string TokenSha256, DateTime ExpiresAtUtc,
+        string Status, DateTime? VerifiedAtUtc);
     private sealed record VendorPortalInvitationDocument(int SchemaVersion, Guid TenderNoticeId,
         Guid VendorId, string Email, DateTime ExpiresAtUtc, string Status, Guid IssuedBy,
         DateTime IssuedAtUtc, Guid? SubmittedBidId, DateTime? SubmittedAtUtc,
