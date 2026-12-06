@@ -280,7 +280,6 @@ namespace ApexERP.Tests
             var approverRoleId = Guid.NewGuid();
             var submitterId = Guid.NewGuid();
             var approverId = Guid.NewGuid();
-            var reportReviewerId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
@@ -354,6 +353,7 @@ namespace ApexERP.Tests
             var approverRoleId = Guid.NewGuid();
             var submitterId = Guid.NewGuid();
             var approverId = Guid.NewGuid();
+            var reportReviewerId = Guid.NewGuid();
             var financialMemberId = Guid.NewGuid();
             var replacementFinancialId = Guid.NewGuid();
             var legalMemberId = Guid.NewGuid();
