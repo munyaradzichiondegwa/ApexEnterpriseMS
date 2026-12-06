@@ -44,6 +44,7 @@ namespace ApexERP.Application.Security
         public const string PublicSectorBudgetOverride = "public-sector.budget.override";
         public const string PublicSectorYearEndClose = "public-sector.yearend.close";
         public const string PublicSectorTendersAward = "public-sector.tenders.award";
+        public const string PublicSectorTendersBidsSubmit = "public-sector.tenders.bids.submit";
         public const string PublicSectorProcurementFilesCommercialRead = "public-sector.procurement-files.commercial.read";
         public const string PublicSectorProcurementFilesConfidentialRead = "public-sector.procurement-files.confidential.read";
         public const string PublicSectorProcurementFilesHighlyConfidentialRead = "public-sector.procurement-files.highly-confidential.read";
@@ -90,6 +91,7 @@ namespace ApexERP.Application.Security
             GlJournalsApprove, GlJournalsPost, GlJournalsReverse, AccountingPeriodClose, AccountingPeriodReopen,
             ReportsFinancialRead, ArInvoicesPost, ApInvoicesPost, ApPaymentsCreate, PayrollRunsPost, PayrollConfigManage,
             EquityDividendsManage, PublicSectorBudgetOverride, PublicSectorYearEndClose, PublicSectorTendersAward,
+            PublicSectorTendersBidsSubmit,
             PublicSectorProcurementFilesCommercialRead, PublicSectorProcurementFilesConfidentialRead,
             PublicSectorProcurementFilesHighlyConfidentialRead, PublicSectorProcurementRetentionManage,
             PublicSectorProcurementLegalHoldManage, PublicSectorProcurementEvidenceVerify,
