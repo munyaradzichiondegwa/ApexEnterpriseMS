@@ -53,9 +53,21 @@ This guide covers what a person running the system needs: first-time upgrade ste
 | `controls.exceptions.review` | Independently review and close a control exception |
 | `controls.reconciliation.signoff`, `controls.bank-rec.certify`, `controls.period.certify` | Sign off reconciliations, certify bank reconciliations, certify a period |
 | `controls.evidence.manage` | Attach evidence |
+| `public-sector.procurement-files.commercial.read` | Read commercial-in-confidence procurement file register entries |
+| `public-sector.procurement-files.confidential.read` | Read confidential procurement file register entries |
+| `public-sector.procurement-files.highly-confidential.read` | Read highly confidential procurement file register entries |
+| `public-sector.procurement-retention.manage` | Record retention schedules, assess disposal eligibility and execute controlled file disposal |
+| `public-sector.procurement-legal-hold.manage` | Place and release procurement legal holds |
+| `public-sector.procurement-evidence.verify` | Verify procurement evidence and internal authority (or delegate that authority) |
 | `integrations.manage` | Configure payment integrations and requeue dead letters |
 
 The module permissions `automation.*`, `controls.*` and `integrations.*` also exist (read/write). Segregation-of-duties conflicts between these are checked when a role is created (header `X-Accept-SoD-Risk` records a justified exception).
+
+## 3A. Procurement file governance
+
+The Section 69 file register, retention, legal-hold and disposal workflow is documented in `docs/PROCUREMENT_FILE_GOVERNANCE.md`. The first-party provider codes are `APEX-EVIDENCE` for tender document storage and `APEX-EVIDENCE-AUTHORITY` for internal authority evidence. Grant the permissions above by role using least privilege; file classification is enforced by the API on every register read.
+
+The first-party authority provider verifies ApexERP users and active delegations. It is not a connection to an external statutory identity registry. External statutory identity, PRAZ/e-GP and third-party DMS integrations require their published API specifications, endpoint trust configuration and credentials. Procurement content disposal removes online database content and retains an audit tombstone; it does not erase backup/WAL copies ahead of the configured infrastructure retention schedule.
 
 ## 4. Backups and recovery
 
