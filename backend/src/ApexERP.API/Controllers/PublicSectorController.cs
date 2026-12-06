@@ -94,6 +94,10 @@ namespace ApexERP.API.Controllers
     public record ResubmitRejectedTenderAwardRequest(Guid WinningVendorId, Guid RejectedWorkflowId, string ResubmissionReason);
     public record IssueProposedAwardNoticeRequest(Guid WinningBidId, string NoticeReference,
         IReadOnlyCollection<ProposedAwardRecipient> Recipients, string IdempotencyKey);
+    public record RecordOpeningMinutesRequest(Guid RequestingVendorId, string RequestReference,
+        DateTime ReceivedAtUtc, string EvidenceReference, string IdempotencyKey);
+    public record FulfilOpeningMinutesRequest(Guid RequestEventId, DateTime SuppliedAtUtc,
+        string ResponseReference, string EvidenceReference, string IdempotencyKey);
     public record RecordStandstillInformationRequest(Guid RequestingVendorId, string RequestReference,
         DateTime ReceivedAtUtc, string EvidenceReference, string IdempotencyKey);
     public record DetermineStandstillInformationRequest(Guid RequestEventId, bool ExtendsStandstill,
@@ -1282,6 +1286,36 @@ namespace ApexERP.API.Controllers
             try
             {
                 return Ok(await _procurementLifecycle.RecordInformationResponseSuppliedAsync(CompanyId, id,
+                    requestEventId, req.SuppliedAtUtc, req.ResponseReference, req.EvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/opening-minutes-requests")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordOpeningMinutesRequest(Guid id,
+            RecordOpeningMinutesRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordOpeningMinutesRequestAsync(CompanyId, id,
+                    req.RequestingVendorId, req.RequestReference, req.ReceivedAtUtc,
+                    req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/opening-minutes-requests/{requestEventId}/fulfil")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> FulfilOpeningMinutesRequest(Guid id, Guid requestEventId,
+            FulfilOpeningMinutesRequest req, CancellationToken ct)
+        {
+            if (req.RequestEventId != requestEventId)
+                return BadRequest(new { error = "The route and request event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.FulfilOpeningMinutesRequestAsync(CompanyId, id,
                     requestEventId, req.SuppliedAtUtc, req.ResponseReference, req.EvidenceReference,
                     UserId, req.IdempotencyKey, ct));
             }
