@@ -799,6 +799,28 @@ namespace ApexERP.Tests
             Assert.Equal(20, schedule!.MinimumWorkingDays);
             Assert.Equal(new DateOnly(2026, 12, 29), schedule.MinimumClosingDate);
             Assert.Contains(schedule.CalendarVersions, x => x.Year == 2026 && x.Version == 1);
+            Assert.Equal("Goods", schedule.ProcurementCategory);
+            Assert.Equal(15_000m, schedule.EstimatedPriceUsd);
+            Assert.Equal(10_000m, schedule.EvaluationCommitteeThresholdUsd);
+            Assert.True(schedule.RequiresEvaluationCommittee);
+
+            var foreignCurrencyTender = await tenderService.CreateRegulatedTenderAsync(companyId,
+                "Foreign-currency works tender", null, new DateOnly(2026, 11, 27), "NationalOnly",
+                closing, opening, "PRAZ Conference Hall", "Bidding document clause 4.2",
+                "ConstructionWorks", 10_000_000m, "ZWG", 0.002m, true, true,
+                "ESTIMATE/WORKS-ZWG-10000000", "RBZ-FX-RATE/2026-12-01", new DateOnly(2026, 12, 1), makerId);
+            var foreignSchedule = await tenderService.GetProcurementScheduleAsync(companyId, foreignCurrencyTender.Id);
+            Assert.NotNull(foreignSchedule);
+            Assert.Equal(20_000m, foreignSchedule!.EstimatedPriceUsd);
+            Assert.Equal(20_000m, foreignSchedule.EvaluationCommitteeThresholdUsd);
+            Assert.True(foreignSchedule.RequiresEvaluationCommittee);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.CreateRegulatedTenderAsync(companyId, "Unsubstantiated FX tender", null,
+                    new DateOnly(2026, 11, 27), "NationalOnly", closing, opening,
+                    "PRAZ Conference Hall", "Bidding document clause 4.2", "Goods",
+                    9_000m, "ZWG", 0.002m, true, true, "ESTIMATE/NO-FX",
+                    null, null, makerId));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 tenderService.CreateRegulatedTenderAsync(companyId, "Too-short tender", null,
