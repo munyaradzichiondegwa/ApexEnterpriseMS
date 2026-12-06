@@ -619,6 +619,12 @@ public sealed class ProcurementLifecycleService
             var recusedIds = events.Where(x => x.EventType == "ProcurementEvaluationCommitteeMemberRecused")
                 .Select(x => JsonSerializer.Deserialize<CommitteeMemberRecusalPayload>(x.PayloadJson, JsonOptions)?.MemberUserId)
                 .Where(x => x.HasValue).Select(x => x!.Value).ToHashSet();
+            var previouslyConflictedIds = events
+                .Where(x => x.EventType is "ProcurementEvaluationCommitteeAppointed" or "ProcurementEvaluationCommitteeAppointmentAmended")
+                .Select(x => JsonSerializer.Deserialize<EvaluationCommitteeAppointmentPayload>(x.PayloadJson, JsonOptions)?.Members)
+                .Where(x => x != null)
+                .SelectMany(x => x!.Where(member => member.ConflictDeclared).Select(member => member.UserId));
+            recusedIds.UnionWith(previouslyConflictedIds);
             await ValidateEvaluationCommitteeRosterAsync(companyId, members, actorId, recusedIds, token);
             if (appointmentDate > DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2)))
                 throw new InvalidOperationException("The amended committee appointment date cannot be in the future.");
