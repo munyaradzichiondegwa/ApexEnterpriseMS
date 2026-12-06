@@ -217,9 +217,14 @@ namespace ApexERP.Application.Services
             string publishedScheduleEvidenceReference, Guid actorId, string idempotencyKey,
             CancellationToken ct = default)
         {
-            if (string.IsNullOrWhiteSpace(publishedScheduleEvidenceReference) ||
-                string.IsNullOrWhiteSpace(idempotencyKey) || actorId == Guid.Empty)
-                throw new InvalidOperationException("The original published bidding-document evidence, actor and idempotency key are required.");
+            if (companyId == Guid.Empty || tenderNoticeId == Guid.Empty || actorId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(publishedScheduleEvidenceReference) ||
+                string.IsNullOrWhiteSpace(idempotencyKey) || string.IsNullOrWhiteSpace(procurementScope) ||
+                string.IsNullOrWhiteSpace(scheduledOpeningLocation) ||
+                string.IsNullOrWhiteSpace(biddingDocumentsOpeningClauseReference) ||
+                string.IsNullOrWhiteSpace(procurementCategory) || string.IsNullOrWhiteSpace(estimateCurrency) ||
+                string.IsNullOrWhiteSpace(estimateBasisEvidenceReference))
+                throw new InvalidOperationException("The tender, original published schedule evidence, procurement scope/category, estimate evidence, actor and idempotency key are required.");
 
             return _db.InTransactionAsync(async token =>
             {
@@ -229,6 +234,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 if (tender.Status != TenderStatus.Open)
                     throw new InvalidOperationException("Only a tender that has not entered evaluation can receive a legacy schedule backfill.");
+                if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                    throw new InvalidOperationException("The backfill actor must be an active user of the procuring company.");
 
                 var key = $"procurement.tender.schedule:{tenderNoticeId:N}";
                 var existing = await _db.CompanySettings.FirstOrDefaultAsync(x =>
