@@ -4029,8 +4029,62 @@ namespace ApexERP.Tests
                 "PO-LINK-REVIEW-AUTHORITY-001", linkReviewerId, "contract-po-link-review-001");
             Assert.Equal(linkReview.Id, linkReviewRetry.Id);
 
+            // Milestone schedule capacity is reserved by pending/approved claims, but released
+            // when a claim is rejected. Preparers/reviewers remain segregated from contract actors.
+            var milestonePreparerId = Guid.NewGuid();
+            var milestoneReviewerId = Guid.NewGuid();
+            var rejectedMilestone = await publicationService.ProposePaymentMilestoneAsync(
+                companyId, tenderId, amendmentExecution.Id, linkProposal.Id,
+                "MILESTONE-REJECTED-001", "Initial mobilisation claim", 700m, "USD",
+                new DateOnly(2027, 6, 1), milestonePreparerId, "milestone-proposal-rejected-001");
+            Assert.Equal("ProcurementPaymentMilestoneProposed", rejectedMilestone.EventType);
+            var rejectedMilestoneRetry = await publicationService.ProposePaymentMilestoneAsync(
+                companyId, tenderId, amendmentExecution.Id, linkProposal.Id,
+                "MILESTONE-REJECTED-001", "Initial mobilisation claim", 700m, "USD",
+                new DateOnly(2027, 6, 1), milestonePreparerId, "milestone-proposal-rejected-001");
+            Assert.Equal(rejectedMilestone.Id, rejectedMilestoneRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewPaymentMilestoneAsync(companyId, tenderId,
+                    rejectedMilestone.Id, false, "Rejected by independent review.",
+                    "MILESTONE-REVIEW-AUTHORITY-001", milestonePreparerId,
+                    "milestone-review-self-001"));
+            var rejectedMilestoneReview = await publicationService.ReviewPaymentMilestoneAsync(
+                companyId, tenderId, rejectedMilestone.Id, false,
+                "Insufficient supporting delivery schedule.",
+                "MILESTONE-REVIEW-AUTHORITY-001", milestoneReviewerId,
+                "milestone-review-rejected-001");
+            Assert.Equal("ProcurementPaymentMilestoneReviewed", rejectedMilestoneReview.EventType);
+
+            var acceptedMilestonePreparerId = Guid.NewGuid();
+            var acceptedMilestone = await publicationService.ProposePaymentMilestoneAsync(
+                companyId, tenderId, amendmentExecution.Id, linkProposal.Id,
+                "MILESTONE-APPROVED-001", "Verified delivery milestone", 1100m, "USD",
+                new DateOnly(2027, 7, 1), acceptedMilestonePreparerId, "milestone-proposal-approved-001");
+            var acceptedMilestoneReviewerId = Guid.NewGuid();
+            var acceptedMilestoneReview = await publicationService.ReviewPaymentMilestoneAsync(
+                companyId, tenderId, acceptedMilestone.Id, true,
+                "Scope, value and due date independently verified.",
+                "MILESTONE-REVIEW-AUTHORITY-002", acceptedMilestoneReviewerId,
+                "milestone-review-approved-001");
+            Assert.Equal("ProcurementPaymentMilestoneReviewed", acceptedMilestoneReview.EventType);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ProposePaymentMilestoneAsync(companyId, tenderId,
+                    amendmentExecution.Id, linkProposal.Id, "MILESTONE-OVER-CAP-001",
+                    "Exceeds contract and PO ceiling", 0.01m, "USD",
+                    new DateOnly(2027, 8, 1), Guid.NewGuid(), "milestone-over-cap-001"));
+            var milestoneHistory = await publicationService.GetPaymentMilestonesAsync(companyId, tenderId);
+            Assert.Equal(2, milestoneHistory.Count);
+            Assert.Equal("Rejected", milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-REJECTED-001").Status);
+            Assert.Equal("Approved", milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").Status);
+            Assert.Equal(1100m, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").Amount);
+            Assert.Equal(milestonePreparerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-REJECTED-001").PreparedBy);
+            Assert.Equal(milestoneReviewerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-REJECTED-001").ReviewedBy);
+            Assert.Equal(acceptedMilestonePreparerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").PreparedBy);
+            Assert.Equal(acceptedMilestoneReviewerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").ReviewedBy);
+
+
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(19, events.Count);
+            Assert.Equal(23, events.Count);
             Assert.Equal("TenderAwardFinalised", events[0].EventType);
             Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
             Assert.Equal("StandstillStarted", events[2].EventType);
