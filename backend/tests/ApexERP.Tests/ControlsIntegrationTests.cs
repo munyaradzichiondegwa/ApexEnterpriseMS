@@ -384,6 +384,10 @@ namespace ApexERP.Tests
             }
             await Assert.ThrowsAsync<EvidenceDisposedException>(() =>
                 evidence.DownloadAsync(companyA, disposed.Id, Approver));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                evidence.AttachAsync(companyA, nameof(ControlException), ownTarget.Id,
+                    "forged-tombstone.pdf", "application/pdf", disposedBytes,
+                    "DISPOSED:forged by uploader", Approver));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 evidence.AttachAsync(companyA, nameof(ControlException), foreignTarget.Id,
