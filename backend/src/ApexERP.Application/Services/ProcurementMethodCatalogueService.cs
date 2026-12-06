@@ -168,7 +168,7 @@ public sealed class ProcurementMethodCatalogueService
             string.IsNullOrWhiteSpace(procurementCategory) || string.IsNullOrWhiteSpace(procurementScope) ||
             minimumWorkingDays is < 1 or > 365 ||
             string.IsNullOrWhiteSpace(standardDocumentReference) || string.IsNullOrWhiteSpace(standardDocumentVersion) ||
-            standardDocumentSha256.Length != 64 || !standardDocumentSha256.All(Uri.IsHexDigit) ||
+            string.IsNullOrWhiteSpace(standardDocumentSha256) || standardDocumentSha256.Length != 64 || !standardDocumentSha256.All(Uri.IsHexDigit) ||
             string.IsNullOrWhiteSpace(legalAuthorityReference) || string.IsNullOrWhiteSpace(sourceEvidenceReference) ||
             effectiveFrom == default || (effectiveTo.HasValue && effectiveTo.Value < effectiveFrom) ||
             string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Trim().Length > 160)
