@@ -1,5 +1,7 @@
 export const procurementLifecycleActions = {
   proposedAward: { label: "Issue proposed-award notice", endpoint: "proposed-award-notice", eventIdField: null, description: "Record the notice and complete bidder-recipient delivery snapshot. Include every eligible bidder and its delivery evidence.", template: { winningBidId: "", noticeReference: "", recipients: [{ vendorId: "", deliveryAddress: "", deliveryEvidenceReference: "", deliveryStatus: "Delivered" }] } },
+  openingMinutesRequest: { label: "Record bidder request for public-opening minutes", endpoint: "opening-minutes-requests", eventIdField: null, description: "The requester must be a bidder named in the immutable public-opening record, and the opening record must attest that minutes are available on request.", template: { requestingVendorId: "", requestReference: "", receivedAtUtc: "", evidenceReference: "" } },
+  fulfilOpeningMinutesRequest: { label: "Fulfil public-opening minutes request", endpoint: "opening-minutes-requests/{eventId}/fulfil", eventIdField: "requestEventId", description: "Select the corresponding TenderOpeningMinutesRequested event. The request recorder cannot certify their own request as fulfilled; provide response and delivery evidence.", template: { suppliedAtUtc: "", responseReference: "", evidenceReference: "" } },
   informationRequest: { label: "Record bidder information request", endpoint: "standstill-information-requests", eventIdField: null, description: "The requesting vendor must be included in the proposed-award notice recipient snapshot.", template: { requestingVendorId: "", requestReference: "", receivedAtUtc: "", evidenceReference: "" } },
   informationDetermination: { label: "Determine information-request effect", endpoint: "standstill-information-requests/{eventId}/determine", eventIdField: "requestEventId", description: "Select the corresponding StandstillInformationRequestReceived event. Maker-checker controls apply.", template: { extendsStandstill: false, determinationReason: "", authorityEvidenceReference: "" } },
   informationResponse: { label: "Record information response supplied", endpoint: "standstill-information-requests/{eventId}/response-supplied", eventIdField: "requestEventId", description: "Select the corresponding information-request event and provide response and delivery evidence references.", template: { suppliedAtUtc: "", responseReference: "", evidenceReference: "" } },
@@ -25,6 +27,8 @@ export type ProcurementLifecycleActionKey = keyof typeof procurementLifecycleAct
 
 export function getLifecycleActionSourceEventType(action: ProcurementLifecycleActionKey): string | null {
   switch (action) {
+    case "fulfilOpeningMinutesRequest":
+      return "TenderOpeningMinutesRequested";
     case "informationDetermination":
     case "informationResponse":
       return "StandstillInformationRequestReceived";

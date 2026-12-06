@@ -441,6 +441,51 @@ namespace ApexERP.Tests
                 service.RecordPublicBidOpeningAsync(companyId, tenderId, incompleteOpening, submitterId));
             var openingRecord = await service.RecordPublicBidOpeningAsync(companyId, tenderId, openingRequest, submitterId);
             Assert.Equal(2, openingRecord.BidEntries.Count);
+
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordOpeningMinutesRequestAsync(companyId, tenderId, vendorId,
+                    "MINUTES-REQ-PREOPEN", openingRecord.OpenedAt.UtcDateTime.AddMinutes(-1),
+                    "BIDDER-PORTAL/REQUEST-PREOPEN", submitterId, "opening-minutes-request-preopen"));
+            var minutesReceivedAt = DateTime.UtcNow;
+            var minutesRequest = await lifecycle.RecordOpeningMinutesRequestAsync(companyId, tenderId,
+                vendorId, "MINUTES-REQ-001", minutesReceivedAt, "BIDDER-PORTAL/REQUEST-001",
+                submitterId, "opening-minutes-request-001");
+            var minutesRequestReplay = await lifecycle.RecordOpeningMinutesRequestAsync(companyId, tenderId,
+                vendorId, "MINUTES-REQ-001", minutesReceivedAt, "BIDDER-PORTAL/REQUEST-001",
+                submitterId, "opening-minutes-request-001");
+            Assert.Equal(minutesRequest.Id, minutesRequestReplay.Id);
+            Assert.Equal("TenderOpeningMinutesRequested", minutesRequest.EventType);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordOpeningMinutesRequestAsync(companyId, tenderId, lateVendorId,
+                    "MINUTES-REQ-LATE", minutesReceivedAt, "BIDDER-PORTAL/REQUEST-LATE",
+                    submitterId, "opening-minutes-request-late"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordOpeningMinutesRequestAsync(companyId, tenderId, secondVendorId,
+                    "MINUTES-REQ-001", minutesReceivedAt, "BIDDER-PORTAL/REQUEST-DUPLICATE",
+                    submitterId, "opening-minutes-request-duplicate"));
+
+            var minutesSuppliedAt = DateTime.UtcNow;
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.FulfilOpeningMinutesRequestAsync(companyId, tenderId, minutesRequest.Id,
+                    minutesSuppliedAt, "MINUTES-RESPONSE-001", "PROCUREMENT-FILE/MINUTES-COPY-001",
+                    submitterId, "opening-minutes-fulfil-self"));
+            var minutesFulfilment = await lifecycle.FulfilOpeningMinutesRequestAsync(companyId, tenderId,
+                minutesRequest.Id, minutesSuppliedAt, "MINUTES-RESPONSE-001",
+                "PROCUREMENT-FILE/MINUTES-COPY-001", approverId, "opening-minutes-fulfil-001");
+            var minutesFulfilmentReplay = await lifecycle.FulfilOpeningMinutesRequestAsync(companyId, tenderId,
+                minutesRequest.Id, minutesSuppliedAt, "MINUTES-RESPONSE-001",
+                "PROCUREMENT-FILE/MINUTES-COPY-001", approverId, "opening-minutes-fulfil-001");
+            Assert.Equal(minutesFulfilment.Id, minutesFulfilmentReplay.Id);
+            Assert.Equal("TenderOpeningMinutesFulfilled", minutesFulfilment.EventType);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.FulfilOpeningMinutesRequestAsync(companyId, tenderId, minutesRequest.Id,
+                    minutesSuppliedAt, "MINUTES-RESPONSE-002", "PROCUREMENT-FILE/MINUTES-COPY-002",
+                    Guid.NewGuid(), "opening-minutes-fulfil-duplicate"));
+            var openingMinutesEvents = await lifecycle.GetEventsAsync(companyId, tenderId);
+            Assert.Contains(openingMinutesEvents, x => x.Id == minutesRequest.Id);
+            Assert.Contains(openingMinutesEvents, x => x.Id == minutesFulfilment.Id);
             var genericSettings = new SettingsService(ctx);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 genericSettings.GetAsync(companyId, $"procurement.tender.opening:{tenderId:N}"));
