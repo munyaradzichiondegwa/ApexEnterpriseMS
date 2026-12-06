@@ -970,7 +970,8 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("Performance security has already been verified for this contract version; replacement requires a separately reviewed replacement event.");
             var payload = new PerformanceSecurityPayload(1, contractDraftEventId,
                 instrumentType.Trim(), instrumentReference.Trim(), issuingInstitution.Trim(),
-                securedAmount, currency.Trim().ToUpperInvariant(), expiryDate, evidenceReference.Trim());
+                securedAmount, currency.Trim().ToUpperInvariant(), expiryDate, evidenceReference.Trim(),
+                "ManualEvidenceAttestation", "NotIndependentlyConfirmed");
             return await AppendEventAsync(companyId, tenderNoticeId, "PerformanceSecurityVerified",
                 payload, verifierId, idempotencyKey, token);
         }, ct);
@@ -1050,6 +1051,9 @@ public sealed class ProcurementLifecycleService
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PerformanceSecurityPayload>(x.PayloadJson, JsonOptions)))
                 .FirstOrDefault(x => x.Payload?.ContractDraftEventId == contractDraftEventId);
             if (security.Payload == null ||
+                !string.Equals(security.Payload.VerificationMode, "ManualEvidenceAttestation", StringComparison.Ordinal) ||
+                !string.Equals(security.Payload.IssuerVerificationStatus, "NotIndependentlyConfirmed", StringComparison.Ordinal) ||
+                security.Payload.ExpiryDate < DateOnly.FromDateTime(_utcNow().Date) ||
                 (security.Event.ActorId == actorId && !replayingExecution) ||
                 security.Event.ActorId == draftEvent.ActorId)
                 throw new InvalidOperationException("Independently verified performance security is required; the preparer, verifier and executing officer must be separate actors.");
@@ -2680,7 +2684,8 @@ public sealed class ProcurementLifecycleService
         string Currency, DateOnly ContractStartDate, DateOnly ContractEndDate, decimal RequiredSecurityAmount);
     private sealed record PerformanceSecurityPayload(int SchemaVersion, Guid ContractDraftEventId,
         string InstrumentType, string InstrumentReference, string IssuingInstitution, decimal SecuredAmount,
-        string Currency, DateOnly ExpiryDate, string EvidenceReference);
+        string Currency, DateOnly ExpiryDate, string EvidenceReference,
+        string VerificationMode, string IssuerVerificationStatus);
     private sealed record ContractExecutedPayload(int SchemaVersion, Guid ContractDraftEventId,
         string ContractReference, int ContractVersion, Guid WinningBidId, Guid WinningVendorId,
         string ExecutedDocumentSha256, string SignedContractEvidenceReference, string SignatoryName,
