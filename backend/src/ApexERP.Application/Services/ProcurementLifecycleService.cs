@@ -594,9 +594,21 @@ public sealed class ProcurementLifecycleService
                 !schedule.EvaluationCommitteeThresholdUsd.HasValue || !schedule.EstimatedPriceUsd.HasValue)
                 throw new InvalidOperationException("Only a tender classified as requiring an evaluation committee can amend its committee appointment.");
 
+            var payload = new EvaluationCommitteeAppointmentPayload(1, appointmentReference.Trim(),
+                appointmentDocumentSha256.ToLowerInvariant(), appointmentDate,
+                appointingOfficerAuthorityEvidenceReference.Trim(), schedule.EstimatedPriceUsd.Value,
+                schedule.EvaluationCommitteeThresholdUsd.Value, members,
+                supersedesAppointmentEventId, amendmentReason.Trim());
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
-            var retry = events.Any(x => x.IdempotencyKey == idempotencyKey);
-            if (tender.Status != TenderStatus.Open && !retry)
+            var retryEvent = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (retryEvent != null)
+            {
+                if (retryEvent.EventType != "ProcurementEvaluationCommitteeAppointmentAmended")
+                    throw new InvalidOperationException("The idempotency key was already used for a different procurement event.");
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementEvaluationCommitteeAppointmentAmended",
+                    payload, actorId, idempotencyKey, token);
+            }
+            if (tender.Status != TenderStatus.Open)
                 throw new InvalidOperationException("Committee appointments may be amended only before evaluation begins.");
             var latestAppointment = events.LastOrDefault(x =>
                 x.EventType is "ProcurementEvaluationCommitteeAppointed" or "ProcurementEvaluationCommitteeAppointmentAmended")
@@ -610,15 +622,6 @@ public sealed class ProcurementLifecycleService
             await ValidateEvaluationCommitteeRosterAsync(companyId, members, actorId, recusedIds, token);
             if (appointmentDate > DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2)))
                 throw new InvalidOperationException("The amended committee appointment date cannot be in the future.");
-
-            var payload = new EvaluationCommitteeAppointmentPayload(1, appointmentReference.Trim(),
-                appointmentDocumentSha256.ToLowerInvariant(), appointmentDate,
-                appointingOfficerAuthorityEvidenceReference.Trim(), schedule.EstimatedPriceUsd.Value,
-                schedule.EvaluationCommitteeThresholdUsd.Value, members,
-                latestAppointment.Id, amendmentReason.Trim());
-            if (retry)
-                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementEvaluationCommitteeAppointmentAmended",
-                    payload, actorId, idempotencyKey, token);
 
             _audit.Record(companyId, actorId, "Procurement.EvaluationCommitteeAppointmentAmended", "PublicSector",
                 nameof(TenderNotice), tenderNoticeId, null,
