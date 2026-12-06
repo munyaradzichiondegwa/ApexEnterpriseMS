@@ -3244,7 +3244,8 @@ public sealed class ProcurementLifecycleService
     public async Task<ProcurementFileRegisterResult> ReviewProcurementFileAsync(
         Guid companyId, Guid tenderNoticeId, Guid proposalEventId, bool accepted,
         string reviewReason, string reviewerAuthorityEvidenceReference, Guid actorId,
-        string idempotencyKey, CancellationToken ct = default)
+        string idempotencyKey, CancellationToken ct = default,
+        string? authorityVerifierProviderCode = null)
     {
         if (proposalEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
             string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) || actorId == Guid.Empty ||
