@@ -26,7 +26,9 @@ namespace ApexERP.Application.Services
         bool? EstimateIncludesAllLots = null, bool? EstimateNoThresholdAvoidanceAttested = null,
         string? EstimateBasisEvidenceReference = null, string? FxRateSourceReference = null,
         DateOnly? FxRateEffectiveDate = null, decimal? EvaluationCommitteeThresholdUsd = null,
-        bool? RequiresEvaluationCommittee = null, string? ThresholdSourceReference = null);
+        bool? RequiresEvaluationCommittee = null, string? ThresholdSourceReference = null,
+        bool IsLegacyBackfill = false, string? BackfillSourceEvidenceReference = null,
+        string? BackfillIdempotencyKey = null);
 
     public sealed record TenderBidOpeningWitness(string FullName, string AppointmentEvidenceReference);
     public sealed record TenderBidOpeningAttendee(string BidderName, string RepresentativeName,
@@ -196,6 +198,123 @@ namespace ApexERP.Application.Services
             var row = await _db.CompanySettings.FirstOrDefaultAsync(x => x.CompanyId == companyId &&
                 x.Key == $"procurement.tender.schedule:{tenderNoticeId:N}", ct);
             return row == null ? null : JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(row.Value);
+        }
+
+        /// <summary>
+        /// Backfills the original, published procurement schedule for a legacy tender. This records
+        /// source-backed historical facts; it never derives an opening date or estimate from current
+        /// vendor/tender master data. Evaluation remains blocked until this record is complete.
+        /// </summary>
+        public Task<TenderProcurementScheduleDocument> BackfillLegacyTenderScheduleAsync(
+            Guid companyId, Guid tenderNoticeId, DateOnly gazettePublicationDate, string procurementScope,
+            DateTimeOffset proposedClosingDateTime, DateTimeOffset scheduledOpeningDateTime,
+            string scheduledOpeningLocation, string biddingDocumentsOpeningClauseReference,
+            string procurementCategory, decimal estimatedPrice, string estimateCurrency,
+            decimal estimateToUsdRate, bool estimateNetOfTaxesAndDuties,
+            bool estimateIncludesOptionsAndRenewals, bool estimateIncludesAllLots,
+            bool estimateNoThresholdAvoidanceAttested, string estimateBasisEvidenceReference,
+            string? fxRateSourceReference, DateOnly? fxRateEffectiveDate,
+            string publishedScheduleEvidenceReference, Guid actorId, string idempotencyKey,
+            CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(publishedScheduleEvidenceReference) ||
+                string.IsNullOrWhiteSpace(idempotencyKey) || actorId == Guid.Empty)
+                throw new InvalidOperationException("The original published bidding-document evidence, actor and idempotency key are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"tender-schedule-backfill:{companyId:N}:{tenderNoticeId:N}", token);
+                var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                    ?? throw new InvalidOperationException("Tender notice not found.");
+                if (tender.Status != TenderStatus.Open)
+                    throw new InvalidOperationException("Only a tender that has not entered evaluation can receive a legacy schedule backfill.");
+
+                var key = $"procurement.tender.schedule:{tenderNoticeId:N}";
+                var existing = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Key == key, token);
+                if (existing != null)
+                {
+                    var prior = JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(existing.Value)
+                        ?? throw new InvalidOperationException("The existing procurement schedule is invalid.");
+                    if (prior.IsLegacyBackfill && prior.BackfillIdempotencyKey == idempotencyKey &&
+                        prior.BackfillSourceEvidenceReference == publishedScheduleEvidenceReference.Trim() &&
+                        prior.RecordedBy == actorId &&
+                        prior.ProposedClosingDateTime == proposedClosingDateTime &&
+                        prior.ScheduledOpeningDateTime == scheduledOpeningDateTime &&
+                        prior.EstimatedPrice == estimatedPrice &&
+                        string.Equals(prior.ProcurementScope, procurementScope, StringComparison.Ordinal) &&
+                        string.Equals(prior.ProcurementCategory, procurementCategory, StringComparison.Ordinal))
+                        return prior;
+                    throw new InvalidOperationException("A procurement schedule already exists. Existing published arrangements cannot be overwritten or silently backfilled.");
+                }
+
+                if (proposedClosingDateTime.Offset != TimeSpan.FromHours(2) ||
+                    scheduledOpeningDateTime.Offset != TimeSpan.FromHours(2) ||
+                    proposedClosingDateTime.UtcDateTime != tender.SubmissionDeadline ||
+                    scheduledOpeningDateTime < proposedClosingDateTime ||
+                    string.IsNullOrWhiteSpace(scheduledOpeningLocation) ||
+                    string.IsNullOrWhiteSpace(biddingDocumentsOpeningClauseReference))
+                    throw new InvalidOperationException("Backfill dates must match the tender's stored closing instant, use Zimbabwe time, and preserve the published opening place and clause.");
+
+                var calculation = await _procurementCalendar.CalculateCompetitiveBiddingDeadlineAsync(
+                    companyId, gazettePublicationDate, procurementScope, token);
+                var closingDate = DateOnly.FromDateTime(proposedClosingDateTime.DateTime);
+                if (closingDate < calculation.MinimumClosingDate)
+                    throw new InvalidOperationException("The historical closing date is shorter than the statutory minimum under the approved calendar versions; manual legal review is required.");
+                await _procurementCalendar.EnsureWorkingClosingDateAsync(companyId, closingDate, token);
+
+                var category = procurementCategory?.Trim();
+                var thresholdUsd = category switch
+                {
+                    "ConstructionWorks" => 20_000m,
+                    "Goods" => 10_000m,
+                    "ConsultancyServices" or "NonConsultancyServices" => 5_000m,
+                    _ => throw new InvalidOperationException("Select a supported procurement category for statutory evaluation routing.")
+                };
+                var currency = estimateCurrency?.Trim().ToUpperInvariant();
+                if (estimatedPrice <= 0 || string.IsNullOrWhiteSpace(currency) ||
+                    currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z') ||
+                    estimateToUsdRate <= 0 || !estimateNetOfTaxesAndDuties ||
+                    !estimateIncludesOptionsAndRenewals || !estimateIncludesAllLots ||
+                    !estimateNoThresholdAvoidanceAttested || string.IsNullOrWhiteSpace(estimateBasisEvidenceReference))
+                    throw new InvalidOperationException("A source-backed positive estimate, ISO currency, FX basis and all statutory estimate attestations are required.");
+                if (currency == "USD")
+                {
+                    if (estimateToUsdRate != 1m || !string.IsNullOrWhiteSpace(fxRateSourceReference) || fxRateEffectiveDate.HasValue)
+                        throw new InvalidOperationException("A USD estimate must use a 1:1 conversion without foreign-exchange evidence.");
+                }
+                else if (string.IsNullOrWhiteSpace(fxRateSourceReference) || !fxRateEffectiveDate.HasValue ||
+                    fxRateEffectiveDate.Value > DateOnly.FromDateTime(proposedClosingDateTime.DateTime))
+                    throw new InvalidOperationException("A non-USD historical estimate requires its contemporaneous FX source and effective date no later than closing.");
+
+                var estimatedPriceUsd = decimal.Round(estimatedPrice * estimateToUsdRate, 2, MidpointRounding.AwayFromZero);
+                var schedule = new TenderProcurementScheduleDocument(
+                    procurementScope, gazettePublicationDate, calculation.MinimumWorkingDays,
+                    calculation.MinimumClosingDate, closingDate, proposedClosingDateTime,
+                    scheduledOpeningDateTime, scheduledOpeningLocation.Trim(),
+                    biddingDocumentsOpeningClauseReference.Trim(), calculation.CalendarVersions,
+                    "Legacy backfill: S.I. 5 of 2018 regulation 19; PPDPA Act ss.39 and 46; Interpretation Act s.33",
+                    DateTime.UtcNow, actorId, category, estimatedPrice, currency, estimateToUsdRate,
+                    estimatedPriceUsd, estimateNetOfTaxesAndDuties, estimateIncludesOptionsAndRenewals,
+                    estimateIncludesAllLots, estimateNoThresholdAvoidanceAttested,
+                    estimateBasisEvidenceReference.Trim(), fxRateSourceReference?.Trim(), fxRateEffectiveDate,
+                    thresholdUsd, estimatedPriceUsd >= thresholdUsd,
+                    "S.I. 5 of 2018 regulation 10(2) and (7); PRAZ Procurement Manual, Module 6",
+                    true, publishedScheduleEvidenceReference.Trim(), idempotencyKey.Trim());
+                _db.CompanySettings.Add(new CompanySetting
+                {
+                    CompanyId = companyId, Key = key, Value = JsonSerializer.Serialize(schedule), CreatedBy = actorId
+                });
+                _audit.Record(companyId, actorId, "Tender.LegacyProcurementScheduleBackfilled", "PublicSector",
+                    nameof(TenderNotice), tender.Id, null,
+                    new { tender.TenderNo, PublishedScheduleEvidenceReference = publishedScheduleEvidenceReference.Trim(),
+                        schedule.GazettePublicationDate, schedule.ProposedClosingDateTime,
+                        schedule.ScheduledOpeningDateTime, schedule.EstimatedPriceUsd,
+                        schedule.RequiresEvaluationCommittee, schedule.CalendarVersions });
+                await _db.SaveChangesAsync(token);
+                return schedule;
+            }, ct);
         }
 
         public async Task<TenderNotice> CreateTenderAsync(Guid companyId, string title, string? specifications, DateTime submissionDeadline, CancellationToken ct = default)
