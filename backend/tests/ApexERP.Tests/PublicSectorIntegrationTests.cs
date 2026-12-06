@@ -4650,6 +4650,83 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Purchase_order_cancellation_endpoint_atomically_cancels_po_and_releases_commitment()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var actorId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, actorId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "PO Cancellation API MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "API-CANCEL-V",
+                    Name = "API Cancellation Vendor"
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "API-CANCEL-VOTE",
+                    Name = "API Cancellation Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId,
+                    PoNo = "PO-API-CANCEL", IssueDate = new DateTime(2026, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 100m,
+                    Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using (var ctx = db.NewContext(companyId, actorId))
+            {
+                var audit = new AuditService(ctx);
+                var publicSector = new PublicSectorService(ctx, audit);
+                await publicSector.CommitAsync(companyId, fundCentreId, poId,
+                    100m, false, null, actorId);
+
+                var controller = new SupplyChainController(ctx, null!, publicSector, audit);
+                var http = new DefaultHttpContext();
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("sub", actorId.ToString())
+                }, "integration-test"));
+                controller.ControllerContext = new ControllerContext { HttpContext = http };
+
+                var first = Assert.IsType<OkObjectResult>(
+                    await controller.CancelPo(poId, CancellationToken.None));
+                Assert.Equal(PurchaseOrderStatus.Cancelled,
+                    Assert.IsType<PurchaseOrder>(first.Value).Status);
+
+                var retry = Assert.IsType<OkObjectResult>(
+                    await controller.CancelPo(poId, CancellationToken.None));
+                Assert.Equal(PurchaseOrderStatus.Cancelled,
+                    Assert.IsType<PurchaseOrder>(retry.Value).Status);
+            }
+
+            await using var verify = db.NewContext(companyId, actorId);
+            var cancelledPo = await verify.PurchaseOrders.SingleAsync(x => x.Id == poId);
+            var commitment = await verify.Commitments.SingleAsync(x => x.PurchaseOrderId == poId);
+            Assert.Equal(PurchaseOrderStatus.Cancelled, cancelledPo.Status);
+            Assert.Equal(CommitmentStatus.Cancelled, commitment.Status);
+            var ledger = await verify.CommitmentLedgerEntries
+                .Where(x => x.CommitmentId == commitment.Id)
+                .OrderBy(x => x.Sequence).ToListAsync();
+            Assert.Equal(new[] { "Created", "Cancelled" }, ledger.Select(x => x.EventType));
+            Assert.Equal(0m, ledger[1].OutstandingAmount);
+        }
+
+        [PostgresFact]
         public async Task Commitment_increase_over_available_budget_requires_exact_independent_override_approval()
         {
             await using var db = await TestDb.CreateAsync();
