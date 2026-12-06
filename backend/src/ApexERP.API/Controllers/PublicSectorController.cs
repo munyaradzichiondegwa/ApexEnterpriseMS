@@ -99,6 +99,11 @@ namespace ApexERP.API.Controllers
     public record RecordPmuEvaluationRouteRequest(string PmuUnitReference,
         string EvaluationBasisReference, string AccountingOfficerAuthorityEvidenceReference,
         IReadOnlyList<Guid> PmuEvaluationMemberUserIds, string IdempotencyKey);
+    public record ProposeProcurementFileRequest(string DocumentType, string DocumentReference,
+        string Title, int VersionNumber, string Sha256, DateOnly DocumentDate, string Confidentiality,
+        string RetentionScheduleReference, string StorageEvidenceReference, string IdempotencyKey);
+    public record ReviewProcurementFileRequest(Guid ProposalEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
     public record AmendEvaluationCommitteeAppointmentRequest(Guid SupersedesAppointmentEventId,
         string AmendmentReason, string AppointmentReference, string AppointmentDocumentSha256,
         DateOnly AppointmentDate, string AppointingOfficerAuthorityEvidenceReference,
@@ -519,6 +524,44 @@ namespace ApexERP.API.Controllers
                 return Ok(fc);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/procurement-file-register")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementFileRegister(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetProcurementFileRegisterAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-files")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposeProcurementFile(Guid id, ProposeProcurementFileRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposeProcurementFileAsync(CompanyId, id,
+                    req.DocumentType, req.DocumentReference, req.Title, req.VersionNumber, req.Sha256,
+                    req.DocumentDate, req.Confidentiality, req.RetentionScheduleReference,
+                    req.StorageEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-files/{proposalEventId}/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementFile(Guid id, Guid proposalEventId,
+            ReviewProcurementFileRequest req, CancellationToken ct)
+        {
+            if (req.ProposalEventId != proposalEventId)
+                return BadRequest(new { error = "The route proposal ID and request proposal ID must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewProcurementFileAsync(CompanyId, id,
+                    proposalEventId, req.Accepted, req.ReviewReason, req.ReviewerAuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("fund-centres/{id}/utilization")]
