@@ -72,8 +72,12 @@ public sealed class VendorPortalController : ApiControllerBase
 
         using var systemAccess = _db.SystemAccessScope("vendor portal: public supplier self-registration");
         var company = await _db.Companies.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(
-            x => x.Id == request.CompanyId && x.TenantId != null, ct);
+            x => x.Id == request.CompanyId && x.IsActive && x.TenantId != null, ct);
         if (company == null)
+            return NotFound(new { error = "The procuring organisation is not available for supplier registration." });
+        var activeTenant = await _db.CustomerOrganisations.IgnoreQueryFilters().AsNoTracking()
+            .AnyAsync(x => x.Id == company.TenantId && x.IsActive, ct);
+        if (!activeTenant)
             return NotFound(new { error = "The procuring organisation is not available for supplier registration." });
 
         var normalizedEmail = email.ToUpperInvariant();
@@ -195,9 +199,11 @@ public sealed class VendorPortalController : ApiControllerBase
             return BadRequest(new { error = "The verification token is invalid or has expired." });
         var company = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(
             x => x.Id == document.CompanyId && x.IsActive && x.TenantId.HasValue, ct);
+        var tenantActive = company != null && await _db.CustomerOrganisations.IgnoreQueryFilters()
+            .AnyAsync(x => x.Id == company.TenantId && x.IsActive, ct);
         var vendor = await _db.Vendors.IgnoreQueryFilters().SingleOrDefaultAsync(
             x => x.Id == document.VendorId && x.CompanyId == document.CompanyId, ct);
-        if (company == null || vendor == null ||
+        if (company == null || !tenantActive || vendor == null ||
             !string.Equals(vendor.Email, document.Email, StringComparison.OrdinalIgnoreCase))
             return BadRequest(new { error = "The supplier registration is no longer valid." });
         setting.Value = JsonSerializer.Serialize(document with
@@ -231,6 +237,11 @@ public sealed class VendorPortalController : ApiControllerBase
                  x.Email != null && x.Email.ToUpper() == request.Email.Trim().ToUpper(), ct);
         if (vendor != null && !vendor.IsApproved)
         {
+            var company = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(
+                x => x.Id == vendor.CompanyId && x.IsActive && x.TenantId.HasValue, ct);
+            var tenantActive = company != null && await _db.CustomerOrganisations.IgnoreQueryFilters()
+                .AnyAsync(x => x.Id == company.TenantId && x.IsActive, ct);
+            if (!tenantActive) return Accepted(new { message = "If the registration is eligible for verification, a new email will be sent." });
             var setting = await _db.CompanySettings.IgnoreQueryFilters().SingleOrDefaultAsync(
                 x => x.CompanyId == vendor.CompanyId &&
                      x.Key == RegistrationVerificationKeyPrefix + vendor.Id.ToString("N"), ct);
