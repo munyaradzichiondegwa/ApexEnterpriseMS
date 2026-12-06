@@ -5113,6 +5113,14 @@ namespace ApexERP.Tests
             Assert.Equal(first.ProposalEventId, firstReplay.ProposalEventId);
             Assert.Equal("PendingReview", first.Status);
 
+            var noAuthorityAdapter = new ProcurementLifecycleService(ctx,
+                new ZimbabweProcurementCalendarService(ctx),
+                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() });
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                noAuthorityAdapter.ReviewProcurementFileAsync(companyId, tenderId, first.ProposalEventId,
+                    true, "Authority provider must fail closed", "AUTH/RECORDS/REVIEW-FAIL-CLOSED",
+                    reviewerId, "sec69-file-no-authority-provider"));
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.ReviewProcurementFileAsync(companyId, tenderId, first.ProposalEventId,
                     true, "I prepared this document registration", "AUTH/RECORDS/REVIEW",
