@@ -561,6 +561,10 @@ namespace ApexERP.Tests
             Assert.Equal(2, Assert.Single(openedList).BidCount);
             var evaluation = await service.BeginEvaluationAsync(companyId, tenderId);
             Assert.Equal(TenderStatus.Evaluation, evaluation.Status);
+            var committeeAppointmentAfterEvaluation = await committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
+            Assert.Equal(committeeAppointment.Id, committeeAppointmentAfterEvaluation.Id);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.5m, 0.5m, 0.5m));
@@ -782,6 +786,10 @@ namespace ApexERP.Tests
 
             var evaluation = await tenderService.BeginEvaluationAsync(companyId, tenderId);
             Assert.Equal(TenderStatus.Evaluation, evaluation.Status);
+            var routeAfterEvaluation = await lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
+                "PMU/MDA/01", "Below-threshold estimate supported by approved procurement plan.",
+                "AO-AUTHORITY/PMU/001", new[] { pmuOfficerId }, pmuOfficerId, "pmu-route-001");
+            Assert.Equal(route.Id, routeAfterEvaluation.Id);
             var scored = await tenderService.ScoreBidAsync(companyId, bidId,
                 80m, 90m, 70m, 0.4m, 0.4m, 0.2m);
             Assert.Equal(82m, scored.TotalScore);
