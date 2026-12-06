@@ -853,7 +853,7 @@ namespace ApexERP.Tests
             var foreignCurrencyTender = await tenderService.CreateRegulatedTenderAsync(companyId,
                 "Foreign-currency works tender", null, new DateOnly(2026, 11, 27), "NationalOnly",
                 closing, opening, "PRAZ Conference Hall", "Bidding document clause 4.2",
-                "ConstructionWorks", 10_000_000m, "ZWG", 0.002m, true, true,
+                "ConstructionWorks", 10_000_000m, "ZWG", 0.002m, true, true, true, true,
                 "ESTIMATE/WORKS-ZWG-10000000", "RBZ-FX-RATE/2026-12-01", new DateOnly(2026, 12, 1), makerId);
             var foreignSchedule = await tenderService.GetProcurementScheduleAsync(companyId, foreignCurrencyTender.Id);
             Assert.NotNull(foreignSchedule);
