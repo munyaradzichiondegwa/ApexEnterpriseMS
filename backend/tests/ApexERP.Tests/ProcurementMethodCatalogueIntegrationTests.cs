@@ -46,6 +46,8 @@ public sealed class ProcurementMethodCatalogueIntegrationTests
         var replay = await serviceA.ApproveAsync(companyA.Id, draft.MethodCode,
             draft.Version, "APPROVAL/EVIDENCE/INDEPENDENT", approver);
         Assert.Equal(approved.ApprovedAtUtc, replay.ApprovedAtUtc);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => serviceA.ApproveAsync(companyA.Id,
+            draft.MethodCode, draft.Version, "APPROVAL/EVIDENCE/ALTERED", approver));
 
         var effective = await serviceA.GetApprovedAsync(companyA.Id,
             draft.MethodCode, draft.Version, today);
