@@ -42,5 +42,10 @@ if [[ -n "${BACKUP_COPY_CMD:-}" ]]; then
   eval "${BACKUP_COPY_CMD//\{\}/\"$file\"}"
 fi
 
+if [[ -n "${BACKUP_PRUNE_CMD:-}" ]]; then
+  echo "[backup] pruning off-site backups older than ${RETENTION} days"
+  eval "${BACKUP_PRUNE_CMD//\{\}/\"$RETENTION\"}"
+fi
+
 find "$BACKUP_DIR" -type f \( -name 'apexerp-*.dump' -o -name 'apexerp-*.dump.enc' -o -name 'apexerp-*.sha256' \) -mtime +"$RETENTION" -delete
 echo "[backup] done (kept ${RETENTION} days)"
