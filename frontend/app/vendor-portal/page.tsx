@@ -25,6 +25,9 @@ export default function VendorPortalPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [verificationToken, setVerificationToken] = useState("");
+  const [resendRegistrationId, setResendRegistrationId] = useState("");
+  const [resendEmail, setResendEmail] = useState("");
   const [registration, setRegistration] = useState({
     companyId: "", name: "", email: "", contact: "", phone: "", address: "", category: "",
   });
@@ -46,8 +49,46 @@ export default function VendorPortalPage() {
         address: registration.address.trim() || null,
         category: registration.category.trim() || null,
       });
-      setMessage(response.data.message || "Registration received and pending independent approval.");
+      setMessage(response.data.message || "Registration received. Verify your email before requesting supplier approval.");
+      setResendRegistrationId(response.data.registrationId || "");
+      setResendEmail(registration.email.trim());
       setRegistration({ companyId: "", name: "", email: "", contact: "", phone: "", address: "", category: "" });
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyRegistrationEmail(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await vendorPortalApi.post("/vendor-portal/registrations/verify-email", {
+        token: verificationToken.trim(),
+      });
+      setMessage(response.data.message || "Supplier email verified. Eligibility approval is still required.");
+      setVerificationToken("");
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resendVerificationEmail(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await vendorPortalApi.post("/vendor-portal/registrations/resend-verification", {
+        registrationId: resendRegistrationId.trim(),
+        email: resendEmail.trim(),
+      });
+      setMessage(response.data.message || "If eligible, a new verification email will be sent.");
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
@@ -171,6 +212,31 @@ export default function VendorPortalPage() {
               </button>
             </div>
           </form>
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h2 className="text-lg font-semibold">Verify supplier email</h2>
+          <p className="mt-2 text-sm text-slate-600">Enter the one-time token sent to the registered email address. Verification confirms email ownership only; supplier eligibility still requires independent approval.</p>
+          <form onSubmit={verifyRegistrationEmail} className="mt-4 flex flex-col gap-3 sm:flex-row">
+            <input aria-label="Email verification token" required autoComplete="one-time-code"
+              value={verificationToken} onChange={(event) => setVerificationToken(event.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-3 font-mono text-sm"
+              placeholder="Paste email verification token" />
+            <button disabled={busy} className="rounded-lg bg-[#19385d] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">
+              {busy ? "Verifying…" : "Verify email"}
+            </button>
+          </form>
+          {resendRegistrationId && (
+            <form onSubmit={resendVerificationEmail} className="mt-4 space-y-2 border-t border-slate-200 pt-4">
+              <p className="text-sm font-medium">Did not receive the verification email?</p>
+              <input aria-label="Registration email" type="email" required value={resendEmail}
+                onChange={(event) => setResendEmail(event.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-3" />
+              <button disabled={busy} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold disabled:opacity-50">
+                Resend verification email
+              </button>
+            </form>
+          )}
         </section>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
