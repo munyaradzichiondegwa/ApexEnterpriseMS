@@ -3129,9 +3129,13 @@ public sealed class ProcurementLifecycleService
             ?? throw new InvalidOperationException("The procurement-file proposal was not found.");
         var file = JsonSerializer.Deserialize<ProcurementFileProposalPayload>(proposal.PayloadJson, JsonOptions)
             ?? throw new InvalidOperationException("The procurement-file proposal payload is invalid.");
-        if (!events.Any(x => x.EventType == "ProcurementFileReviewed" &&
-            JsonSerializer.Deserialize<ProcurementFileReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId))
-            throw new InvalidOperationException("A procurement file cannot be evaluated for disposal before independent review.");
+        var review = events.SingleOrDefault(x => x.EventType == "ProcurementFileReviewed" &&
+            JsonSerializer.Deserialize<ProcurementFileReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
+        var reviewPayload = review == null
+            ? null
+            : JsonSerializer.Deserialize<ProcurementFileReviewPayload>(review.PayloadJson, JsonOptions);
+        if (reviewPayload == null || !reviewPayload.Accepted)
+            throw new InvalidOperationException("Only an independently accepted procurement file can be evaluated for disposal.");
         if (events.Any(x => x.EventType == "ProcurementFileDisposed" &&
             JsonSerializer.Deserialize<ProcurementFileDisposalPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId))
             return false;
@@ -3189,8 +3193,11 @@ public sealed class ProcurementLifecycleService
 
             var review = events.SingleOrDefault(x => x.EventType == "ProcurementFileReviewed" &&
                 JsonSerializer.Deserialize<ProcurementFileReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
-            if (review == null)
-                throw new InvalidOperationException("A procurement file cannot be disposed before independent review.");
+            var reviewPayload = review == null
+                ? null
+                : JsonSerializer.Deserialize<ProcurementFileReviewPayload>(review.PayloadJson, JsonOptions);
+            if (reviewPayload == null || !reviewPayload.Accepted)
+                throw new InvalidOperationException("Only an independently accepted procurement file can be disposed.");
             if (!await IsProcurementFileDisposalPermittedAsync(companyId, tenderNoticeId, proposalEventId, token))
                 throw new InvalidOperationException("The procurement file is not eligible for disposal: retention has not expired or an active legal hold applies.");
 
