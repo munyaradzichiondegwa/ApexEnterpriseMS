@@ -1097,8 +1097,9 @@ public sealed class ProcurementLifecycleService
                 .FirstOrDefault(x => x.Payload?.ContractDraftEventId == contractDraftEventId);
             var issuerConfirmation = events.Where(x => x.EventType == "PerformanceSecurityIssuerVerificationAttested")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PerformanceSecurityIssuerVerificationPayload>(x.PayloadJson, JsonOptions)))
-                .FirstOrDefault(x => x.Payload?.ContractDraftEventId == contractDraftEventId &&
-                    x.Payload.SecurityEvidenceEventId == security.Event?.Id);
+                .FirstOrDefault(x => x.Payload is { } payload &&
+                    payload.ContractDraftEventId == contractDraftEventId &&
+                    payload.SecurityEvidenceEventId == security.Event?.Id);
             if (security.Payload == null || issuerConfirmation.Payload == null ||
                 !string.Equals(security.Payload.VerificationMode, "ManualEvidenceAttestation", StringComparison.Ordinal) ||
                 !string.Equals(security.Payload.IssuerVerificationStatus, "NotIndependentlyConfirmed", StringComparison.Ordinal) ||
