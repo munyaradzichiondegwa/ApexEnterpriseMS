@@ -5378,6 +5378,111 @@ namespace ApexERP.Tests
                 e => Assert.Equal(64, e.EventHash.Length));
         }
 
+        [PostgresFact]
+        public async Task Prequalification_notice_applications_and_independent_decisions_are_deadline_bound_and_tender_scoped()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var roleId = Guid.NewGuid();
+            var issuerId = Guid.NewGuid();
+            var applicantRecorderId = Guid.NewGuid();
+            var reviewerId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var lateVendorId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId, issuerId))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Prequalification MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD" });
+                seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Procurement Officer",
+                    PermissionsJson = "[]" });
+                seed.Users.AddRange(
+                    new User { Id = issuerId, CompanyId = companyId, Email = "prequal-issuer@test.local",
+                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = applicantRecorderId, CompanyId = companyId, Email = "prequal-recorder@test.local",
+                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = reviewerId, CompanyId = companyId, Email = "prequal-reviewer@test.local",
+                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
+                seed.Vendors.AddRange(
+                    new Vendor { Id = vendorId, CompanyId = companyId, Code = "PREQUAL-001", Name = "Prequalification Applicant" },
+                    new Vendor { Id = lateVendorId, CompanyId = companyId, Code = "PREQUAL-002", Name = "Late Applicant" });
+                var tenderId = Guid.NewGuid();
+                seed.TenderNotices.Add(new TenderNotice { Id = tenderId, CompanyId = companyId,
+                    TenderNo = "TND-PREQUAL-001", Title = "Prequalification test",
+                    SubmissionDeadline = new DateTime(2026, 12, 29, 8, 0, 0, DateTimeKind.Utc),
+                    Status = TenderStatus.Open, CreatedBy = issuerId });
+                await seed.SaveChangesAsync();
+            }
+
+            var tenderIdValue = await usingGetTenderIdAsync(db, companyId);
+            await using var ctx = db.NewContext(companyId, issuerId);
+            var calendar = new ZimbabweProcurementCalendarService(ctx);
+            await calendar.Create2026DraftAsync(companyId, issuerId);
+            await calendar.ApproveAsync(companyId, 2026, 1, reviewerId);
+            var lifecycle = new ProcurementLifecycleService(ctx, calendar,
+                utcNow: () => new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc));
+
+            var notice = await lifecycle.IssuePrequalificationNoticeAsync(companyId, tenderIdValue,
+                new DateOnly(2026, 11, 27), "PREQUAL-NOTICE-001", "CRITERIA/V1",
+                "GAZETTE/PREQUAL/001", issuerId, "prequal-notice-001");
+            Assert.Equal("PrequalificationNoticeIssued", notice.EventType);
+            var noticeReplay = await lifecycle.IssuePrequalificationNoticeAsync(companyId, tenderIdValue,
+                new DateOnly(2026, 11, 27), "PREQUAL-NOTICE-001", "CRITERIA/V1",
+                "GAZETTE/PREQUAL/001", issuerId, "prequal-notice-001");
+            Assert.Equal(notice.Id, noticeReplay.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.IssuePrequalificationNoticeAsync(companyId, tenderIdValue,
+                    new DateOnly(2026, 11, 27), "PREQUAL-NOTICE-001", "CRITERIA/V2",
+                    "GAZETTE/PREQUAL/001", issuerId, "prequal-notice-001"));
+
+            var application = await lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
+                vendorId, "APPLICATION-001", new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Utc),
+                "APPLICATION-EVIDENCE/001", applicantRecorderId, "prequal-application-001");
+            Assert.Equal("PrequalificationApplicationSubmitted", application.EventType);
+            var replay = await lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
+                vendorId, "APPLICATION-001", new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Utc),
+                "APPLICATION-EVIDENCE/001", applicantRecorderId, "prequal-application-001");
+            Assert.Equal(application.Id, replay.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
+                    vendorId, "APPLICATION-DUPLICATE", new DateTime(2026, 12, 11, 8, 0, 0, DateTimeKind.Utc),
+                    "APPLICATION-EVIDENCE/002", applicantRecorderId, "prequal-application-duplicate"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
+                    lateVendorId, "APPLICATION-LATE", new DateTime(2026, 12, 19, 8, 0, 0, DateTimeKind.Utc),
+                    "APPLICATION-EVIDENCE/LATE", applicantRecorderId, "prequal-application-late"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.DeterminePrequalificationApplicationAsync(companyId, tenderIdValue,
+                    application.Id, true, "Self-review must fail", "AUTH/PREQUAL/001",
+                    applicantRecorderId, "prequal-self-review"));
+
+            var decision = await lifecycle.DeterminePrequalificationApplicationAsync(companyId, tenderIdValue,
+                application.Id, true, "Eligibility evidence independently checked against published criteria.",
+                "AUTH/PREQUAL/REVIEW-001", reviewerId, "prequal-decision-001");
+            Assert.Equal("PrequalificationApplicationDetermined", decision.EventType);
+            var decisionReplay = await lifecycle.DeterminePrequalificationApplicationAsync(companyId, tenderIdValue,
+                application.Id, true, "Eligibility evidence independently checked against published criteria.",
+                "AUTH/PREQUAL/REVIEW-001", reviewerId, "prequal-decision-001");
+            Assert.Equal(decision.Id, decisionReplay.Id);
+
+            var register = await lifecycle.GetPrequalificationRegisterAsync(companyId, tenderIdValue);
+            Assert.Equal(new DateOnly(2026, 12, 18), register.ApplicationDeadline);
+            Assert.Equal(15, register.MinimumWorkingDays);
+            var entry = Assert.Single(register.Applications);
+            Assert.Equal("Prequalified", entry.Status);
+            Assert.Equal(reviewerId, entry.ReviewedBy);
+            Assert.Equal(applicantRecorderId, entry.SubmittedBy);
+            Assert.False(await ctx.Vendors.Where(x => x.Id == vendorId).Select(x => x.IsApproved).SingleAsync());
+            Assert.All(await lifecycle.GetEventsAsync(companyId, tenderIdValue),
+                x => Assert.Equal(64, x.EventHash.Length));
+        }
+
+        private static async Task<Guid> await usingGetTenderIdAsync(TestDb db, Guid companyId)
+        {
+            await using var lookup = db.NewContext(companyId, Guid.Empty);
+            return await lookup.TenderNotices.Where(x => x.CompanyId == companyId)
+                .Select(x => x.Id).SingleAsync();
+        }
+
         private sealed class TestProcurementAuthorityEvidenceVerifier : IProcurementAuthorityEvidenceVerifier
         {
             public string ProviderCode => "TEST-AUTHORITY";
