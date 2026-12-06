@@ -1,4 +1,6 @@
 using ApexERP.API.Controllers;
+using ApexERP.API.Services;
+using Microsoft.Extensions.Configuration;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
@@ -1274,7 +1276,10 @@ namespace ApexERP.Tests
             await using var ctx = db.NewContext(companyId, actorId, tenantId);
             var service = new TenderService(ctx, new ApprovalChainService(ctx));
             var evidenceService = new EvidenceService(ctx, new AuditService(ctx));
-            var controller = new VendorPortalController(ctx, service, evidence: evidenceService);
+            var emailSender = new RecordingVendorPortalEmailDeliveryService();
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string, string?> { ["VendorPortal:BaseUrl"] = "https://portal.example.test" }).Build();
+            var controller = new VendorPortalController(ctx, service, emailSender, configuration, evidenceService);
             controller.ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext
@@ -1297,9 +1302,20 @@ namespace ApexERP.Tests
             Assert.DoesNotContain(token!, storedInvitation.Value, StringComparison.Ordinal);
             using (var invitationJson = JsonDocument.Parse(storedInvitation.Value))
             {
-                Assert.Equal("NotConfigured", invitationJson.RootElement.GetProperty("emailDispatchStatus").GetString());
-                Assert.True(invitationJson.RootElement.GetProperty("emailDispatchAttemptedAtUtc").ValueKind == JsonValueKind.Null);
-                Assert.True(invitationJson.RootElement.GetProperty("emailRelayAcceptedAtUtc").ValueKind == JsonValueKind.Null);
+                Assert.Equal("AcceptedBySmtpRelay", invitationJson.RootElement.GetProperty("emailDispatchStatus").GetString());
+                Assert.True(invitationJson.RootElement.GetProperty("emailDispatchAttemptedAtUtc").ValueKind != JsonValueKind.Null);
+                Assert.True(invitationJson.RootElement.GetProperty("emailRelayAcceptedAtUtc").ValueKind != JsonValueKind.Null);
+            }
+            Assert.True(emailSender.WasCalled);
+            Assert.Equal("portal-supplier@example.test", emailSender.LastRecipient);
+            var dispatchAudit = await ctx.AuditLogs.SingleAsync(x =>
+                x.Action == "Procurement.VendorPortalInvitationEmailDispatchRecorded");
+            using (var dispatchJson = JsonDocument.Parse(dispatchAudit.AfterValueJson!))
+            {
+                Assert.Equal("SMTP", dispatchJson.RootElement.GetProperty("provider").GetString());
+                Assert.Equal("AcceptedBySmtpRelay", dispatchJson.RootElement.GetProperty("status").GetString());
+                Assert.False(dispatchJson.RootElement.GetProperty("finalRecipientDeliveryConfirmed").GetBoolean());
+            }
             }
             Assert.Single(await ctx.AuditLogs.Where(x =>
                 x.Action == "Procurement.VendorPortalInvitationEmailDispatchRecorded").ToListAsync());
@@ -6038,6 +6054,21 @@ namespace ApexERP.Tests
             await using var lookup = db.NewContext(companyId, Guid.Empty);
             return await lookup.TenderNotices.Where(x => x.CompanyId == companyId)
                 .Select(x => x.Id).SingleAsync();
+        }
+
+        private sealed class RecordingVendorPortalEmailDeliveryService : IEmailDeliveryService
+        {
+            public bool WasCalled { get; private set; }
+            public string? LastRecipient { get; private set; }
+
+            public Task<bool> SendAsync(string recipient, string subject, string body, CancellationToken ct = default)
+            {
+                WasCalled = true;
+                LastRecipient = recipient;
+                Assert.Contains("https://portal.example.test/vendor-portal", body, StringComparison.Ordinal);
+                Assert.Contains("one-time access token", body, StringComparison.Ordinal);
+                return Task.FromResult(true);
+            }
         }
 
         private sealed class TestProcurementAuthorityEvidenceVerifier : IProcurementAuthorityEvidenceVerifier
