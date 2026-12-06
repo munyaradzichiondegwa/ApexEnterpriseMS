@@ -66,7 +66,7 @@ describe("procurement lifecycle action definitions", () => {
     expect(getLifecycleActionSourceEventType("pmuEvaluationRoute")).toBeNull();
     expect(getLifecycleActionSourceEventType("procurementFileRegistration")).toBeNull();
     expect(getLifecycleActionSourceEventType("reviewProcurementFile")).toBe("ProcurementFileProposed");
-    expect(getLifecycleActionSourceEventType("evaluationReportAttestation")).toBeNull();
+    expect(getLifecycleActionSourceEventType("evaluationReportAttestation")).toBe("ProcurementFileProposed");
     expect(getLifecycleActionSourceEventType("reviewEvaluationReportAttestation")).toBe("EvaluationReportAttested");
     expect(getLifecycleActionSourceEventType("openingMinutesRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("informationRequest")).toBeNull();
@@ -81,6 +81,17 @@ describe("buildLifecycleActionRequest", () => {
     const result = buildLifecycleActionRequest("proposedAward", '{"noticeReference":"N-1"}', "", "retry-key");
     expect(result.endpoint).toBe("proposed-award-notice");
     expect(result.payload).toMatchObject({ noticeReference: "N-1", idempotencyKey: "retry-key" });
+  });
+
+  it("binds evaluation-report attestation to the selected Section 69 file version", () => {
+    const result = buildLifecycleActionRequest(
+      "evaluationReportAttestation",
+      '{"criteriaVersion":"CRITERIA-V1","recommendedVendorId":"vendor-1"}',
+      "file-proposal/123",
+      "attestation-key",
+    );
+    expect(result.endpoint).toBe("evaluation-report/attestation");
+    expect(result.payload.fileProposalEventId).toBe("file-proposal/123");
   });
 
   it("binds evaluation-report review to the attestation event", () => {
