@@ -79,7 +79,7 @@ namespace ApexERP.API.Controllers
     public record ReviewExpectedCashSourceRegisterAttestationRequest(bool Accepted, string? ReviewNote);
 
     public record CommitRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, bool AllowOverride, string? OverrideReason = null);
-    public record AdjustCommitmentRequest(Guid CommitmentId, decimal AmountDelta, string Reason, string AuthorityEvidenceReference, string IdempotencyKey);
+    public record AdjustCommitmentRequest(Guid CommitmentId, decimal AmountDelta, string Reason, string AuthorityEvidenceReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record SubmitBudgetOverrideApprovalRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, string Reason);
     public record CreateTenderRequest(string Title, string? Specifications, DateTime SubmissionDeadline,
         DateOnly GazettePublicationDate, string ProcurementScope, DateTime OpeningDateTime,
@@ -104,13 +104,13 @@ namespace ApexERP.API.Controllers
         string RetentionScheduleReference, string StorageEvidenceReference, string StorageProviderCode, string IdempotencyKey);
     public record RecordProcurementRetentionScheduleRequest(string ScheduleReference, string DocumentType,
         int RetentionDays, DateOnly EffectiveFrom, DateOnly? EffectiveTo,
-        string LegalAuthorityReference, string AuthorityEvidenceReference, string IdempotencyKey);
+        string LegalAuthorityReference, string AuthorityEvidenceReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record PlaceProcurementLegalHoldRequest(string HoldReference, string Reason,
-        string AuthorityEvidenceReference, string? DocumentReference, string IdempotencyKey);
+        string AuthorityEvidenceReference, string? DocumentReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record ReleaseProcurementLegalHoldRequest(string ReleaseReason,
         string AuthorityEvidenceReference, string IdempotencyKey);
     public record ReviewProcurementFileRequest(Guid ProposalEventId, bool Accepted,
-        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
     public record ScoreBidRequest(decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
     public record AwardTenderRequest(Guid WinningVendorId, string Justification);
@@ -1252,7 +1252,7 @@ namespace ApexERP.API.Controllers
             {
                 return Ok(await _procurementLifecycle.RecordProcurementRetentionScheduleAsync(CompanyId, id,
                     req.ScheduleReference, req.DocumentType, req.RetentionDays, req.EffectiveFrom, req.EffectiveTo,
-                    req.LegalAuthorityReference, req.AuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+                    req.LegalAuthorityReference, req.AuthorityEvidenceReference, UserId, req.IdempotencyKey, ct, req.AuthorityVerifierProviderCode));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
@@ -1266,7 +1266,7 @@ namespace ApexERP.API.Controllers
             {
                 return Ok(await _procurementLifecycle.PlaceProcurementLegalHoldAsync(CompanyId, id,
                     req.HoldReference, req.Reason, req.AuthorityEvidenceReference, req.DocumentReference,
-                    UserId, req.IdempotencyKey, ct));
+                    UserId, req.IdempotencyKey, ct, req.AuthorityVerifierProviderCode));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
@@ -1280,7 +1280,7 @@ namespace ApexERP.API.Controllers
             {
                 return Ok(await _procurementLifecycle.ReleaseProcurementLegalHoldAsync(CompanyId, id,
                     holdReference, req.ReleaseReason, req.AuthorityEvidenceReference, UserId,
-                    req.IdempotencyKey, ct));
+                    req.IdempotencyKey, ct, req.AuthorityVerifierProviderCode));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
@@ -1348,7 +1348,7 @@ namespace ApexERP.API.Controllers
             {
                 return Ok(await _procurementLifecycle.ReviewProcurementFileAsync(CompanyId, id,
                     proposalEventId, req.Accepted, req.ReviewReason, req.ReviewerAuthorityEvidenceReference,
-                    UserId, req.IdempotencyKey, ct));
+                    UserId, req.IdempotencyKey, ct, req.AuthorityVerifierProviderCode));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
