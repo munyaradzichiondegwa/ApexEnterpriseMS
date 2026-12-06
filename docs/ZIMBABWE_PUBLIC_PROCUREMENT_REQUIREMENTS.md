@@ -54,12 +54,12 @@
 
 ## Remaining implementation and acceptance work
 
-1. Complete the prequalification application, evaluation and decision workflow; the 15-working-day calculator alone is not a complete workflow.
+1. Maintain and verify the implemented prequalification workflow: Gazette-anchored notice, 15-working-day application period, tender-scoped application capture, deadline and duplicate controls, independent reasoned decisions, immutable register, idempotency and the bid-eligibility gate. The workflow remains staff-mediated; a public vendor portal is separate.
 2. Add an approved procurement-method catalogue and versioned PRAZ standard-bidding-document register, including method-specific statutory deadline rules.
-3. Add a signed, criteria-versioned evaluation report and verified arithmetic/currency-correction record.
+3. Strengthen the evaluation-report control beyond the current Section 69 file-register gate. The register currently verifies retained bytes and digest and records an independent review attestation; it does not itself parse the report, reconcile every eligible bid/score against the locked criteria, or cryptographically validate a signature. Add structured report data, deterministic reconciliation, snapshot binding and a trusted signature verifier before treating this as fully implemented.
 4. Replace manual notification attestations with a configured, monitored delivery provider; keep delivery receipts and retry/dead-letter evidence.
 5. Add cryptographic signature and witness-appointment verification only against an approved trust/PKI provider and legal policy.
-6. Complete guided, accessible field-by-field operational forms and the separate public bidder portal.
+6. Complete guided, accessible field-by-field operational forms and the separate public bidder portal. The internal bid-capture endpoint is staff-only and now has its own `public-sector.tenders.bids.submit` permission, separate from award authority.
 7. Integrate PRAZ e-GP only against the Authority's approved interface, sandbox, credentials and certification process.
 8. Complete external statutory signatory/delegation and performance-security issuer verification; obtain legal/PRAZ confirmation of method, challenge, variation and committee rules.
 9. Configure external DMS deletion, immutable object versions, WAL/backup expiry and secure-erasure verification for the actual production providers.
