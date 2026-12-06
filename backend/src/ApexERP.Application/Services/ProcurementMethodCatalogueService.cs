@@ -13,7 +13,7 @@ public sealed record ProcurementMethodDocumentVersion(
     string LegalAuthorityReference, string SourceEvidenceReference,
     DateOnly EffectiveFrom, DateOnly? EffectiveTo, string Status,
     Guid CreatedBy, DateTime CreatedAtUtc, Guid? ApprovedBy, DateTime? ApprovedAtUtc,
-    string IdempotencyKey);
+    string IdempotencyKey, string? ApprovalEvidenceReference = null);
 
 public sealed class ProcurementMethodCatalogueService
 {
@@ -119,9 +119,10 @@ public sealed class ProcurementMethodCatalogueService
             var current = Deserialize(row);
             if (current.Status != "Draft")
             {
-                if (current.Status == "Approved" && current.ApprovedBy == actorId)
+                if (current.Status == "Approved" && current.ApprovedBy == actorId &&
+                    string.Equals(current.ApprovalEvidenceReference, approvalEvidenceReference.Trim(), StringComparison.Ordinal))
                     return current;
-                throw new InvalidOperationException("Only a draft procurement method/document version can be approved.");
+                throw new InvalidOperationException("The procurement method/document version is already decided; a replay must use the same approver and exact approval evidence.");
             }
             if (current.CreatedBy == actorId)
                 throw new InvalidOperationException("The drafter cannot approve their own procurement method or standard bidding document.");
@@ -131,7 +132,7 @@ public sealed class ProcurementMethodCatalogueService
             if (current.EffectiveTo.HasValue && current.EffectiveTo.Value < today)
                 throw new InvalidOperationException("An expired standard bidding document cannot be approved for current use.");
 
-            var approved = current with { Status = "Approved", ApprovedBy = actorId, ApprovedAtUtc = _utcNow().ToUniversalTime() };
+            var approved = current with { Status = "Approved", ApprovedBy = actorId, ApprovedAtUtc = _utcNow().ToUniversalTime(), ApprovalEvidenceReference = approvalEvidenceReference.Trim() };
             row.Value = JsonSerializer.Serialize(approved, JsonOptions);
             _audit.Record(companyId, actorId, "Procurement.MethodDocumentApproved",
                 "PublicSector", nameof(CompanySetting), row.Id, current,
