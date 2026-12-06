@@ -1240,7 +1240,21 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.PublicSectorTendersAward)]
         public async Task<IActionResult> GetProcurementFileRegister(Guid id, CancellationToken ct)
         {
-            try { return Ok(await _procurementLifecycle.GetProcurementFileRegisterAsync(CompanyId, id, ct)); }
+            try
+            {
+                var entries = await _procurementLifecycle.GetProcurementFileRegisterAsync(CompanyId, id, ct);
+                // The endpoint's base award permission is not sufficient to disclose protected
+                // procurement records. Classification is enforced server-side on every read.
+                var visible = entries.Where(entry => entry.Confidentiality switch
+                {
+                    "Public" => true,
+                    "CommercialInConfidence" => HasPermission(Permissions.PublicSectorProcurementFilesCommercialRead),
+                    "Confidential" => HasPermission(Permissions.PublicSectorProcurementFilesConfidentialRead),
+                    "HighlyConfidential" => HasPermission(Permissions.PublicSectorProcurementFilesHighlyConfidentialRead),
+                    _ => false
+                }).ToList();
+                return Ok(visible);
+            }
             catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
 
