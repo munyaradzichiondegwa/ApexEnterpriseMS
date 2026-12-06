@@ -2192,6 +2192,9 @@ public sealed class ProcurementLifecycleService
         return _db.InTransactionAsync(async token =>
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            // Invoice certification is company-wide, not tender-scoped: two tenders must not
+            // be able to certify the same posted AP invoice concurrently.
+            await _db.AcquireTransactionLockAsync($"procurement-ap-invoice-certification:{companyId:N}:{apInvoiceId:N}", token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var proposal = events.SingleOrDefault(x => x.Id == proposalEventId &&
                 x.EventType == "ProcurementPaymentMilestoneProposed")
