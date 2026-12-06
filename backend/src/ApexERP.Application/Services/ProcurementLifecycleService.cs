@@ -431,7 +431,7 @@ public sealed class ProcurementLifecycleService
         if (string.IsNullOrWhiteSpace(appointmentReference) || !IsSha256(appointmentDocumentSha256) ||
             appointmentDate == default || string.IsNullOrWhiteSpace(appointingOfficerAuthorityEvidenceReference) ||
             actorId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey) || members == null)
-            throw new InvalidOperationException("The appointment reference, signed appointment digest, date, appointing-officer authority evidence, member roster and idempotency key are required.");
+            throw new InvalidOperationException("The appointment reference, appointment-document SHA-256 digest, date, appointing-officer authority evidence, member roster and idempotency key are required.");
 
         return _db.InTransactionAsync(async token =>
         {
