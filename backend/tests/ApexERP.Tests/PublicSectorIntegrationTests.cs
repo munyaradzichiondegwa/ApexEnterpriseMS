@@ -348,6 +348,7 @@ namespace ApexERP.Tests
             var tenderDeadline = DateTime.UtcNow.AddMinutes(-5);
             var scheduledOpening = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(2)).AddMinutes(-1);
             var tenderId = Guid.NewGuid();
+            var expiredReportTenderId = Guid.NewGuid();
             var bidId = Guid.NewGuid();
             var secondBidId = Guid.NewGuid();
             var approverRoleId = Guid.NewGuid();
@@ -395,6 +396,12 @@ namespace ApexERP.Tests
                 {
                     Id = tenderId, CompanyId = companyId, TenderNo = "TND-2026-TEST",
                     Title = "Network equipment", SubmissionDeadline = tenderDeadline,
+                    Status = TenderStatus.Open
+                });
+                seed.TenderNotices.Add(new TenderNotice
+                {
+                    Id = expiredReportTenderId, CompanyId = companyId, TenderNo = "TND-2026-EXPIRED-REPORT",
+                    Title = "Expired evaluation report retention isolation", SubmissionDeadline = DateTime.UtcNow.AddDays(10),
                     Status = TenderStatus.Open
                 });
                 var tenderSchedule = new TenderProcurementScheduleDocument(
@@ -743,25 +750,27 @@ namespace ApexERP.Tests
                 companyId, tenderId, evaluationReport.ProposalEventId, new string('e', 64)));
 
             // An accepted file is not sufficient once its approved retention period has expired.
+            // Isolate the expired record on a separate tender so it cannot invalidate the live
+            // evaluation-report register for the award-path scenario below.
             var expiredReportDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-400));
             const string expiredReportSchedule = "RETENTION-SCHEDULE/EVALUATION/EXPIRED";
-            await committeeLifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
+            await committeeLifecycle.RecordProcurementRetentionScheduleAsync(companyId, expiredReportTenderId,
                 expiredReportSchedule, "EvaluationReport", 365, expiredReportDate, null,
                 "PUBLIC RECORDS AND ARCHIVES ACT / APPROVED EVALUATION RECORDS SCHEDULE",
                 "AUTH/RECORDS/EVALUATION-SCHEDULE-EXPIRED", submitterId,
                 "evaluation-report-retention-expired", default, "TEST-AUTHORITY");
-            var expiredEvaluationReport = await committeeLifecycle.ProposeProcurementFileAsync(companyId, tenderId,
-                "EvaluationReport", "TND-2026-TEST/EXPIRED-EVALUATION-REPORT",
+            var expiredEvaluationReport = await committeeLifecycle.ProposeProcurementFileAsync(companyId, expiredReportTenderId,
+                "EvaluationReport", "TND-2026-EXPIRED-REPORT/EVALUATION-REPORT",
                 "Expired retained evaluation report", 1, new string('a', 64), expiredReportDate,
                 "Confidential", expiredReportSchedule, "DMS/EVALUATION-REPORT/EXPIRED", submitterId,
                 "evaluation-report-proposal-expired", default, "TEST-DMS");
-            await committeeLifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+            await committeeLifecycle.ReviewProcurementFileAsync(companyId, expiredReportTenderId,
                 expiredEvaluationReport.ProposalEventId, true,
                 "File bytes and historical contents verified; retention period has elapsed.",
                 "AUTH/EVALUATION-REPORT/EXPIRED-REVIEW", accountingOfficerId,
                 "evaluation-report-review-expired", default, "TEST-AUTHORITY");
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                committeeLifecycle.SubmitEvaluationReportAttestationAsync(companyId, tenderId,
+                committeeLifecycle.SubmitEvaluationReportAttestationAsync(companyId, expiredReportTenderId,
                     expiredEvaluationReport.ProposalEventId, "CRITERIA-V1", "CRITERIA/EVIDENCE/V1",
                     "RESPONSIVENESS/ASSESSMENT/V1", "ARITHMETIC/RECONCILIATION/V1",
                     "CURRENCY/CONVERSION/V1", "SIGNATURE/EVIDENCE/EXPIRED", vendorId,
