@@ -3543,6 +3543,9 @@ namespace ApexERP.Tests
                 cancellationReviewerId, "award-cancel-001");
             Assert.Equal("TenderAwardCancelled", cancelled.EventType);
             Assert.NotEqual(award.ActorId, cancelled.ActorId);
+            var persistedTender = await ctx.TenderNotices.SingleAsync(x => x.Id == tenderId);
+            Assert.Equal(TenderStatus.Cancelled, persistedTender.Status);
+            Assert.Equal(winningVendorId, persistedTender.AwardedVendorId);
 
             var retry = await lifecycle.CancelTenderAwardAsync(companyId, tenderId,
                 "Material evaluation error", "AUTHORITY-CANCEL-001",
