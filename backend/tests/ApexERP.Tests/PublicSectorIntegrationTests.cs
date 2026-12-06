@@ -495,9 +495,36 @@ namespace ApexERP.Tests
             Assert.Equal(approvalRequest.Id, repeatedApprovalRequest.Id);
             Assert.Single(await ctx.WorkflowRequests.Where(x => x.CompanyId == companyId &&
                 x.RequestType == "TenderAward" && x.ReferenceId == bidId).ToListAsync());
+            await approvalService.DecideAsync(companyId, approvalRequest.Id, approverId, false,
+                "The evaluation report omitted the mandatory local-content verification evidence.");
+            var rejectedWorkflow = await ctx.WorkflowRequests.Include(x => x.Approvals)
+                .SingleAsync(x => x.Id == approvalRequest.Id);
+            Assert.Equal(WorkflowStatus.Rejected, rejectedWorkflow.Status);
+            Assert.Contains(rejectedWorkflow.Approvals, x => !x.Approved);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ResubmitRejectedAwardForApprovalAsync(companyId, tenderId, vendorId,
+                    Guid.NewGuid(), submitterId, "Attempt to reference an unrelated workflow."));
+            var resubmissionReason = "Completed independent local-content verification and attached the signed assessment.";
+            var resubmittedWorkflow = await service.ResubmitRejectedAwardForApprovalAsync(
+                companyId, tenderId, vendorId, approvalRequest.Id, submitterId, resubmissionReason);
+            Assert.Equal(WorkflowStatus.Pending, resubmittedWorkflow.Status);
+            Assert.Contains(approvalRequest.Id.ToString("D"), resubmittedWorkflow.Notes);
+            Assert.Contains(resubmissionReason, resubmittedWorkflow.Notes);
+            var repeatedResubmission = await service.ResubmitRejectedAwardForApprovalAsync(
+                companyId, tenderId, vendorId, approvalRequest.Id, submitterId, resubmissionReason);
+            Assert.Equal(resubmittedWorkflow.Id, repeatedResubmission.Id);
+            var preservedRejectedWorkflow = await ctx.WorkflowRequests.Include(x => x.Approvals)
+                .SingleAsync(x => x.Id == approvalRequest.Id);
+            Assert.Equal(WorkflowStatus.Rejected, preservedRejectedWorkflow.Status);
+            Assert.Single(preservedRejectedWorkflow.Approvals);
+            Assert.Equal(2, await ctx.WorkflowRequests.CountAsync(x => x.CompanyId == companyId &&
+                x.RequestType == "TenderAward" && x.ReferenceId == bidId));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.AwardAsync(companyId, tenderId, vendorId, "Award must not bypass approval."));
-            await approvalService.DecideAsync(companyId, approvalRequest.Id, approverId, true, "Reviewed evaluation matrix and eligibility.");
+            await approvalService.DecideAsync(companyId, resubmittedWorkflow.Id, approverId, true,
+                "Corrected evaluation evidence independently verified and accepted.");
             var awarded = await service.AwardAsync(companyId, tenderId, vendorId, "Highest evaluated compliant bid.");
             Assert.Equal(TenderStatus.Awarded, awarded.Status);
             Assert.Equal(vendorId, awarded.AwardedVendorId);
