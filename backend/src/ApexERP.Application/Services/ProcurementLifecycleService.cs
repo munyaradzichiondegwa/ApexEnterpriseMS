@@ -1886,6 +1886,13 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("There is no effective publication record to correct.");
             if (latestEffectivePublication.Id != supersededPublicationEventId)
                 throw new InvalidOperationException("Only the latest approved effective publication record may be superseded.");
+            var unresolvedCorrection = events.Any(x =>
+                x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+                JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(x.PayloadJson, JsonOptions)?.SupersedesPublicationEventId == supersededPublicationEventId &&
+                !events.Any(r => r.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                    JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.CorrectionEventId == x.Id));
+            if (unresolvedCorrection)
+                throw new InvalidOperationException("An independent determination is already outstanding for this publication record.");
             var priorReviewEvent = events.LastOrDefault(x =>
                 x.EventType == "ProcurementAwardPublicationReviewed" &&
                 JsonSerializer.Deserialize<AwardPublicationReviewPayload>(x.PayloadJson, JsonOptions)?.PublicationEventId == latestEffectivePublication.Id);
@@ -1932,6 +1939,14 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The proposed award-publication correction was not found.");
             var payload = JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(correction.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The correction payload is invalid.");
+            var currentlyEffectivePublication = events.LastOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationRecorded" ||
+                (x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+                 events.Any(r => r.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                     JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.CorrectionEventId == x.Id &&
+                     JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.Accepted == true)));
+            if (currentlyEffectivePublication?.Id != payload.SupersedesPublicationEventId)
+                throw new InvalidOperationException("This correction no longer targets the currently effective publication record.");
             var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
                 ?? throw new InvalidOperationException("The immutable award decision is missing.");
             if (reviewerId == correction.ActorId || reviewerId == award.ActorId)
