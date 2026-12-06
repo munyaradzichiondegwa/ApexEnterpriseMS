@@ -977,6 +977,51 @@ public sealed class ProcurementLifecycleService
         }, ct);
     }
 
+    /// <summary>Records a separately evidenced manual issuer-contact attestation. This is not an API/PKI integration.</summary>
+    public Task<ProcurementLifecycleEvent> RecordPerformanceSecurityIssuerVerificationAsync(
+        Guid companyId, Guid tenderNoticeId, Guid contractDraftEventId,
+        string instrumentReference, string issuingInstitution, string verificationChannel,
+        string issuerContact, string confirmationEvidenceReference, Guid verifierId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (contractDraftEventId == Guid.Empty || string.IsNullOrWhiteSpace(instrumentReference) ||
+            string.IsNullOrWhiteSpace(issuingInstitution) || string.IsNullOrWhiteSpace(verificationChannel) ||
+            string.IsNullOrWhiteSpace(issuerContact) || string.IsNullOrWhiteSpace(confirmationEvidenceReference) ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("Issuer, instrument, verification channel, issuer contact, confirmation evidence and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var draftEvent = events.SingleOrDefault(x =>
+                x.Id == contractDraftEventId && x.EventType == "ProcurementContractDraftRecorded")
+                ?? throw new InvalidOperationException("The contract draft event was not found.");
+            var securityEvent = events.FirstOrDefault(x => x.EventType == "PerformanceSecurityVerified" &&
+                JsonSerializer.Deserialize<PerformanceSecurityPayload>(x.PayloadJson, JsonOptions)?.ContractDraftEventId == contractDraftEventId)
+                ?? throw new InvalidOperationException("Performance security evidence must be recorded before issuer confirmation.");
+            var security = JsonSerializer.Deserialize<PerformanceSecurityPayload>(securityEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The performance security evidence is invalid.");
+            if (securityEvent.ActorId == verifierId || draftEvent.ActorId == verifierId)
+                throw new InvalidOperationException("The contract preparer and performance-security evidence reviewer cannot attest issuer confirmation.");
+            if (!string.Equals(security.InstrumentReference, instrumentReference.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(security.IssuingInstitution, issuingInstitution.Trim(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Issuer confirmation must match the recorded instrument and issuing institution.");
+            if (security.ExpiryDate < DateOnly.FromDateTime(_utcNow().Date))
+                throw new InvalidOperationException("Expired performance security cannot receive issuer confirmation.");
+            var prior = events.FirstOrDefault(x => x.EventType == "PerformanceSecurityIssuerVerificationAttested" &&
+                JsonSerializer.Deserialize<PerformanceSecurityIssuerVerificationPayload>(x.PayloadJson, JsonOptions)?.ContractDraftEventId == contractDraftEventId);
+            var payload = new PerformanceSecurityIssuerVerificationPayload(1, contractDraftEventId,
+                securityEvent.Id, instrumentReference.Trim(), issuingInstitution.Trim(),
+                verificationChannel.Trim(), issuerContact.Trim(), confirmationEvidenceReference.Trim(),
+                "ManualIssuerContactAttestation", "ManuallyConfirmedByAuthorisedOfficer");
+            if (prior != null && prior.IdempotencyKey != idempotencyKey)
+                throw new InvalidOperationException("Issuer confirmation is already recorded for this contract version.");
+            return await AppendEventAsync(companyId, tenderNoticeId,
+                "PerformanceSecurityIssuerVerificationAttested", payload, verifierId, idempotencyKey, token);
+        }, ct);
+    }
+
     /// <summary>Executes a contract only after every lifecycle gate has been re-read in the
     /// same transaction. Signatory and provider evidence are recorded attestations, not a
     /// claim that a legally binding electronic-signature integration exists.</summary>
@@ -1050,13 +1095,22 @@ public sealed class ProcurementLifecycleService
             var security = events.Where(x => x.EventType == "PerformanceSecurityVerified")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PerformanceSecurityPayload>(x.PayloadJson, JsonOptions)))
                 .FirstOrDefault(x => x.Payload?.ContractDraftEventId == contractDraftEventId);
-            if (security.Payload == null ||
+            var issuerConfirmation = events.Where(x => x.EventType == "PerformanceSecurityIssuerVerificationAttested")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PerformanceSecurityIssuerVerificationPayload>(x.PayloadJson, JsonOptions)))
+                .FirstOrDefault(x => x.Payload?.ContractDraftEventId == contractDraftEventId &&
+                    x.Payload.SecurityEvidenceEventId == security.Event?.Id);
+            if (security.Payload == null || issuerConfirmation.Payload == null ||
                 !string.Equals(security.Payload.VerificationMode, "ManualEvidenceAttestation", StringComparison.Ordinal) ||
                 !string.Equals(security.Payload.IssuerVerificationStatus, "NotIndependentlyConfirmed", StringComparison.Ordinal) ||
+                !string.Equals(issuerConfirmation.Payload.VerificationMode, "ManualIssuerContactAttestation", StringComparison.Ordinal) ||
+                !string.Equals(issuerConfirmation.Payload.IssuerVerificationStatus, "ManuallyConfirmedByAuthorisedOfficer", StringComparison.Ordinal) ||
                 security.Payload.ExpiryDate < DateOnly.FromDateTime(_utcNow().Date) ||
                 (security.Event.ActorId == actorId && !replayingExecution) ||
-                security.Event.ActorId == draftEvent.ActorId)
-                throw new InvalidOperationException("Independently verified performance security is required; the preparer, verifier and executing officer must be separate actors.");
+                security.Event.ActorId == draftEvent.ActorId ||
+                issuerConfirmation.Event.ActorId == draftEvent.ActorId ||
+                issuerConfirmation.Event.ActorId == security.Event.ActorId ||
+                (issuerConfirmation.Event.ActorId == actorId && !replayingExecution))
+                throw new InvalidOperationException("A separate, evidenced issuer-contact confirmation is required; the preparer, evidence reviewer, issuer verifier and executing officer must be separate actors.");
             var payload = new ContractExecutedPayload(1, contractDraftEventId,
                 draft.ContractReference, draft.ContractVersion, draft.WinningBidId, draft.WinningVendorId,
                 executedDocumentSha256.Trim().ToLowerInvariant(), signedContractEvidenceReference.Trim(),
@@ -2686,6 +2740,10 @@ public sealed class ProcurementLifecycleService
         string InstrumentType, string InstrumentReference, string IssuingInstitution, decimal SecuredAmount,
         string Currency, DateOnly ExpiryDate, string EvidenceReference,
         string VerificationMode, string IssuerVerificationStatus);
+    private sealed record PerformanceSecurityIssuerVerificationPayload(int SchemaVersion,
+        Guid ContractDraftEventId, Guid SecurityEvidenceEventId, string InstrumentReference,
+        string IssuingInstitution, string VerificationChannel, string IssuerContact,
+        string ConfirmationEvidenceReference, string VerificationMode, string IssuerVerificationStatus);
     private sealed record ContractExecutedPayload(int SchemaVersion, Guid ContractDraftEventId,
         string ContractReference, int ContractVersion, Guid WinningBidId, Guid WinningVendorId,
         string ExecutedDocumentSha256, string SignedContractEvidenceReference, string SignatoryName,
