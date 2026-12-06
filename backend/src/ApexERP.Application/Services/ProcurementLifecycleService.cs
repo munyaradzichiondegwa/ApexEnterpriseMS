@@ -2076,12 +2076,21 @@ public sealed class ProcurementLifecycleService
             var idempotencyKey = $"tender-award-finalised:{winningBidId:N}";
             var awardAlreadyRecorded = existingEvents.Any(x =>
                 x.EventType == "TenderAwardFinalised" && x.IdempotencyKey == idempotencyKey);
+            // These are the explicitly permitted pre-award evidence events. All other
+            // lifecycle actions (proposed-award notice, standstill, challenges, contract,
+            // performance security, publication and payment milestones) remain post-award.
+            // The Section 69 file register and prequalification records must be allowed here:
+            // an award cannot be finalised without its accepted evaluation report, and the
+            // tender may require prequalification before bids are eligible.
             var onlyPermittedPreAwardEvents = existingEvents.All(x =>
                 x.EventType is "TenderOpeningMinutesRequested" or "TenderOpeningMinutesFulfilled" or
                     "ProcurementEvaluationCommitteeAppointed" or "ProcurementEvaluationCommitteeAppointmentAmended" or
-                    "ProcurementEvaluationCommitteeMemberRecused" or "ProcurementPmuEvaluationRouteRecorded");
+                    "ProcurementEvaluationCommitteeMemberRecused" or "ProcurementPmuEvaluationRouteRecorded" or
+                    "PrequalificationNoticeIssued" or "PrequalificationApplicationSubmitted" or
+                    "PrequalificationApplicationDetermined" or "ProcurementRetentionScheduleRecorded" or
+                    "ProcurementFileProposed" or "ProcurementFileReviewed");
             if (existingEvents.Count > 0 && !awardAlreadyRecorded && !onlyPermittedPreAwardEvents)
-                throw new InvalidOperationException("Tender award finalisation must precede all post-award procurement lifecycle events; only public-opening minutes requests may precede it.");
+                throw new InvalidOperationException("Tender award finalisation must follow all required pre-award evidence events; a post-award lifecycle event cannot precede award finalisation.");
 
             var payload = new TenderAwardFinalisedPayload(1, winningBidId, winningVendorId,
                 approvalWorkflowId, awardJustification.Trim());
