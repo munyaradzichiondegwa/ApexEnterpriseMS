@@ -293,7 +293,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
-            createChangeOrderProposal: false, reviewContractPoLink: false);
+            createChangeOrderProposal: false, reviewContractPoLink: false, createAmendment: false);
 
         var tenantId = await scenario.Context.Companies.Where(x => x.Id == scenario.CompanyId)
             .Select(x => x.TenantId).SingleAsync() ?? throw new InvalidOperationException("Tenant missing.");
