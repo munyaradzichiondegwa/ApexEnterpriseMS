@@ -2691,6 +2691,8 @@ public sealed class ProcurementLifecycleService
         return _db.InTransactionAsync(async token =>
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The procurement-file reviewer must be an active user of the procuring company.");
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var proposal = events.SingleOrDefault(x => x.Id == proposalEventId &&
                 x.EventType == "ProcurementPaymentMilestoneProposed")
@@ -3028,6 +3030,8 @@ public sealed class ProcurementLifecycleService
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             if (!await _db.TenderNotices.AnyAsync(x => x.CompanyId == companyId && x.Id == tenderNoticeId, token))
                 throw new InvalidOperationException("Tender notice not found.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The procurement-file submitter must be an active user of the procuring company.");
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var payload = new ProcurementFileProposalPayload(1, documentType.Trim(), documentReference.Trim(),
                 title.Trim(), versionNumber, sha256.ToLowerInvariant(), documentDate, confidentiality.Trim(),
@@ -3060,6 +3064,9 @@ public sealed class ProcurementLifecycleService
             if (proposals.Any(x => !events.Any(r => r.EventType == "ProcurementFileReviewed" &&
                     JsonSerializer.Deserialize<ProcurementFileReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id)))
                 throw new InvalidOperationException("An earlier file registration is still awaiting independent review.");
+            _audit.Record(companyId, actorId, "Procurement.FileRegistrationProposed", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { payload.DocumentType, payload.DocumentReference, payload.VersionNumber, payload.Sha256 });
             var proposal = await AppendEventAsync(companyId, tenderNoticeId, "ProcurementFileProposed",
                 payload, actorId, idempotencyKey, token);
             return new ProcurementFileRegisterResult(proposal.Id, documentType.Trim(), documentReference.Trim(),
