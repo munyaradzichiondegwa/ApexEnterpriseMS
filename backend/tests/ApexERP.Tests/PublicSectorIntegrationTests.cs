@@ -5085,6 +5085,19 @@ namespace ApexERP.Tests
             }
 
             await using var ctx = db.NewContext(companyId, proposerId);
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx),
+                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() });
+            await lifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
+                "RETENTION-SCHEDULE/PROCUREMENT/2026", "BiddingDocument", 3650,
+                today, null, "PUBLIC RECORDS AND ARCHIVES ACT / APPROVED RECORDS SCHEDULE",
+                "AUTH/RECORDS/SCHEDULE-2026", proposerId, "sec69-retention-schedule");
+            var noStorageAdapter = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                noStorageAdapter.ProposeProcurementFileAsync(companyId, tenderId,
+                    "BiddingDocument", "TND-2026-SEC69/NO-DMS", "Must fail without DMS verification", 1,
+                    new string('d', 64), today, "CommercialInConfidence",
+                    "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/NO-DMS",
+                    proposerId, "sec69-no-storage-adapter"));
             
             var first = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
                 "BiddingDocument", "TND-2026-SEC69/BD-001", "Issued bidding document", 1,
