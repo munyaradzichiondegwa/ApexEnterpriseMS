@@ -2602,6 +2602,8 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("A prequalification notice must be recorded before applications are accepted.");
             var notice = JsonSerializer.Deserialize<PrequalificationNoticePayload>(noticeEvent.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The prequalification notice event is invalid.");
+            if (submittedAt < noticeEvent.EventAtUtc)
+                throw new InvalidOperationException("A prequalification application cannot predate the recorded notice issue event.");
             if (DateOnly.FromDateTime(submittedAt.AddHours(2)) > notice.ApplicationDeadline)
                 throw new InvalidOperationException("The prequalification application was received after the statutory 15-working-day deadline.");
             if (!await _db.Vendors.AnyAsync(x => x.CompanyId == companyId && x.Id == vendorId, token))
