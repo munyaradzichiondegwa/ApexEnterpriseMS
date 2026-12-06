@@ -5184,6 +5184,94 @@ namespace ApexERP.Tests
                 x => Assert.Equal(64, x.EventHash.Length));
         }
 
+        [PostgresFact]
+        public async Task First_party_procurement_evidence_verifiers_and_disposal_preserve_a_tamper_evident_tombstone()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var tenderId = Guid.NewGuid();
+            var roleId = Guid.NewGuid();
+            var proposerId = Guid.NewGuid();
+            var reviewerId = Guid.NewGuid();
+            var documentBytes = Encoding.UTF8.GetBytes("retained procurement document bytes");
+            var documentHash = Convert.ToHexString(SHA256.HashData(documentBytes));
+            var documentEvidenceId = Guid.NewGuid();
+            var scheduleEvidenceId = Guid.NewGuid();
+            var reviewEvidenceId = Guid.NewGuid();
+            var disposalEvidenceId = Guid.NewGuid();
+            var documentDate = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2).AddDays(-10));
+
+            AuditEvidenceReference Evidence(Guid id, string description, byte[] bytes, Guid uploader) => new()
+            {
+                Id = id, CompanyId = companyId, EntityType = nameof(TenderNotice), EntityId = tenderId,
+                FileName = id.ToString("N") + ".pdf", ContentType = "application/pdf",
+                SizeBytes = bytes.LongLength, Sha256 = Convert.ToHexString(SHA256.HashData(bytes)),
+                Content = bytes, Description = description, UploadedBy = uploader, CreatedBy = uploader
+            };
+
+            await using (var seed = db.NewContext(companyId, proposerId))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Procurement Evidence MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD" });
+                seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Records Authority",
+                    PermissionsJson = "[\"public-sector.procurement-evidence.verify\"]" });
+                seed.Users.AddRange(
+                    new User { Id = proposerId, CompanyId = companyId, Email = "first-party-proposer@test.local",
+                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = reviewerId, CompanyId = companyId, Email = "first-party-reviewer@test.local",
+                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
+                seed.TenderNotices.Add(new TenderNotice { Id = tenderId, CompanyId = companyId,
+                    TenderNo = "TND-FIRST-PARTY", Title = "First-party evidence integration",
+                    SubmissionDeadline = DateTime.UtcNow.AddDays(5), Status = TenderStatus.Open, CreatedBy = proposerId });
+                seed.AuditEvidenceReferences.AddRange(
+                    Evidence(documentEvidenceId, "procurement-document:TND-FIRST-PARTY/DOC-1:1", documentBytes, proposerId),
+                    Evidence(scheduleEvidenceId, "procurement-authority:RetentionSchedule.Record", Encoding.UTF8.GetBytes("approved schedule authority"), reviewerId),
+                    Evidence(reviewEvidenceId, "procurement-authority:ProcurementFile.Review", Encoding.UTF8.GetBytes("review authority"), reviewerId),
+                    Evidence(disposalEvidenceId, "procurement-authority:ProcurementFile.Dispose", Encoding.UTF8.GetBytes("disposal authority"), reviewerId));
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, proposerId);
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx),
+                procurementStorageVerifiers: new IProcurementDocumentStorageVerifier[]
+                    { new ApexEvidenceProcurementDocumentStorageVerifier(ctx) },
+                procurementAuthorityVerifiers: new IProcurementAuthorityEvidenceVerifier[]
+                    { new ApexEvidenceProcurementAuthorityVerifier(ctx) });
+
+            await lifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
+                "RETENTION-FIRST-PARTY", "BiddingDocument", 1, documentDate, null,
+                "Approved organisational records schedule", scheduleEvidenceId.ToString("D"),
+                reviewerId, "first-party-schedule", default, ApexEvidenceProcurementAuthorityVerifier.Code);
+
+            var proposed = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                "BiddingDocument", "TND-FIRST-PARTY/DOC-1", "First-party retained file", 1,
+                documentHash, documentDate, "Confidential", "RETENTION-FIRST-PARTY",
+                documentEvidenceId.ToString("D"), proposerId, "first-party-file",
+                default, ApexEvidenceProcurementDocumentStorageVerifier.Code);
+
+            var reviewed = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                proposed.ProposalEventId, true, "Stored bytes and authority independently verified",
+                reviewEvidenceId.ToString("D"), reviewerId, "first-party-review",
+                default, ApexEvidenceProcurementAuthorityVerifier.Code);
+            Assert.Equal("Accepted", reviewed.Status);
+
+            var disposal = await lifecycle.DisposeProcurementFileAsync(companyId, tenderId,
+                proposed.ProposalEventId, "Retention period expired under the approved records schedule",
+                disposalEvidenceId.ToString("D"), reviewerId, "first-party-disposal",
+                default, ApexEvidenceProcurementAuthorityVerifier.Code);
+            Assert.Equal("ProcurementFileDisposed", disposal.EventType);
+
+            var tombstone = await ctx.AuditEvidenceReferences.SingleAsync(x => x.Id == documentEvidenceId);
+            Assert.Empty(tombstone.Content);
+            Assert.Equal(documentBytes.LongLength, tombstone.SizeBytes);
+            Assert.Equal(documentHash, tombstone.Sha256);
+            var register = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
+            Assert.True(Assert.Single(register).Disposed);
+            Assert.False(await lifecycle.IsProcurementFileDisposalPermittedAsync(companyId, tenderId, proposed.ProposalEventId));
+            Assert.All(await lifecycle.GetEventsAsync(companyId, tenderId),
+                e => Assert.Equal(64, e.EventHash.Length));
+        }
+
         private sealed class TestProcurementAuthorityEvidenceVerifier : IProcurementAuthorityEvidenceVerifier
         {
             public string ProviderCode => "TEST-AUTHORITY";
