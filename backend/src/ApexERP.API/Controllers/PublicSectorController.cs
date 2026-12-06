@@ -243,14 +243,15 @@ namespace ApexERP.API.Controllers
         public PublicSectorController(ApexErpDbContext db, PublicSectorService publicSector, TenderService tender,
             AssetVerificationService assetVerification, ApprovalChainService approvalChains,
             ProcurementLifecycleService procurementLifecycle,
-            ProcurementMethodCatalogueService procurementMethodCatalogue,
-            CashFlowStatementService cashFlow, AuditService audit, ZimbabweProcurementCalendarService? procurementCalendar = null)
+            CashFlowStatementService cashFlow, AuditService audit,
+            ZimbabweProcurementCalendarService? procurementCalendar = null,
+            ProcurementMethodCatalogueService? procurementMethodCatalogue = null)
         {
             _db = db;
             _publicSector = publicSector;
             _tender = tender;
             _procurementLifecycle = procurementLifecycle;
-            _procurementMethodCatalogue = procurementMethodCatalogue;
+            _procurementMethodCatalogue = procurementMethodCatalogue ?? new ProcurementMethodCatalogueService(db, audit);
             _procurementCalendar = procurementCalendar ?? new ZimbabweProcurementCalendarService(db, audit);
             _assetVerification = assetVerification;
             _approvalChains = approvalChains;
