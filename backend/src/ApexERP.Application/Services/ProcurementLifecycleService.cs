@@ -55,6 +55,16 @@ public sealed record ProcurementPrequalificationApplication(
     Guid ApplicationEventId, Guid VendorId, string VendorName, string ApplicationReference,
     DateTime SubmittedAtUtc, string EvidenceReference, string Status, Guid SubmittedBy,
     Guid? ReviewedBy, string? DecisionReason);
+public sealed record EvaluationReportBidSnapshot(
+    Guid BidId, Guid VendorId, decimal PriceAmount, DateTime SubmittedAtUtc,
+    decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal TotalScore,
+    decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
+
+public sealed record ProcurementEvaluationReportAttestationResult(
+    Guid AttestationEventId, Guid FileProposalEventId, string ReportSha256,
+    string CriteriaVersion, Guid RecommendedVendorId, int EligibleBidCount,
+    Guid SubmittedBy, Guid? ReviewedBy, bool Accepted, bool SnapshotCurrent);
+
 public sealed record ProcurementPrequalificationRegister(
     Guid NoticeEventId, string NoticeReference, DateOnly GazettePublicationDate,
     DateOnly ApplicationDeadline, int MinimumWorkingDays,
@@ -3831,6 +3841,219 @@ public sealed class ProcurementLifecycleService
             .ThenBy(x => x.VersionNumber).ToList();
     }
 
+    /// <summary>
+    /// Creates a server-derived evaluation snapshot bound to an accepted Section 69 report.
+    /// Scores, weights, bid identities and ranking are read from the database; clients cannot
+    /// submit or alter the scored population. Evidence references identify the criteria,
+    /// responsiveness, arithmetic/currency reconciliation and signed report reviewed by humans.
+    /// </summary>
+    public Task<ProcurementLifecycleEvent> SubmitEvaluationReportAttestationAsync(
+        Guid companyId, Guid tenderNoticeId, Guid fileProposalEventId, string criteriaVersion,
+        string criteriaEvidenceReference, string responsivenessAssessmentEvidenceReference,
+        string arithmeticCorrectionsEvidenceReference, string currencyConversionEvidenceReference,
+        string signatureEvidenceReference, Guid recommendedVendorId, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (fileProposalEventId == Guid.Empty || string.IsNullOrWhiteSpace(criteriaVersion) ||
+            string.IsNullOrWhiteSpace(criteriaEvidenceReference) ||
+            string.IsNullOrWhiteSpace(responsivenessAssessmentEvidenceReference) ||
+            string.IsNullOrWhiteSpace(arithmeticCorrectionsEvidenceReference) ||
+            string.IsNullOrWhiteSpace(currencyConversionEvidenceReference) ||
+            string.IsNullOrWhiteSpace(signatureEvidenceReference) ||
+            recommendedVendorId == Guid.Empty || actorId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The current evaluation report, criteria version/evidence, responsiveness, arithmetic and currency reconciliation evidence, signed-report evidence, recommended vendor, actor and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (tender.Status != TenderStatus.Evaluation)
+                throw new InvalidOperationException("An evaluation report can be attested only while the tender is under evaluation.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The report submitter must be an active user of the procuring company.");
+
+            var file = await GetCurrentAcceptedEvaluationReportFileAsync(
+                companyId, tenderNoticeId, fileProposalEventId, token);
+            var snapshots = await BuildEvaluationReportBidSnapshotAsync(companyId, tenderNoticeId, token);
+            var recommended = snapshots.OrderByDescending(x => x.TotalScore)
+                .ThenBy(x => x.PriceAmount).ThenBy(x => x.SubmittedAtUtc).First();
+            if (recommended.VendorId != recommendedVendorId)
+                throw new InvalidOperationException("The report recommendation must match the highest-ranked eligible bid using the locked score, price and submission-time tie-break rules.");
+
+            var payload = new EvaluationReportAttestationPayload(1, fileProposalEventId,
+                file.Sha256, criteriaVersion.Trim(), criteriaEvidenceReference.Trim(),
+                responsivenessAssessmentEvidenceReference.Trim(), arithmeticCorrectionsEvidenceReference.Trim(),
+                currencyConversionEvidenceReference.Trim(), signatureEvidenceReference.Trim(),
+                recommendedVendorId, snapshots);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var retry = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (retry != null)
+                return await AppendEventAsync(companyId, tenderNoticeId, "EvaluationReportAttested",
+                    payload, actorId, idempotencyKey, token);
+            if (events.Any(x => x.EventType == "EvaluationReportAttested" &&
+                JsonSerializer.Deserialize<EvaluationReportAttestationPayload>(x.PayloadJson, JsonOptions)?.FileProposalEventId == fileProposalEventId))
+                throw new InvalidOperationException("This evaluation-report file version already has a structured attestation. Submit a new Section 69 report version for any correction.");
+            _audit.Record(companyId, actorId, "Procurement.EvaluationReportAttested", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { fileProposalEventId, file.Sha256, CriteriaVersion = payload.CriteriaVersion,
+                    EligibleBidCount = snapshots.Count, RecommendedVendorId = recommendedVendorId });
+            return await AppendEventAsync(companyId, tenderNoticeId, "EvaluationReportAttested",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Independent maker-checker review of the structured report attestation.</summary>
+    public Task<ProcurementLifecycleEvent> ReviewEvaluationReportAttestationAsync(
+        Guid companyId, Guid tenderNoticeId, Guid attestationEventId, bool accepted,
+        string reviewReason, string reviewEvidenceReference, Guid reviewerId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (attestationEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
+            string.IsNullOrWhiteSpace(reviewEvidenceReference) || reviewerId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The report attestation, reasoned review decision, review evidence, independent reviewer and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var attestationEvent = events.SingleOrDefault(x =>
+                x.Id == attestationEventId && x.EventType == "EvaluationReportAttested")
+                ?? throw new InvalidOperationException("The structured evaluation-report attestation was not found.");
+            var attestation = JsonSerializer.Deserialize<EvaluationReportAttestationPayload>(
+                attestationEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The evaluation-report attestation payload is invalid.");
+            var file = await GetCurrentAcceptedEvaluationReportFileAsync(
+                companyId, tenderNoticeId, attestation.FileProposalEventId, token);
+            if (!string.Equals(file.Sha256, attestation.ReportSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The attested report digest no longer matches the accepted Section 69 file version.");
+            if (!await IsEvaluationReportSnapshotCurrentAsync(companyId, tenderNoticeId, attestation, token))
+                throw new InvalidOperationException("The evaluation scores, weights, eligible bid population or ranking changed after report preparation; prepare a new report version.");
+            if (reviewerId == attestationEvent.ActorId)
+                throw new InvalidOperationException("The evaluation-report submitter cannot review their own report.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == reviewerId && x.IsActive, token))
+                throw new InvalidOperationException("The evaluation-report reviewer must be an active user of the procuring company.");
+
+            var tender = await _db.TenderNotices.FirstAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token);
+            var appointmentEvent = events.LastOrDefault(x =>
+                x.EventType is "ProcurementEvaluationCommitteeAppointed" or "ProcurementEvaluationCommitteeAppointmentAmended");
+            if (appointmentEvent != null)
+            {
+                var appointment = JsonSerializer.Deserialize<EvaluationCommitteeAppointmentPayload>(
+                    appointmentEvent.PayloadJson, JsonOptions);
+                if (appointment?.Members.Any(x => x.UserId == reviewerId) == true)
+                    throw new InvalidOperationException("An evaluation committee member cannot independently review the committee's evaluation report.");
+            }
+            var pmuEvent = events.LastOrDefault(x => x.EventType == "ProcurementPmuEvaluationRouteRecorded");
+            if (pmuEvent != null)
+            {
+                var pmu = JsonSerializer.Deserialize<PmuEvaluationRoutePayload>(pmuEvent.PayloadJson, JsonOptions);
+                if (pmu?.PmuEvaluationMemberUserIds.Contains(reviewerId) == true)
+                    throw new InvalidOperationException("A PMU evaluation participant cannot independently review the evaluation report.");
+            }
+
+            var payload = new EvaluationReportAttestationReviewPayload(1, attestationEventId,
+                accepted, reviewReason.Trim(), reviewEvidenceReference.Trim());
+            var retry = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (retry != null)
+                return await AppendEventAsync(companyId, tenderNoticeId, "EvaluationReportAttestationReviewed",
+                    payload, reviewerId, idempotencyKey, token);
+            if (events.Any(x => x.EventType == "EvaluationReportAttestationReviewed" &&
+                JsonSerializer.Deserialize<EvaluationReportAttestationReviewPayload>(x.PayloadJson, JsonOptions)?.AttestationEventId == attestationEventId))
+                throw new InvalidOperationException("This evaluation-report attestation already has an immutable review decision.");
+            _audit.Record(companyId, reviewerId, "Procurement.EvaluationReportAttestationReviewed", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { AttestationEventId = attestationEventId, accepted, ReviewReason = payload.ReviewReason });
+            return await AppendEventAsync(companyId, tenderNoticeId, "EvaluationReportAttestationReviewed",
+                payload, reviewerId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>True only when the accepted report, independent review and server-side bid snapshot remain current.</summary>
+    public async Task<bool> HasAcceptedCurrentEvaluationReportAttestationAsync(
+        Guid companyId, Guid tenderNoticeId, Guid fileProposalEventId, string reportSha256,
+        CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var attestationEvent = events.LastOrDefault(x => x.EventType == "EvaluationReportAttested" &&
+            JsonSerializer.Deserialize<EvaluationReportAttestationPayload>(x.PayloadJson, JsonOptions)?.FileProposalEventId == fileProposalEventId);
+        if (attestationEvent == null) return false;
+        var attestation = JsonSerializer.Deserialize<EvaluationReportAttestationPayload>(attestationEvent.PayloadJson, JsonOptions);
+        if (attestation == null || !string.Equals(attestation.ReportSha256, reportSha256, StringComparison.OrdinalIgnoreCase))
+            return false;
+        var reviewEvent = events.LastOrDefault(x => x.EventType == "EvaluationReportAttestationReviewed" &&
+            JsonSerializer.Deserialize<EvaluationReportAttestationReviewPayload>(x.PayloadJson, JsonOptions)?.AttestationEventId == attestationEvent.Id);
+        var review = reviewEvent == null ? null :
+            JsonSerializer.Deserialize<EvaluationReportAttestationReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
+        if (review == null || !review.Accepted || reviewEvent!.ActorId == attestationEvent.ActorId)
+            return false;
+        return await IsEvaluationReportSnapshotCurrentAsync(companyId, tenderNoticeId, attestation, ct);
+    }
+
+    private async Task<ProcurementFileRegisterResult> GetCurrentAcceptedEvaluationReportFileAsync(
+        Guid companyId, Guid tenderNoticeId, Guid fileProposalEventId, CancellationToken ct)
+    {
+        var files = await GetProcurementFileRegisterAsync(companyId, tenderNoticeId, ct);
+        var file = files.SingleOrDefault(x => x.ProposalEventId == fileProposalEventId &&
+            x.DocumentType == "EvaluationReport");
+        if (file == null || file.Status != "Accepted" || file.Disposed || file.UnderLegalHold)
+            throw new InvalidOperationException("The evaluation report must be the independently accepted, retained and non-held Section 69 file version.");
+        var latest = files.Where(x => x.DocumentType == "EvaluationReport" &&
+                string.Equals(x.DocumentReference, file.DocumentReference, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(x => x.VersionNumber).FirstOrDefault();
+        if (latest?.ProposalEventId != fileProposalEventId)
+            throw new InvalidOperationException("Only the latest accepted version of an evaluation report can be attested.");
+        return file;
+    }
+
+    private async Task<IReadOnlyList<EvaluationReportBidSnapshot>> BuildEvaluationReportBidSnapshotAsync(
+        Guid companyId, Guid tenderNoticeId, CancellationToken ct)
+    {
+        var setting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+            x.CompanyId == companyId && x.Key == $"tender.evaluation.weights:{tenderNoticeId:N}", ct)
+            ?? throw new InvalidOperationException("The tender has no locked evaluation criteria weights.");
+        EvaluationReportWeights? weights;
+        try { weights = JsonSerializer.Deserialize<EvaluationReportWeights>(setting.Value); }
+        catch (JsonException) { throw new InvalidOperationException("The locked evaluation criteria weights are invalid."); }
+        if (weights == null || weights.Price < 0 || weights.Technical < 0 || weights.LocalContent < 0 ||
+            Math.Abs(weights.Price + weights.Technical + weights.LocalContent - 1m) > 0.0001m)
+            throw new InvalidOperationException("The locked evaluation criteria weights are invalid or do not total 100%.");
+        var bids = await _db.TenderBids.Where(x => x.CompanyId == companyId &&
+            x.TenderNoticeId == tenderNoticeId && !x.IsLateRejected)
+            .OrderBy(x => x.Id).ToListAsync(ct);
+        if (bids.Count == 0 || bids.Any(x => x.TotalScore <= 0))
+            throw new InvalidOperationException("Every eligible bid must have a completed evaluation score before the report can be attested.");
+        var snapshots = new List<EvaluationReportBidSnapshot>();
+        foreach (var bid in bids)
+        {
+            var calculated = (bid.PriceScore * weights.Price) +
+                (bid.TechnicalScore * weights.Technical) + (bid.LocalContentScore * weights.LocalContent);
+            if (bid.TotalScore != calculated)
+                throw new InvalidOperationException("A stored bid total does not reconcile to the locked evaluation criteria weights.");
+            snapshots.Add(new EvaluationReportBidSnapshot(bid.Id, bid.VendorId, bid.PriceAmount,
+                DateTime.SpecifyKind(bid.SubmittedAt, DateTimeKind.Utc), bid.PriceScore,
+                bid.TechnicalScore, bid.LocalContentScore, bid.TotalScore,
+                weights.Price, weights.Technical, weights.LocalContent));
+        }
+        return snapshots;
+    }
+
+    private async Task<bool> IsEvaluationReportSnapshotCurrentAsync(Guid companyId,
+        Guid tenderNoticeId, EvaluationReportAttestationPayload attestation, CancellationToken ct)
+    {
+        try
+        {
+            var current = await BuildEvaluationReportBidSnapshotAsync(companyId, tenderNoticeId, ct);
+            var stored = attestation.BidSnapshots.OrderBy(x => x.BidId).ToArray();
+            return stored.SequenceEqual(current.OrderBy(x => x.BidId));
+        }
+        catch (InvalidOperationException) { return false; }
+    }
+
     public async Task<IReadOnlyList<ProcurementLifecycleEvent>> GetEventsAsync(
         Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
     {
@@ -3923,6 +4146,16 @@ public sealed class ProcurementLifecycleService
             expectedSequence++;
         }
     }
+
+    private sealed record EvaluationReportWeights(decimal Price, decimal Technical, decimal LocalContent);
+    private sealed record EvaluationReportAttestationPayload(int SchemaVersion,
+        Guid FileProposalEventId, string ReportSha256, string CriteriaVersion,
+        string CriteriaEvidenceReference, string ResponsivenessAssessmentEvidenceReference,
+        string ArithmeticCorrectionsEvidenceReference, string CurrencyConversionEvidenceReference,
+        string SignatureEvidenceReference, Guid RecommendedVendorId,
+        IReadOnlyList<EvaluationReportBidSnapshot> BidSnapshots);
+    private sealed record EvaluationReportAttestationReviewPayload(int SchemaVersion,
+        Guid AttestationEventId, bool Accepted, string ReviewReason, string ReviewEvidenceReference);
 
     private sealed record ProcurementFileProposalPayload(int SchemaVersion, string DocumentType,
         string DocumentReference, string Title, int VersionNumber, string Sha256, DateOnly DocumentDate,
