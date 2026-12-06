@@ -94,7 +94,8 @@ public sealed class VendorPortalController : ApiControllerBase
             try
             {
                 var priorDocument = JsonSerializer.Deserialize<VendorPortalInvitationDocument>(priorSetting.Value, JsonOptions);
-                if (priorDocument is { Status: "Issued" } &&
+                if (priorDocument != null &&
+                    priorDocument.Status is "Issued" or "Submitted" &&
                     priorDocument.TenderNoticeId == request.TenderNoticeId &&
                     priorDocument.VendorId == request.VendorId)
                 {
