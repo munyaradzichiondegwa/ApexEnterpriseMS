@@ -884,6 +884,8 @@ public sealed class ProcurementLifecycleService
             var po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
                 x.Id == purchaseOrderId && x.CompanyId == companyId, token)
                 ?? throw new InvalidOperationException("The purchase order was not found in this company.");
+            // Coordinate the approved-status snapshot with goods receipt and PO change-order mutations.
+            await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{po.Id:N}", token);
             await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{po.Id:N}", token);
             po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
                 x.Id == purchaseOrderId && x.CompanyId == companyId, token)
@@ -1045,6 +1047,8 @@ public sealed class ProcurementLifecycleService
                 x.Id == proposal.PurchaseOrderId && x.CompanyId == companyId, token);
             if (po == null)
                 throw new InvalidOperationException("The purchase order no longer exists in this company.");
+            // A goods receipt must not change PO status while the financial linkage is being reviewed.
+            await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{po.Id:N}", token);
             await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{po.Id:N}", token);
             po = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
                 x.Id == proposal.PurchaseOrderId && x.CompanyId == companyId, token);
