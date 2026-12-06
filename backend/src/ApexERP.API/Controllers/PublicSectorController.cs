@@ -97,7 +97,7 @@ namespace ApexERP.API.Controllers
         IReadOnlyList<ProcurementEvaluationCommitteeMember> Members, string IdempotencyKey);
     public record RecordPmuEvaluationRouteRequest(string PmuUnitReference,
         string EvaluationBasisReference, string AccountingOfficerAuthorityEvidenceReference,
-        string IdempotencyKey);
+        IReadOnlyList<Guid> PmuEvaluationMemberUserIds, string IdempotencyKey);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
     public record ScoreBidRequest(decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
     public record AwardTenderRequest(Guid WinningVendorId, string Justification);
@@ -1223,7 +1223,8 @@ namespace ApexERP.API.Controllers
             {
                 return Ok(await _procurementLifecycle.RecordPmuEvaluationRouteAsync(CompanyId, id,
                     req.PmuUnitReference, req.EvaluationBasisReference,
-                    req.AccountingOfficerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+                    req.AccountingOfficerAuthorityEvidenceReference, req.PmuEvaluationMemberUserIds,
+                    UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
