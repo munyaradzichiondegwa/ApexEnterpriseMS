@@ -5086,11 +5086,12 @@ namespace ApexERP.Tests
 
             await using var ctx = db.NewContext(companyId, proposerId);
             var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx),
-                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() });
+                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() },
+                procurementAuthorityVerifiers: new[] { new TestProcurementAuthorityEvidenceVerifier() });
             await lifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
                 "RETENTION-SCHEDULE/PROCUREMENT/2026", "BiddingDocument", 3650,
                 today, null, "PUBLIC RECORDS AND ARCHIVES ACT / APPROVED RECORDS SCHEDULE",
-                "AUTH/RECORDS/SCHEDULE-2026", proposerId, "sec69-retention-schedule");
+                "AUTH/RECORDS/SCHEDULE-2026", proposerId, "sec69-retention-schedule", default, "TEST-AUTHORITY");
             var noStorageAdapter = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 noStorageAdapter.ProposeProcurementFileAsync(companyId, tenderId,
@@ -5115,11 +5116,11 @@ namespace ApexERP.Tests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.ReviewProcurementFileAsync(companyId, tenderId, first.ProposalEventId,
                     true, "I prepared this document registration", "AUTH/RECORDS/REVIEW",
-                    proposerId, "sec69-file-self-review"));
+                    proposerId, "sec69-file-self-review", default, "TEST-AUTHORITY"));
 
             var accepted = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
                 first.ProposalEventId, true, "Digest and repository evidence checked",
-                "AUTH/RECORDS/REVIEW-001", reviewerId, "sec69-file-review-v1");
+                "AUTH/RECORDS/REVIEW-001", reviewerId, "sec69-file-review-v1", default, "TEST-AUTHORITY");
             var acceptedReplay = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
                 first.ProposalEventId, true, "Digest and repository evidence checked",
                 "AUTH/RECORDS/REVIEW-001", reviewerId, "sec69-file-review-v1");
@@ -5128,7 +5129,7 @@ namespace ApexERP.Tests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.ReviewProcurementFileAsync(companyId, tenderId, first.ProposalEventId,
                     false, "Attempt to reverse acceptance", "AUTH/RECORDS/REVIEW-002",
-                    proposerId, "sec69-file-conflicting-review"));
+                    proposerId, "sec69-file-conflicting-review", default, "TEST-AUTHORITY"));
 
             var second = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
                 "BiddingDocument", "TND-2026-SEC69/BD-001", "Revised issued bidding document", 2,
@@ -5143,7 +5144,7 @@ namespace ApexERP.Tests
                     proposerId, "sec69-file-v4", default, "TEST-DMS"));
             var secondReview = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
                 second.ProposalEventId, true, "Revised version verified",
-                "AUTH/RECORDS/REVIEW-003", reviewerId, "sec69-file-review-v2");
+                "AUTH/RECORDS/REVIEW-003", reviewerId, "sec69-file-review-v2", default, "TEST-AUTHORITY");
             Assert.Equal("Accepted", secondReview.Status);
 
             var register = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
@@ -5155,17 +5156,17 @@ namespace ApexERP.Tests
             Assert.All(register, x => Assert.NotNull(x.RetentionExpiresOn));
             await lifecycle.PlaceProcurementLegalHoldAsync(companyId, tenderId,
                 "LEGAL-HOLD/INVESTIGATION-001", "Preserve records pending investigation",
-                "AUTH/LEGAL/HOLD-001", "TND-2026-SEC69/BD-001", reviewerId, "sec69-hold-place");
+                "AUTH/LEGAL/HOLD-001", "TND-2026-SEC69/BD-001", reviewerId, "sec69-hold-place", default, "TEST-AUTHORITY");
             var heldRegister = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
             Assert.All(heldRegister, x => Assert.True(x.UnderLegalHold));
             Assert.False(await lifecycle.IsProcurementFileDisposalPermittedAsync(companyId, tenderId, first.ProposalEventId));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.ReleaseProcurementLegalHoldAsync(companyId, tenderId,
                     "LEGAL-HOLD/INVESTIGATION-001", "Self-approved release",
-                    "AUTH/LEGAL/HOLD-SELF-RELEASE", reviewerId, "sec69-hold-self-release"));
+                    "AUTH/LEGAL/HOLD-SELF-RELEASE", reviewerId, "sec69-hold-self-release", default, "TEST-AUTHORITY"));
             await lifecycle.ReleaseProcurementLegalHoldAsync(companyId, tenderId,
                 "LEGAL-HOLD/INVESTIGATION-001", "Investigation formally concluded",
-                "AUTH/LEGAL/HOLD-RELEASE-001", proposerId, "sec69-hold-release");
+                "AUTH/LEGAL/HOLD-RELEASE-001", proposerId, "sec69-hold-release", default, "TEST-AUTHORITY");
             var releasedRegister = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
             Assert.All(releasedRegister, x => Assert.False(x.UnderLegalHold));
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
@@ -5173,6 +5174,18 @@ namespace ApexERP.Tests
                 x.EventType == "ProcurementFileReviewed"));
             Assert.All(events.Where(x => x.EventType.StartsWith("ProcurementFile", StringComparison.Ordinal)),
                 x => Assert.Equal(64, x.EventHash.Length));
+        }
+
+        private sealed class TestProcurementAuthorityEvidenceVerifier : IProcurementAuthorityEvidenceVerifier
+        {
+            public string ProviderCode => "TEST-AUTHORITY";
+            public Task<ProcurementAuthorityEvidenceVerificationResult> VerifyAsync(
+                ProcurementAuthorityEvidenceVerificationRequest request, CancellationToken ct)
+            {
+                return Task.FromResult(new ProcurementAuthorityEvidenceVerificationResult(
+                    true, ProviderCode, request.ActorId, request.EvidenceReference,
+                    "Test adapter authenticated the actor's delegated authority."));
+            }
         }
 
         private sealed class TestProcurementDocumentStorageVerifier : IProcurementDocumentStorageVerifier
