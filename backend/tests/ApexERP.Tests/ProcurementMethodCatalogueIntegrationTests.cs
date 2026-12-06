@@ -69,6 +69,52 @@ public sealed class ProcurementMethodCatalogueIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Approved_method_catalogue_blocks_bid_receipt_and_evaluation_until_tender_selects_an_effective_version()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenant = new CustomerOrganisation { Name = "Tender method gate tenant" };
+        var company = new Company { TenantId = tenant.Id, Name = "Tender method gate company", BaseCurrency = "USD", FunctionalCurrency = "USD" };
+        var actor = Guid.NewGuid();
+        var tenderId = Guid.NewGuid();
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+        var approved = new ProcurementMethodDocumentVersion(
+            "NATIONAL_COMPETITIVE", "National competitive bidding", "Goods", "NationalOnly",
+            1, 20, "PRAZ-SBD-GOODS", "2026.1",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "S.I. 5 of 2018 regulation 19(1)", "EVIDENCE/PRAZ-SBD-GOODS",
+            today.AddDays(-1), null, "Approved", actor, DateTime.UtcNow,
+            Guid.NewGuid(), DateTime.UtcNow, "catalogue-gate-seed");
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(tenant);
+            seed.Companies.Add(company);
+            seed.TenderNotices.Add(new TenderNotice
+            {
+                Id = tenderId, CompanyId = company.Id, TenderNo = "METHOD-GATE-001",
+                Title = "Method selection gate", SubmissionDeadline = DateTime.UtcNow.AddDays(-1),
+                Status = ApexERP.Domain.Common.TenderStatus.Open
+            });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = company.Id,
+                Key = "procurement.method.catalogue:NATIONAL_COMPETITIVE:000001",
+                Value = System.Text.Json.JsonSerializer.Serialize(approved),
+                CreatedBy = actor
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(company.Id, actor, tenant.Id);
+        var tenderService = new TenderService(context, new ApprovalChainService(context));
+        var bidError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tenderService.SubmitBidAsync(company.Id, tenderId, Guid.NewGuid(), 100m));
+        Assert.Contains("Select an approved", bidError.Message);
+        var evaluationError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tenderService.BeginEvaluationAsync(company.Id, tenderId));
+        Assert.Contains("Select an approved", evaluationError.Message);
+    }
+
+    [PostgresFact]
     public async Task Procurement_method_catalogue_rejects_unverifiable_document_digests_and_conflicting_idempotency_replays()
     {
         await using var db = await TestDb.CreateAsync();
