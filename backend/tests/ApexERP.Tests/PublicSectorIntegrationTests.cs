@@ -4727,6 +4727,111 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Purchase_order_cancellation_endpoint_rejects_receipted_or_invoiced_orders_without_releasing_commitments()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var actorId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var supplierId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var receiptedPoId = Guid.NewGuid();
+            var invoicedPoId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, actorId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "PO Cancellation Guard MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "GUARD-V",
+                    Name = "Cancellation Guard Vendor"
+                });
+                seed.Suppliers.Add(new Supplier
+                {
+                    Id = supplierId, CompanyId = companyId, Code = "GUARD-S",
+                    Name = "Cancellation Guard Supplier"
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "GUARD-VOTE",
+                    Name = "Cancellation Guard Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.AddRange(
+                    new PurchaseOrder
+                    {
+                        Id = receiptedPoId, CompanyId = companyId, VendorId = vendorId,
+                        PoNo = "PO-GUARD-GRN", IssueDate = new DateTime(2026, 1, 1),
+                        Status = PurchaseOrderStatus.Approved, Total = 100m,
+                        Currency = "USD", FundCentreId = fundCentreId
+                    },
+                    new PurchaseOrder
+                    {
+                        Id = invoicedPoId, CompanyId = companyId, VendorId = vendorId,
+                        PoNo = "PO-GUARD-AP", IssueDate = new DateTime(2026, 1, 1),
+                        Status = PurchaseOrderStatus.Approved, Total = 100m,
+                        Currency = "USD", FundCentreId = fundCentreId
+                    });
+                seed.GoodsReceipts.Add(new GoodsReceipt
+                {
+                    CompanyId = companyId, GrnNo = "GRN-GUARD-001",
+                    PurchaseOrderId = receiptedPoId, ReceiptDate = new DateTime(2026, 2, 1)
+                });
+                seed.ApInvoices.Add(new ApInvoice
+                {
+                    CompanyId = companyId, InvoiceNo = "AP-GUARD-001",
+                    SupplierId = supplierId, InvoiceDate = new DateTime(2026, 2, 1),
+                    DueDate = new DateTime(2026, 3, 1), Currency = "USD",
+                    Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+                    PurchaseOrderId = invoicedPoId, MatchStatus = "Matched"
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using (var ctx = db.NewContext(companyId, actorId))
+            {
+                var audit = new AuditService(ctx);
+                var publicSector = new PublicSectorService(ctx, audit);
+                await publicSector.CommitAsync(companyId, fundCentreId, receiptedPoId,
+                    100m, false, null, actorId);
+                await publicSector.CommitAsync(companyId, fundCentreId, invoicedPoId,
+                    100m, false, null, actorId);
+                var controller = new SupplyChainController(ctx, null!, publicSector, audit);
+                var http = new DefaultHttpContext();
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("sub", actorId.ToString())
+                }, "integration-test"));
+                controller.ControllerContext = new ControllerContext { HttpContext = http };
+
+                var receiptBlocked = Assert.IsType<BadRequestObjectResult>(
+                    await controller.CancelPo(receiptedPoId, CancellationToken.None));
+                Assert.Contains("goods receipt", receiptBlocked.Value!.ToString()!, StringComparison.OrdinalIgnoreCase);
+                var invoiceBlocked = Assert.IsType<BadRequestObjectResult>(
+                    await controller.CancelPo(invoicedPoId, CancellationToken.None));
+                Assert.Contains("AP invoice", invoiceBlocked.Value!.ToString()!, StringComparison.OrdinalIgnoreCase);
+            }
+
+            await using var verify = db.NewContext(companyId, actorId);
+            Assert.Equal(PurchaseOrderStatus.Approved,
+                (await verify.PurchaseOrders.SingleAsync(x => x.Id == receiptedPoId)).Status);
+            Assert.Equal(PurchaseOrderStatus.Approved,
+                (await verify.PurchaseOrders.SingleAsync(x => x.Id == invoicedPoId)).Status);
+            Assert.All(await verify.Commitments.Where(x =>
+                x.PurchaseOrderId == receiptedPoId || x.PurchaseOrderId == invoicedPoId).ToListAsync(),
+                x => Assert.Equal(CommitmentStatus.Active, x.Status));
+            Assert.Empty(await verify.CommitmentLedgerEntries.Where(x =>
+                x.EventType == "Cancelled" && (x.CommitmentId == verify.Commitments
+                    .Where(c => c.PurchaseOrderId == receiptedPoId || c.PurchaseOrderId == invoicedPoId)
+                    .Select(c => c.Id).FirstOrDefault())).ToListAsync());
+        }
+
+        [PostgresFact]
         public async Task Commitment_increase_over_available_budget_requires_exact_independent_override_approval()
         {
             await using var db = await TestDb.CreateAsync();
