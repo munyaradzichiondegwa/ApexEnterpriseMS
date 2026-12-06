@@ -106,6 +106,17 @@ public sealed class ApexEvidenceProcurementAuthorityVerifier : IProcurementAutho
                     d.ReviewedBy.Value != request.ActorId))).ToListAsync(ct);
             foreach (var delegation in delegations)
             {
+                if (delegation.IsEmergency)
+                {
+                    var emergencyReviewer = delegation.ReviewedBy.HasValue
+                        ? await _db.Users.Include(x => x.Role).SingleOrDefaultAsync(x =>
+                            x.Id == delegation.ReviewedBy.Value && x.CompanyId == request.CompanyId && x.IsActive, ct)
+                        : null;
+                    if (emergencyReviewer?.Role == null ||
+                        !PermissionEvaluator.Has(emergencyReviewer.Role.PermissionsJson, Permissions.ControlsGovernanceApprove))
+                        continue;
+                }
+
                 var delegator = await _db.Users.Include(x => x.Role).SingleOrDefaultAsync(x =>
                     x.Id == delegation.DelegatorUserId && x.CompanyId == request.CompanyId && x.IsActive, ct);
                 if (delegator?.Role != null && PermissionEvaluator.Has(delegator.Role.PermissionsJson, required))
