@@ -3456,6 +3456,8 @@ namespace ApexERP.Application.Services
             return await _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{fundCentreId:N}", token);
+                // Serialise commitment creation with PO cancellation and commitment adjustments.
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
                 var fundCentre = await _db.FundCentres.FirstOrDefaultAsync(f => f.Id == fundCentreId && f.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Fund centre not found.");
                 if (fundCentre.IsClosed) throw new InvalidOperationException("A closed fund centre cannot accept new commitments.");
@@ -3550,13 +3552,14 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Commitment not found in this company.");
 
                 var sourceReference = $"COMMITMENT-ADJUSTMENT:{idempotencyKey.Trim()}";
+                var ledgerReason = $"{reason.Trim()} | Authority evidence: {authorityEvidenceReference.Trim()}";
                 var prior = await _db.CommitmentLedgerEntries.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.CommitmentId == commitmentId &&
                     x.EventType == "Adjusted" && x.SourceReference == sourceReference, token);
                 if (prior != null)
                 {
                     if (prior.ActorId != actorId || prior.AmountDelta != amountDelta ||
-                        !string.Equals(prior.Reason, reason.Trim(), StringComparison.Ordinal))
+                        !string.Equals(prior.Reason, ledgerReason, StringComparison.Ordinal))
                         throw new InvalidOperationException("The adjustment idempotency key was already used with a different actor or payload.");
                     return commitment;
                 }
@@ -3609,7 +3612,7 @@ namespace ApexERP.Application.Services
                 // trigger validates the new event against the current commitment row.
                 await _db.SaveChangesAsync(token);
                 await AppendCommitmentLedgerEntryAsync(commitment, "Adjusted", amountDelta, 0m,
-                    commitment.Amount - commitment.RealisedAmount, reason.Trim(),
+                    commitment.Amount - commitment.RealisedAmount, ledgerReason,
                     sourceReference, actorId, token);
                 _audit.Record(companyId, actorId, "BudgetCommitment.Adjusted", "PublicSector",
                     nameof(Commitment), commitment.Id,
@@ -3631,6 +3634,11 @@ namespace ApexERP.Application.Services
             if (realisedAmount <= 0m) throw new InvalidOperationException("A realised commitment amount must be greater than zero.");
             return _db.InTransactionAsync(async token =>
             {
+                var initial = await _db.Commitments.FirstOrDefaultAsync(c =>
+                    c.CompanyId == companyId && c.Id == commitmentId, token)
+                    ?? throw new InvalidOperationException("Commitment not found in this company.");
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{initial.PurchaseOrderId:N}", token);
                 await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitmentId:N}", token);
                 var commitment = await _db.Commitments.FirstOrDefaultAsync(c =>
                     c.CompanyId == companyId && c.Id == commitmentId, token)
@@ -3678,12 +3686,14 @@ namespace ApexERP.Application.Services
         public Task ReleaseCommitmentForPoAsync(Guid companyId, Guid purchaseOrderId, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
-                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
-                var commitment = await _db.Commitments.FirstOrDefaultAsync(c =>
+                var initial = await _db.Commitments.FirstOrDefaultAsync(c =>
                     c.CompanyId == companyId && c.PurchaseOrderId == purchaseOrderId, token);
-                if (commitment == null) return false;
-                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitment.Id:N}", token);
-                commitment = await _db.Commitments.FirstAsync(c => c.CompanyId == companyId && c.Id == commitment.Id, token);
+                if (initial == null) return false;
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{initial.Id:N}", token);
+                var commitment = await _db.Commitments.FirstAsync(c =>
+                    c.CompanyId == companyId && c.Id == initial.Id, token);
                 return await ReleaseCommitmentLockedAsync(commitment, "Purchase order release request", token);
             }, ct);
 
@@ -3691,10 +3701,14 @@ namespace ApexERP.Application.Services
         public Task ReleaseCommitmentAsync(Guid companyId, Guid commitmentId, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
-                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitmentId:N}", token);
-                var commitment = await _db.Commitments.FirstOrDefaultAsync(c =>
+                var initial = await _db.Commitments.FirstOrDefaultAsync(c =>
                     c.CompanyId == companyId && c.Id == commitmentId, token)
                     ?? throw new InvalidOperationException("Commitment not found in this company.");
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{initial.PurchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitmentId:N}", token);
+                var commitment = await _db.Commitments.FirstAsync(c =>
+                    c.CompanyId == companyId && c.Id == commitmentId, token);
                 return await ReleaseCommitmentLockedAsync(commitment, "Explicit commitment release request", token);
             }, ct);
 
@@ -3732,12 +3746,14 @@ namespace ApexERP.Application.Services
         public Task CancelCommitmentForPoAsync(Guid companyId, Guid purchaseOrderId, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
-                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
-                var commitment = await _db.Commitments.FirstOrDefaultAsync(c =>
+                var initial = await _db.Commitments.FirstOrDefaultAsync(c =>
                     c.CompanyId == companyId && c.PurchaseOrderId == purchaseOrderId, token);
-                if (commitment == null) return false;
-                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitment.Id:N}", token);
-                commitment = await _db.Commitments.FirstAsync(c => c.CompanyId == companyId && c.Id == commitment.Id, token);
+                if (initial == null) return false;
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{initial.Id:N}", token);
+                var commitment = await _db.Commitments.FirstAsync(c =>
+                    c.CompanyId == companyId && c.Id == initial.Id, token);
                 if (commitment.Status != CommitmentStatus.Active)
                 {
                     _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.CancelNoOp", "PublicSector",
