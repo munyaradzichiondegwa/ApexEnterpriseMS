@@ -91,3 +91,14 @@ The event-sourced lifecycle now supports appointment amendments before evaluatio
 - No exchange rate is inferred or supplied by the bidder. Multi-currency tenders remain blocked until an independently approved, date-specific FX conversion workflow and evidence source are implemented.
 - PostgreSQL regression coverage verifies that an otherwise complete public opening is rejected when one bid is presented in a currency different from the approved estimate currency.
 - This control does not claim to implement a live FX feed or a multi-currency conversion engine.
+
+
+## Bid-currency and financial-evidence hardening — 6 December 2026
+
+- Public bid opening now requires every bid's read-out currency to match the currency in the approved procurement estimate. A missing estimate currency or a mixed-currency opening is rejected; the read-out amount must still reconcile to the submitted bid amount.
+- Bid-security entries require a three-letter uppercase currency code, a stated instrument form and a positive amount when security is declared. Security particulars are rejected if no security was declared.
+- Scoring re-reads the opening record and reconciles its tender identity, complete eligible-bid population, bid IDs, vendor IDs, read-out amounts and currency. Award submission, rejected-award resubmission and final award repeat this reconciliation, preventing a later change to the opening record from silently changing the evaluation basis.
+- The structured evaluation-report snapshot now includes each bid's currency. Independent report acceptance becomes stale if the opening register's currency changes after attestation.
+- Regression coverage includes mixed-currency opening rejection, malformed bid-security currency rejection, scoring-time tamper detection, award-submission revalidation and attestation invalidation when bid-currency evidence changes.
+- **Boundary:** multi-currency tenders remain blocked until an independently approved, date-specific FX conversion workflow, rate source and evidence record are implemented. The application does not infer or fabricate FX rates.
+- Verification: fresh CI run #2114 is executing; do not treat this increment as verified until its backend/PostgreSQL test job completes.
