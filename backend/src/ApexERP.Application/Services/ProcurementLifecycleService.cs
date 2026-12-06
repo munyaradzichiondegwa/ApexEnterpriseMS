@@ -79,16 +79,19 @@ public sealed class ProcurementLifecycleService
     private readonly AuditService _audit;
     private readonly Func<DateTime> _utcNow;
     private readonly PublicSectorService? _publicSector;
+    private readonly ProcurementDocumentStorageVerifierRegistry _procurementStorageVerifiers;
 
     public ProcurementLifecycleService(ApexErpDbContext db,
         ZimbabweProcurementCalendarService calendar, AuditService? audit = null,
-        Func<DateTime>? utcNow = null, PublicSectorService? publicSector = null)
+        Func<DateTime>? utcNow = null, PublicSectorService? publicSector = null,
+        IEnumerable<IProcurementDocumentStorageVerifier>? procurementStorageVerifiers = null)
     {
         _db = db;
         _calendar = calendar;
         _audit = audit ?? new AuditService(db);
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _publicSector = publicSector;
+        _procurementStorageVerifiers = new ProcurementDocumentStorageVerifierRegistry(procurementStorageVerifiers);
     }
 
     /// <summary>
@@ -3007,7 +3010,8 @@ public sealed class ProcurementLifecycleService
         Guid companyId, Guid tenderNoticeId, string documentType, string documentReference,
         string title, int versionNumber, string sha256, DateOnly documentDate,
         string confidentiality, string retentionScheduleReference, string storageEvidenceReference,
-        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+        Guid actorId, string idempotencyKey, CancellationToken ct = default,
+        string? storageProviderCode = null)
     {
         var allowedTypes = new[] { "ProcurementPlan", "Specifications", "BiddingDocument", "Clarification",
             "BidSubmission", "BidOpeningRecord", "EvaluationReport", "ConflictDeclaration",
@@ -3023,6 +3027,13 @@ public sealed class ProcurementLifecycleService
             actorId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
             throw new InvalidOperationException("A supported document type, reference, title, positive version, SHA-256 digest, valid document date, confidentiality classification, retention-schedule reference, storage evidence, actor and idempotency key are required.");
 
+        // Verify the exact bytes by asking the configured server-side DMS adapter to retrieve
+        // the retained object. URI/digest metadata supplied by the client is not verification.
+        var storageVerification = await _procurementStorageVerifiers.VerifyAsync(
+            storageProviderCode ?? string.Empty,
+            new ProcurementDocumentStorageVerificationRequest(companyId, tenderNoticeId,
+                documentReference.Trim(), versionNumber, storageEvidenceReference.Trim(), sha256.ToLowerInvariant()), ct);
+
         return await _db.InTransactionAsync(async token =>
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
@@ -3033,7 +3044,8 @@ public sealed class ProcurementLifecycleService
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var payload = new ProcurementFileProposalPayload(1, documentType.Trim(), documentReference.Trim(),
                 title.Trim(), versionNumber, sha256.ToLowerInvariant(), documentDate, confidentiality.Trim(),
-                retentionScheduleReference.Trim(), storageEvidenceReference.Trim());
+                retentionScheduleReference.Trim(), storageEvidenceReference.Trim(), storageVerification.ProviderCode,
+                storageVerification.EvidenceReference, storageVerification.StoredByteLength);
             var priorByKey = events.SingleOrDefault(x => x.IdempotencyKey == idempotencyKey);
             if (priorByKey != null)
             {
@@ -3092,6 +3104,17 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The procurement-file proposal was not found for this tender.");
             var payload = JsonSerializer.Deserialize<ProcurementFileProposalPayload>(proposal.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The procurement-file proposal payload is invalid.");
+            // Re-read and hash the stored object at decision time: a previous successful upload
+            // cannot authorize a later substituted or corrupted object.
+            var storageVerification = await _procurementStorageVerifiers.VerifyAsync(
+                payload.StorageProviderCode ?? string.Empty,
+                new ProcurementDocumentStorageVerificationRequest(companyId, tenderNoticeId,
+                    payload.DocumentReference, payload.VersionNumber, payload.StorageEvidenceReference,
+                    payload.Sha256), token);
+            if (storageVerification.StoredByteLength != payload.StoredByteLength ||
+                !string.Equals(storageVerification.EvidenceReference, payload.StorageVerificationEvidenceReference,
+                    StringComparison.Ordinal))
+                throw new InvalidOperationException("The retained document object or its verification evidence changed after registration.");
             if (proposal.ActorId == actorId)
                 throw new InvalidOperationException("The file proposer cannot independently review their own registration.");
             var existingReview = events.SingleOrDefault(x => x.EventType == "ProcurementFileReviewed" &&
@@ -3241,7 +3264,9 @@ public sealed class ProcurementLifecycleService
 
     private sealed record ProcurementFileProposalPayload(int SchemaVersion, string DocumentType,
         string DocumentReference, string Title, int VersionNumber, string Sha256, DateOnly DocumentDate,
-        string Confidentiality, string RetentionScheduleReference, string StorageEvidenceReference);
+        string Confidentiality, string RetentionScheduleReference, string StorageEvidenceReference,
+        string? StorageProviderCode = null, string? StorageVerificationEvidenceReference = null,
+        long StoredByteLength = 0);
     private sealed record ProcurementFileReviewPayload(int SchemaVersion, Guid ProposalEventId,
         bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
 
