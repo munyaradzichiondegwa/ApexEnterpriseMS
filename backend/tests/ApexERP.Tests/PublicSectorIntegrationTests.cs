@@ -5091,10 +5091,20 @@ namespace ApexERP.Tests
             var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx),
                 procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() },
                 procurementAuthorityVerifiers: new[] { new TestProcurementAuthorityEvidenceVerifier() });
-            await lifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
+            var retentionSchedule = await lifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
                 "RETENTION-SCHEDULE/PROCUREMENT/2026", "BiddingDocument", 3650,
                 today, null, "PUBLIC RECORDS AND ARCHIVES ACT / APPROVED RECORDS SCHEDULE",
                 "AUTH/RECORDS/SCHEDULE-2026", proposerId, "sec69-retention-schedule", default, "TEST-AUTHORITY");
+            var retentionScheduleReplay = await lifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
+                "RETENTION-SCHEDULE/PROCUREMENT/2026", "BiddingDocument", 3650,
+                today, null, "PUBLIC RECORDS AND ARCHIVES ACT / APPROVED RECORDS SCHEDULE",
+                "AUTH/RECORDS/SCHEDULE-2026", proposerId, "sec69-retention-schedule", default, "TEST-AUTHORITY");
+            Assert.Equal(retentionSchedule.Id, retentionScheduleReplay.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
+                    "RETENTION-SCHEDULE/PROCUREMENT/2026", "BiddingDocument", 3600,
+                    today, null, "PUBLIC RECORDS AND ARCHIVES ACT / APPROVED RECORDS SCHEDULE",
+                    "AUTH/RECORDS/SCHEDULE-2026", proposerId, "sec69-retention-schedule", default, "TEST-AUTHORITY"));
             var noStorageAdapter = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 noStorageAdapter.ProposeProcurementFileAsync(companyId, tenderId,
