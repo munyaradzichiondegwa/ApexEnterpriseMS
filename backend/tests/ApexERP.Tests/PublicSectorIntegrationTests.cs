@@ -3470,6 +3470,80 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Tender_award_cancellation_is_independent_immutable_idempotent_and_blocks_downstream_processing()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var tenderId = Guid.NewGuid();
+            var winningVendorId = Guid.NewGuid();
+            var winningBidId = Guid.NewGuid();
+            var awardMakerId = Guid.NewGuid();
+            var cancellationReviewerId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Award Cancellation Control Test",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.TenderNotices.Add(new TenderNotice
+                {
+                    Id = tenderId, CompanyId = companyId, TenderNo = "AC-2026-001",
+                    Title = "Award cancellation control", SubmissionDeadline = DateTime.UtcNow.AddDays(-5),
+                    Status = TenderStatus.Awarded, AwardedVendorId = winningVendorId,
+                    AwardJustification = "Initial approved decision"
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
+            var calendar = new ZimbabweProcurementCalendarService(ctx);
+            var lifecycle = new ProcurementLifecycleService(ctx, calendar);
+            var award = await lifecycle.RecordTenderAwardFinalisedAsync(companyId, tenderId,
+                winningBidId, winningVendorId, Guid.NewGuid(), "Initial approved decision",
+                awardMakerId);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.CancelTenderAwardAsync(companyId, tenderId,
+                    "Material evaluation error", "AUTHORITY-CANCEL-001",
+                    awardMakerId, "award-cancel-001"));
+
+            var cancelled = await lifecycle.CancelTenderAwardAsync(companyId, tenderId,
+                "Material evaluation error", "AUTHORITY-CANCEL-001",
+                cancellationReviewerId, "award-cancel-001");
+            Assert.Equal("TenderAwardCancelled", cancelled.EventType);
+            Assert.NotEqual(award.ActorId, cancelled.ActorId);
+
+            var retry = await lifecycle.CancelTenderAwardAsync(companyId, tenderId,
+                "Material evaluation error", "AUTHORITY-CANCEL-001",
+                cancellationReviewerId, "award-cancel-001");
+            Assert.Equal(cancelled.Id, retry.Id);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.CancelTenderAwardAsync(companyId, tenderId,
+                    "Changed cancellation reason", "AUTHORITY-CANCEL-001",
+                    cancellationReviewerId, "award-cancel-001"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.CancelTenderAwardAsync(companyId, tenderId,
+                    "Second cancellation", "AUTHORITY-CANCEL-002",
+                    cancellationReviewerId, "award-cancel-002"));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.IssueProposedAwardNoticeAsync(companyId, tenderId, winningBidId,
+                    "NOTICE-AC-001",
+                    new[] { new ProposedAwardRecipient(winningVendorId,
+                        "supplier@example.invalid", "DELIVERY-AC-001", "Delivered") },
+                    cancellationReviewerId, "award-cancel-notice-blocked"));
+
+            var events = await lifecycle.GetEventsAsync(companyId, tenderId);
+            Assert.Equal(2, events.Count);
+            Assert.Equal("TenderAwardFinalised", events[0].EventType);
+            Assert.Equal("TenderAwardCancelled", events[1].EventType);
+            Assert.Equal(events[0].EventHash, events[1].PreviousEventHash);
+        }
+
+        [PostgresFact]
         public async Task Proposed_award_notice_requires_delivery_to_every_eligible_bidder_and_starts_a_hash_chained_standstill()
         {
             await using var db = await TestDb.CreateAsync();
