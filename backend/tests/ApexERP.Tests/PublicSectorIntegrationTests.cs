@@ -4822,13 +4822,14 @@ namespace ApexERP.Tests
                 (await verify.PurchaseOrders.SingleAsync(x => x.Id == receiptedPoId)).Status);
             Assert.Equal(PurchaseOrderStatus.Approved,
                 (await verify.PurchaseOrders.SingleAsync(x => x.Id == invoicedPoId)).Status);
-            Assert.All(await verify.Commitments.Where(x =>
-                x.PurchaseOrderId == receiptedPoId || x.PurchaseOrderId == invoicedPoId).ToListAsync(),
+            var protectedCommitments = await verify.Commitments.Where(x =>
+                x.PurchaseOrderId == receiptedPoId || x.PurchaseOrderId == invoicedPoId).ToListAsync();
+            Assert.Equal(2, protectedCommitments.Count);
+            Assert.All(protectedCommitments,
                 x => Assert.Equal(CommitmentStatus.Active, x.Status));
+            var protectedCommitmentIds = protectedCommitments.Select(x => x.Id).ToList();
             Assert.Empty(await verify.CommitmentLedgerEntries.Where(x =>
-                x.EventType == "Cancelled" && (x.CommitmentId == verify.Commitments
-                    .Where(c => c.PurchaseOrderId == receiptedPoId || c.PurchaseOrderId == invoicedPoId)
-                    .Select(c => c.Id).FirstOrDefault())).ToListAsync());
+                x.EventType == "Cancelled" && protectedCommitmentIds.Contains(x.CommitmentId)).ToListAsync());
         }
 
         [PostgresFact]
