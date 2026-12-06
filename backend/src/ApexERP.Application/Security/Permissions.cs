@@ -53,6 +53,8 @@ namespace ApexERP.Application.Security
         public const string PublicSectorProcurementRetentionManage = "public-sector.procurement-retention.manage";
         public const string PublicSectorProcurementLegalHoldManage = "public-sector.procurement-legal-hold.manage";
         public const string PublicSectorProcurementEvidenceVerify = "public-sector.procurement-evidence.verify";
+        public const string PublicSectorProcurementMethodManage = "public-sector.procurement-method.manage";
+        public const string PublicSectorProcurementMethodApprove = "public-sector.procurement-method.approve";
         public const string FixedAssetsDepreciate = "fixed-assets.depreciate";
         public const string FixedAssetsDispose = "fixed-assets.dispose";
         public const string FixedAssetsRevalue = "fixed-assets.revalue";
@@ -97,6 +99,7 @@ namespace ApexERP.Application.Security
             PublicSectorProcurementFilesCommercialRead, PublicSectorProcurementFilesConfidentialRead,
             PublicSectorProcurementFilesHighlyConfidentialRead, PublicSectorProcurementRetentionManage,
             PublicSectorProcurementLegalHoldManage, PublicSectorProcurementEvidenceVerify,
+            PublicSectorProcurementMethodManage, PublicSectorProcurementMethodApprove,
             FixedAssetsDepreciate, FixedAssetsDispose, FixedAssetsRevalue,
             GroupStructureManage, GroupConsolidationRead, GroupNettingExecute,
             ExceptionsRead, ExceptionsManage, WorkflowDecide,
