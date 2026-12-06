@@ -761,6 +761,38 @@ namespace ApexERP.Application.Services
         private sealed record TenderEvaluationWeights(decimal Price, decimal Technical, decimal LocalContent);
 
         /// <summary>
+        /// Reconciles the immutable public-opening register against all timely bid records and the
+        /// approved estimate currency. Re-run before scoring, award submission and final award so
+        /// later register tampering cannot change the financial basis after evaluation.
+        /// Multi-currency evaluation remains disabled until an approved FX conversion adapter exists.
+        /// </summary>
+        private async Task EnsureBidOpeningCurrencyIntegrityAsync(
+            Guid companyId, Guid tenderNoticeId, CancellationToken ct)
+        {
+            var opening = await GetPublicBidOpeningAsync(companyId, tenderNoticeId, ct);
+            if (opening == null) return; // PMU direct-evaluation routes may not use a public bid opening.
+            var schedule = await GetProcurementScheduleAsync(companyId, tenderNoticeId, ct)
+                ?? throw new InvalidOperationException("The tender's approved estimate is unavailable; bid currency cannot be verified.");
+            var estimateCurrency = schedule.EstimateCurrency?.Trim().ToUpperInvariant();
+            var tender = await _db.TenderNotices.AsNoTracking().SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, ct)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            var eligibleBids = await _db.TenderBids.AsNoTracking().Where(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
+                !x.IsLateRejected && x.SubmittedAt <= tender.SubmissionDeadline).ToListAsync(ct);
+            var bidsById = eligibleBids.ToDictionary(x => x.Id);
+            if (string.IsNullOrWhiteSpace(estimateCurrency) || opening.BidEntries == null ||
+                opening.BidEntries.Count != eligibleBids.Count ||
+                opening.BidEntries.Select(x => x.BidId).Distinct().Count() != opening.BidEntries.Count ||
+                !opening.BidEntries.Select(x => x.BidId).ToHashSet().SetEquals(eligibleBids.Select(x => x.Id)) ||
+                opening.BidEntries.Any(x => !bidsById.TryGetValue(x.BidId, out var bid) ||
+                    x.VendorId != bid.VendorId || x.ReadOutAmount != bid.PriceAmount ||
+                    !string.Equals(x.Currency?.Trim(), estimateCurrency, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException(
+                    "Bid progression is blocked because the public opening register does not reconcile every eligible bid and amount in the approved tender estimate currency. An independently approved FX conversion workflow is required.");
+        }
+
+        /// <summary>
         /// Scores every bid against one immutable weighting matrix per tender. The first valid
         /// scoring operation locks the weights; subsequent bids must use exactly the same matrix.
         /// </summary>
@@ -782,22 +814,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 var schedule = await GetProcurementScheduleAsync(companyId, tender.Id, token)
                     ?? throw new InvalidOperationException("The tender has no procurement evaluation route.");
-                var openingRecord = await GetPublicBidOpeningAsync(companyId, tender.Id, token);
-                if (openingRecord != null)
-                {
-                    var estimateCurrency = schedule.EstimateCurrency?.Trim().ToUpperInvariant();
-                    var eligibleBids = await _db.TenderBids.AsNoTracking().Where(x =>
-                        x.CompanyId == companyId && x.TenderNoticeId == tender.Id &&
-                        !x.IsLateRejected && x.SubmittedAt <= tender.SubmissionDeadline).ToListAsync(token);
-                    if (string.IsNullOrWhiteSpace(estimateCurrency) ||
-                        openingRecord.BidEntries.Count != eligibleBids.Count ||
-                        openingRecord.BidEntries.Select(x => x.BidId).Distinct().Count() != openingRecord.BidEntries.Count ||
-                        !openingRecord.BidEntries.Select(x => x.BidId).ToHashSet().SetEquals(eligibleBids.Select(x => x.Id)) ||
-                        openingRecord.BidEntries.Any(x => !string.Equals(
-                            x.Currency?.Trim(), estimateCurrency, StringComparison.OrdinalIgnoreCase)))
-                        throw new InvalidOperationException(
-                            "Bid evaluation is blocked because the public opening register does not reconcile every eligible bid in the approved tender estimate currency. An independently approved FX conversion workflow is required for multi-currency bids.");
-                }
+                await EnsureBidOpeningCurrencyIntegrityAsync(companyId, tender.Id, token);
                 if (!schedule.EstimatedPriceUsd.HasValue || !schedule.EvaluationCommitteeThresholdUsd.HasValue ||
                     schedule.RequiresEvaluationCommittee == null)
                     throw new InvalidOperationException("Legacy or incomplete procurement estimates must be backfilled and evidenced before bid scoring.");
@@ -892,6 +909,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 if (tender.Status != TenderStatus.Evaluation)
                     throw new InvalidOperationException("Only a tender under evaluation can be submitted for award approval.");
+                await EnsureBidOpeningCurrencyIntegrityAsync(companyId, tenderNoticeId, token);
                 await EnsureAcceptedEvaluationReportAsync(companyId, tenderNoticeId, token);
 
                 var eligibleBids = await _db.TenderBids.Where(b => b.CompanyId == companyId &&
@@ -954,6 +972,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 if (tender.Status != TenderStatus.Evaluation)
                     throw new InvalidOperationException("Only a tender under evaluation can be resubmitted for award approval.");
+                await EnsureBidOpeningCurrencyIntegrityAsync(companyId, tenderNoticeId, token);
                 await EnsureAcceptedEvaluationReportAsync(companyId, tenderNoticeId, token);
 
                 var rejected = await _db.WorkflowRequests.Include(w => w.Approvals)
@@ -1051,6 +1070,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 if (tender.Status != TenderStatus.Evaluation)
                     throw new InvalidOperationException("Only a tender under evaluation can be awarded.");
+                await EnsureBidOpeningCurrencyIntegrityAsync(companyId, tenderNoticeId, token);
                 await EnsureAcceptedEvaluationReportAsync(companyId, tenderNoticeId, token);
 
                 var winningBid = await _db.TenderBids.FirstOrDefaultAsync(b => b.CompanyId == companyId &&
