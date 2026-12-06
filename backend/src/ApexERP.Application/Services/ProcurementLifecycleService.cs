@@ -1179,6 +1179,8 @@ public sealed class ProcurementLifecycleService
             var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == link.CommitmentId, token)
                 ?? throw new InvalidOperationException("The linked PO commitment no longer exists in this company.");
+            // Share the PO mutation lock with goods receipt so the line snapshot cannot race a GRN.
+            await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{purchaseOrderId:N}", token);
             await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{commitment.FundCentreId:N}", token);
             await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
             await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitment.Id:N}", token);
@@ -1424,6 +1426,8 @@ public sealed class ProcurementLifecycleService
             var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == proposal.CommitmentId, token)
                 ?? throw new InvalidOperationException("The PO change-order commitment no longer exists.");
+            // Goods receipt uses the same PO lock; serialise receipts with the change-order snapshot and mutation.
+            await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{proposal.PurchaseOrderId:N}", token);
             await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{proposal.FundCentreId:N}", token);
             await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{proposal.PurchaseOrderId:N}", token);
             await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{proposal.CommitmentId:N}", token);
