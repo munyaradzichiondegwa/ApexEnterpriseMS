@@ -8,7 +8,7 @@ import {
 describe("procurement lifecycle action definitions", () => {
   it("exposes every implemented lifecycle command", () => {
     expect(Object.keys(procurementLifecycleActions)).toEqual([
-      "proposedAward", "informationRequest", "informationDetermination", "informationResponse",
+      "proposedAward", "openingMinutesRequest", "fulfilOpeningMinutesRequest", "informationRequest", "informationDetermination", "informationResponse",
       "challenge", "challengeDetermination", "liftChallengeHold", "contractDraft",
       "performanceSecurity", "executeContract", "awardPublication", "publicationReview",
       "proposeContractAmendment", "reviewContractAmendment", "executeContractAmendment",
@@ -18,6 +18,7 @@ describe("procurement lifecycle action definitions", () => {
   });
 
   it("binds event-dependent commands to the correct immutable event type", () => {
+    expect(getLifecycleActionSourceEventType("fulfilOpeningMinutesRequest")).toBe("TenderOpeningMinutesRequested");
     expect(getLifecycleActionSourceEventType("informationDetermination")).toBe("StandstillInformationRequestReceived");
     expect(getLifecycleActionSourceEventType("informationResponse")).toBe("StandstillInformationRequestReceived");
     expect(getLifecycleActionSourceEventType("challengeDetermination")).toBe("ProcurementChallengeFiled");
@@ -37,6 +38,7 @@ describe("procurement lifecycle action definitions", () => {
 
   it("does not require a related event for initial lifecycle commands", () => {
     expect(getLifecycleActionSourceEventType("proposedAward")).toBeNull();
+    expect(getLifecycleActionSourceEventType("openingMinutesRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("informationRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("challenge")).toBeNull();
     expect(getLifecycleActionSourceEventType("contractDraft")).toBeNull();
