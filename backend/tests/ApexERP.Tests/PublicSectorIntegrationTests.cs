@@ -1291,7 +1291,16 @@ namespace ApexERP.Tests
             using var issuedJson = JsonDocument.Parse(JsonSerializer.Serialize(issued.Value));
             var token = issuedJson.RootElement.GetProperty("accessToken").GetString();
             Assert.False(string.IsNullOrWhiteSpace(token));
+            var storedInvitation = await ctx.CompanySettings.SingleAsync(x =>
+                x.CompanyId == companyId && x.Key.StartsWith("procurement.vendor-portal.invitation:"));
+            Assert.DoesNotContain(token!, storedInvitation.Value, StringComparison.Ordinal);
+            var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token!)));
+            Assert.EndsWith(tokenHash, storedInvitation.Key, StringComparison.Ordinal);
+            Assert.IsType<BadRequestObjectResult>(await controller.CreateInvitation(
+                new CreateVendorPortalInvitationRequest(tenderId, vendorId, 0), CancellationToken.None));
 
+            controller.ControllerContext.HttpContext.Request.Headers["X-Vendor-Portal-Token"] = token + "tampered";
+            Assert.IsType<UnauthorizedObjectResult>(await controller.GetTender(CancellationToken.None));
             controller.ControllerContext.HttpContext.Request.Headers["X-Vendor-Portal-Token"] = token;
             var tenderView = Assert.IsType<OkObjectResult>(await controller.GetTender(CancellationToken.None));
             using var tenderJson = JsonDocument.Parse(JsonSerializer.Serialize(tenderView.Value));
