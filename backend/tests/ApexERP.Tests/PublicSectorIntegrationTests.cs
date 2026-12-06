@@ -530,6 +530,20 @@ namespace ApexERP.Tests
             var awarded = await service.AwardAsync(companyId, tenderId, vendorId, "Highest evaluated compliant bid.");
             Assert.Equal(TenderStatus.Awarded, awarded.Status);
             Assert.Equal(vendorId, awarded.AwardedVendorId);
+
+            var awardApprovalHistory = await service.GetAwardApprovalHistoryAsync(companyId, tenderId);
+            Assert.Equal(2, awardApprovalHistory.Count);
+            Assert.Equal(approvalRequest.Id, awardApprovalHistory[0].WorkflowId);
+            Assert.Equal(WorkflowStatus.Rejected, awardApprovalHistory[0].Status);
+            Assert.Single(awardApprovalHistory[0].Decisions);
+            Assert.False(awardApprovalHistory[0].Decisions[0].Approved);
+            Assert.Equal(approverId, awardApprovalHistory[0].Decisions[0].ApproverId);
+            Assert.Equal(resubmittedWorkflow.Id, awardApprovalHistory[1].WorkflowId);
+            Assert.Equal(WorkflowStatus.Approved, awardApprovalHistory[1].Status);
+            Assert.Single(awardApprovalHistory[1].Decisions);
+            Assert.True(awardApprovalHistory[1].Decisions[0].Approved);
+            Assert.Equal(resubmissionReason, awardApprovalHistory[1].Notes!.Split("Reason: ").Last());
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.AwardAsync(companyId, tenderId, secondVendorId, "A second award must not overwrite the finalised award."));
             var persistedTender = await ctx.TenderNotices.SingleAsync(x => x.Id == tenderId);
