@@ -547,6 +547,11 @@ namespace ApexERP.Tests
             Assert.Equal(committeeAppointment.Id, committeeAppointmentReplay.Id);
             Assert.Equal("ProcurementEvaluationCommitteeAppointed", committeeAppointment.EventType);
 
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(companyId, tenderId,
+                    legalMemberId, "A committee member cannot independently make the accounting-officer recusal decision",
+                    "COI/LEGAL/POST-APPT-001", "RECUSAL/LEGAL/001", "AO-DELEGATION/RECUSAL-001",
+                    approverId, "committee-member-attempted-recusal"));
             var financialRecusal = await committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(
                 companyId, tenderId, financialMemberId, "Declared financial interest after appointment",
                 "COI/FIN/POST-APPT-001", "RECUSAL/FIN/001", "AO-DELEGATION/RECUSAL-001",
@@ -586,6 +591,13 @@ namespace ApexERP.Tests
             Assert.True(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
             Assert.False(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, financialMemberId));
             Assert.True(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, replacementFinancialId));
+            var commercialCommitteeUser = await ctx.Users.SingleAsync(x => x.Id == commercialMemberId);
+            commercialCommitteeUser.IsActive = false;
+            await ctx.SaveChangesAsync();
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
+            commercialCommitteeUser.IsActive = true;
+            await ctx.SaveChangesAsync();
+            Assert.True(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(companyId, tenderId,
                     committeeAppointment.Id, "Stale appointment must be rejected",
@@ -615,6 +627,11 @@ namespace ApexERP.Tests
             Assert.Equal(2, Assert.Single(openedList).BidCount);
             var evaluation = await service.BeginEvaluationAsync(companyId, tenderId);
             Assert.Equal(TenderStatus.Evaluation, evaluation.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    committeeAmendment.Id, "Amendment after evaluation is blocked",
+                    "AO-APPT-004", new string('d', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/004", amendedCommitteeMembers, accountingOfficerId, "committee-amendment-after-evaluation"));
             var committeeAmendmentAfterEvaluation = await committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(
                 companyId, tenderId, committeeAppointment.Id, "Replace recused financial officer before evaluation",
                 "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
