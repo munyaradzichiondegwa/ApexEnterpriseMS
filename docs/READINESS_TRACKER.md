@@ -312,7 +312,7 @@ PR #52's committee changes are included in PR #53; keep PR #52 draft and do not 
 - Payment milestones reference the latest accepted allocation for the specific PO. Each PO has its own remaining milestone capacity, and aggregate current PO totals cannot exceed the current contract value. Partial encumbrance remains valid; payment cannot exceed the approved PO/contract ceilings.
 - Every accepted PO allocation must be reconciled through its own independently reviewed and executed PO change order before a subsequent contract amendment can be proposed. The latest accepted allocation per PO is used for that reconciliation.
 - PostgreSQL regression coverage allocates an amended contract across two POs (700 + 400), verifies independent acceptance, duplicate and over-allocation rejection, and separate 700/400 payment milestones.
-- Verified by workflow [#47667172573](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47667172573): backend/PostgreSQL 525 passed, 0 failed, 0 skipped; frontend and migration/RLS/backup jobs passed. Workflow #2148 is rechecking additional vendor-token hash/tamper assertions.
+- Verified by workflow [#47667172573](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47667172573): backend/PostgreSQL 525 passed, 0 failed, 0 skipped; frontend and migration/RLS/backup jobs passed. Workflow [#47667453494](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47667453494) passed all three jobs, including 525/525 backend/PostgreSQL tests, frontend checks/build and migration/RLS/backup verification. It also covers hashed-token persistence and tamper rejection.
 
 ### Restricted vendor portal — 6 December 2026
 
