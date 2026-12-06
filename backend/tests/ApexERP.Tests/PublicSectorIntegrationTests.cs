@@ -475,8 +475,22 @@ namespace ApexERP.Tests
 
             winningVendor.IsApproved = true;
             await ctx.SaveChangesAsync();
+            // Exercise the cross-worker race with independent DbContexts. The transaction-scoped
+            // tender lock must make simultaneous submissions converge on one live workflow.
+            await using var concurrentContextA = db.NewContext(companyId, submitterId);
+            await using var concurrentContextB = db.NewContext(companyId, submitterId);
+            var concurrentServiceA = new TenderService(concurrentContextA,
+                new ApprovalChainService(concurrentContextA));
+            var concurrentServiceB = new TenderService(concurrentContextB,
+                new ApprovalChainService(concurrentContextB));
+            var concurrentRequests = await Task.WhenAll(
+                concurrentServiceA.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId),
+                concurrentServiceB.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId));
+            Assert.Equal(concurrentRequests[0].Id, concurrentRequests[1].Id);
+
             var approvalService = new ApprovalChainService(ctx);
             var approvalRequest = await service.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId);
+            Assert.Equal(concurrentRequests[0].Id, approvalRequest.Id);
             var repeatedApprovalRequest = await service.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId);
             Assert.Equal(approvalRequest.Id, repeatedApprovalRequest.Id);
             Assert.Single(await ctx.WorkflowRequests.Where(x => x.CompanyId == companyId &&
