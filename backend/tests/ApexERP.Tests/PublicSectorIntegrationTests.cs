@@ -577,14 +577,15 @@ namespace ApexERP.Tests
                     committeeAppointment.Id, "Attempt to reinstate a recused member",
                     "AO-APPT-REJECTED", new string('b', 64), committeeAppointmentDate,
                     "AO-DELEGATION/002", committeeMembers, accountingOfficerId, "committee-reinstate-recused"));
-            var amendedCommitteeMembers = committeeMembers.Select(x => x.UserId == financialMemberId
-                ? new ProcurementEvaluationCommitteeMember(replacementFinancialId, "Replacement Financial Officer",
-                    "Financial Officer", "Financial", false, true, false, true, false, false,
-                    "COI/FIN/002", null, "APPOINT/FIN/002")
-                : x).ToArray();
-            var reinstatedDeclaredConflictRoster = amendedCommitteeMembers.Select(x => x.UserId == conflictedMemberId
-                ? x with { ConflictDeclared = false, HasVotingRights = true, RecusalEvidenceReference = null }
-                : x).ToArray();
+            var amendedCommitteeMembers = committeeMembers.Where(x => x.UserId != conflictedMemberId)
+                .Select(x => x.UserId == financialMemberId
+                    ? new ProcurementEvaluationCommitteeMember(replacementFinancialId, "Replacement Financial Officer",
+                        "Financial Officer", "Financial", false, true, false, true, false, false,
+                        "COI/FIN/002", null, "APPOINT/FIN/002")
+                    : x).ToArray();
+            var reinstatedDeclaredConflictRoster = amendedCommitteeMembers.Append(
+                committeeMembers.Single(x => x.UserId == conflictedMemberId) with
+                { ConflictDeclared = false, HasVotingRights = true, RecusalEvidenceReference = null }).ToArray();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(companyId, tenderId,
                     committeeAppointment.Id, "Attempt to reinstate a member with an existing conflict declaration",
