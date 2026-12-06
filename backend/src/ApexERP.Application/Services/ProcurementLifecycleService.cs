@@ -2039,7 +2039,8 @@ public sealed class ProcurementLifecycleService
                 x.EventType == "TenderAwardFinalised" && x.IdempotencyKey == idempotencyKey);
             var onlyPermittedPreAwardEvents = existingEvents.All(x =>
                 x.EventType is "TenderOpeningMinutesRequested" or "TenderOpeningMinutesFulfilled" or
-                    "ProcurementEvaluationCommitteeAppointed" or "ProcurementPmuEvaluationRouteRecorded");
+                    "ProcurementEvaluationCommitteeAppointed" or "ProcurementEvaluationCommitteeAppointmentAmended" or
+                    "ProcurementEvaluationCommitteeMemberRecused" or "ProcurementPmuEvaluationRouteRecorded");
             if (existingEvents.Count > 0 && !awardAlreadyRecorded && !onlyPermittedPreAwardEvents)
                 throw new InvalidOperationException("Tender award finalisation must precede all post-award procurement lifecycle events; only public-opening minutes requests may precede it.");
 
