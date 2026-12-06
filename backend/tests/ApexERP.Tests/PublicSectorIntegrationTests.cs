@@ -280,6 +280,7 @@ namespace ApexERP.Tests
             var approverRoleId = Guid.NewGuid();
             var submitterId = Guid.NewGuid();
             var approverId = Guid.NewGuid();
+            var reportReviewerId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
@@ -378,6 +379,7 @@ namespace ApexERP.Tests
                 seed.Users.AddRange(
                     new User { Id = submitterId, CompanyId = companyId, Email = "submitter@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = approverId, CompanyId = companyId, Email = "approver@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = reportReviewerId, CompanyId = companyId, Email = "report-reviewer@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = financialMemberId, CompanyId = companyId, Email = "finance-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = replacementFinancialId, CompanyId = companyId, Email = "replacement-finance@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = legalMemberId, CompanyId = companyId, Email = "legal-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
@@ -734,7 +736,7 @@ namespace ApexERP.Tests
             var evaluationReportAttestationReview = await committeeLifecycle.ReviewEvaluationReportAttestationAsync(
                 companyId, tenderId, evaluationReportAttestation.Id, true,
                 "Verified the signed report against the locked criteria and complete eligible-bid score snapshot.",
-                "AUTH/EVALUATION-REPORT/STRUCTURED-REVIEW-001", approverId,
+                "AUTH/EVALUATION-REPORT/STRUCTURED-REVIEW-001", reportReviewerId,
                 "evaluation-report-attestation-review-v1");
             Assert.Equal("EvaluationReportAttestationReviewed", evaluationReportAttestationReview.EventType);
             Assert.True(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
@@ -763,7 +765,7 @@ namespace ApexERP.Tests
             await committeeLifecycle.ReviewEvaluationReportAttestationAsync(companyId, tenderId,
                 revisedEvaluationReportAttestation.Id, true,
                 "Verified the revised signed report and reconciled every eligible bid to the current score snapshot.",
-                "AUTH/EVALUATION-REPORT/STRUCTURED-REVIEW-002", approverId,
+                "AUTH/EVALUATION-REPORT/STRUCTURED-REVIEW-002", reportReviewerId,
                 "evaluation-report-attestation-review-v2");
             Assert.True(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
                 companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)));
