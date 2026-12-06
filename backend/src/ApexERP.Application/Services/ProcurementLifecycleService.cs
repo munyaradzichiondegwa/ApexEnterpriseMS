@@ -2098,7 +2098,8 @@ public sealed class ProcurementLifecycleService
                     "ProcurementEvaluationCommitteeMemberRecused" or "ProcurementPmuEvaluationRouteRecorded" or
                     "PrequalificationNoticeIssued" or "PrequalificationApplicationSubmitted" or
                     "PrequalificationApplicationDetermined" or "ProcurementRetentionScheduleRecorded" or
-                    "ProcurementFileProposed" or "ProcurementFileReviewed");
+                    "ProcurementFileProposed" or "ProcurementFileReviewed" or
+                    "EvaluationReportAttested" or "EvaluationReportAttestationReviewed");
             if (existingEvents.Count > 0 && !awardAlreadyRecorded && !onlyPermittedPreAwardEvents)
                 throw new InvalidOperationException("Tender award finalisation must follow all required pre-award evidence events; a post-award lifecycle event cannot precede award finalisation.");
 
