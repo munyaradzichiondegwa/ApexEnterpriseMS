@@ -41,6 +41,7 @@ describe("procurement lifecycle action definitions", () => {
     expect(getLifecycleActionSourceEventType("evaluationCommitteeAppointment")).toBeNull();
     expect(getLifecycleActionSourceEventType("pmuEvaluationRoute")).toBeNull();
     expect(getLifecycleActionSourceEventType("procurementFileRegistration")).toBeNull();
+    expect(getLifecycleActionSourceEventType("reviewProcurementFile")).toBe("ProcurementFileProposed");
     expect(getLifecycleActionSourceEventType("openingMinutesRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("informationRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("challenge")).toBeNull();
