@@ -450,7 +450,8 @@ namespace ApexERP.Tests
             var openingRecord = await service.RecordPublicBidOpeningAsync(companyId, tenderId, openingRequest, submitterId);
             Assert.Equal(2, openingRecord.BidEntries.Count);
 
-            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx),
+                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() });
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.RecordOpeningMinutesRequestAsync(companyId, tenderId, vendorId,
                     "MINUTES-REQ-PREOPEN", openingRecord.OpenedAt.UtcDateTime.AddMinutes(-1),
@@ -5090,7 +5091,7 @@ namespace ApexERP.Tests
                 "BiddingDocument", "TND-2026-SEC69/BD-001", "Issued bidding document", 1,
                 new string('a', 64), today, "CommercialInConfidence",
                 "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001",
-                proposerId, "sec69-file-v1");
+                proposerId, "sec69-file-v1", default, "TEST-DMS");
             var firstReplay = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
                 "BiddingDocument", "TND-2026-SEC69/BD-001", "Issued bidding document", 1,
                 new string('a', 64), today, "CommercialInConfidence",
@@ -5121,13 +5122,13 @@ namespace ApexERP.Tests
                 "BiddingDocument", "TND-2026-SEC69/BD-001", "Revised issued bidding document", 2,
                 new string('b', 64), today, "CommercialInConfidence",
                 "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001-V2",
-                proposerId, "sec69-file-v2");
+                proposerId, "sec69-file-v2", default, "TEST-DMS");
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
                     "BiddingDocument", "TND-2026-SEC69/BD-001", "Skipped version", 4,
                     new string('c', 64), today, "CommercialInConfidence",
                     "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001-V4",
-                    proposerId, "sec69-file-v4"));
+                    proposerId, "sec69-file-v4", default, "TEST-DMS"));
             var secondReview = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
                 second.ProposalEventId, true, "Revised version verified",
                 "AUTH/RECORDS/REVIEW-003", reviewerId, "sec69-file-review-v2");
@@ -5142,6 +5143,18 @@ namespace ApexERP.Tests
                 x.EventType == "ProcurementFileReviewed"));
             Assert.All(events.Where(x => x.EventType.StartsWith("ProcurementFile", StringComparison.Ordinal)),
                 x => Assert.Equal(64, x.EventHash.Length));
+        }
+
+        private sealed class TestProcurementDocumentStorageVerifier : IProcurementDocumentStorageVerifier
+        {
+            public string ProviderCode => "TEST-DMS";
+            public Task<ProcurementDocumentStorageVerificationResult> VerifyAsync(
+                ProcurementDocumentStorageVerificationRequest request, CancellationToken ct)
+            {
+                return Task.FromResult(new ProcurementDocumentStorageVerificationResult(
+                    true, ProviderCode, request.ExpectedSha256, 128,
+                    "TEST-DMS:VERIFIED:" + request.StorageEvidenceReference, "Test adapter verified the object digest."));
+            }
         }
 
     }
