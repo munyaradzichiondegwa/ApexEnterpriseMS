@@ -750,6 +750,27 @@ namespace ApexERP.Application.Services
 
         /// <summary>Submits the proposed winning bid to the configured multi-tier approval chain.
         /// The approval references the immutable bid ID, so a different vendor/bid cannot be substituted later.</summary>
+        /// <summary>
+        /// Award approval must be supported by a tender-scoped, independently accepted
+        /// evaluation report in the immutable Section 69 file register. A later unreviewed,
+        /// rejected or disposed revision invalidates the report until the latest revision is accepted.
+        /// </summary>
+        private async Task EnsureAcceptedEvaluationReportAsync(Guid companyId, Guid tenderNoticeId,
+            CancellationToken ct)
+        {
+            var reports = await _procurementLifecycle.GetProcurementFileRegisterAsync(
+                companyId, tenderNoticeId, ct);
+            var evaluationReports = reports
+                .Where(x => string.Equals(x.DocumentType, "EvaluationReport", StringComparison.Ordinal))
+                .GroupBy(x => x.DocumentReference, StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.OrderByDescending(x => x.VersionNumber).First())
+                .ToList();
+            if (evaluationReports.Count == 0 ||
+                evaluationReports.Any(x => x.Status != "Accepted" || x.Disposed))
+                throw new InvalidOperationException(
+                    "Award approval requires a current, independently accepted and retained EvaluationReport in the tender's Section 69 procurement file register. Register and independently review the signed, criteria-versioned evaluation report before submitting the award.");
+        }
+
         public Task<WorkflowRequest> SubmitAwardForApprovalAsync(Guid companyId, Guid tenderNoticeId,
             Guid winningVendorId, Guid submittedBy, CancellationToken ct = default)
         {
@@ -764,6 +785,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 if (tender.Status != TenderStatus.Evaluation)
                     throw new InvalidOperationException("Only a tender under evaluation can be submitted for award approval.");
+                await EnsureAcceptedEvaluationReportAsync(companyId, tenderNoticeId, token);
 
                 var eligibleBids = await _db.TenderBids.Where(b => b.CompanyId == companyId &&
                     b.TenderNoticeId == tenderNoticeId && !b.IsLateRejected).ToListAsync(token);
@@ -825,6 +847,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 if (tender.Status != TenderStatus.Evaluation)
                     throw new InvalidOperationException("Only a tender under evaluation can be resubmitted for award approval.");
+                await EnsureAcceptedEvaluationReportAsync(companyId, tenderNoticeId, token);
 
                 var rejected = await _db.WorkflowRequests.Include(w => w.Approvals)
                     .FirstOrDefaultAsync(w => w.CompanyId == companyId && w.Id == rejectedWorkflowId &&
