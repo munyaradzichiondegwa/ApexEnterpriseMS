@@ -4089,10 +4089,14 @@ public sealed class ProcurementLifecycleService
         var opening = openingRow == null ? null :
             JsonSerializer.Deserialize<TenderBidOpeningDocument>(openingRow.Value, JsonOptions);
         var estimateCurrency = schedule?.EstimateCurrency?.Trim().ToUpperInvariant();
-        var openingByBid = opening?.BidEntries?.ToDictionary(x => x.BidId);
+        var openingEntries = opening?.BidEntries ?? Array.Empty<TenderBidOpeningEntry>();
+        var hasDuplicateOpeningBidIds = openingEntries.GroupBy(x => x.BidId).Any(x => x.Count() > 1);
+        var openingByBid = hasDuplicateOpeningBidIds ? null :
+            openingEntries.ToDictionary(x => x.BidId);
         if (string.IsNullOrWhiteSpace(estimateCurrency) ||
-            (opening != null && (opening.TenderNoticeId != tenderNoticeId || openingByBid == null ||
-                openingByBid.Count != bids.Count || !openingByBid.Keys.ToHashSet().SetEquals(bids.Select(x => x.Id)) ||
+            (opening != null && (opening.TenderNoticeId != tenderNoticeId || hasDuplicateOpeningBidIds ||
+                openingByBid == null || openingByBid.Count != bids.Count ||
+                !openingByBid.Keys.ToHashSet().SetEquals(bids.Select(x => x.Id)) ||
                 bids.Any(b => !openingByBid.TryGetValue(b.Id, out var entry) ||
                     entry.VendorId != b.VendorId || entry.ReadOutAmount != b.PriceAmount ||
                     !string.Equals(entry.Currency?.Trim(), estimateCurrency, StringComparison.OrdinalIgnoreCase)))))
