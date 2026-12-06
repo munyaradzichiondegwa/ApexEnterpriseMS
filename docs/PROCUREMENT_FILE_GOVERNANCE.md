@@ -39,3 +39,12 @@ After a disposal decision, the general evidence download endpoint returns HTTP 4
 ## External DMS and authority systems
 
 The first-party adapters make the internal records repository usable without a third-party vendor. An organisation with a separate DMS or authoritative external identity/delegation registry can register an implementation of `IProcurementDocumentStorageVerifier` or `IProcurementAuthorityEvidenceVerifier` and select its provider code in the API request. A custom storage provider must also implement an approved deletion lifecycle before its objects can be disposed; the first-party disposal command deliberately refuses to treat an arbitrary external URI as a deletable object.
+
+
+## Evaluation report and award-approval gate
+
+Award submission and rejected-award resubmission require at least one current `EvaluationReport` in the tender's Section 69 register. The report must be independently reviewed and accepted, and its latest registered version for each document reference must remain accepted and not disposed. Scored bids alone are not sufficient.
+
+The registered report should be the signed, criteria-versioned evaluation record and include the approved evaluation criteria and weights, each eligible bid's criterion-level scores and supporting evidence, moderation or consensus record, treatment of non-responsive bids, conflicts/recusals, ranking and reasoned award recommendation. Store the signed report in the tender evidence repository, register its actual SHA-256 and version, then have an independent authorised reviewer accept it. A newer pending or rejected version blocks award submission until the current version is accepted.
+
+This control verifies that the report is retained and independently accepted; it does not cryptographically validate a physical signature or independently certify the legal correctness of the criteria. Those remain legal/PRAZ acceptance and deployment trust gates.
