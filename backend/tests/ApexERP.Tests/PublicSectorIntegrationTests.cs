@@ -1298,6 +1298,25 @@ namespace ApexERP.Tests
                     "REGISTRATION@example.test"), CancellationToken.None));
             Assert.NotNull(duplicate.Value);
             Assert.Equal(1, await ctx.Vendors.CountAsync(x => x.CompanyId == companyId));
+
+            await using var concurrentContext1 = db.NewContext(companyId);
+            await using var concurrentContext2 = db.NewContext(companyId);
+            var concurrentController1 = new VendorPortalController(concurrentContext1,
+                new TenderService(concurrentContext1, new ApprovalChainService(concurrentContext1)),
+                new RecordingEmailDeliveryService());
+            var concurrentController2 = new VendorPortalController(concurrentContext2,
+                new TenderService(concurrentContext2, new ApprovalChainService(concurrentContext2)),
+                new RecordingEmailDeliveryService());
+            concurrentController1.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+            concurrentController2.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
+            var concurrentResults = await Task.WhenAll(
+                concurrentController1.RegisterSupplier(new VendorSelfRegistrationRequest(companyId,
+                    "Concurrent Supplier A", "race@example.test"), CancellationToken.None),
+                concurrentController2.RegisterSupplier(new VendorSelfRegistrationRequest(companyId,
+                    "Concurrent Supplier B", "RACE@example.test"), CancellationToken.None));
+            Assert.Single(concurrentResults.OfType<AcceptedResult>());
+            Assert.Single(concurrentResults.OfType<ConflictObjectResult>());
+            Assert.Equal(2, await ctx.Vendors.CountAsync(x => x.CompanyId == companyId));
         }
 
         [PostgresFact]
