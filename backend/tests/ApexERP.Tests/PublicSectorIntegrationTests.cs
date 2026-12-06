@@ -1236,6 +1236,95 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Vendor_portal_invitation_is_tender_scoped_expires_and_allows_only_one_immutable_bid()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var tenantId = Guid.NewGuid();
+            var actorId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var tenderId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId, actorId))
+            {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation
+                {
+                    Id = tenantId, Name = "Vendor Portal Tenant", IsActive = true
+                });
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, TenantId = tenantId, Name = "Vendor Portal MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "VP-001", Name = "Portal Supplier",
+                    Email = "portal-supplier@example.test", IsApproved = true,
+                    TaxClearanceValidTo = DateTime.UtcNow.AddDays(30),
+                    RegistrationValidTo = DateTime.UtcNow.AddDays(30)
+                });
+                seed.TenderNotices.Add(new TenderNotice
+                {
+                    Id = tenderId, CompanyId = companyId, TenderNo = "VP-TENDER-001",
+                    Title = "Supply of office equipment", Specifications = "Published tender specifications",
+                    SubmissionDeadline = DateTime.UtcNow.AddDays(2), Status = TenderStatus.Open
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, actorId);
+            var service = new TenderService(ctx, new ApprovalChainService(ctx));
+            var controller = new VendorPortalController(ctx, service);
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("sub", actorId.ToString())
+                    }, "integration-test"))
+                }
+            };
+
+            var issued = Assert.IsType<OkObjectResult>(await controller.CreateInvitation(
+                new CreateVendorPortalInvitationRequest(tenderId, vendorId, 48), CancellationToken.None));
+            using var issuedJson = JsonDocument.Parse(JsonSerializer.Serialize(issued.Value));
+            var token = issuedJson.RootElement.GetProperty("accessToken").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(token));
+
+            controller.ControllerContext.HttpContext.Request.Headers["X-Vendor-Portal-Token"] = token;
+            var tenderView = Assert.IsType<OkObjectResult>(await controller.GetTender(CancellationToken.None));
+            using var tenderJson = JsonDocument.Parse(JsonSerializer.Serialize(tenderView.Value));
+            Assert.Equal("VP-TENDER-001", tenderJson.RootElement.GetProperty("tenderNo").GetString());
+            Assert.False(tenderJson.RootElement.GetProperty("bidAlreadySubmitted").GetBoolean());
+
+            var request = new VendorPortalBidSubmissionRequest(1250m, "DMS/VP-001/BID",
+                new string('a', 64));
+            var submitted = Assert.IsType<OkObjectResult>(await controller.SubmitBid(request, CancellationToken.None));
+            using var submittedJson = JsonDocument.Parse(JsonSerializer.Serialize(submitted.Value));
+            var bidId = submittedJson.RootElement.GetProperty("bidId").GetGuid();
+            var bid = await ctx.TenderBids.SingleAsync(x => x.Id == bidId && x.CompanyId == companyId);
+            Assert.Equal(1250m, bid.PriceAmount);
+            Assert.Contains("DMS/VP-001/BID", bid.Notes);
+            Assert.Contains(new string('a', 64), bid.Notes);
+
+            var replay = Assert.IsType<OkObjectResult>(await controller.SubmitBid(request, CancellationToken.None));
+            using var replayJson = JsonDocument.Parse(JsonSerializer.Serialize(replay.Value));
+            Assert.True(replayJson.RootElement.GetProperty("replayed").GetBoolean());
+            var changed = await controller.SubmitBid(request with { PriceAmount = 1300m }, CancellationToken.None);
+            Assert.IsType<ConflictObjectResult>(changed);
+
+            var replacement = Assert.IsType<OkObjectResult>(await controller.CreateInvitation(
+                new CreateVendorPortalInvitationRequest(tenderId, vendorId, 48), CancellationToken.None));
+            using var replacementJson = JsonDocument.Parse(JsonSerializer.Serialize(replacement.Value));
+            var replacementToken = replacementJson.RootElement.GetProperty("accessToken").GetString();
+            controller.ControllerContext.HttpContext.Request.Headers["X-Vendor-Portal-Token"] = token;
+            Assert.IsType<UnauthorizedObjectResult>(await controller.GetTender(CancellationToken.None));
+            controller.ControllerContext.HttpContext.Request.Headers["X-Vendor-Portal-Token"] = replacementToken;
+            Assert.IsType<OkObjectResult>(await controller.GetTender(CancellationToken.None));
+        }
+
+        [PostgresFact]
         public async Task Tender_service_rejects_late_bids_from_evaluation()
         {
             await using var db = await TestDb.CreateAsync();
