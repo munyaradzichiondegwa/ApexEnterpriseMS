@@ -4157,7 +4157,15 @@ namespace ApexERP.Tests
 
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(23, events.Count);
+            Assert.Equal(25, events.Count);
+            Assert.Equal(events.Count, events[^1].Sequence);
+            for (var eventIndex = 0; eventIndex < events.Count; eventIndex++)
+            {
+                Assert.Equal(eventIndex + 1, events[eventIndex].Sequence);
+                Assert.Equal(eventIndex == 0 ? string.Empty : events[eventIndex - 1].EventHash,
+                    events[eventIndex].PreviousEventHash);
+                Assert.Equal(64, events[eventIndex].EventHash.Length);
+            }
             Assert.Equal("TenderAwardFinalised", events[0].EventType);
             Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
             Assert.Equal("StandstillStarted", events[2].EventType);
