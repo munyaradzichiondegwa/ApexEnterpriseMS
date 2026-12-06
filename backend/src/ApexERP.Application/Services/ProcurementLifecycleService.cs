@@ -51,6 +51,16 @@ public sealed record ProcurementPaymentMilestone(
 public sealed record ProcurementPurchaseOrderChangeLine(
     Guid? PurchaseOrderLineId, Guid InventoryItemId, decimal QuantityOrdered, decimal UnitCost);
 
+public sealed record ProcurementPrequalificationApplication(
+    Guid ApplicationEventId, Guid VendorId, string VendorName, string ApplicationReference,
+    DateTime SubmittedAtUtc, string EvidenceReference, string Status, Guid SubmittedBy,
+    Guid? ReviewedBy, string? DecisionReason);
+public sealed record ProcurementPrequalificationRegister(
+    Guid NoticeEventId, string NoticeReference, DateOnly GazettePublicationDate,
+    DateOnly ApplicationDeadline, int MinimumWorkingDays,
+    IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions,
+    IReadOnlyList<ProcurementPrequalificationApplication> Applications);
+
 public sealed record ProcurementAwardPublicationStatus(
     Guid TenderNoticeId, DateOnly AwardDateZimbabwe, DateOnly PublicationDueDate,
     bool PublicationRecorded, bool AuthorityCopySubmitted, bool IndependentlyReviewed,
@@ -2505,6 +2515,190 @@ public sealed class ProcurementLifecycleService
     private sealed record PaymentMilestoneCertifiedPayload(int SchemaVersion, Guid ProposalEventId,
         Guid ApInvoiceId, decimal InvoiceAmount, string CertificationEvidenceReference);
 
+
+    private sealed record PrequalificationNoticePayload(int SchemaVersion, string NoticeReference,
+        DateOnly GazettePublicationDate, DateOnly ApplicationDeadline, int MinimumWorkingDays,
+        IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions, string CriteriaReference,
+        string NoticeEvidenceReference);
+    private sealed record PrequalificationApplicationPayload(int SchemaVersion, Guid VendorId,
+        string ApplicationReference, DateTime SubmittedAtUtc, string EvidenceReference);
+    private sealed record PrequalificationDecisionPayload(int SchemaVersion, Guid ApplicationEventId,
+        bool Accepted, string Reason, string AuthorityEvidenceReference);
+
+    /// <summary>Records a source-backed prequalification notice and calculates the 15-working-day
+    /// application window from the Gazette date using approved Zimbabwe holiday calendars.</summary>
+    public Task<ProcurementLifecycleEvent> IssuePrequalificationNoticeAsync(
+        Guid companyId, Guid tenderNoticeId, DateOnly gazettePublicationDate,
+        string noticeReference, string criteriaReference, string noticeEvidenceReference,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || tenderNoticeId == Guid.Empty || actorId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(noticeReference) || string.IsNullOrWhiteSpace(criteriaReference) ||
+            string.IsNullOrWhiteSpace(noticeEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The tender, Gazette date, notice reference, prequalification criteria, notice evidence, actor and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (tender.Status != TenderStatus.Open)
+                throw new InvalidOperationException("A prequalification notice can only be recorded before tender evaluation.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The notice issuer must be an active user of the procuring company.");
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var prior = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (prior != null)
+            {
+                var retryDeadline = await _calendar.CalculatePrequalificationDeadlineAsync(
+                    companyId, gazettePublicationDate, token);
+                var retryPayload = new PrequalificationNoticePayload(1, noticeReference.Trim(),
+                    gazettePublicationDate, retryDeadline.MinimumClosingDate, 15,
+                    retryDeadline.CalendarVersions, criteriaReference.Trim(), noticeEvidenceReference.Trim());
+                if (prior.EventType != "PrequalificationNoticeIssued" || prior.ActorId != actorId ||
+                    prior.PayloadJson != JsonSerializer.Serialize(retryPayload, JsonOptions))
+                    throw new InvalidOperationException("The prequalification notice idempotency key conflicts with an existing event actor or payload.");
+                return prior;
+            }
+            if (events.Any(x => x.EventType == "PrequalificationNoticeIssued"))
+                throw new InvalidOperationException("A prequalification notice is already recorded for this tender; publish a formally corrected notice through a separately approved process.");
+            if (gazettePublicationDate > DateOnly.FromDateTime(_utcNow().AddHours(2)))
+                throw new InvalidOperationException("The Gazette publication date cannot be in the future.");
+            var deadline = await _calendar.CalculatePrequalificationDeadlineAsync(companyId, gazettePublicationDate, token);
+            var payload = new PrequalificationNoticePayload(1, noticeReference.Trim(),
+                gazettePublicationDate, deadline.MinimumClosingDate, 15,
+                deadline.CalendarVersions, criteriaReference.Trim(), noticeEvidenceReference.Trim());
+            _audit.Record(companyId, actorId, "Procurement.PrequalificationNoticeIssued", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null, payload);
+            return await AppendEventAsync(companyId, tenderNoticeId, "PrequalificationNoticeIssued",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Registers a bidder's evidenced prequalification application before the calculated
+    /// 15-working-day deadline. An application is scoped to this tender and does not globally approve a vendor.</summary>
+    public Task<ProcurementLifecycleEvent> SubmitPrequalificationApplicationAsync(
+        Guid companyId, Guid tenderNoticeId, Guid vendorId, string applicationReference,
+        DateTime submittedAtUtc, string evidenceReference, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || tenderNoticeId == Guid.Empty || vendorId == Guid.Empty ||
+            actorId == Guid.Empty || string.IsNullOrWhiteSpace(applicationReference) ||
+            string.IsNullOrWhiteSpace(evidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The tender, vendor, application reference, submission evidence, actor and idempotency key are required.");
+        var submittedAt = NormaliseUtc(submittedAtUtc);
+        if (submittedAt > NormaliseUtc(_utcNow()).AddMinutes(5))
+            throw new InvalidOperationException("A prequalification application cannot be recorded with a future submission time.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var noticeEvent = events.SingleOrDefault(x => x.EventType == "PrequalificationNoticeIssued")
+                ?? throw new InvalidOperationException("A prequalification notice must be recorded before applications are accepted.");
+            var notice = JsonSerializer.Deserialize<PrequalificationNoticePayload>(noticeEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The prequalification notice event is invalid.");
+            if (DateOnly.FromDateTime(submittedAt.AddHours(2)) > notice.ApplicationDeadline)
+                throw new InvalidOperationException("The prequalification application was received after the statutory 15-working-day deadline.");
+            if (!await _db.Vendors.AnyAsync(x => x.CompanyId == companyId && x.Id == vendorId, token))
+                throw new InvalidOperationException("The applicant vendor does not belong to the procuring company.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The application recorder must be an active user of the procuring company.");
+
+            var payload = new PrequalificationApplicationPayload(1, vendorId,
+                applicationReference.Trim(), submittedAt, evidenceReference.Trim());
+            var prior = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (prior != null)
+            {
+                if (prior.EventType != "PrequalificationApplicationSubmitted" || prior.ActorId != actorId ||
+                    prior.PayloadJson != JsonSerializer.Serialize(payload, JsonOptions))
+                    throw new InvalidOperationException("The application idempotency key conflicts with an existing event actor or payload.");
+                return prior;
+            }
+            if (events.Where(x => x.EventType == "PrequalificationApplicationSubmitted")
+                .Select(x => JsonSerializer.Deserialize<PrequalificationApplicationPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.VendorId == vendorId))
+                throw new InvalidOperationException("This vendor has already submitted a prequalification application for the tender.");
+            _audit.Record(companyId, actorId, "Procurement.PrequalificationApplicationSubmitted", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null, payload);
+            return await AppendEventAsync(companyId, tenderNoticeId, "PrequalificationApplicationSubmitted",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records an independently made, reasoned prequalification decision. The decision
+    /// is tender-specific and never changes the vendor's global approval status.</summary>
+    public Task<ProcurementLifecycleEvent> DeterminePrequalificationApplicationAsync(
+        Guid companyId, Guid tenderNoticeId, Guid applicationEventId, bool accepted,
+        string reason, string authorityEvidenceReference, Guid reviewerId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || tenderNoticeId == Guid.Empty || applicationEventId == Guid.Empty ||
+            reviewerId == Guid.Empty || string.IsNullOrWhiteSpace(reason) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The application, reasoned decision, authority evidence, reviewer and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var application = events.SingleOrDefault(x =>
+                x.Id == applicationEventId && x.EventType == "PrequalificationApplicationSubmitted")
+                ?? throw new InvalidOperationException("The prequalification application was not found for this tender.");
+            if (application.ActorId == reviewerId)
+                throw new InvalidOperationException("The officer who recorded the application cannot decide its prequalification outcome.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == reviewerId && x.IsActive, token))
+                throw new InvalidOperationException("The decision-maker must be an active user of the procuring company.");
+
+            var payload = new PrequalificationDecisionPayload(1, applicationEventId,
+                accepted, reason.Trim(), authorityEvidenceReference.Trim());
+            var prior = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (prior != null)
+            {
+                if (prior.EventType != "PrequalificationApplicationDetermined" || prior.ActorId != reviewerId ||
+                    prior.PayloadJson != JsonSerializer.Serialize(payload, JsonOptions))
+                    throw new InvalidOperationException("The prequalification decision idempotency key conflicts with an existing event actor or payload.");
+                return prior;
+            }
+            if (events.Any(x => x.EventType == "PrequalificationApplicationDetermined" &&
+                JsonSerializer.Deserialize<PrequalificationDecisionPayload>(x.PayloadJson, JsonOptions)?.ApplicationEventId == applicationEventId))
+                throw new InvalidOperationException("A prequalification decision already exists; corrections require a separately authorised review event.");
+            _audit.Record(companyId, reviewerId, "Procurement.PrequalificationApplicationDetermined", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null, payload);
+            return await AppendEventAsync(companyId, tenderNoticeId, "PrequalificationApplicationDetermined",
+                payload, reviewerId, idempotencyKey, token);
+        }, ct);
+    }
+
+    public async Task<ProcurementPrequalificationRegister> GetPrequalificationRegisterAsync(
+        Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var noticeEvent = events.SingleOrDefault(x => x.EventType == "PrequalificationNoticeIssued")
+            ?? throw new InvalidOperationException("No prequalification notice has been recorded for this tender.");
+        var notice = JsonSerializer.Deserialize<PrequalificationNoticePayload>(noticeEvent.PayloadJson, JsonOptions)
+            ?? throw new InvalidOperationException("The prequalification notice event is invalid.");
+        var applications = new List<ProcurementPrequalificationApplication>();
+        foreach (var applicationEvent in events.Where(x => x.EventType == "PrequalificationApplicationSubmitted"))
+        {
+            var application = JsonSerializer.Deserialize<PrequalificationApplicationPayload>(applicationEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("A prequalification application event is invalid.");
+            var decisionEvent = events.SingleOrDefault(x => x.EventType == "PrequalificationApplicationDetermined" &&
+                JsonSerializer.Deserialize<PrequalificationDecisionPayload>(x.PayloadJson, JsonOptions)?.ApplicationEventId == applicationEvent.Id);
+            var decision = decisionEvent == null ? null :
+                JsonSerializer.Deserialize<PrequalificationDecisionPayload>(decisionEvent.PayloadJson, JsonOptions);
+            var vendorName = await _db.Vendors.Where(x => x.CompanyId == companyId && x.Id == application.VendorId)
+                .Select(x => x.Name).SingleOrDefaultAsync(ct) ?? "[vendor record unavailable]";
+            applications.Add(new ProcurementPrequalificationApplication(applicationEvent.Id,
+                application.VendorId, vendorName, application.ApplicationReference, application.SubmittedAtUtc,
+                application.EvidenceReference, decision == null ? "PendingReview" : decision.Accepted ? "Prequalified" : "NotPrequalified",
+                applicationEvent.ActorId, decisionEvent?.ActorId, decision?.Reason));
+        }
+        return new ProcurementPrequalificationRegister(noticeEvent.Id, notice.NoticeReference,
+            notice.GazettePublicationDate, notice.ApplicationDeadline, notice.MinimumWorkingDays,
+            notice.CalendarVersions, applications.OrderBy(x => x.SubmittedAtUtc).ToList());
+    }
 
     /// <summary>
     /// Creates a contract-backed payment milestone. The total schedule is capped at the lower
