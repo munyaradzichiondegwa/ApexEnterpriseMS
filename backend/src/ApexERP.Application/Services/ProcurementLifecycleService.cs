@@ -1676,6 +1676,16 @@ public sealed class ProcurementLifecycleService
 
             var payload = new TenderAwardCancelledPayload(1, award.Id,
                 cancellationReason.Trim(), authorityEvidenceReference.Trim());
+            if (priorCancellation != null)
+            {
+                if (tender.Status != ApexERP.Domain.Common.TenderStatus.Cancelled)
+                    throw new InvalidOperationException("The cancellation event and tender status disagree; reconcile the procurement record before retrying.");
+                // Validate actor, key and payload against the immutable original command without
+                // writing a duplicate audit entry for an idempotent replay.
+                return await AppendEventAsync(companyId, tenderNoticeId,
+                    "TenderAwardCancelled", payload, authorisedReviewerId, idempotencyKey, token);
+            }
+
             var beforeCancellation = new { tender.Status, tender.AwardedVendorId, tender.AwardJustification };
             var cancelled = await AppendEventAsync(companyId, tenderNoticeId,
                 "TenderAwardCancelled", payload, authorisedReviewerId, idempotencyKey, token);
