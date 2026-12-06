@@ -1278,8 +1278,10 @@ namespace ApexERP.Tests
                 new VerifyVendorRegistrationEmailRequest(verificationToken), CancellationToken.None));
             using var verifiedResponse = JsonDocument.Parse(JsonSerializer.Serialize(verified.Value));
             Assert.Equal("Verified", verifiedResponse.RootElement.GetProperty("status").GetString());
-            var vendor = await ctx.Vendors.SingleAsync(x => x.CompanyId == companyId);
-
+            var verificationSetting = await ctx.CompanySettings.SingleAsync(x =>
+                x.Key.StartsWith("procurement.vendor-registration.email-verification:"));
+            using (var verificationDocument = JsonDocument.Parse(verificationSetting.Value))
+                Assert.Equal("Verified", verificationDocument.RootElement.GetProperty("status").GetString());
             var vendor = await ctx.Vendors.SingleAsync(x => x.CompanyId == companyId);
             Assert.False(vendor.IsApproved);
             Assert.False(vendor.IsBlacklisted);
