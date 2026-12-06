@@ -5413,7 +5413,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            var tenderIdValue = GetTenderIdAsync(db, companyId);
+            var tenderIdValue = await GetTenderIdAsync(db, companyId);
             await using var ctx = db.NewContext(companyId, issuerId);
             var calendar = new ZimbabweProcurementCalendarService(ctx);
             await calendar.Create2026DraftAsync(companyId, issuerId);
