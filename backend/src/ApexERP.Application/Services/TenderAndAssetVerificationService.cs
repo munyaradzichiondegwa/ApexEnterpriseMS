@@ -379,6 +379,18 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Vendor is not registered in this company.");
                 EnsureVendorEligible(vendor);
 
+                var prequalificationRequired = await _db.ProcurementLifecycleEvents.AnyAsync(x =>
+                    x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
+                    x.EventType == "PrequalificationNoticeIssued", token);
+                if (prequalificationRequired)
+                {
+                    var prequalification = await _procurementLifecycle.GetPrequalificationRegisterAsync(
+                        companyId, tenderNoticeId, token);
+                    if (!prequalification.Applications.Any(x =>
+                        x.VendorId == vendorId && x.Status == "Prequalified"))
+                        throw new InvalidOperationException("This tender requires a completed, accepted prequalification application before a vendor may submit a bid.");
+                }
+
                 if (await _db.TenderBids.AnyAsync(b => b.CompanyId == companyId &&
                     b.TenderNoticeId == tenderNoticeId && b.VendorId == vendorId, token))
                     throw new InvalidOperationException("This vendor has already submitted a bid for this tender.");
