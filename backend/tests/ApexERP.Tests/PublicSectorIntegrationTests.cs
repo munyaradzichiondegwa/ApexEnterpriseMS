@@ -75,6 +75,102 @@ namespace ApexERP.Tests
             var subProgram = await service.CreateFundCentreAsync(companyId, "SUB-01", "Primary Sub-Programme",
                 FundCentreLevel.SubProgram, program.Id, 2026, 0m, 0m);
 
+        [PostgresFact]
+        public async Task Procurement_file_register_is_versioned_immutable_and_maker_checker_controlled()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var tenderId = Guid.NewGuid();
+            var roleId = Guid.NewGuid();
+            var proposerId = Guid.NewGuid();
+            var reviewerId = Guid.NewGuid();
+            var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+            await using (var seed = db.NewContext(companyId, proposerId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Section 69 Procurement MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Roles.Add(new Role
+                {
+                    Id = roleId, CompanyId = companyId, Name = "Procurement Records Officer",
+                    PermissionsJson = "[]"
+                });
+                seed.Users.AddRange(
+                    new User { Id = proposerId, CompanyId = companyId, Email = "records-proposer@test.local",
+                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = reviewerId, CompanyId = companyId, Email = "records-reviewer@test.local",
+                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
+                seed.TenderNotices.Add(new TenderNotice
+                {
+                    Id = tenderId, CompanyId = companyId, TenderNo = "TND-2026-SEC69",
+                    Title = "Section 69 file register acceptance", SubmissionDeadline = DateTime.UtcNow.AddDays(10),
+                    Status = TenderStatus.Open, CreatedBy = proposerId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, proposerId);
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            var first = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                "BiddingDocument", "TND-2026-SEC69/BD-001", "Issued bidding document", 1,
+                new string('a', 64), today, "CommercialInConfidence",
+                "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001",
+                proposerId, "sec69-file-v1");
+            var firstReplay = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                "BiddingDocument", "TND-2026-SEC69/BD-001", "Issued bidding document", 1,
+                new string('a', 64), today, "CommercialInConfidence",
+                "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001",
+                proposerId, "sec69-file-v1");
+            Assert.Equal(first.ProposalEventId, firstReplay.ProposalEventId);
+            Assert.Equal("PendingReview", first.Status);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.ReviewProcurementFileAsync(companyId, tenderId, first.ProposalEventId,
+                    true, "I prepared this document registration", "AUTH/RECORDS/REVIEW",
+                    proposerId, "sec69-file-self-review"));
+
+            var accepted = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                first.ProposalEventId, true, "Digest and repository evidence checked",
+                "AUTH/RECORDS/REVIEW-001", reviewerId, "sec69-file-review-v1");
+            var acceptedReplay = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                first.ProposalEventId, true, "Digest and repository evidence checked",
+                "AUTH/RECORDS/REVIEW-001", reviewerId, "sec69-file-review-v1");
+            Assert.Equal("Accepted", accepted.Status);
+            Assert.Equal(accepted.ProposalEventId, acceptedReplay.ProposalEventId);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.ReviewProcurementFileAsync(companyId, tenderId, first.ProposalEventId,
+                    false, "Attempt to reverse acceptance", "AUTH/RECORDS/REVIEW-002",
+                    proposerId, "sec69-file-conflicting-review"));
+
+            var second = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                "BiddingDocument", "TND-2026-SEC69/BD-001", "Revised issued bidding document", 2,
+                new string('b', 64), today, "CommercialInConfidence",
+                "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001-V2",
+                proposerId, "sec69-file-v2");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                    "BiddingDocument", "TND-2026-SEC69/BD-001", "Skipped version", 4,
+                    new string('c', 64), today, "CommercialInConfidence",
+                    "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001-V4",
+                    proposerId, "sec69-file-v4"));
+            var secondReview = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                second.ProposalEventId, true, "Revised version verified",
+                "AUTH/RECORDS/REVIEW-003", reviewerId, "sec69-file-review-v2");
+            Assert.Equal("Accepted", secondReview.Status);
+
+            var register = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
+            Assert.Equal(2, register.Count);
+            Assert.Equal(new[] { 1, 2 }, register.OrderBy(x => x.VersionNumber).Select(x => x.VersionNumber));
+            Assert.All(register, x => Assert.Equal("Accepted", x.Status));
+            var events = await lifecycle.GetEventsAsync(companyId, tenderId);
+            Assert.Equal(4, events.Count(x => x.EventType == "ProcurementFileProposed" ||
+                x.EventType == "ProcurementFileReviewed"));
+            Assert.All(events.Where(x => x.EventType.StartsWith("ProcurementFile", StringComparison.Ordinal)),
+                x => Assert.Equal(64, x.EventHash.Length));
+        }
+
             Assert.Equal(FundCentreLevel.Vote, vote.Level);
             Assert.Equal(FundCentreLevel.Program, program.Level);
             Assert.Equal(FundCentreLevel.SubProgram, subProgram.Level);
