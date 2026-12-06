@@ -27,7 +27,7 @@ The authority adapter requires an active user in the procuring company and the `
 
 ## Disposal workflow
 
-1. Confirm the register entry has an independent review decision and an applicable approved retention schedule.
+1. Confirm the register entry has an **accepted** independent review decision and an applicable approved retention schedule. Rejected registrations are not eligible for disposal; correct the record through a new, independently reviewed proposal rather than destroying the rejected evidence.
 2. Check `GET /api/v1/public-sector/tenders/{tenderNoticeId}/procurement-files/{proposalEventId}/disposal-eligibility`.
 3. If eligible, submit `POST /api/v1/public-sector/tenders/{tenderNoticeId}/procurement-files/{proposalEventId}/dispose` with a documented reason (at least 15 characters), action-bound disposal authority evidence, the authority provider code and an idempotency key.
 4. The command locks the tender lifecycle, rechecks retention and active legal holds, verifies the stored bytes again, and erases the content bytes in the same database transaction as the immutable disposal event. The evidence row, original SHA-256, byte count and disposal event remain as a tombstone.
