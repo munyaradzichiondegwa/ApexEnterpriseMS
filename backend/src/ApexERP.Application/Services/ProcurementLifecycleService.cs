@@ -82,11 +82,13 @@ public sealed class ProcurementLifecycleService
     private readonly Func<DateTime> _utcNow;
     private readonly PublicSectorService? _publicSector;
     private readonly ProcurementDocumentStorageVerifierRegistry _procurementStorageVerifiers;
+    private readonly ProcurementAuthorityEvidenceVerifierRegistry _procurementAuthorityVerifiers;
 
     public ProcurementLifecycleService(ApexErpDbContext db,
         ZimbabweProcurementCalendarService calendar, AuditService? audit = null,
         Func<DateTime>? utcNow = null, PublicSectorService? publicSector = null,
-        IEnumerable<IProcurementDocumentStorageVerifier>? procurementStorageVerifiers = null)
+        IEnumerable<IProcurementDocumentStorageVerifier>? procurementStorageVerifiers = null,
+        IEnumerable<IProcurementAuthorityEvidenceVerifier>? procurementAuthorityVerifiers = null)
     {
         _db = db;
         _calendar = calendar;
@@ -94,6 +96,7 @@ public sealed class ProcurementLifecycleService
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _publicSector = publicSector;
         _procurementStorageVerifiers = new ProcurementDocumentStorageVerifierRegistry(procurementStorageVerifiers);
+        _procurementAuthorityVerifiers = new ProcurementAuthorityEvidenceVerifierRegistry(procurementAuthorityVerifiers);
     }
 
     /// <summary>
@@ -1027,7 +1030,8 @@ public sealed class ProcurementLifecycleService
     public Task<ProcurementLifecycleEvent> ReviewContractAmendmentAsync(
         Guid companyId, Guid tenderNoticeId, Guid proposalEventId, bool accepted,
         string reviewReason, string reviewerAuthorityEvidenceReference, Guid reviewerId,
-        string idempotencyKey, CancellationToken ct = default)
+        string idempotencyKey, CancellationToken ct = default,
+        string? authorityVerifierProviderCode = null)
     {
         if (proposalEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
             string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
@@ -3012,7 +3016,8 @@ public sealed class ProcurementLifecycleService
         Guid companyId, Guid tenderNoticeId, string scheduleReference, string documentType,
         int retentionDays, DateOnly effectiveFrom, DateOnly? effectiveTo,
         string legalAuthorityReference, string authorityEvidenceReference,
-        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+        Guid actorId, string idempotencyKey, CancellationToken ct = default,
+        string? authorityVerifierProviderCode = null)
     {
         if (string.IsNullOrWhiteSpace(scheduleReference) || string.IsNullOrWhiteSpace(documentType) ||
             retentionDays is < 1 or > 36500 || effectiveFrom == default ||
@@ -3028,6 +3033,9 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("Tender notice not found.");
             if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
                 throw new InvalidOperationException("The retention-schedule recorder must be an active user of the procuring company.");
+            await _procurementAuthorityVerifiers.VerifyAsync(authorityVerifierProviderCode ?? string.Empty,
+                new ProcurementAuthorityEvidenceVerificationRequest(companyId, tenderNoticeId, actorId,
+                    "RetentionSchedule.Record", authorityEvidenceReference.Trim()), token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             if (events.Any(x => x.EventType == "ProcurementRetentionScheduleRecorded" &&
                 JsonSerializer.Deserialize<ProcurementRetentionSchedulePayload>(x.PayloadJson, JsonOptions)?.ScheduleReference == scheduleReference.Trim()))
@@ -3058,6 +3066,9 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("Tender notice not found.");
             if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
                 throw new InvalidOperationException("The legal-hold recorder must be an active user of the procuring company.");
+            await _procurementAuthorityVerifiers.VerifyAsync(authorityVerifierProviderCode ?? string.Empty,
+                new ProcurementAuthorityEvidenceVerificationRequest(companyId, tenderNoticeId, actorId,
+                    "LegalHold.Place", authorityEvidenceReference.Trim()), token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var held = events.Where(x => x.EventType == "ProcurementLegalHoldPlaced" || x.EventType == "ProcurementLegalHoldReleased")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ProcurementLegalHoldPayload>(x.PayloadJson, JsonOptions)))
@@ -3077,7 +3088,7 @@ public sealed class ProcurementLifecycleService
     public async Task<ProcurementLifecycleEvent> ReleaseProcurementLegalHoldAsync(
         Guid companyId, Guid tenderNoticeId, string holdReference, string releaseReason,
         string authorityEvidenceReference, Guid actorId, string idempotencyKey,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? authorityVerifierProviderCode = null)
     {
         if (string.IsNullOrWhiteSpace(holdReference) || string.IsNullOrWhiteSpace(releaseReason) ||
             string.IsNullOrWhiteSpace(authorityEvidenceReference) || actorId == Guid.Empty ||
@@ -3097,6 +3108,9 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The officer who placed a legal hold cannot independently release it.");
             if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
                 throw new InvalidOperationException("The legal-hold releaser must be an active user of the procuring company.");
+            await _procurementAuthorityVerifiers.VerifyAsync(authorityVerifierProviderCode ?? string.Empty,
+                new ProcurementAuthorityEvidenceVerificationRequest(companyId, tenderNoticeId, actorId,
+                    "LegalHold.Release", authorityEvidenceReference.Trim()), token);
             var payload = new ProcurementLegalHoldPayload(1, holdReference.Trim(), releaseReason.Trim(),
                 authorityEvidenceReference.Trim(), held.Payload?.DocumentReference);
             _audit.Record(companyId, actorId, "Procurement.LegalHoldReleased", "PublicSector",
@@ -3256,6 +3270,9 @@ public sealed class ProcurementLifecycleService
                 !string.Equals(storageVerification.EvidenceReference, payload.StorageVerificationEvidenceReference,
                     StringComparison.Ordinal))
                 throw new InvalidOperationException("The retained document object or its verification evidence changed after registration.");
+            await _procurementAuthorityVerifiers.VerifyAsync(authorityVerifierProviderCode ?? string.Empty,
+                new ProcurementAuthorityEvidenceVerificationRequest(companyId, tenderNoticeId, actorId,
+                    "ProcurementFile.Review", reviewerAuthorityEvidenceReference.Trim()), token);
             if (proposal.ActorId == actorId)
                 throw new InvalidOperationException("The file proposer cannot independently review their own registration.");
             var existingReview = events.SingleOrDefault(x => x.EventType == "ProcurementFileReviewed" &&
