@@ -240,7 +240,11 @@ namespace ApexERP.Application.Services
             Guid companyId, Guid tenderId, Guid vendorId, string fileName, string contentType,
             byte[] content, Guid invitationIssuerId, CancellationToken ct = default)
         {
-            AssertCompanyContext(companyId);
+            // Anonymous portal requests have no CurrentCompanyId. The controller has already
+            // resolved the invitation under a narrowly scoped SystemAccessScope; reject only
+            // an explicitly conflicting authenticated company context here.
+            if (companyId == Guid.Empty || (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId))
+                throw new UnauthorizedAccessException("Evidence operations must use the invited company context.");
             if (vendorId == Guid.Empty || invitationIssuerId == Guid.Empty)
                 throw new UnauthorizedAccessException("A valid vendor invitation is required.");
             if (!AllowedEntities.Contains(nameof(TenderNotice)) ||

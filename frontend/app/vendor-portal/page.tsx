@@ -58,7 +58,7 @@ export default function VendorPortalPage() {
       const upload = new FormData();
       upload.append("file", bidFile);
       const uploaded = await vendorPortalApi.post("/vendor-portal/documents", upload, {
-        headers: { ...headers(), "Content-Type": "multipart/form-data" },
+        headers: headers(),
       });
       const response = await vendorPortalApi.post("/vendor-portal/bids", {
         priceAmount: Number(price),
