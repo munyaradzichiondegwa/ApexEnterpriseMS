@@ -152,6 +152,13 @@ namespace ApexERP.API.Controllers
         string AuthoritySubmissionReference, string AuthoritySubmissionEvidenceReference, string IdempotencyKey);
     public record ReviewProcurementAwardPublication(Guid PublicationEventId, bool Accepted,
         string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record CorrectProcurementAwardPublication(Guid SupersededPublicationEventId,
+        DateTime PublishedAtUtc, string PublicationChannel, string PublicationReference,
+        string PublicationEvidenceReference, string PublishedContentSha256, string? PublicUrl,
+        bool SameMannerAsOriginalConfirmed, DateTime AuthorityCopySentAtUtc,
+        string AuthoritySubmissionReference, string AuthoritySubmissionEvidenceReference,
+        string CorrectionReason, string AuthorityCorrectionEvidenceReference,
+        string ReviewerAuthorityEvidenceReference, Guid ReviewerId, string IdempotencyKey);
     public record RecordScanRequest(string ScannedTagValue, string? ConditionNotes);
 
     [Route("api/v1/public-sector")]
@@ -1516,6 +1523,25 @@ namespace ApexERP.API.Controllers
                 return Ok(await _procurementLifecycle.ReviewAwardPublicationAsync(CompanyId, id,
                     req.PublicationEventId, req.Accepted, req.ReviewReason,
                     req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/award-publication/correct")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> CorrectProcurementAwardPublication(Guid id,
+            CorrectProcurementAwardPublication req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.CorrectAwardPublicationAsync(CompanyId, id,
+                    req.SupersededPublicationEventId, req.PublishedAtUtc, req.PublicationChannel,
+                    req.PublicationReference, req.PublicationEvidenceReference, req.PublishedContentSha256,
+                    req.PublicUrl, req.SameMannerAsOriginalConfirmed, req.AuthorityCopySentAtUtc,
+                    req.AuthoritySubmissionReference, req.AuthoritySubmissionEvidenceReference,
+                    req.CorrectionReason, req.AuthorityCorrectionEvidenceReference,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.ReviewerId,
+                    req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
