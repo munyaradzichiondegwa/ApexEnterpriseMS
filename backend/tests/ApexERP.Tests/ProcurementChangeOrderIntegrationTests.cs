@@ -289,6 +289,105 @@ public sealed class ProcurementChangeOrderIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Contract_to_po_link_review_waits_for_the_shared_goods_receipt_purchase_order_lock()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, reviewContractPoLink: false, createAmendment: false);
+
+        var tenantId = await scenario.Context.Companies.Where(x => x.Id == scenario.CompanyId)
+            .Select(x => x.TenantId).SingleAsync() ?? throw new InvalidOperationException("Tenant missing.");
+        await using var lockContext = db.NewContext(scenario.CompanyId, Guid.NewGuid(), tenantId);
+        var lockAcquired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseLock = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lockHolder = lockContext.InTransactionAsync(async token =>
+        {
+            await lockContext.AcquireTransactionLockAsync(
+                $"purchase-order:{scenario.CompanyId:N}:{scenario.PurchaseOrderId:N}", token);
+            lockAcquired.TrySetResult(true);
+            await releaseLock.Task.WaitAsync(token);
+            return true;
+        });
+
+        await lockAcquired.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var independentReviewer = Guid.NewGuid();
+        var review = scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
+            true, "Approved PO and executed contract independently reconciled",
+            "AUTH-CONTRACT-PO-REVIEW-LOCK", independentReviewer,
+            "contract-po-link-review-lock");
+        try
+        {
+            await Task.Delay(150);
+            Assert.False(review.IsCompleted);
+        }
+        finally
+        {
+            releaseLock.TrySetResult(true);
+        }
+
+        await lockHolder;
+        var reviewed = await review;
+        Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", reviewed.EventType);
+        Assert.Equal(independentReviewer, reviewed.ActorId);
+    }
+
+    [PostgresFact]
+    public async Task Change_order_execution_waits_for_the_shared_goods_receipt_purchase_order_lock()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m, createChangeOrderProposal: true);
+        await scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            true, "Independent review complete", "PO-CO-RECEIPT-LOCK-REVIEW",
+            scenario.ChangeOrderReviewerId, "po-change-receipt-lock-review");
+
+        var tenantId = await scenario.Context.Companies.Where(x => x.Id == scenario.CompanyId)
+            .Select(x => x.TenantId).SingleAsync() ?? throw new InvalidOperationException("Tenant missing.");
+        await using var lockContext = db.NewContext(scenario.CompanyId, Guid.NewGuid(), tenantId);
+        var lockAcquired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseLock = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lockHolder = lockContext.InTransactionAsync(async token =>
+        {
+            // This is the exact lock used by SupplyChainService.ReceiveGoodsAsync.
+            await lockContext.AcquireTransactionLockAsync(
+                $"purchase-order:{scenario.CompanyId:N}:{scenario.PurchaseOrderId:N}", token);
+            lockAcquired.TrySetResult(true);
+            await releaseLock.Task.WaitAsync(token);
+            return true;
+        });
+
+        await lockAcquired.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Task<ProcurementLifecycleEvent> execution;
+        try
+        {
+            execution = scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+                scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+                scenario.ChangeOrderDocumentSha256, "SIGNED-PO-CHANGE-RECEIPT-LOCK",
+                "Procurement Executive", "Accounting Officer", "AUTH-SIGN-PO-CO-RECEIPT-LOCK",
+                null, scenario.ChangeOrderExecutorId, "po-change-execute-receipt-lock");
+            await Task.Delay(150);
+            Assert.False(execution.IsCompleted);
+        }
+        finally
+        {
+            releaseLock.TrySetResult(true);
+        }
+
+        await lockHolder;
+        var executed = await execution;
+        Assert.Equal("ProcurementPurchaseOrderChangeOrderExecuted", executed.EventType);
+
+        scenario.Context.ChangeTracker.Clear();
+        var po = await scenario.Context.PurchaseOrders.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == scenario.PurchaseOrderId);
+        var commitment = await scenario.Context.Commitments.SingleAsync(x => x.Id == scenario.CommitmentId);
+        Assert.Equal(120m, po.Total);
+        Assert.Equal(120m, po.Lines.Sum(x => x.LineTotal));
+        Assert.Equal(120m, commitment.Amount);
+    }
+
+    [PostgresFact]
     public async Task Stale_po_snapshot_is_rejected_and_does_not_create_a_commitment_adjustment()
     {
         await using var db = await TestDb.CreateAsync();
