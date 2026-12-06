@@ -89,6 +89,13 @@ namespace ApexERP.API.Controllers
         bool EstimateIncludesOptionsAndRenewals, bool EstimateIncludesAllLots,
         bool EstimateNoThresholdAvoidanceAttested, string EstimateBasisEvidenceReference,
         string? FxRateSourceReference, DateOnly? FxRateEffectiveDate);
+    public record CreateProcurementMethodDocumentDraftRequest(string MethodCode, string MethodName,
+        string ProcurementCategory, string ProcurementScope, int MinimumWorkingDays,
+        string StandardDocumentReference, string StandardDocumentVersion, string StandardDocumentSha256,
+        string LegalAuthorityReference, string SourceEvidenceReference, DateOnly EffectiveFrom,
+        DateOnly? EffectiveTo, string IdempotencyKey);
+    public record ApproveProcurementMethodDocumentRequest(string ApprovalEvidenceReference);
+    public record SelectProcurementMethodDocumentRequest(string MethodCode, int Version);
     public record CreateProcurementCalendarDraftRequest(int Year, int Version, string SourceReference,
         string SourceUrl, bool CompletenessAttested, IReadOnlyList<ZimbabwePublicHoliday> Holidays);
     public record CalculatePrequalificationDeadlineRequest(DateOnly GazettePublicationDate);
@@ -226,6 +233,7 @@ namespace ApexERP.API.Controllers
         private readonly PublicSectorService _publicSector;
         private readonly TenderService _tender;
         private readonly ProcurementLifecycleService _procurementLifecycle;
+        private readonly ProcurementMethodCatalogueService _procurementMethodCatalogue;
         private readonly ZimbabweProcurementCalendarService _procurementCalendar;
         private readonly AssetVerificationService _assetVerification;
         private readonly ApprovalChainService _approvalChains;
@@ -235,12 +243,14 @@ namespace ApexERP.API.Controllers
         public PublicSectorController(ApexErpDbContext db, PublicSectorService publicSector, TenderService tender,
             AssetVerificationService assetVerification, ApprovalChainService approvalChains,
             ProcurementLifecycleService procurementLifecycle,
+            ProcurementMethodCatalogueService procurementMethodCatalogue,
             CashFlowStatementService cashFlow, AuditService audit, ZimbabweProcurementCalendarService? procurementCalendar = null)
         {
             _db = db;
             _publicSector = publicSector;
             _tender = tender;
             _procurementLifecycle = procurementLifecycle;
+            _procurementMethodCatalogue = procurementMethodCatalogue;
             _procurementCalendar = procurementCalendar ?? new ZimbabweProcurementCalendarService(db, audit);
             _assetVerification = assetVerification;
             _approvalChains = approvalChains;
@@ -1311,6 +1321,86 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.PublicSectorTendersAward)]
         public async Task<IActionResult> GetTenderProcurementSchedule(Guid id) =>
             Ok(await _tender.GetProcurementScheduleAsync(CompanyId, id));
+
+        [HttpGet("procurement-method-catalogue")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementMethodCatalogue(CancellationToken ct) =>
+            Ok(await _procurementMethodCatalogue.ListAsync(CompanyId, ct));
+
+        [HttpPost("procurement-method-catalogue/drafts")]
+        [HasPermission(Permissions.PublicSectorProcurementMethodManage)]
+        public async Task<IActionResult> CreateProcurementMethodDocumentDraft(
+            CreateProcurementMethodDocumentDraftRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementMethodCatalogue.CreateDraftAsync(CompanyId,
+                    req.MethodCode, req.MethodName, req.ProcurementCategory, req.ProcurementScope,
+                    req.MinimumWorkingDays, req.StandardDocumentReference, req.StandardDocumentVersion,
+                    req.StandardDocumentSha256, req.LegalAuthorityReference, req.SourceEvidenceReference,
+                    req.EffectiveFrom, req.EffectiveTo, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("procurement-method-catalogue/{methodCode}/{version:int}/approve")]
+        [HasPermission(Permissions.PublicSectorProcurementMethodApprove)]
+        public async Task<IActionResult> ApproveProcurementMethodDocument(string methodCode, int version,
+            ApproveProcurementMethodDocumentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementMethodCatalogue.ApproveAsync(CompanyId, methodCode,
+                    version, req.ApprovalEvidenceReference, UserId, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-method")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> SelectTenderProcurementMethod(Guid id,
+            SelectProcurementMethodDocumentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return await _db.InTransactionAsync<IActionResult>(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"procurement-method-selection:{CompanyId:N}:{id:N}", token);
+                    var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
+                        x.Id == id && x.CompanyId == CompanyId, token);
+                    if (tender == null) return NotFound();
+                    if (await _db.TenderBids.AnyAsync(x => x.CompanyId == CompanyId &&
+                        x.TenderNoticeId == id, token) ||
+                        await _db.ProcurementLifecycleEvents.AnyAsync(x => x.CompanyId == CompanyId &&
+                        x.TenderNoticeId == id && x.EventType == "TenderEvaluationStarted", token))
+                        return Conflict(new { error = "The procurement method and bidding-document version must be selected before bid receipt or evaluation." });
+                    var schedule = await _tender.GetProcurementScheduleAsync(CompanyId, id, token);
+                    if (schedule == null) return Conflict(new { error = "A source-backed statutory procurement schedule is required before selecting the procurement method." });
+                    var approved = await _procurementMethodCatalogue.GetApprovedAsync(CompanyId,
+                        req.MethodCode, req.Version, schedule.GazettePublicationDate, token);
+                    var key = $"procurement.tender.method:{id:N}";
+                    var existing = await _db.CompanySettings.SingleOrDefaultAsync(x =>
+                        x.CompanyId == CompanyId && x.Key == key, token);
+                    if (existing != null)
+                    {
+                        var prior = JsonSerializer.Deserialize<ProcurementMethodDocumentVersion>(existing.Value);
+                        if (prior?.MethodCode == approved.MethodCode && prior.Version == approved.Version)
+                            return Ok(prior);
+                        return Conflict(new { error = "A procurement method/document version is already selected. Changing it requires a separately authorised correction event." });
+                    }
+                    _db.CompanySettings.Add(new CompanySetting
+                    {
+                        CompanyId = CompanyId, Key = key,
+                        Value = JsonSerializer.Serialize(approved), CreatedBy = UserId
+                    });
+                    _audit.Record(CompanyId, UserId, "Procurement.MethodDocumentSelected",
+                        "PublicSector", nameof(TenderNotice), id, null, approved);
+                    await _db.SaveChangesAsync(token);
+                    return Ok(approved);
+                }, ct);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
         [HttpPost("tenders")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
