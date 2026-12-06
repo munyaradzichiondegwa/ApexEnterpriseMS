@@ -544,6 +544,14 @@ namespace ApexERP.Application.Services
                 if (bid.IsLateRejected) throw new InvalidOperationException("This bid was submitted after the deadline and cannot be scored.");
                 var tender = await _db.TenderNotices.FirstOrDefaultAsync(t => t.Id == bid.TenderNoticeId && t.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Tender notice not found.");
+                var schedule = await GetProcurementScheduleAsync(companyId, tender.Id, token)
+                    ?? throw new InvalidOperationException("The tender has no procurement evaluation route.");
+                if (schedule.RequiresEvaluationCommittee == true &&
+                    !await _procurementLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tender.Id, _db.CurrentUserId, token))
+                    throw new InvalidOperationException("Only a non-conflicted voting member of the appointed section 18 evaluation committee may score bids.");
+                if (schedule.RequiresEvaluationCommittee == false &&
+                    !await _procurementLifecycle.IsPmuEvaluationOfficerAsync(companyId, tender.Id, _db.CurrentUserId, token))
+                    throw new InvalidOperationException("Only the recorded PMU evaluation officer may score bids on the below-threshold PMU route.");
                 if (tender.Status != TenderStatus.Evaluation)
                     throw new InvalidOperationException("A tender must be in evaluation before bids can be scored.");
 
