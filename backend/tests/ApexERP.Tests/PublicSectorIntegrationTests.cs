@@ -5413,7 +5413,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            var tenderIdValue = await usingGetTenderIdAsync(db, companyId);
+            var tenderIdValue = GetTenderIdAsync(db, companyId);
             await using var ctx = db.NewContext(companyId, issuerId);
             var calendar = new ZimbabweProcurementCalendarService(ctx);
             await calendar.Create2026DraftAsync(companyId, issuerId);
@@ -5476,7 +5476,7 @@ namespace ApexERP.Tests
                 x => Assert.Equal(64, x.EventHash.Length));
         }
 
-        private static async Task<Guid> await usingGetTenderIdAsync(TestDb db, Guid companyId)
+        private static async Task<Guid> GetTenderIdAsync(TestDb db, Guid companyId)
         {
             await using var lookup = db.NewContext(companyId, Guid.Empty);
             return await lookup.TenderNotices.Where(x => x.CompanyId == companyId)
