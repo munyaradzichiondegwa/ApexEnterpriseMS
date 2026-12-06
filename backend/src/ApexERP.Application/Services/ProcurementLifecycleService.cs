@@ -2691,8 +2691,6 @@ public sealed class ProcurementLifecycleService
         return _db.InTransactionAsync(async token =>
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
-            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
-                throw new InvalidOperationException("The procurement-file reviewer must be an active user of the procuring company.");
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var proposal = events.SingleOrDefault(x => x.Id == proposalEventId &&
                 x.EventType == "ProcurementPaymentMilestoneProposed")
@@ -3087,6 +3085,8 @@ public sealed class ProcurementLifecycleService
         return await _db.InTransactionAsync(async token =>
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The procurement-file reviewer must be an active user of the procuring company.");
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var proposal = events.SingleOrDefault(x => x.Id == proposalEventId && x.EventType == "ProcurementFileProposed")
                 ?? throw new InvalidOperationException("The procurement-file proposal was not found for this tender.");
