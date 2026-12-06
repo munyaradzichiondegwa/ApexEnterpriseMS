@@ -441,7 +441,7 @@ namespace ApexERP.Tests
             await using var ctx = db.NewContext(companyId, approverId);
             var service = new TenderService(ctx, new ApprovalChainService(ctx));
             var sealedList = await service.GetTenderListAsync(companyId);
-            Assert.Null(Assert.Single(sealedList).BidCount);
+            Assert.Null(sealedList.Single(x => x.Id == tenderId).BidCount);
             await Assert.ThrowsAsync<InvalidOperationException>(() => service.BeginEvaluationAsync(companyId, tenderId));
             var openingPreparation = await service.GetOpeningPreparationAsync(companyId, tenderId, submitterId);
             Assert.Equal(2, openingPreparation.Bids.Count);
