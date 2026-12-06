@@ -247,7 +247,8 @@ namespace ApexERP.Tests
         private static bool IsTokenScopedVendorPortalAction(ControllerActionDescriptor d) =>
             d.ControllerTypeInfo.AsType() == typeof(VendorPortalController) &&
             (d.ActionName == nameof(VendorPortalController.GetTender) ||
-             d.ActionName == nameof(VendorPortalController.SubmitBid)) && Anonymous(d);
+             d.ActionName == nameof(VendorPortalController.SubmitBid) ||
+             d.ActionName == nameof(VendorPortalController.UploadBidDocument)) && Anonymous(d);
 
         private static bool IsModulePermissionExempt(ControllerActionDescriptor d) =>
             d.ControllerTypeInfo.AsType().IsDefined(typeof(ModulePermissionExemptAttribute), inherit: true);
@@ -289,7 +290,8 @@ namespace ApexERP.Tests
                 anonymousActions.Where(d => d.ControllerTypeInfo.AsType() == typeof(PlatformAdministrationController)).Select(d => d.ActionName).OrderBy(n => n).ToArray());
             var vendorPortalActions = anonymousActions.Where(d =>
                 d.ControllerTypeInfo.AsType() == typeof(VendorPortalController)).ToList();
-            Assert.Equal(new[] { nameof(VendorPortalController.GetTender), nameof(VendorPortalController.SubmitBid) }
+            Assert.Equal(new[] { nameof(VendorPortalController.GetTender), nameof(VendorPortalController.SubmitBid),
+                    nameof(VendorPortalController.UploadBidDocument) }
                 .OrderBy(x => x), vendorPortalActions.Select(d => d.ActionName).OrderBy(x => x));
         }
 
