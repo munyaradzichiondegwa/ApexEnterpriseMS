@@ -130,7 +130,8 @@ public sealed class VendorPortalController : ApiControllerBase
                 }, JsonOptions)
             });
             var verification = new VendorRegistrationEmailVerificationDocument(1, registeredVendor.Id,
-                company.Id, email, verificationHash, DateTime.UtcNow.AddHours(24), "Pending", null);
+                company.Id, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(email))),
+            verificationHash, DateTime.UtcNow.AddHours(24), "Pending", null);
             _db.CompanySettings.Add(new CompanySetting
             {
                 CompanyId = company.Id,
@@ -204,7 +205,8 @@ public sealed class VendorPortalController : ApiControllerBase
         var vendor = await _db.Vendors.IgnoreQueryFilters().SingleOrDefaultAsync(
             x => x.Id == document.VendorId && x.CompanyId == document.CompanyId, ct);
         if (company == null || !tenantActive || vendor == null ||
-            !string.Equals(vendor.Email, document.Email, StringComparison.OrdinalIgnoreCase))
+            !string.Equals(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(vendor.Email ?? string.Empty))),
+                document.EmailSha256, StringComparison.Ordinal))
             return BadRequest(new { error = "The supplier registration is no longer valid." });
         setting.Value = JsonSerializer.Serialize(document with
         {
@@ -216,7 +218,7 @@ public sealed class VendorPortalController : ApiControllerBase
             CompanyId = document.CompanyId, UserId = null,
             Action = "Vendor.SelfRegistrationEmailVerified", Module = "Procurement",
             EntityType = nameof(Vendor), EntityId = vendor.Id,
-            AfterValueJson = JsonSerializer.Serialize(new { vendor.Code, EmailSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(document.Email))), Status = "Verified" }, JsonOptions)
+            AfterValueJson = JsonSerializer.Serialize(new { vendor.Code, EmailSha256 = document.EmailSha256, Status = "Verified" }, JsonOptions)
         });
         await _db.SaveChangesAsync(ct);
         return Ok(new { status = "Verified", message = "Email ownership verified. Supplier eligibility remains pending independent approval." });
@@ -256,7 +258,8 @@ public sealed class VendorPortalController : ApiControllerBase
                         .Replace("+", "-").Replace("/", "_").TrimEnd('=');
                     var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
                     var next = new VendorRegistrationEmailVerificationDocument(1, vendor.Id, vendor.CompanyId,
-                        vendor.Email!, hash, DateTime.UtcNow.AddHours(24), "Pending", null);
+                        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(vendor.Email!))),
+                        hash, DateTime.UtcNow.AddHours(24), "Pending", null);
                     setting.Value = JsonSerializer.Serialize(next, JsonOptions);
                     await _db.SaveChangesAsync(ct);
                     if (_email != null)
@@ -620,7 +623,7 @@ public sealed class VendorPortalController : ApiControllerBase
         value != null && value.Length == 64 && value.All(Uri.IsHexDigit);
 
     private sealed record VendorRegistrationEmailVerificationDocument(int SchemaVersion,
-        Guid VendorId, Guid CompanyId, string Email, string TokenSha256, DateTime ExpiresAtUtc,
+        Guid VendorId, Guid CompanyId, string EmailSha256, string TokenSha256, DateTime ExpiresAtUtc,
         string Status, DateTime? VerifiedAtUtc);
     private sealed record VendorPortalInvitationDocument(int SchemaVersion, Guid TenderNoticeId,
         Guid VendorId, string Email, DateTime ExpiresAtUtc, string Status, Guid IssuedBy,
