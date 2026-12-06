@@ -5496,6 +5496,14 @@ namespace ApexERP.Tests
                 vendorId, "APPLICATION-001", new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Utc),
                 "APPLICATION-EVIDENCE/001", applicantRecorderId, "prequal-application-001");
             Assert.Equal(application.Id, advancedStateReplay.Id);
+            var advancedDecisionReplay = await lifecycle.DeterminePrequalificationApplicationAsync(companyId, tenderIdValue,
+                application.Id, true, "Eligibility evidence independently checked against published criteria.",
+                "AUTH/PREQUAL/REVIEW-001", reviewerId, "prequal-decision-001");
+            Assert.Equal(decision.Id, advancedDecisionReplay.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.DeterminePrequalificationApplicationAsync(companyId, tenderIdValue,
+                    application.Id, false, "A post-evaluation decision change must fail.",
+                    "AUTH/PREQUAL/REVIEW-002", reviewerId, "prequal-decision-post-evaluation"));
 
             var register = await lifecycle.GetPrequalificationRegisterAsync(companyId, tenderIdValue);
             Assert.Equal(new DateOnly(2026, 12, 18), register.ApplicationDeadline);
