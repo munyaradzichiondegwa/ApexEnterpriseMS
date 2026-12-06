@@ -1939,6 +1939,18 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The proposed award-publication correction was not found.");
             var payload = JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(correction.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The correction payload is invalid.");
+            var reviewPayload = new AwardPublicationCorrectionReviewPayload(1, correctionEventId,
+                accepted, reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            var prior = events.FirstOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(x.PayloadJson, JsonOptions)?.CorrectionEventId == correctionEventId);
+            if (prior != null)
+            {
+                if (prior.IdempotencyKey == idempotencyKey && prior.ActorId == reviewerId &&
+                    prior.PayloadJson == JsonSerializer.Serialize(reviewPayload, JsonOptions))
+                    return prior;
+                throw new InvalidOperationException("The proposed correction already has an independent determination; submit a new authorised correction rather than overwriting the review.");
+            }
             var currentlyEffectivePublication = events.LastOrDefault(x =>
                 x.EventType == "ProcurementAwardPublicationRecorded" ||
                 (x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
@@ -1967,18 +1979,6 @@ public sealed class ProcurementLifecycleService
                 JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(x.PayloadJson, JsonOptions)?.SupersedesPublicationEventId == payload.SupersedesPublicationEventId);
             if (latestProposalForPublication?.Id != correctionEventId)
                 throw new InvalidOperationException("Only the latest pending correction for the effective publication record may be reviewed.");
-            var prior = events.FirstOrDefault(x =>
-                x.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
-                JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(x.PayloadJson, JsonOptions)?.CorrectionEventId == correctionEventId);
-            var reviewPayload = new AwardPublicationCorrectionReviewPayload(1, correctionEventId,
-                accepted, reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
-            if (prior != null)
-            {
-                if (prior.IdempotencyKey == idempotencyKey && prior.ActorId == reviewerId &&
-                    prior.PayloadJson == JsonSerializer.Serialize(reviewPayload, JsonOptions))
-                    return prior;
-                throw new InvalidOperationException("The proposed correction already has an independent determination; submit a new authorised correction rather than overwriting the review.");
-            }
             var row = await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementAwardPublicationCorrectionReviewed", reviewPayload, reviewerId, idempotencyKey, token);
             _audit.Record(companyId, reviewerId, "Procurement.AwardPublicationCorrectionReviewed", "PublicSector",
