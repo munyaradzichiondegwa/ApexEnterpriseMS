@@ -715,6 +715,26 @@ namespace ApexERP.Tests
                 "Verified signed report, approved criteria version, individual scores, moderation and award recommendation.",
                 "AUTH/EVALUATION-REPORT/INDEPENDENT-REVIEW-001", accountingOfficerId,
                 "evaluation-report-review-001", default, "TEST-AUTHORITY");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.SubmitEvaluationReportAttestationAsync(companyId, tenderId,
+                    evaluationReport.ProposalEventId, "CRITERIA-V1", "CRITERIA/EVIDENCE/V1",
+                    "RESPONSIVENESS/ASSESSMENT/V1", "ARITHMETIC/RECONCILIATION/V1",
+                    "CURRENCY/CONVERSION/V1", "SIGNATURE/EVIDENCE/V1", secondVendorId,
+                    submitterId, "evaluation-report-attestation-wrong-winner"));
+            var evaluationReportAttestation = await committeeLifecycle.SubmitEvaluationReportAttestationAsync(
+                companyId, tenderId, evaluationReport.ProposalEventId, "CRITERIA-V1",
+                "CRITERIA/EVIDENCE/V1", "RESPONSIVENESS/ASSESSMENT/V1",
+                "ARITHMETIC/RECONCILIATION/V1", "CURRENCY/CONVERSION/V1",
+                "SIGNATURE/EVIDENCE/V1", vendorId, submitterId, "evaluation-report-attestation-v1");
+            var evaluationReportAttestationReview = await committeeLifecycle.ReviewEvaluationReportAttestationAsync(
+                companyId, tenderId, evaluationReportAttestation.Id, true,
+                "Verified the signed report against the locked criteria and complete eligible-bid score snapshot.",
+                "AUTH/EVALUATION-REPORT/STRUCTURED-REVIEW-001", approverId,
+                "evaluation-report-attestation-review-v1");
+            Assert.Equal("EvaluationReportAttestationReviewed", evaluationReportAttestationReview.EventType);
+            Assert.True(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
+                companyId, tenderId, evaluationReport.ProposalEventId, new string('e', 64)));
+
             var pendingEvaluationReportRevision = await committeeLifecycle.ProposeProcurementFileAsync(
                 companyId, tenderId, "EvaluationReport", "TND-2026-TEST/EVALUATION-REPORT",
                 "Signed criteria-versioned evaluation report — CRITERIA-V1 revision 2", 2,
@@ -728,6 +748,21 @@ namespace ApexERP.Tests
                 "Independently verified the revised signed report and reconciled the complete evaluation matrix.",
                 "AUTH/EVALUATION-REPORT/INDEPENDENT-REVIEW-002", accountingOfficerId,
                 "evaluation-report-review-002", default, "TEST-AUTHORITY");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId));
+            var revisedEvaluationReportAttestation = await committeeLifecycle.SubmitEvaluationReportAttestationAsync(
+                companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, "CRITERIA-V1",
+                "CRITERIA/EVIDENCE/V1", "RESPONSIVENESS/ASSESSMENT/V1",
+                "ARITHMETIC/RECONCILIATION/V1", "CURRENCY/CONVERSION/V1",
+                "SIGNATURE/EVIDENCE/V2", vendorId, submitterId, "evaluation-report-attestation-v2");
+            await committeeLifecycle.ReviewEvaluationReportAttestationAsync(companyId, tenderId,
+                revisedEvaluationReportAttestation.Id, true,
+                "Verified the revised signed report and reconciled every eligible bid to the current score snapshot.",
+                "AUTH/EVALUATION-REPORT/STRUCTURED-REVIEW-002", approverId,
+                "evaluation-report-attestation-review-v2");
+            Assert.True(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
+                companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)));
+
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.AwardAsync(companyId, tenderId, Guid.NewGuid(), "Unsupported supplier"));
