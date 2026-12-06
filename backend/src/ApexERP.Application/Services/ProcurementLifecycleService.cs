@@ -1144,19 +1144,19 @@ public sealed class ProcurementLifecycleService
             // and the encumbered PO/commitment can silently diverge across amendment versions.
             if (latestExecuted.Event != null)
             {
-                var acceptedLink = events
+                var acceptedLinks = events
                     .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
                     .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
-                    .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId)
+                    .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId &&
+                        x.Payload.LatestAmendmentExecutionEventId == latestExecuted.Event.Id)
                     .Select(x => (x.Event, x.Payload, Review: events.FirstOrDefault(r =>
                         r.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
                         JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id)))
                     .Where(x => x.Review != null &&
                         JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.Review.PayloadJson, JsonOptions)?.Accepted == true)
-                    .OrderBy(x => x.Event.Sequence)
-                    .LastOrDefault();
+                    .ToList();
 
-                if (acceptedLink.Event != null)
+                foreach (var acceptedLink in acceptedLinks)
                 {
                     var latestChangeOrderExecuted = events
                         .Where(x => x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted")
@@ -1172,7 +1172,7 @@ public sealed class ProcurementLifecycleService
                         .LastOrDefault();
 
                     if (latestChangeOrderExecuted.Event == null)
-                        throw new InvalidOperationException("The latest executed contract amendment must be reconciled through an independently reviewed and executed PO change order before another contract amendment can be proposed.");
+                        throw new InvalidOperationException("Every accepted PO allocation for the latest contract amendment must be reconciled through its own independently reviewed and executed PO change order before another contract amendment can be proposed.");
                 }
             }
 
