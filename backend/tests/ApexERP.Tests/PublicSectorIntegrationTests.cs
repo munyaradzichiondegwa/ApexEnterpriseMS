@@ -3622,6 +3622,10 @@ namespace ApexERP.Tests
             var contractFundCentreId = Guid.NewGuid();
             var contractPurchaseOrderId = Guid.NewGuid();
             var contractCommitmentId = Guid.NewGuid();
+            var contractInventoryItemId = Guid.NewGuid();
+            var contractAssetAccountId = Guid.NewGuid();
+            var contractCogsAccountId = Guid.NewGuid();
+            var contractPoLineId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(companyId, Guid.NewGuid(), tenantId))
             {
@@ -3656,12 +3660,39 @@ namespace ApexERP.Tests
                     Name = "Contract linkage vote", Level = FundCentreLevel.Vote,
                     FinancialYear = 2027, AppropriationAmount = 5000m
                 });
+                seed.GlAccounts.AddRange(
+                    new GlAccount
+                    {
+                        Id = contractAssetAccountId, CompanyId = companyId, Code = "ST-INV-ASSET",
+                        Name = "Procurement inventory asset", Type = GlAccountType.Asset, Currency = "USD"
+                    },
+                    new GlAccount
+                    {
+                        Id = contractCogsAccountId, CompanyId = companyId, Code = "ST-INV-COGS",
+                        Name = "Procurement cost of goods", Type = GlAccountType.Expense, Currency = "USD"
+                    });
+                seed.InventoryItems.Add(new InventoryItem
+                {
+                    Id = contractInventoryItemId, CompanyId = companyId, Sku = "ST-CHANGE-ITEM",
+                    Name = "Change-order test item", UnitOfMeasure = "EA",
+                    AssetAccountId = contractAssetAccountId, CogsAccountId = contractCogsAccountId,
+                    ValuationMethod = ValuationMethod.FIFO, QuantityOnHand = 0m
+                });
                 seed.PurchaseOrders.Add(new PurchaseOrder
                 {
                     Id = contractPurchaseOrderId, CompanyId = companyId, VendorId = winningVendorId,
                     PoNo = "ST-LINK-PO-001", IssueDate = new DateTime(2027, 1, 1),
                     Status = PurchaseOrderStatus.Approved, Total = 1100m, Currency = "USD",
-                    FundCentreId = contractFundCentreId
+                    FundCentreId = contractFundCentreId,
+                    Lines = new List<PurchaseOrderLine>
+                    {
+                        new()
+                        {
+                            Id = contractPoLineId, InventoryItemId = contractInventoryItemId,
+                            QuantityOrdered = 11m, QuantityReceived = 0m,
+                            UnitCost = 100m, LineTotal = 1100m
+                        }
+                    }
                 });
                 seed.Commitments.Add(new Commitment
                 {
