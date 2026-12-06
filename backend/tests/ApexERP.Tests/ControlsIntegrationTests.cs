@@ -401,7 +401,7 @@ namespace ApexERP.Tests
                     "wrong-context.pdf", "application/pdf", bytes, null, Approver));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 evidence.DownloadAsync(companyA, foreignEvidence.Id, Approver));
-            Assert.Single(await evidence.ListAsync(companyA, nameof(ControlException), ownTarget.Id));
+            Assert.Equal(2, (await evidence.ListAsync(companyA, nameof(ControlException), ownTarget.Id)).Count);
             Assert.Empty(await evidence.ListAsync(companyA, nameof(ControlException), foreignTarget.Id));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
                 evidence.ListAsync(companyB, nameof(ControlException), foreignTarget.Id));
