@@ -462,6 +462,14 @@ namespace ApexERP.Tests
             var incompleteOpening = openingRequest with { BidEntries = new[] { openingRequest.BidEntries[0] } };
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordPublicBidOpeningAsync(companyId, tenderId, incompleteOpening, submitterId));
+            var mixedCurrencyOpening = openingRequest with
+            {
+                BidEntries = openingRequest.BidEntries.Select((entry, index) =>
+                    index == 1 ? entry with { Currency = "EUR" } : entry).ToArray()
+            };
+            var mixedCurrencyError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordPublicBidOpeningAsync(companyId, tenderId, mixedCurrencyOpening, submitterId));
+            Assert.Contains("must match the approved tender estimate currency", mixedCurrencyError.Message);
             var openingRecord = await service.RecordPublicBidOpeningAsync(companyId, tenderId, openingRequest, submitterId);
             Assert.Equal(2, openingRecord.BidEntries.Count);
 
