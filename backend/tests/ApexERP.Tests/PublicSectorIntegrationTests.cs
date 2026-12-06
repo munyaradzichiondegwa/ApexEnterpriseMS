@@ -5450,6 +5450,13 @@ namespace ApexERP.Tests
                 lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
                     lateVendorId, "APPLICATION-LATE", new DateTime(2026, 12, 19, 8, 0, 0, DateTimeKind.Utc),
                     "APPLICATION-EVIDENCE/LATE", applicantRecorderId, "prequal-application-late"));
+            var progressedTender = await ctx.TenderNotices.SingleAsync(x => x.Id == tenderIdValue);
+            progressedTender.Status = TenderStatus.Evaluation;
+            await ctx.SaveChangesAsync();
+            var advancedStateReplay = await lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
+                vendorId, "APPLICATION-001", new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Utc),
+                "APPLICATION-EVIDENCE/001", applicantRecorderId, "prequal-application-001");
+            Assert.Equal(application.Id, advancedStateReplay.Id);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.DeterminePrequalificationApplicationAsync(companyId, tenderIdValue,
                     application.Id, true, "Self-review must fail", "AUTH/PREQUAL/001",
