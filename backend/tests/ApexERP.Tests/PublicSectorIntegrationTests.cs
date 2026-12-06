@@ -3955,7 +3955,8 @@ namespace ApexERP.Tests
             var pendingCorrectionStatus = await publicationService.GetAwardPublicationStatusAsync(companyId, tenderId);
             Assert.True(pendingCorrectionStatus.IsComplete);
             Assert.True(pendingCorrectionStatus.IsLate);
-            Assert.False(pendingCorrectionStatus.PublicationRecorded == false);
+            Assert.True(pendingCorrectionStatus.PublicationRecorded);
+            Assert.True(pendingCorrectionStatus.ReviewAccepted);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 publicationService.ReviewAwardPublicationCorrectionAsync(companyId, tenderId,
                     correction.Id, true, "Submitter cannot approve own correction.",
