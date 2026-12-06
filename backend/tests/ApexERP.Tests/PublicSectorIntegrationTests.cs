@@ -3925,6 +3925,54 @@ namespace ApexERP.Tests
             Assert.True(publicationStatus.IsLate);
             Assert.False(publicationStatus.IsOverdue);
 
+            // Correct the already-reviewed publication through a new immutable event. The
+            // original publication and review remain in the chain and are never overwritten.
+            var correctionActorId = Guid.NewGuid();
+            var correctionReviewerId = Guid.NewGuid();
+            var correction = await publicationService.CorrectAwardPublicationAsync(companyId, tenderId,
+                publication.Id, new DateTime(2027, 1, 2, 10, 0, 0, DateTimeKind.Utc),
+                "Official Gazette", "GAZETTE-AWARD-001-CORRECTED",
+                "GAZETTE-PDF-CORRECTED-EVIDENCE-001",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "https://example.invalid/award/001/corrected", true,
+                new DateTime(2027, 1, 2, 11, 0, 0, DateTimeKind.Utc),
+                "PRAZ-SUBMISSION-001-CORRECTED", "PRAZ-TRANSMISSION-CORRECTED-001",
+                "Corrected publication reference and authenticated content digest.",
+                "AUTHORITY-CORRECTION-APPROVAL-001", "INDEPENDENT-CORRECTION-REVIEW-001",
+                correctionActorId, correctionReviewerId, "award-publication-correction-001");
+            Assert.Equal("ProcurementAwardPublicationCorrected", correction.EventType);
+            var correctionRetry = await publicationService.CorrectAwardPublicationAsync(companyId, tenderId,
+                publication.Id, new DateTime(2027, 1, 2, 10, 0, 0, DateTimeKind.Utc),
+                "Official Gazette", "GAZETTE-AWARD-001-CORRECTED",
+                "GAZETTE-PDF-CORRECTED-EVIDENCE-001",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "https://example.invalid/award/001/corrected", true,
+                new DateTime(2027, 1, 2, 11, 0, 0, DateTimeKind.Utc),
+                "PRAZ-SUBMISSION-001-CORRECTED", "PRAZ-TRANSMISSION-CORRECTED-001",
+                "Corrected publication reference and authenticated content digest.",
+                "AUTHORITY-CORRECTION-APPROVAL-001", "INDEPENDENT-CORRECTION-REVIEW-001",
+                correctionActorId, correctionReviewerId, "award-publication-correction-001");
+            Assert.Equal(correction.Id, correctionRetry.Id);
+            var correctedStatus = await publicationService.GetAwardPublicationStatusAsync(companyId, tenderId);
+            Assert.True(correctedStatus.IsComplete);
+            Assert.True(correctedStatus.PublicationRecorded);
+            Assert.True(correctedStatus.IndependentlyReviewed);
+            Assert.True(correctedStatus.ReviewAccepted);
+            Assert.Equal(2, await ctx.ProcurementLifecycleEvents.CountAsync(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == tenderId &&
+                x.EventType is "ProcurementAwardPublicationRecorded" or "ProcurementAwardPublicationCorrected"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.CorrectAwardPublicationAsync(companyId, tenderId, publication.Id,
+                    new DateTime(2027, 1, 2, 10, 0, 0, DateTimeKind.Utc),
+                    "Official Gazette", "GAZETTE-AWARD-001-ALTERED",
+                    "GAZETTE-PDF-CORRECTED-EVIDENCE-002",
+                    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                    null, true, new DateTime(2027, 1, 2, 11, 0, 0, DateTimeKind.Utc),
+                    "PRAZ-SUBMISSION-ALTERED", "PRAZ-TRANSMISSION-ALTERED",
+                    "Attempt to supersede a non-current publication record.",
+                    "AUTHORITY-CORRECTION-APPROVAL-002", "INDEPENDENT-CORRECTION-REVIEW-002",
+                    Guid.NewGuid(), Guid.NewGuid(), "award-publication-correction-002"));
+
             var firstMonitoringRun = await publicationService.MonitorAwardPublicationDeadlinesAsync(
                 companyId, new DateTime(2027, 1, 2, 12, 0, 0, DateTimeKind.Utc));
             Assert.Equal(1, firstMonitoringRun.Raised);
