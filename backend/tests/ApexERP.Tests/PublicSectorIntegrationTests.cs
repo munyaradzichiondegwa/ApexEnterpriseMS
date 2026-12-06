@@ -357,6 +357,7 @@ namespace ApexERP.Tests
             var replacementFinancialId = Guid.NewGuid();
             var legalMemberId = Guid.NewGuid();
             var commercialMemberId = Guid.NewGuid();
+            var conflictedMemberId = Guid.NewGuid();
             var accountingOfficerId = Guid.NewGuid();
             await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
@@ -381,6 +382,7 @@ namespace ApexERP.Tests
                     new User { Id = replacementFinancialId, CompanyId = companyId, Email = "replacement-finance@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = legalMemberId, CompanyId = companyId, Email = "legal-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = commercialMemberId, CompanyId = companyId, Email = "commercial-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = conflictedMemberId, CompanyId = companyId, Email = "conflicted-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = accountingOfficerId, CompanyId = companyId, Email = "accounting-officer@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true });
                 seed.ApprovalChains.Add(new ApprovalChain
                 {
