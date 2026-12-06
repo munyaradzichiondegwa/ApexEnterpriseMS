@@ -3038,22 +3038,31 @@ public sealed class ProcurementLifecycleService
                 link.ContractExecutionEventId != originalContractExecutionEventId ||
                 link.WinningVendorId != originalContract.WinningVendorId)
                 throw new InvalidOperationException("An independently accepted contract-to-PO link for this executed contract is required.");
-            var currentAmendmentExecutionId = contractBasisEvent.EventType == "ProcurementContractAmendmentExecuted"
-                ? contractBasisEvent.Id : (Guid?)null;
-            var acceptedAllocationRows = events
+            var acceptedAllocationCandidates = events
                 .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
-                .Where(x => x.Payload?.ContractExecutionEventId == originalContractExecutionEventId &&
-                    x.Payload.LatestAmendmentExecutionEventId == currentAmendmentExecutionId)
+                .Where(x => x.Payload?.ContractExecutionEventId == originalContractExecutionEventId)
                 .Select(x => (x.Event, x.Payload, Review: events.FirstOrDefault(r =>
                     r.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
                     JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id)))
                 .Where(x => x.Review != null &&
                     JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.Review.PayloadJson, JsonOptions)?.Accepted == true)
+                .GroupBy(x => x.Payload!.PurchaseOrderId)
+                .Select(group => group.OrderBy(x => x.Event.Sequence).Last())
                 .ToList();
-            if (acceptedAllocationRows.Count == 0 ||
-                acceptedAllocationRows.Sum(x => x.Payload!.PurchaseOrderTotal) != contractValueCeiling)
-                throw new InvalidOperationException("Payment milestones are blocked until every PO allocation is independently accepted and the allocation schedule totals exactly to the current executed contract value.");
+            var allocationPurchaseOrderIds = acceptedAllocationCandidates
+                .Select(x => x.Payload!.PurchaseOrderId).Distinct().ToArray();
+            var currentAllocationTotals = await _db.PurchaseOrders.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && allocationPurchaseOrderIds.Contains(x.Id))
+                .Select(x => new { x.Id, x.Total }).ToListAsync(token);
+            if (acceptedAllocationCandidates.Count == 0 ||
+                currentAllocationTotals.Count != allocationPurchaseOrderIds.Length ||
+                currentAllocationTotals.Sum(x => x.Total) > contractValueCeiling)
+                throw new InvalidOperationException("Payment milestones require at least one independently accepted PO allocation, and the current allocated PO totals must not exceed the latest executed contract value.");
+            var currentAcceptedLink = acceptedAllocationCandidates.SingleOrDefault(x =>
+                x.Payload!.PurchaseOrderId == link.PurchaseOrderId);
+            if (currentAcceptedLink == null || currentAcceptedLink.Event.Id != linkEvent.Id)
+                throw new InvalidOperationException("The payment milestone must reference the latest accepted contract allocation for its purchase order.");
             if (actorId == linkEvent.ActorId || actorId == linkReview.ActorId)
                 throw new InvalidOperationException("The milestone preparer must be independent of the contract-to-PO link preparer and reviewer.");
             excludedActors.Add(linkEvent.ActorId);
