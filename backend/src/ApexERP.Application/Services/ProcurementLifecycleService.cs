@@ -566,14 +566,34 @@ public sealed class ProcurementLifecycleService
         }, ct);
     }
 
+    public async Task<bool> IsEvaluationCommitteeValidAsync(
+        Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var appointment = events.LastOrDefault(x =>
+            x.EventType is "ProcurementEvaluationCommitteeAppointed" or "ProcurementEvaluationCommitteeAppointmentAmended");
+        if (appointment == null) return false;
+        var payload = JsonSerializer.Deserialize<EvaluationCommitteeAppointmentPayload>(appointment.PayloadJson, JsonOptions);
+        if (payload == null) return false;
+        var recusedIds = events.Where(x => x.EventType == "ProcurementEvaluationCommitteeMemberRecused")
+            .Select(x => JsonSerializer.Deserialize<CommitteeMemberRecusalPayload>(x.PayloadJson, JsonOptions)?.MemberUserId)
+            .Where(x => x.HasValue).Select(x => x!.Value).ToHashSet();
+        var effectiveMembers = payload.Members.Where(x => !recusedIds.Contains(x.UserId)).ToList();
+        return HasValidCommitteeComposition(effectiveMembers);
+    }
+
     public async Task<bool> IsEvaluationCommitteeVotingMemberAsync(
         Guid companyId, Guid tenderNoticeId, Guid userId, CancellationToken ct = default)
     {
+        if (!await IsEvaluationCommitteeValidAsync(companyId, tenderNoticeId, ct)) return false;
         var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
-        var appointment = events.LastOrDefault(x => x.EventType == "ProcurementEvaluationCommitteeAppointed");
+        var appointment = events.LastOrDefault(x =>
+            x.EventType is "ProcurementEvaluationCommitteeAppointed" or "ProcurementEvaluationCommitteeAppointmentAmended");
         if (appointment == null) return false;
         var payload = JsonSerializer.Deserialize<EvaluationCommitteeAppointmentPayload>(appointment.PayloadJson, JsonOptions);
-        if (payload?.Members.Any(x => x.UserId == userId && x.HasVotingRights &&
+        var hasBeenRecused = events.Any(x => x.EventType == "ProcurementEvaluationCommitteeMemberRecused" &&
+            JsonSerializer.Deserialize<CommitteeMemberRecusalPayload>(x.PayloadJson, JsonOptions)?.MemberUserId == userId);
+        if (hasBeenRecused || payload?.Members.Any(x => x.UserId == userId && x.HasVotingRights &&
             !x.IsPmuAdviser && !x.ConflictDeclared) != true) return false;
         return await _db.Users.AnyAsync(x => x.CompanyId == companyId &&
             x.Id == userId && x.IsActive, ct);
@@ -3095,7 +3115,28 @@ public sealed class ProcurementLifecycleService
     private sealed record EvaluationCommitteeAppointmentPayload(int SchemaVersion,
         string AppointmentReference, string AppointmentDocumentSha256, DateOnly AppointmentDate,
         string AppointingOfficerAuthorityEvidenceReference, decimal EstimatedPriceUsd,
-        decimal CommitteeThresholdUsd, IReadOnlyList<ProcurementEvaluationCommitteeMember> Members);
+        decimal CommitteeThresholdUsd, IReadOnlyList<ProcurementEvaluationCommitteeMember> Members,
+        Guid? SupersedesAppointmentEventId = null, string? AmendmentReason = null);
+    private sealed record CommitteeMemberRecusalPayload(int SchemaVersion, Guid MemberUserId,
+        string Reason, string ConflictDeclarationEvidenceReference, string RecusalEvidenceReference,
+        string AccountingOfficerAuthorityEvidenceReference);
+    private static bool HasValidCommitteeComposition(IReadOnlyList<ProcurementEvaluationCommitteeMember> members)
+    {
+        var pmuAdvisers = members.Where(x => x.IsPmuAdviser).ToList();
+        var votingMembers = members.Where(x => x.HasVotingRights && !x.IsPmuAdviser && !x.ConflictDeclared).ToList();
+        if (pmuAdvisers.Count != 1 || pmuAdvisers[0].HasVotingRights) return false;
+        var technicalMember = votingMembers.FirstOrDefault(x => x.IsRequirementsOrTechnicalSpecificationsExpert);
+        var financialMember = votingMembers.FirstOrDefault(x => x.IsFinancialOfficer &&
+            (technicalMember == null || x.UserId != technicalMember.UserId));
+        var additionalExpert = votingMembers.FirstOrDefault(x => x.IsAdditionalExpertiseMember &&
+            (technicalMember == null || x.UserId != technicalMember.UserId) &&
+            (financialMember == null || x.UserId != financialMember.UserId) &&
+            new[] { "technical", "legal", "financial", "commercial" }.Contains(
+                x.ExpertiseArea.Trim(), StringComparer.OrdinalIgnoreCase));
+        return votingMembers.Count >= 3 && technicalMember != null &&
+            financialMember != null && additionalExpert != null;
+    }
+
     private sealed record PmuEvaluationRoutePayload(int SchemaVersion, string PmuUnitReference,
         string EvaluationBasisReference, string AccountingOfficerAuthorityEvidenceReference,
         decimal EstimatedPriceUsd, decimal CommitteeThresholdUsd,
