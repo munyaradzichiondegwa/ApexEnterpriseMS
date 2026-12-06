@@ -120,6 +120,12 @@ namespace ApexERP.API.Controllers
     public record RecordEvaluationCommitteeMemberRecusalRequest(Guid MemberUserId, string Reason,
         string ConflictDeclarationEvidenceReference, string RecusalEvidenceReference,
         string AccountingOfficerAuthorityEvidenceReference, string IdempotencyKey);
+    public record SubmitEvaluationReportAttestationRequest(Guid FileProposalEventId, string CriteriaVersion,
+        string CriteriaEvidenceReference, string ResponsivenessAssessmentEvidenceReference,
+        string ArithmeticCorrectionsEvidenceReference, string CurrencyConversionEvidenceReference,
+        string SignatureEvidenceReference, Guid RecommendedVendorId, string IdempotencyKey);
+    public record ReviewEvaluationReportAttestationRequest(bool Accepted, string ReviewReason,
+        string ReviewEvidenceReference, string IdempotencyKey);
     public record ProposeProcurementFileRequest(string DocumentType, string DocumentReference,
         string Title, int VersionNumber, string Sha256, DateOnly DocumentDate, string Confidentiality,
         string RetentionScheduleReference, string StorageEvidenceReference, string StorageProviderCode, string IdempotencyKey);
@@ -1359,6 +1365,36 @@ namespace ApexERP.API.Controllers
                     req.AppointingOfficerAuthorityEvidenceReference, req.Members, UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-report/attestation")]
+        [HasPermission(Permissions.PublicSectorEvaluationReportSubmit)]
+        public async Task<IActionResult> SubmitEvaluationReportAttestation(Guid id,
+            SubmitEvaluationReportAttestationRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.SubmitEvaluationReportAttestationAsync(CompanyId, id,
+                    req.FileProposalEventId, req.CriteriaVersion, req.CriteriaEvidenceReference,
+                    req.ResponsivenessAssessmentEvidenceReference, req.ArithmeticCorrectionsEvidenceReference,
+                    req.CurrencyConversionEvidenceReference, req.SignatureEvidenceReference,
+                    req.RecommendedVendorId, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-report/attestation/{attestationEventId}/review")]
+        [HasPermission(Permissions.PublicSectorEvaluationReportReview)]
+        public async Task<IActionResult> ReviewEvaluationReportAttestation(Guid id, Guid attestationEventId,
+            ReviewEvaluationReportAttestationRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewEvaluationReportAttestationAsync(CompanyId, id,
+                    attestationEventId, req.Accepted, req.ReviewReason, req.ReviewEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("tenders/{id}/evaluation-pmu-route")]
