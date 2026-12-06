@@ -4003,6 +4003,9 @@ public sealed class ProcurementLifecycleService
             x.DocumentType == "EvaluationReport");
         if (file == null || file.Status != "Accepted" || file.Disposed || file.UnderLegalHold)
             throw new InvalidOperationException("The evaluation report must be the independently accepted, retained and non-held Section 69 file version.");
+        var today = DateOnly.FromDateTime(_utcNow().ToUniversalTime());
+        if (!file.RetentionExpiresOn.HasValue || file.RetentionExpiresOn.Value < today)
+            throw new InvalidOperationException("The evaluation report's approved retention period has expired or cannot be established; an expired or unscheduled report cannot support award approval.");
         var latest = files.Where(x => x.DocumentType == "EvaluationReport" &&
                 string.Equals(x.DocumentReference, file.DocumentReference, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(x => x.VersionNumber).FirstOrDefault();
