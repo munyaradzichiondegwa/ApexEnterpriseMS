@@ -216,7 +216,7 @@ public sealed class VendorPortalController : ApiControllerBase
             CompanyId = document.CompanyId, UserId = null,
             Action = "Vendor.SelfRegistrationEmailVerified", Module = "Procurement",
             EntityType = nameof(Vendor), EntityId = vendor.Id,
-            AfterValueJson = JsonSerializer.Serialize(new { vendor.Code, EmailSha256 = hash, Status = "Verified" }, JsonOptions)
+            AfterValueJson = JsonSerializer.Serialize(new { vendor.Code, EmailSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(document.Email))), Status = "Verified" }, JsonOptions)
         });
         await _db.SaveChangesAsync(ct);
         return Ok(new { status = "Verified", message = "Email ownership verified. Supplier eligibility remains pending independent approval." });
