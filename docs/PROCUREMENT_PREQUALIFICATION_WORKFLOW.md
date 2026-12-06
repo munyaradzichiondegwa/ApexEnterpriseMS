@@ -1,0 +1,23 @@
+# Procurement prequalification workflow
+
+The current internal workflow records prequalification against a tender as hash-chained procurement lifecycle events. It is an internal evidence-capture workflow; it is not a public vendor self-service portal and it does not replace the procuring entity's approved criteria or PRAZ/legal review.
+
+## Endpoints
+
+- `POST /api/v1/public-sector/tenders/{tenderId}/prequalification/notice` — record the Gazette publication date, notice reference, published criteria reference, notice evidence and idempotency key. The server calculates the 15-working-day application deadline using approved, versioned Zimbabwe holiday calendars.
+- `POST /api/v1/public-sector/tenders/{tenderId}/prequalification/applications` — record a company-registered vendor's application reference, submission timestamp and evidence reference. Late, pre-notice, duplicate-vendor and post-evaluation submissions are rejected.
+- `POST /api/v1/public-sector/tenders/{tenderId}/prequalification/applications/{applicationEventId}/decision` — record an independent, reasoned acceptance or rejection with authority evidence. A decision cannot be finalised before the application period closes, and the application recorder cannot decide their own application.
+- `GET /api/v1/public-sector/tenders/{tenderId}/prequalification` — retrieve the notice, statutory deadline, calendar versions and tender-specific application register.
+
+All endpoints require `PublicSectorTendersAward`. The authenticated actor is server-derived; do not send an actor ID in the request.
+
+## Enforcement and audit
+
+- Once a prequalification notice exists, the bid-submission service requires the vendor to have an accepted application in that tender's register.
+- A prequalification decision is tender-specific. It does not grant or revoke the vendor's global `IsApproved` status.
+- Notice, application and decision events are appended to the tender's hash-chained lifecycle history. Exact idempotent retries return the original event; conflicting payloads are rejected.
+- The statutory deadline is 15 working days from the Gazette publication date, excluding weekends and dates in the approved calendar versions. If a required calendar year is unavailable or unapproved, calculation fails closed.
+- Evidence references are recorded for the notice, application and decision. The internal workflow does not independently authenticate a Gazette copy, cryptographically validate physical signatures, deliver notices to bidders, or certify an external prequalification portal.
+- A formal correction to an already recorded notice is not an overwrite; it requires a separately approved correction process. Existing events remain immutable.
+
+The system records the supplied legal and evidential basis. Legal/PRAZ confirmation of the criteria, method, application rules and any sector-specific requirements remains a production acceptance prerequisite.
