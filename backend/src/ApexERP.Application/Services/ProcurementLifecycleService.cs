@@ -702,7 +702,11 @@ public sealed class ProcurementLifecycleService
             .Select(x => JsonSerializer.Deserialize<CommitteeMemberRecusalPayload>(x.PayloadJson, JsonOptions)?.MemberUserId)
             .Where(x => x.HasValue).Select(x => x!.Value).ToHashSet();
         var effectiveMembers = payload.Members.Where(x => !recusedIds.Contains(x.UserId)).ToList();
-        return HasValidCommitteeComposition(effectiveMembers);
+        if (!HasValidCommitteeComposition(effectiveMembers)) return false;
+        var memberIds = effectiveMembers.Select(x => x.UserId).ToArray();
+        var activeMembers = await _db.Users.Where(x => x.CompanyId == companyId &&
+            memberIds.Contains(x.Id) && x.IsActive).Select(x => x.Id).ToListAsync(ct);
+        return activeMembers.Count == memberIds.Length;
     }
 
     public async Task<bool> IsEvaluationCommitteeVotingMemberAsync(
