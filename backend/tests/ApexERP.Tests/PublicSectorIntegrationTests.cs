@@ -663,6 +663,97 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Below_threshold_procurement_requires_authorised_pmu_route_and_limits_scoring_to_pmu_officer()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var creatorId = Guid.NewGuid();
+            var pmuOfficerId = Guid.NewGuid();
+            var outsiderId = Guid.NewGuid();
+            var roleId = Guid.NewGuid();
+            var tenderId = Guid.NewGuid();
+            var bidId = Guid.NewGuid();
+            var deadline = DateTime.UtcNow.AddMinutes(-10);
+            await using (var seed = db.NewContext(companyId, creatorId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "PMU Evaluation MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Procurement Officer", PermissionsJson = "[]" });
+                seed.Users.AddRange(
+                    new User { Id = creatorId, CompanyId = companyId, Email = "creator-pmu@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = pmuOfficerId, CompanyId = companyId, Email = "pmu-officer@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = outsiderId, CompanyId = companyId, Email = "outsider-pmu@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
+                seed.TenderNotices.Add(new TenderNotice
+                {
+                    Id = tenderId, CompanyId = companyId, TenderNo = "TND-2026-PMU",
+                    Title = "Below-threshold goods", SubmissionDeadline = deadline,
+                    Status = TenderStatus.Open, CreatedBy = creatorId
+                });
+                var schedule = new TenderProcurementScheduleDocument(
+                    "NationalOnly", new DateOnly(2026, 9, 10), 20,
+                    DateOnly.FromDateTime(deadline.AddHours(2)), DateOnly.FromDateTime(deadline.AddHours(2)),
+                    new DateTimeOffset(deadline, TimeSpan.Zero).ToOffset(TimeSpan.FromHours(2)),
+                    DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(2)).AddMinutes(-1),
+                    "PMU Conference Room", "Clause 4.3", Array.Empty<ZimbabweProcurementCalendarVersion>(),
+                    "S.I. 5 of 2018 regulation 19; PPDPA Act sections 17-18",
+                    DateTime.UtcNow, creatorId, "Goods", 9_000m, "USD", 1m, 9_000m,
+                    true, true, "ESTIMATE/GOODS-9000", null, null, 10_000m, false,
+                    "S.I. 5 of 2018 regulation 10(2) and (7); PRAZ Procurement Manual Module 6");
+                seed.CompanySettings.AddRange(
+                    new CompanySetting
+                    {
+                        CompanyId = companyId, Key = $"procurement.tender.schedule:{tenderId:N}",
+                        Value = JsonSerializer.Serialize(schedule), CreatedBy = creatorId
+                    },
+                    new CompanySetting
+                    {
+                        CompanyId = companyId, Key = $"procurement.tender.opening:{tenderId:N}",
+                        Value = "{}", CreatedBy = creatorId
+                    });
+                seed.TenderBids.Add(new TenderBid
+                {
+                    Id = bidId, CompanyId = companyId, TenderNoticeId = tenderId,
+                    VendorId = Guid.NewGuid(), PriceAmount = 8_500m,
+                    SubmittedAt = DateTime.UtcNow.AddMinutes(-20), IsLateRejected = false
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, pmuOfficerId);
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            var tenderService = new TenderService(ctx, new ApprovalChainService(ctx));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.BeginEvaluationAsync(companyId, tenderId));
+
+            var route = await lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
+                "PMU/MDA/01", "Below-threshold estimate supported by approved procurement plan.",
+                "AO-AUTHORITY/PMU/001", pmuOfficerId, "pmu-route-001");
+            var replay = await lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
+                "PMU/MDA/01", "Below-threshold estimate supported by approved procurement plan.",
+                "AO-AUTHORITY/PMU/001", pmuOfficerId, "pmu-route-001");
+            Assert.Equal(route.Id, replay.Id);
+            Assert.True(await lifecycle.IsPmuEvaluationOfficerAsync(companyId, tenderId, pmuOfficerId));
+            Assert.False(await lifecycle.IsPmuEvaluationOfficerAsync(companyId, tenderId, outsiderId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
+                    "PMU/MDA/01", "Duplicate route", "AO-AUTHORITY/PMU/001",
+                    outsiderId, "pmu-route-duplicate"));
+
+            var evaluation = await tenderService.BeginEvaluationAsync(companyId, tenderId);
+            Assert.Equal(TenderStatus.Evaluation, evaluation.Status);
+            var scored = await tenderService.ScoreBidAsync(companyId, bidId,
+                80m, 90m, 70m, 0.4m, 0.4m, 0.2m);
+            Assert.Equal(82m, scored.TotalScore);
+            await using var outsiderContext = db.NewContext(companyId, outsiderId);
+            var outsiderService = new TenderService(outsiderContext, new ApprovalChainService(outsiderContext));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                outsiderService.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.4m, 0.4m, 0.2m));
+        }
+
+        [PostgresFact]
         public async Task Regulated_tender_requires_an_independently_approved_calendar_and_enforces_minimum_working_days()
         {
             await using var db = await TestDb.CreateAsync();
