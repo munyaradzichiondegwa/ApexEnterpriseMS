@@ -390,6 +390,17 @@ namespace ApexERP.Tests
         }
 
         [Fact]
+        public void Evaluation_report_attestation_and_review_use_separate_permissions()
+        {
+            Assert.Equal("public-sector.evaluation-report.submit",
+                Permission(Find(typeof(PublicSectorController), nameof(PublicSectorController.SubmitEvaluationReportAttestation))));
+            Assert.Equal("public-sector.evaluation-report.review",
+                Permission(Find(typeof(PublicSectorController), nameof(PublicSectorController.ReviewEvaluationReportAttestation))));
+            Assert.True(Permissions.IsKnown("public-sector.evaluation-report.submit"));
+            Assert.True(Permissions.IsKnown("public-sector.evaluation-report.review"));
+        }
+
+        [Fact]
         public void Administration_endpoints_are_protected_by_admin_permissions()
         {
             var admin = Descriptors().Where(d => d.ControllerName == "Admin").ToList();
