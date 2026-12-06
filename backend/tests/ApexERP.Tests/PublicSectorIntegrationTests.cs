@@ -3598,6 +3598,7 @@ namespace ApexERP.Tests
         {
             await using var db = await TestDb.CreateAsync();
             var companyId = Guid.NewGuid();
+            var tenantId = Guid.NewGuid();
             var makerId = Guid.NewGuid();
             var reviewerId = Guid.NewGuid();
             var winningVendorId = Guid.NewGuid();
@@ -3608,11 +3609,12 @@ namespace ApexERP.Tests
             var contractPurchaseOrderId = Guid.NewGuid();
             var contractCommitmentId = Guid.NewGuid();
 
-            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid(), tenantId))
             {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Standstill Test Tenant" });
                 seed.Companies.Add(new Company
                 {
-                    Id = companyId, Name = "Standstill Test MDA",
+                    Id = companyId, TenantId = tenantId, Name = "Standstill Test MDA",
                     BaseCurrency = "USD", FunctionalCurrency = "USD"
                 });
                 seed.Vendors.AddRange(
@@ -3657,7 +3659,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid(), tenantId);
             var calendar = new ZimbabweProcurementCalendarService(ctx);
             await calendar.Create2026DraftAsync(companyId, makerId);
             await calendar.ApproveAsync(companyId, 2026, 1, reviewerId);
@@ -3808,7 +3810,7 @@ namespace ApexERP.Tests
 
             async Task AssertContractExecutionBlockedForVendorAsync(string key, string expectedMessage)
             {
-                await using var validationContext = db.NewContext(companyId, Guid.NewGuid());
+                await using var validationContext = db.NewContext(companyId, Guid.NewGuid(), tenantId);
                 var validationService = new ProcurementLifecycleService(validationContext,
                     new ZimbabweProcurementCalendarService(validationContext),
                     utcNow: () => new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
@@ -3850,8 +3852,8 @@ namespace ApexERP.Tests
                     "SIGNATORY-AUTHORITY-001", Guid.NewGuid(), "contract-execute-blocked-001"));
 
             var executionActorId = Guid.NewGuid();
-            await using var executionContext1 = db.NewContext(companyId, executionActorId);
-            await using var executionContext2 = db.NewContext(companyId, executionActorId);
+            await using var executionContext1 = db.NewContext(companyId, executionActorId, tenantId);
+            await using var executionContext2 = db.NewContext(companyId, executionActorId, tenantId);
             var executionService1 = new ProcurementLifecycleService(executionContext1,
                 new ZimbabweProcurementCalendarService(executionContext1),
                 utcNow: () => new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
@@ -4040,7 +4042,7 @@ namespace ApexERP.Tests
             Assert.Equal(events[0].EventHash, events[1].PreviousEventHash);
             Assert.All(events, e => Assert.Equal(64, e.EventHash.Length));
 
-            await using var tamper = db.NewContext(companyId, Guid.NewGuid());
+            await using var tamper = db.NewContext(companyId, Guid.NewGuid(), tenantId);
             var immutableEvent = await tamper.ProcurementLifecycleEvents.SingleAsync(x => x.Id == issued.NoticeEventId);
             immutableEvent.PayloadJson += " ";
             var tamperFailure = await Assert.ThrowsAsync<DbUpdateException>(() => tamper.SaveChangesAsync());
