@@ -766,9 +766,16 @@ namespace ApexERP.Application.Services
                 .Select(group => group.OrderByDescending(x => x.VersionNumber).First())
                 .ToList();
             if (evaluationReports.Count == 0 ||
-                evaluationReports.Any(x => x.Status != "Accepted" || x.Disposed))
+                evaluationReports.Any(x => x.Status != "Accepted" || x.Disposed || x.UnderLegalHold))
                 throw new InvalidOperationException(
-                    "Award approval requires a current, independently accepted and retained EvaluationReport in the tender's Section 69 procurement file register. Register and independently review the signed, criteria-versioned evaluation report before submitting the award.");
+                    "Award approval requires a current, independently accepted, retained and non-held EvaluationReport in the tender's Section 69 procurement file register.");
+            foreach (var report in evaluationReports)
+            {
+                if (!await _procurementLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
+                    companyId, tenderNoticeId, report.ProposalEventId, report.Sha256, ct))
+                    throw new InvalidOperationException(
+                        "Award approval requires an independently accepted structured evaluation-report attestation reconciled to every current eligible bid, the locked criteria weights and the recommended ranking.");
+            }
         }
 
         public Task<WorkflowRequest> SubmitAwardForApprovalAsync(Guid companyId, Guid tenderNoticeId,
@@ -944,6 +951,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 if (tender.Status != TenderStatus.Evaluation)
                     throw new InvalidOperationException("Only a tender under evaluation can be awarded.");
+                await EnsureAcceptedEvaluationReportAsync(companyId, tenderNoticeId, token);
 
                 var winningBid = await _db.TenderBids.FirstOrDefaultAsync(b => b.CompanyId == companyId &&
                     b.TenderNoticeId == tenderNoticeId && b.VendorId == winningVendorId && !b.IsLateRejected, token)
