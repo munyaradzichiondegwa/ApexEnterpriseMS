@@ -781,7 +781,8 @@ namespace ApexERP.Application.Services
                 x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId &&
                 !x.IsLateRejected && x.SubmittedAt <= tender.SubmissionDeadline).ToListAsync(ct);
             var bidsById = eligibleBids.ToDictionary(x => x.Id);
-            if (string.IsNullOrWhiteSpace(estimateCurrency) || opening.BidEntries == null ||
+            if (opening.TenderNoticeId != tenderNoticeId ||
+                string.IsNullOrWhiteSpace(estimateCurrency) || opening.BidEntries == null ||
                 opening.BidEntries.Count != eligibleBids.Count ||
                 opening.BidEntries.Select(x => x.BidId).Distinct().Count() != opening.BidEntries.Count ||
                 !opening.BidEntries.Select(x => x.BidId).ToHashSet().SetEquals(eligibleBids.Select(x => x.Id)) ||
