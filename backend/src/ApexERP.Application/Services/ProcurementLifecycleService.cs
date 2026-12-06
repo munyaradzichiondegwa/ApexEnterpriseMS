@@ -545,6 +545,28 @@ public sealed class ProcurementLifecycleService
                     x.VendorId == draft.WinningVendorId && !x.IsLateRejected, token))
                 throw new InvalidOperationException("The tender award or winning bid no longer matches the contract draft.");
 
+            // Revalidate the supplier at the point the contract becomes legally executable.
+            // Bid-stage eligibility is not a permanent guarantee: approval can be revoked,
+            // a blacklist can be imposed, or statutory certificates can expire during standstill.
+            // A retry of an already-recorded command remains a replay, not a new execution.
+            if (!replayingExecution)
+            {
+                var contractVendor = await _db.Vendors.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == draft.WinningVendorId, token)
+                    ?? throw new InvalidOperationException("The awarded vendor is no longer registered in this company.");
+                if (!contractVendor.IsApproved)
+                    throw new InvalidOperationException("The awarded vendor's approval is no longer valid; contract execution is blocked.");
+                if (contractVendor.IsBlacklisted)
+                    throw new InvalidOperationException("The awarded vendor is blacklisted; contract execution is blocked.");
+                var eligibilityDate = DateTime.UtcNow.Date;
+                if (!contractVendor.TaxClearanceValidTo.HasValue ||
+                    contractVendor.TaxClearanceValidTo.Value.Date < eligibilityDate)
+                    throw new InvalidOperationException("The awarded vendor's tax-clearance certificate has expired; contract execution is blocked.");
+                if (!contractVendor.RegistrationValidTo.HasValue ||
+                    contractVendor.RegistrationValidTo.Value.Date < eligibilityDate)
+                    throw new InvalidOperationException("The awarded vendor's company registration has expired; contract execution is blocked.");
+            }
+
             var standstill = await GetStandstillStatusAsync(companyId, tenderNoticeId, token);
             if (!standstill.StandstillPeriodExpired || standstill.UnresolvedDeterminationCount > 0 ||
                 standstill.UnansweredExtendingRequestCount > 0 ||
