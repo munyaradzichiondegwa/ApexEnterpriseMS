@@ -558,7 +558,7 @@ public sealed class ProcurementLifecycleService
                     throw new InvalidOperationException("The awarded vendor's approval is no longer valid; contract execution is blocked.");
                 if (contractVendor.IsBlacklisted)
                     throw new InvalidOperationException("The awarded vendor is blacklisted; contract execution is blocked.");
-                var eligibilityDate = DateTime.UtcNow.Date;
+                var eligibilityDate = _utcNow().Date;
                 if (!contractVendor.TaxClearanceValidTo.HasValue ||
                     contractVendor.TaxClearanceValidTo.Value.Date < eligibilityDate)
                     throw new InvalidOperationException("The awarded vendor's tax-clearance certificate has expired; contract execution is blocked.");
