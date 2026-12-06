@@ -1664,13 +1664,25 @@ public sealed class ProcurementLifecycleService
             if (priorCancellation != null && priorCancellation.IdempotencyKey != idempotencyKey)
                 throw new InvalidOperationException("The award already has a cancellation decision; a second cancellation requires a formal correction process.");
 
+            var awardDecision = JsonSerializer.Deserialize<TenderAwardFinalisedPayload>(award.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The immutable award decision payload is invalid.");
+            var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (priorCancellation == null &&
+                (tender.Status != ApexERP.Domain.Common.TenderStatus.Awarded ||
+                 tender.AwardedVendorId != awardDecision.WinningVendorId))
+                throw new InvalidOperationException("The live tender award no longer matches the immutable award decision; cancellation cannot safely proceed.");
+
             var payload = new TenderAwardCancelledPayload(1, award.Id,
                 cancellationReason.Trim(), authorityEvidenceReference.Trim());
+            var beforeCancellation = new { tender.Status, tender.AwardedVendorId, tender.AwardJustification };
             var cancelled = await AppendEventAsync(companyId, tenderNoticeId,
                 "TenderAwardCancelled", payload, authorisedReviewerId, idempotencyKey, token);
+            tender.Status = ApexERP.Domain.Common.TenderStatus.Cancelled;
             _audit.Record(companyId, authorisedReviewerId, "Procurement.TenderAwardCancelled", "PublicSector",
-                nameof(TenderNotice), tenderNoticeId, null,
-                new { cancelled.Id, AwardEventId = award.Id, Reason = cancellationReason.Trim() });
+                nameof(TenderNotice), tenderNoticeId, beforeCancellation,
+                new { tender.Status, tender.AwardedVendorId, AwardEventId = award.Id, Reason = cancellationReason.Trim() });
             await _db.SaveChangesAsync(token);
             return cancelled;
         }, ct);
