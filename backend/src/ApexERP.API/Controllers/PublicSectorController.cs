@@ -108,7 +108,7 @@ namespace ApexERP.API.Controllers
     public record PlaceProcurementLegalHoldRequest(string HoldReference, string Reason,
         string AuthorityEvidenceReference, string? DocumentReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record ReleaseProcurementLegalHoldRequest(string ReleaseReason,
-        string AuthorityEvidenceReference, string IdempotencyKey);
+        string AuthorityEvidenceReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record ReviewProcurementFileRequest(Guid ProposalEventId, bool Accepted,
         string ReviewReason, string ReviewerAuthorityEvidenceReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
