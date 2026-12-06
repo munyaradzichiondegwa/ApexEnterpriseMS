@@ -5055,8 +5055,11 @@ namespace ApexERP.Tests
             var companyId = Guid.NewGuid();
             var tenderId = Guid.NewGuid();
             var roleId = Guid.NewGuid();
+            var delegateRoleId = Guid.NewGuid();
             var proposerId = Guid.NewGuid();
             var reviewerId = Guid.NewGuid();
+            var emergencyDelegateId = Guid.NewGuid();
+            var emergencyDelegationId = Guid.NewGuid();
             var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
             await using (var seed = db.NewContext(companyId, proposerId))
             {
@@ -5213,13 +5216,25 @@ namespace ApexERP.Tests
             {
                 seed.Companies.Add(new Company { Id = companyId, Name = "Procurement Evidence MDA",
                     BaseCurrency = "USD", FunctionalCurrency = "USD" });
-                seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Records Authority",
-                    PermissionsJson = "[\"public-sector.procurement-evidence.verify\"]" });
+                seed.Roles.AddRange(
+                    new Role { Id = roleId, CompanyId = companyId, Name = "Records Authority",
+                        PermissionsJson = "[\"public-sector.procurement-evidence.verify\"]" },
+                    new Role { Id = delegateRoleId, CompanyId = companyId, Name = "Emergency Delegate",
+                        PermissionsJson = "[]" });
                 seed.Users.AddRange(
                     new User { Id = proposerId, CompanyId = companyId, Email = "first-party-proposer@test.local",
                         PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
                     new User { Id = reviewerId, CompanyId = companyId, Email = "first-party-reviewer@test.local",
-                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
+                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = emergencyDelegateId, CompanyId = companyId, Email = "emergency-delegate@test.local",
+                        PasswordHash = "test-hash", RoleId = delegateRoleId, IsActive = true });
+                seed.ApprovalDelegations.Add(new ApprovalDelegation
+                {
+                    Id = emergencyDelegationId, CompanyId = companyId, DelegatorUserId = reviewerId,
+                    DelegateUserId = emergencyDelegateId, EntityType = "ProcurementFile.Dispose",
+                    ValidFrom = DateTime.UtcNow.AddHours(-1), ValidTo = DateTime.UtcNow.AddHours(1),
+                    Reason = "Emergency records officer cover", IsEmergency = true, CreatedBy = reviewerId
+                });
                 seed.TenderNotices.Add(new TenderNotice { Id = tenderId, CompanyId = companyId,
                     TenderNo = "TND-FIRST-PARTY", Title = "First-party evidence integration",
                     SubmissionDeadline = DateTime.UtcNow.AddDays(5), Status = TenderStatus.Open, CreatedBy = proposerId });
@@ -5237,6 +5252,17 @@ namespace ApexERP.Tests
                     { new ApexEvidenceProcurementDocumentStorageVerifier(ctx) },
                 procurementAuthorityVerifiers: new IProcurementAuthorityEvidenceVerifier[]
                     { new ApexEvidenceProcurementAuthorityVerifier(ctx) });
+            var authorityVerifier = new ApexEvidenceProcurementAuthorityVerifier(ctx);
+            var emergencyAuthority = new ProcurementAuthorityEvidenceVerificationRequest(
+                companyId, tenderId, emergencyDelegateId, "ProcurementFile.Dispose", disposalEvidenceId.ToString("D"));
+            var unreviewedEmergency = await authorityVerifier.VerifyAsync(emergencyAuthority, default);
+            Assert.False(unreviewedEmergency.IsVerified);
+            var emergencyDelegation = await ctx.ApprovalDelegations.SingleAsync(x => x.Id == emergencyDelegationId);
+            emergencyDelegation.ReviewedBy = reviewerId;
+            emergencyDelegation.ReviewedAt = DateTime.UtcNow;
+            await ctx.SaveChangesAsync();
+            var reviewedEmergency = await authorityVerifier.VerifyAsync(emergencyAuthority, default);
+            Assert.True(reviewedEmergency.IsVerified);
 
             await lifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
                 "RETENTION-FIRST-PARTY", "BiddingDocument", 1, documentDate, null,
