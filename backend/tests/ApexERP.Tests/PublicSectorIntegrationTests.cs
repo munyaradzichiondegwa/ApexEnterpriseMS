@@ -690,6 +690,7 @@ namespace ApexERP.Tests
             var tenderId = Guid.NewGuid();
             var legacyTenderId = Guid.NewGuid();
             var bidId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
             var deadline = DateTime.UtcNow.AddMinutes(-10);
             await using (var seed = db.NewContext(companyId, creatorId))
             {
@@ -754,10 +755,15 @@ namespace ApexERP.Tests
                         CompanyId = companyId, Key = $"procurement.tender.opening:{legacyTenderId:N}",
                         Value = "{}", CreatedBy = creatorId
                     });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "V-PMU-001",
+                    Name = "PMU Route Supplier", Currency = "USD", IsApproved = true
+                });
                 seed.TenderBids.Add(new TenderBid
                 {
                     Id = bidId, CompanyId = companyId, TenderNoticeId = tenderId,
-                    VendorId = Guid.NewGuid(), PriceAmount = 8_500m,
+                    VendorId = vendorId, PriceAmount = 8_500m,
                     SubmittedAt = DateTime.UtcNow.AddMinutes(-20), IsLateRejected = false
                 });
                 await seed.SaveChangesAsync();
