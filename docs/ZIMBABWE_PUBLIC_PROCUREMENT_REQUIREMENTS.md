@@ -102,3 +102,6 @@ The event-sourced lifecycle now supports appointment amendments before evaluatio
 - Regression coverage includes mixed-currency opening rejection, malformed bid-security currency rejection, scoring-time tamper detection, award-submission revalidation and attestation invalidation when bid-currency evidence changes.
 - **Boundary:** multi-currency tenders remain blocked until an independently approved, date-specific FX conversion workflow, rate source and evidence record are implemented. The application does not infer or fabricate FX rates.
 - Verification: fresh CI run #2114 is executing; do not treat this increment as verified until its backend/PostgreSQL test job completes.
+
+
+- **Bid-currency control verification — 6 December 2026:** workflow [#47663778219](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47663778219) passed all three jobs. Backend/PostgreSQL **524 passed, 0 failed, 0 skipped**; frontend typecheck/tests/production build passed; migration drift, clean install, hardening, RLS/non-owner runtime boot and backup/restore passed. This verifies bid currency validation, opening-register revalidation through award, evaluation-report currency snapshots and the legacy PMU empty-register sentinel.
