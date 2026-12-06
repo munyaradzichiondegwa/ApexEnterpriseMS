@@ -3547,10 +3547,16 @@ namespace ApexERP.Tests
             Assert.Equal(TenderStatus.Cancelled, persistedTender.Status);
             Assert.Equal(winningVendorId, persistedTender.AwardedVendorId);
 
+            var cancellationAuditCount = await ctx.AuditLogs.CountAsync(x =>
+                x.CompanyId == companyId && x.EntityId == tenderId &&
+                x.Action == "Procurement.TenderAwardCancelled");
             var retry = await lifecycle.CancelTenderAwardAsync(companyId, tenderId,
                 "Material evaluation error", "AUTHORITY-CANCEL-001",
                 cancellationReviewerId, "award-cancel-001");
             Assert.Equal(cancelled.Id, retry.Id);
+            Assert.Equal(cancellationAuditCount, await ctx.AuditLogs.CountAsync(x =>
+                x.CompanyId == companyId && x.EntityId == tenderId &&
+                x.Action == "Procurement.TenderAwardCancelled"));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.CancelTenderAwardAsync(companyId, tenderId,
