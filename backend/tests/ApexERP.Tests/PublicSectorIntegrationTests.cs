@@ -1273,6 +1273,26 @@ namespace ApexERP.Tests
             Assert.Equal("PendingEmailVerification", response.RootElement.GetProperty("status").GetString());
             Assert.Equal("AcceptedBySmtpRelay", response.RootElement.GetProperty("emailDispatchStatus").GetString());
             Assert.NotNull(registrationEmail.Body);
+            var vendor = await ctx.Vendors.SingleAsync(x => x.CompanyId == companyId);
+            var approvalActor = Guid.NewGuid();
+            var eligibilityController = new SupplyChainController(ctx, null!, null!, new AuditService(ctx));
+            eligibilityController.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("sub", approvalActor.ToString())
+                    }, "test"))
+                }
+            };
+            var eligibilityRequest = new SupplyChainController.VendorEligibilityUpdateRequest(
+                true, false, null, DateTime.UtcNow.AddDays(60), DateTime.UtcNow.AddDays(60));
+            var blockedApproval = Assert.IsType<ConflictObjectResult>(
+                await eligibilityController.UpdateVendorEligibility(vendor.Id, eligibilityRequest));
+            Assert.NotNull(blockedApproval.Value);
+
             var verificationToken = registrationEmail.Body!.Split("portal: ")[1].Split('.')[0];
             var verified = Assert.IsType<OkObjectResult>(await controller.VerifySupplierRegistrationEmail(
                 new VerifyVendorRegistrationEmailRequest(verificationToken), CancellationToken.None));
@@ -1282,7 +1302,9 @@ namespace ApexERP.Tests
                 x.Key.StartsWith("procurement.vendor-registration.email-verification:"));
             using (var verificationDocument = JsonDocument.Parse(verificationSetting.Value))
                 Assert.Equal("Verified", verificationDocument.RootElement.GetProperty("status").GetString());
-            var vendor = await ctx.Vendors.SingleAsync(x => x.CompanyId == companyId);
+            var approved = Assert.IsType<OkObjectResult>(
+                await eligibilityController.UpdateVendorEligibility(vendor.Id, eligibilityRequest));
+            Assert.NotNull(approved.Value);
             Assert.False(vendor.IsApproved);
             Assert.False(vendor.IsBlacklisted);
             Assert.Null(vendor.BankDetailsJson);
