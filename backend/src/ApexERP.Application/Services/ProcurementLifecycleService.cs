@@ -575,8 +575,10 @@ public sealed class ProcurementLifecycleService
         var appointment = events.LastOrDefault(x => x.EventType == "ProcurementEvaluationCommitteeAppointed");
         if (appointment == null) return false;
         var payload = JsonSerializer.Deserialize<EvaluationCommitteeAppointmentPayload>(appointment.PayloadJson, JsonOptions);
-        return payload?.Members.Any(x => x.UserId == userId && x.HasVotingRights &&
-            !x.IsPmuAdviser && !x.ConflictDeclared) == true;
+        if (payload?.Members.Any(x => x.UserId == userId && x.HasVotingRights &&
+            !x.IsPmuAdviser && !x.ConflictDeclared) != true) return false;
+        return await _db.Users.AnyAsync(x => x.CompanyId == companyId &&
+            x.Id == userId && x.IsActive, ct);
     }
 
     public async Task<bool> IsPmuEvaluationOfficerAsync(
@@ -586,7 +588,9 @@ public sealed class ProcurementLifecycleService
         var route = events.LastOrDefault(x => x.EventType == "ProcurementPmuEvaluationRouteRecorded");
         var payload = route == null ? null :
             JsonSerializer.Deserialize<PmuEvaluationRoutePayload>(route.PayloadJson, JsonOptions);
-        return payload?.PmuEvaluationMemberUserIds.Contains(userId) == true;
+        if (payload?.PmuEvaluationMemberUserIds.Contains(userId) != true) return false;
+        return await _db.Users.AnyAsync(x => x.CompanyId == companyId &&
+            x.Id == userId && x.IsActive, ct);
     }
 
     /// <summary>Records a bidder challenge. The filing alone does not automatically
