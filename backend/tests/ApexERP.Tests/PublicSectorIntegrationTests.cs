@@ -4062,6 +4062,30 @@ namespace ApexERP.Tests
 
             // Reconcile the first amendment to its already-equal PO value through a
             // zero-value line-schedule change order before proposing another amendment.
+            var rejectedChangeOrderProposerId = Guid.NewGuid();
+            var rejectedChangeOrderReviewerId = Guid.NewGuid();
+            var rejectedChangeOrderProposal = await publicationService.ProposePurchaseOrderChangeOrderAsync(
+                companyId, tenderId, amendmentExecution.Id, linkProposal.Id,
+                contractPurchaseOrderId,
+                new[] { new ProcurementPurchaseOrderChangeLine(contractPoLineId, contractInventoryItemId, 10m, 110m) },
+                "Proposed line reprofile pending independent decision",
+                "9999999999999999999999999999999999999999999999999999999999999999",
+                "PO-CHANGE-ORDER-AUTHORITY-REJECTED", rejectedChangeOrderProposerId,
+                "po-change-order-rejected-001");
+            var rejectedChangeOrderReview = await publicationService.ReviewPurchaseOrderChangeOrderAsync(
+                companyId, tenderId, rejectedChangeOrderProposal.Id, false,
+                "Rejected because the revised line basis was not sufficiently supported.",
+                "PO-CHANGE-ORDER-REVIEW-AUTHORITY-REJECTED", rejectedChangeOrderReviewerId,
+                "po-change-order-review-rejected-001");
+            Assert.Equal("ProcurementPurchaseOrderChangeOrderReviewed", rejectedChangeOrderReview.EventType);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ExecutePurchaseOrderChangeOrderAsync(companyId, tenderId,
+                    rejectedChangeOrderProposal.Id,
+                    "9999999999999999999999999999999999999999999999999999999999999999",
+                    "SIGNED-PO-CHANGE-ORDER-REJECTED", "Authorised Signatory", "Accounting Officer",
+                    "PO-CHANGE-ORDER-SIGNATORY-AUTHORITY-REJECTED", null,
+                    Guid.NewGuid(), "po-change-order-rejected-execute"));
+
             var firstChangeOrderProposerId = Guid.NewGuid();
             var firstChangeOrderReviewerId = Guid.NewGuid();
             var firstChangeOrderExecutorId = Guid.NewGuid();
@@ -4148,10 +4172,34 @@ namespace ApexERP.Tests
                 "po-change-order-002");
             Assert.Equal(changeOrderProposal.Id, changeOrderRetry.Id);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ProposePurchaseOrderChangeOrderAsync(
+                    companyId, tenderId, changeAmendmentExecution.Id, linkProposal.Id,
+                    contractPurchaseOrderId,
+                    new[] { new ProcurementPurchaseOrderChangeLine(contractPoLineId, contractInventoryItemId, 11m, 100m) },
+                    "Implement the approved additional delivery scope",
+                    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                    "PO-CHANGE-ORDER-AUTHORITY-002", changeOrderProposerId,
+                    "po-change-order-002"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 publicationService.ReviewPurchaseOrderChangeOrderAsync(companyId, tenderId,
                     changeOrderProposal.Id, true, "Approved",
                     "PO-CHANGE-ORDER-REVIEW-AUTHORITY-002", changeOrderProposerId,
                     "po-change-order-review-self"));
+            var poDuringReview = await ctx.PurchaseOrders.Include(x => x.Lines)
+                .SingleAsync(x => x.Id == contractPurchaseOrderId);
+            poDuringReview.Total = 1090m;
+            poDuringReview.Lines.Single().UnitCost = 109m;
+            poDuringReview.Lines.Single().LineTotal = 1090m;
+            await ctx.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewPurchaseOrderChangeOrderAsync(companyId, tenderId,
+                    changeOrderProposal.Id, true, "Stale PO snapshot review",
+                    "PO-CHANGE-ORDER-REVIEW-AUTHORITY-002", changeOrderReviewerId,
+                    "po-change-order-review-stale"));
+            poDuringReview.Total = 1100m;
+            poDuringReview.Lines.Single().UnitCost = 110m;
+            poDuringReview.Lines.Single().LineTotal = 1100m;
+            await ctx.SaveChangesAsync();
             var changeOrderReview = await publicationService.ReviewPurchaseOrderChangeOrderAsync(
                 companyId, tenderId, changeOrderProposal.Id, true,
                 "Line quantities, revised contract value, vendor and budget commitment reconciled.",
@@ -4258,7 +4306,7 @@ namespace ApexERP.Tests
 
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(32, events.Count);
+            Assert.Equal(34, events.Count);
             Assert.Equal("TenderAwardFinalised", events[0].EventType);
             Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
             Assert.Equal("StandstillStarted", events[2].EventType);
