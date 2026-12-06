@@ -3658,6 +3658,44 @@ namespace ApexERP.Tests
                     "Bank Guarantee", "BG-002", "Test Bank", 100m, "USD",
                     new DateOnly(2027, 12, 31), "BG-EVIDENCE-002", reviewerId,
                     "performance-security-verified-002"));
+
+            async Task AssertContractExecutionBlockedForVendorAsync(string key, string expectedMessage)
+            {
+                await using var validationContext = db.NewContext(companyId, Guid.NewGuid());
+                var validationService = new ProcurementLifecycleService(validationContext,
+                    new ZimbabweProcurementCalendarService(validationContext),
+                    utcNow: () => new DateTime(2027, 1, 2, 0, 0, 0, DateTimeKind.Utc));
+                var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    validationService.ExecuteContractAsync(companyId, tenderId, contractDraft.Id,
+                        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "SIGNED-CONTRACT-001", "Authorised Signatory", "Accounting Officer",
+                        "SIGNATORY-AUTHORITY-001", Guid.NewGuid(), key));
+                Assert.Contains(expectedMessage, failure.Message);
+            }
+
+            var contractVendor = await ctx.Vendors.SingleAsync(x => x.Id == winningVendorId);
+            contractVendor.IsApproved = false;
+            await ctx.SaveChangesAsync();
+            await AssertContractExecutionBlockedForVendorAsync(
+                "contract-vendor-revoked", "approval is no longer valid");
+            contractVendor.IsApproved = true;
+            contractVendor.IsBlacklisted = true;
+            await ctx.SaveChangesAsync();
+            await AssertContractExecutionBlockedForVendorAsync(
+                "contract-vendor-blacklisted", "vendor is blacklisted");
+            contractVendor.IsBlacklisted = false;
+            contractVendor.TaxClearanceValidTo = DateTime.UtcNow.AddDays(-1);
+            await ctx.SaveChangesAsync();
+            await AssertContractExecutionBlockedForVendorAsync(
+                "contract-vendor-tax-expired", "tax-clearance certificate has expired");
+            contractVendor.TaxClearanceValidTo = DateTime.UtcNow.AddDays(60);
+            contractVendor.RegistrationValidTo = DateTime.UtcNow.AddDays(-1);
+            await ctx.SaveChangesAsync();
+            await AssertContractExecutionBlockedForVendorAsync(
+                "contract-vendor-registration-expired", "company registration has expired");
+            contractVendor.RegistrationValidTo = DateTime.UtcNow.AddDays(60);
+            await ctx.SaveChangesAsync();
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.ExecuteContractAsync(companyId, tenderId, contractDraft.Id,
                     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
