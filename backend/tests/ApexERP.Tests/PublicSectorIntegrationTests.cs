@@ -5468,13 +5468,6 @@ namespace ApexERP.Tests
             var eligibleBid = await tenderService.SubmitBidAsync(companyId, tenderIdValue, vendorId, 100m);
             Assert.False(eligibleBid.IsLateRejected);
 
-            var progressedTender = await ctx.TenderNotices.SingleAsync(x => x.Id == tenderIdValue);
-            progressedTender.Status = TenderStatus.Evaluation;
-            await ctx.SaveChangesAsync();
-            var advancedStateReplay = await lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
-                vendorId, "APPLICATION-001", new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Utc),
-                "APPLICATION-EVIDENCE/001", applicantRecorderId, "prequal-application-001");
-            Assert.Equal(application.Id, advancedStateReplay.Id);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.DeterminePrequalificationApplicationAsync(companyId, tenderIdValue,
                     application.Id, true, "Self-review must fail", "AUTH/PREQUAL/001",
@@ -5495,6 +5488,21 @@ namespace ApexERP.Tests
                 application.Id, true, "Eligibility evidence independently checked against published criteria.",
                 "AUTH/PREQUAL/REVIEW-001", reviewerId, "prequal-decision-001");
             Assert.Equal(decision.Id, decisionReplay.Id);
+
+            var tenderService = new TenderService(ctx, new ApprovalChainService(ctx),
+                new AuditService(ctx), calendar, lifecycle);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.SubmitBidAsync(companyId, tenderIdValue, lateVendorId, 100m));
+            var eligibleBid = await tenderService.SubmitBidAsync(companyId, tenderIdValue, vendorId, 100m);
+            Assert.False(eligibleBid.IsLateRejected);
+
+            var progressedTender = await ctx.TenderNotices.SingleAsync(x => x.Id == tenderIdValue);
+            progressedTender.Status = TenderStatus.Evaluation;
+            await ctx.SaveChangesAsync();
+            var advancedStateReplay = await lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
+                vendorId, "APPLICATION-001", new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Utc),
+                "APPLICATION-EVIDENCE/001", applicantRecorderId, "prequal-application-001");
+            Assert.Equal(application.Id, advancedStateReplay.Id);
 
             var register = await lifecycle.GetPrequalificationRegisterAsync(companyId, tenderIdValue);
             Assert.Equal(new DateOnly(2026, 12, 18), register.ApplicationDeadline);
