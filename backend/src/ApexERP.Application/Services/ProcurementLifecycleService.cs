@@ -3979,6 +3979,15 @@ public sealed class ProcurementLifecycleService
         Guid companyId, Guid tenderNoticeId, Guid fileProposalEventId, string reportSha256,
         CancellationToken ct = default)
     {
+        try
+        {
+            var currentFile = await GetCurrentAcceptedEvaluationReportFileAsync(
+                companyId, tenderNoticeId, fileProposalEventId, ct);
+            if (!string.Equals(currentFile.Sha256, reportSha256, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        catch (InvalidOperationException) { return false; }
+
         var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
         var attestationEvent = events.LastOrDefault(x => x.EventType == "EvaluationReportAttested" &&
             JsonSerializer.Deserialize<EvaluationReportAttestationPayload>(x.PayloadJson, JsonOptions)?.FileProposalEventId == fileProposalEventId);
