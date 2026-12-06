@@ -3027,6 +3027,22 @@ public sealed class ProcurementLifecycleService
                 link.ContractExecutionEventId != originalContractExecutionEventId ||
                 link.WinningVendorId != originalContract.WinningVendorId)
                 throw new InvalidOperationException("An independently accepted contract-to-PO link for this executed contract is required.");
+            var currentAmendmentExecutionId = contractBasisEvent.EventType == "ProcurementContractAmendmentExecuted"
+                ? contractBasisEvent.Id : (Guid?)null;
+            var acceptedAllocationRows = events
+                .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.ContractExecutionEventId == originalContractExecutionEventId &&
+                    x.Payload.LatestAmendmentExecutionEventId == currentAmendmentExecutionId)
+                .Select(x => (x.Event, x.Payload, Review: events.FirstOrDefault(r =>
+                    r.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
+                    JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id)))
+                .Where(x => x.Review != null &&
+                    JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(x.Review.PayloadJson, JsonOptions)?.Accepted == true)
+                .ToList();
+            if (acceptedAllocationRows.Count == 0 ||
+                acceptedAllocationRows.Sum(x => x.Payload!.PurchaseOrderTotal) != contractValueCeiling)
+                throw new InvalidOperationException("Payment milestones are blocked until every PO allocation is independently accepted and the allocation schedule totals exactly to the current executed contract value.");
             if (actorId == linkEvent.ActorId || actorId == linkReview.ActorId)
                 throw new InvalidOperationException("The milestone preparer must be independent of the contract-to-PO link preparer and reviewer.");
             excludedActors.Add(linkEvent.ActorId);
@@ -3064,7 +3080,8 @@ public sealed class ProcurementLifecycleService
             var rejectedProposalIds = events.Where(x => x.EventType == "ProcurementPaymentMilestoneReviewed")
                 .Select(x => JsonSerializer.Deserialize<PaymentMilestoneReviewPayload>(x.PayloadJson, JsonOptions))
                 .Where(x => x != null && !x.Accepted).Select(x => x!.ProposalEventId).ToHashSet();
-            var reservedAmount = existingProposals.Where(x => !rejectedProposalIds.Contains(x.Event.Id))
+            var reservedAmount = existingProposals.Where(x => !rejectedProposalIds.Contains(x.Event.Id) &&
+                x.Payload!.PurchaseOrderId == po.Id)
                 .Sum(x => x.Payload!.Amount);
             if (reservedAmount + amount > scheduleCeiling)
                 throw new InvalidOperationException($"The proposed milestone exceeds the remaining contract/PO schedule capacity of {scheduleCeiling - reservedAmount:0.00} {normalisedCurrency}.");
