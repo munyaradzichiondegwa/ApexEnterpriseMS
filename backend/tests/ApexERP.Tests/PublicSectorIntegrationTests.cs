@@ -771,7 +771,19 @@ namespace ApexERP.Tests
             }
 
             await using var ctx = db.NewContext(companyId, pmuOfficerId);
-            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx),
+                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() });
+            await lifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
+                "RETENTION-SCHEDULE/PROCUREMENT/2026", "BiddingDocument", 3650,
+                today, null, "PUBLIC RECORDS AND ARCHIVES ACT / APPROVED RECORDS SCHEDULE",
+                "AUTH/RECORDS/SCHEDULE-2026", proposerId, "sec69-retention-schedule");
+            var noStorageAdapter = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                noStorageAdapter.ProposeProcurementFileAsync(companyId, tenderId,
+                    "BiddingDocument", "TND-2026-SEC69/NO-DMS", "Must fail without DMS verification", 1,
+                    new string('d', 64), today, "CommercialInConfidence",
+                    "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/NO-DMS",
+                    proposerId, "sec69-no-storage-adapter"));
             var tenderService = new TenderService(ctx, new ApprovalChainService(ctx));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 tenderService.BeginEvaluationAsync(companyId, tenderId));
@@ -5096,7 +5108,7 @@ namespace ApexERP.Tests
                 "BiddingDocument", "TND-2026-SEC69/BD-001", "Issued bidding document", 1,
                 new string('a', 64), today, "CommercialInConfidence",
                 "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001",
-                proposerId, "sec69-file-v1");
+                proposerId, "sec69-file-v1", default, "TEST-DMS");
             Assert.Equal(first.ProposalEventId, firstReplay.ProposalEventId);
             Assert.Equal("PendingReview", first.Status);
 
@@ -5138,6 +5150,20 @@ namespace ApexERP.Tests
             Assert.Equal(2, register.Count);
             Assert.Equal(new[] { 1, 2 }, register.OrderBy(x => x.VersionNumber).Select(x => x.VersionNumber));
             Assert.All(register, x => Assert.Equal("Accepted", x.Status));
+            Assert.All(register, x => Assert.Equal("RETENTION-SCHEDULE/PROCUREMENT/2026", x.RetentionScheduleReference));
+            Assert.All(register, x => Assert.False(x.UnderLegalHold));
+            Assert.All(register, x => Assert.NotNull(x.RetentionExpiresOn));
+            await lifecycle.PlaceProcurementLegalHoldAsync(companyId, tenderId,
+                "LEGAL-HOLD/INVESTIGATION-001", "Preserve records pending investigation",
+                "AUTH/LEGAL/HOLD-001", "TND-2026-SEC69/BD-001", reviewerId, "sec69-hold-place");
+            var heldRegister = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
+            Assert.All(heldRegister, x => Assert.True(x.UnderLegalHold));
+            Assert.False(await lifecycle.IsProcurementFileDisposalPermittedAsync(companyId, tenderId, first.ProposalEventId));
+            await lifecycle.ReleaseProcurementLegalHoldAsync(companyId, tenderId,
+                "LEGAL-HOLD/INVESTIGATION-001", "Investigation formally concluded",
+                "AUTH/LEGAL/HOLD-RELEASE-001", reviewerId, "sec69-hold-release");
+            var releasedRegister = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
+            Assert.All(releasedRegister, x => Assert.False(x.UnderLegalHold));
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
             Assert.Equal(4, events.Count(x => x.EventType == "ProcurementFileProposed" ||
                 x.EventType == "ProcurementFileReviewed"));
