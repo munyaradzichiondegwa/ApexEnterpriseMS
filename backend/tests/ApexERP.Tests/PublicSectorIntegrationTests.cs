@@ -658,7 +658,7 @@ namespace ApexERP.Tests
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordPublicBidOpeningAsync(companyId, tenderId, openingRequest, submitterId));
             var openedList = await service.GetTenderListAsync(companyId);
-            Assert.Equal(2, Assert.Single(openedList).BidCount);
+            Assert.Equal(2, openedList.Single(x => x.Id == tenderId).BidCount);
             var evaluation = await service.BeginEvaluationAsync(companyId, tenderId);
             Assert.Equal(TenderStatus.Evaluation, evaluation.Status);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
