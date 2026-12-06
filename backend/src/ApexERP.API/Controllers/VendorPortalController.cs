@@ -175,6 +175,7 @@ public sealed class VendorPortalController : ApiControllerBase
         try { document = JsonSerializer.Deserialize<VendorRegistrationEmailVerificationDocument>(setting.Value, JsonOptions); }
         catch (JsonException) { return BadRequest(new { error = "The verification record is invalid; contact the procuring organisation." }); }
         if (document == null || document.SchemaVersion != 1 ||
+            document.TokenSha256.Length != hash.Length ||
             !CryptographicOperations.FixedTimeEquals(
                 Convert.FromHexString(document.TokenSha256), Convert.FromHexString(hash)))
             return BadRequest(new { error = "The verification token is invalid or has expired." });
