@@ -133,7 +133,7 @@ Implemented internally: public supplier self-registration (unapproved, no bank d
 - Public supplier self-registration now creates a pending record and a 24-hour, one-time email-verification token. Only the token digest is stored in the company-scoped settings record.
 - A public verification endpoint validates the token in constant time, confirms the supplier record still matches the registered email and active company/tenant, and records an audit event. Expired, malformed and superseded tokens are rejected.
 - A rate-limited resend endpoint rotates the token and returns a non-enumerating response. The supplier portal exposes verification and resend forms.
-- The eligibility endpoint refuses to approve self-registered suppliers until the email ownership record is verified. Existing independent statutory-document, tax-clearance, registration-validity and maker-checker controls remain in force.
+- The eligibility endpoint refuses to approve self-registered suppliers until the email ownership record is verified. Tender portal invitations are issued only to approved, non-blacklisted suppliers with current tax-clearance and company-registration validity. Existing independent statutory-document and maker-checker controls remain in force.
 - SMTP relay acceptance is reported as relay acceptance only; it is not represented as final recipient delivery. SMTP configuration and delivery receipts remain operational dependencies.
 
 Outstanding external dependencies: final notification delivery receipts, live PRAZ/e-GP API specifications and credentials, independent performance-security issuer verification, cryptographic signature/trust-chain services, approved multi-currency FX rates, and payment-provider disbursement integration.
