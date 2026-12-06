@@ -770,7 +770,10 @@ namespace ApexERP.Application.Services
             Guid companyId, Guid tenderNoticeId, CancellationToken ct)
         {
             var opening = await GetPublicBidOpeningAsync(companyId, tenderNoticeId, ct);
-            if (opening == null) return; // PMU direct-evaluation routes may not use a public bid opening.
+            // Historical PMU/direct-evaluation records use an empty JSON object as the
+            // explicit "no public opening register" sentinel. Do not treat that as a real register.
+            if (opening == null || (opening.TenderNoticeId == Guid.Empty && opening.BidEntries == null))
+                return;
             var schedule = await GetProcurementScheduleAsync(companyId, tenderNoticeId, ct)
                 ?? throw new InvalidOperationException("The tender's approved estimate is unavailable; bid currency cannot be verified.");
             var estimateCurrency = schedule.EstimateCurrency?.Trim().ToUpperInvariant();
