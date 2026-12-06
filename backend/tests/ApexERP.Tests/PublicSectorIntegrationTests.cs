@@ -4180,11 +4180,13 @@ namespace ApexERP.Tests
             Assert.Equal("ProcurementContractExecuted", events[11].EventType);
             Assert.Equal("ProcurementAwardPublicationRecorded", events[12].EventType);
             Assert.Equal("ProcurementAwardPublicationReviewed", events[13].EventType);
-            Assert.Equal("ProcurementContractAmendmentProposed", events[14].EventType);
-            Assert.Equal("ProcurementContractAmendmentReviewed", events[15].EventType);
-            Assert.Equal("ProcurementContractAmendmentExecuted", events[16].EventType);
-            Assert.Equal("ProcurementContractPurchaseOrderLinkProposed", events[17].EventType);
-            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", events[18].EventType);
+            Assert.Equal("ProcurementAwardPublicationCorrectionProposed", events[14].EventType);
+            Assert.Equal("ProcurementAwardPublicationCorrectionReviewed", events[15].EventType);
+            Assert.Equal("ProcurementContractAmendmentProposed", events[16].EventType);
+            Assert.Equal("ProcurementContractAmendmentReviewed", events[17].EventType);
+            Assert.Equal("ProcurementContractAmendmentExecuted", events[18].EventType);
+            Assert.Equal("ProcurementContractPurchaseOrderLinkProposed", events[19].EventType);
+            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", events[20].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
