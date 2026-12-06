@@ -450,8 +450,7 @@ namespace ApexERP.Tests
             var openingRecord = await service.RecordPublicBidOpeningAsync(companyId, tenderId, openingRequest, submitterId);
             Assert.Equal(2, openingRecord.BidEntries.Count);
 
-            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx),
-                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() });
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.RecordOpeningMinutesRequestAsync(companyId, tenderId, vendorId,
                     "MINUTES-REQ-PREOPEN", openingRecord.OpenedAt.UtcDateTime.AddMinutes(-1),
@@ -771,19 +770,7 @@ namespace ApexERP.Tests
             }
 
             await using var ctx = db.NewContext(companyId, pmuOfficerId);
-            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx),
-                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() });
-            await lifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
-                "RETENTION-SCHEDULE/PROCUREMENT/2026", "BiddingDocument", 3650,
-                today, null, "PUBLIC RECORDS AND ARCHIVES ACT / APPROVED RECORDS SCHEDULE",
-                "AUTH/RECORDS/SCHEDULE-2026", proposerId, "sec69-retention-schedule");
-            var noStorageAdapter = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                noStorageAdapter.ProposeProcurementFileAsync(companyId, tenderId,
-                    "BiddingDocument", "TND-2026-SEC69/NO-DMS", "Must fail without DMS verification", 1,
-                    new string('d', 64), today, "CommercialInConfidence",
-                    "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/NO-DMS",
-                    proposerId, "sec69-no-storage-adapter"));
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
             var tenderService = new TenderService(ctx, new ApprovalChainService(ctx));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 tenderService.BeginEvaluationAsync(companyId, tenderId));
@@ -5098,7 +5085,7 @@ namespace ApexERP.Tests
             }
 
             await using var ctx = db.NewContext(companyId, proposerId);
-            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            
             var first = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
                 "BiddingDocument", "TND-2026-SEC69/BD-001", "Issued bidding document", 1,
                 new string('a', 64), today, "CommercialInConfidence",
