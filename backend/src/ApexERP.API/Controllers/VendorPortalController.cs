@@ -81,9 +81,30 @@ public sealed class VendorPortalController : ApiControllerBase
             Value = JsonSerializer.Serialize(document, JsonOptions),
             CreatedBy = UserId
         };
+        var priorInvitations = await _db.CompanySettings.Where(x => x.CompanyId == CompanyId &&
+            x.Key.StartsWith(InvitationKeyPrefix)).ToListAsync(ct);
+        foreach (var priorSetting in priorInvitations)
+        {
+            try
+            {
+                var priorDocument = JsonSerializer.Deserialize<VendorPortalInvitationDocument>(priorSetting.Value, JsonOptions);
+                if (priorDocument is { Status: "Issued" } &&
+                    priorDocument.TenderNoticeId == request.TenderNoticeId &&
+                    priorDocument.VendorId == request.VendorId)
+                {
+                    priorSetting.Value = JsonSerializer.Serialize(priorDocument with
+                    {
+                        Status = "Revoked",
+                        RevocationReason = "Superseded by a newly issued vendor portal invitation."
+                    }, JsonOptions);
+                }
+            }
+            catch (JsonException) { /* Preserve malformed historical settings for administrator review. */ }
+        }
         _db.CompanySettings.Add(setting);
         await _db.SaveChangesAsync(ct);
         _auditPortalInvitation(UserId, request.TenderNoticeId, request.VendorId, expires);
+        await _db.SaveChangesAsync(ct);
 
         // The secret is returned once to the authorised procurement officer. It is never stored
         // in plaintext. Transfer it to the supplier through the organisation's approved channel.
@@ -199,6 +220,9 @@ public sealed class VendorPortalController : ApiControllerBase
         var company = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(
             x => x.Id == setting.CompanyId && x.IsActive && x.TenantId.HasValue, ct);
         if (company == null) return null;
+        var tenant = await _db.CustomerOrganisations.IgnoreQueryFilters().SingleOrDefaultAsync(
+            x => x.Id == company.TenantId && x.IsActive, ct);
+        if (tenant == null) return null;
         var vendor = await _db.Vendors.IgnoreQueryFilters().SingleOrDefaultAsync(
             x => x.CompanyId == setting.CompanyId && x.Id == invitation.VendorId, ct);
         var tender = await _db.TenderNotices.IgnoreQueryFilters().SingleOrDefaultAsync(
@@ -235,9 +259,10 @@ public sealed class VendorPortalController : ApiControllerBase
             CompanyId = CompanyId,
             UserId = actorId,
             Action = "Procurement.VendorPortalInvitationIssued",
+            Module = "PublicSector",
             EntityType = nameof(TenderNotice),
             EntityId = tenderId,
-            NewValues = JsonSerializer.Serialize(new { VendorId = vendorId, ExpiresAtUtc = expiresAt }, JsonOptions)
+            AfterValueJson = JsonSerializer.Serialize(new { VendorId = vendorId, ExpiresAtUtc = expiresAt }, JsonOptions)
         });
     }
 
