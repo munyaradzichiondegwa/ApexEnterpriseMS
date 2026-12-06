@@ -279,3 +279,12 @@ PR #52's committee changes are included in PR #53; keep PR #52 draft and do not 
 - Added separate permissions for report submit and review, separate API routes, and PostgreSQL regression coverage for incorrect recommendation, missing attestation, revision invalidation and accepted review.
 - The report/signature evidence references are still human-reviewed references: cryptographic signature verification, independent parsing of report bytes, authoritative criteria/standard-document catalogue and per-bid calculation-evidence verification remain acceptance work.
 - Current head CI run #2069 is verifying the new workflow; do not mark this batch verified until all three jobs pass.
+
+
+## Procurement method and standard bidding-document register — 6 December 2026
+
+- Implemented company-scoped versioned catalogue records with method/category/scope, declared working-day rule, PRAZ standard-document reference/version/SHA-256, legal-source and evidence references, and effective dates.
+- Added separate method-catalogue draft/manage and independent-approval permissions; self-approval is prohibited.
+- Added tender-level selection of an approved/effective version before any bid is received; the selection cannot be overwritten through the normal endpoint.
+- Added PostgreSQL integration tests for tenant/company isolation, digest validation, effective dates, maker-checker separation, version increments and idempotency.
+- Not yet verified by CI. The catalogue is not legal validation of source documents, and method-specific deadline enforcement beyond existing competitive bidding remains open.
