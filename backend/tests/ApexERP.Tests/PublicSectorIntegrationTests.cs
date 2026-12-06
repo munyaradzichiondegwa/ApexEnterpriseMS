@@ -697,12 +697,27 @@ namespace ApexERP.Tests
                     new User { Id = creatorId, CompanyId = companyId, Email = "creator-pmu@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
                     new User { Id = pmuOfficerId, CompanyId = companyId, Email = "pmu-officer@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
                     new User { Id = outsiderId, CompanyId = companyId, Email = "outsider-pmu@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
-                seed.TenderNotices.Add(new TenderNotice
-                {
-                    Id = tenderId, CompanyId = companyId, TenderNo = "TND-2026-PMU",
-                    Title = "Below-threshold goods", SubmissionDeadline = deadline,
-                    Status = TenderStatus.Open, CreatedBy = creatorId
-                });
+                var legacyTenderId = Guid.NewGuid();
+                seed.TenderNotices.AddRange(
+                    new TenderNotice
+                    {
+                        Id = tenderId, CompanyId = companyId, TenderNo = "TND-2026-PMU",
+                        Title = "Below-threshold goods", SubmissionDeadline = deadline,
+                        Status = TenderStatus.Open, CreatedBy = creatorId
+                    },
+                    new TenderNotice
+                    {
+                        Id = legacyTenderId, CompanyId = companyId, TenderNo = "TND-2026-LEGACY",
+                        Title = "Legacy tender without threshold assessment", SubmissionDeadline = deadline,
+                        Status = TenderStatus.Open, CreatedBy = creatorId
+                    });
+                var legacySchedule = new TenderProcurementScheduleDocument(
+                    "NationalOnly", new DateOnly(2026, 9, 10), 20,
+                    DateOnly.FromDateTime(deadline.AddHours(2)), DateOnly.FromDateTime(deadline.AddHours(2)),
+                    new DateTimeOffset(deadline, TimeSpan.Zero).ToOffset(TimeSpan.FromHours(2)),
+                    DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(2)).AddMinutes(-1),
+                    "PMU Conference Room", "Clause 4.3", Array.Empty<ZimbabweProcurementCalendarVersion>(),
+                    "Legacy schedule without threshold assessment", DateTime.UtcNow, creatorId);
                 var schedule = new TenderProcurementScheduleDocument(
                     "NationalOnly", new DateOnly(2026, 9, 10), 20,
                     DateOnly.FromDateTime(deadline.AddHours(2)), DateOnly.FromDateTime(deadline.AddHours(2)),
@@ -723,6 +738,16 @@ namespace ApexERP.Tests
                     {
                         CompanyId = companyId, Key = $"procurement.tender.opening:{tenderId:N}",
                         Value = "{}", CreatedBy = creatorId
+                    },
+                    new CompanySetting
+                    {
+                        CompanyId = companyId, Key = $"procurement.tender.schedule:{legacyTenderId:N}",
+                        Value = JsonSerializer.Serialize(legacySchedule), CreatedBy = creatorId
+                    },
+                    new CompanySetting
+                    {
+                        CompanyId = companyId, Key = $"procurement.tender.opening:{legacyTenderId:N}",
+                        Value = "{}", CreatedBy = creatorId
                     });
                 seed.TenderBids.Add(new TenderBid
                 {
@@ -738,6 +763,8 @@ namespace ApexERP.Tests
             var tenderService = new TenderService(ctx, new ApprovalChainService(ctx));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 tenderService.BeginEvaluationAsync(companyId, tenderId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.BeginEvaluationAsync(companyId, legacyTenderId));
 
             var route = await lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
                 "PMU/MDA/01", "Below-threshold estimate supported by approved procurement plan.",
