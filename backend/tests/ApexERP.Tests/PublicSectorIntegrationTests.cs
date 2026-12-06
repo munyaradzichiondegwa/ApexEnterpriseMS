@@ -3925,6 +3925,79 @@ namespace ApexERP.Tests
             Assert.True(publicationStatus.IsLate);
             Assert.False(publicationStatus.IsOverdue);
 
+            // Correction submission and independent determination are separate authenticated actions.
+            var correctionActorId = Guid.NewGuid();
+            var correctionReviewerId = Guid.NewGuid();
+            var correction = await publicationService.SubmitAwardPublicationCorrectionAsync(companyId, tenderId,
+                publication.Id, new DateTime(2027, 1, 2, 10, 0, 0, DateTimeKind.Utc),
+                "Official Gazette", "GAZETTE-AWARD-001-CORRECTED",
+                "GAZETTE-PDF-CORRECTED-EVIDENCE-001",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "https://example.invalid/award/001/corrected", true,
+                new DateTime(2027, 1, 2, 11, 0, 0, DateTimeKind.Utc),
+                "PRAZ-SUBMISSION-001-CORRECTED", "PRAZ-TRANSMISSION-CORRECTED-001",
+                "Corrected publication reference and authenticated content digest.",
+                "AUTHORITY-CORRECTION-APPROVAL-001",
+                correctionActorId, "award-publication-correction-001");
+            Assert.Equal("ProcurementAwardPublicationCorrectionProposed", correction.EventType);
+            var correctionRetry = await publicationService.SubmitAwardPublicationCorrectionAsync(companyId, tenderId,
+                publication.Id, new DateTime(2027, 1, 2, 10, 0, 0, DateTimeKind.Utc),
+                "Official Gazette", "GAZETTE-AWARD-001-CORRECTED",
+                "GAZETTE-PDF-CORRECTED-EVIDENCE-001",
+                "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "https://example.invalid/award/001/corrected", true,
+                new DateTime(2027, 1, 2, 11, 0, 0, DateTimeKind.Utc),
+                "PRAZ-SUBMISSION-001-CORRECTED", "PRAZ-TRANSMISSION-CORRECTED-001",
+                "Corrected publication reference and authenticated content digest.",
+                "AUTHORITY-CORRECTION-APPROVAL-001",
+                correctionActorId, "award-publication-correction-001");
+            Assert.Equal(correction.Id, correctionRetry.Id);
+            var pendingCorrectionStatus = await publicationService.GetAwardPublicationStatusAsync(companyId, tenderId);
+            Assert.True(pendingCorrectionStatus.IsComplete);
+            Assert.True(pendingCorrectionStatus.IsLate);
+            Assert.True(pendingCorrectionStatus.PublicationRecorded);
+            Assert.True(pendingCorrectionStatus.ReviewAccepted);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewAwardPublicationCorrectionAsync(companyId, tenderId,
+                    correction.Id, true, "Submitter cannot approve own correction.",
+                    "INDEPENDENT-CORRECTION-REVIEW-001", correctionActorId,
+                    "award-publication-correction-review-self"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewAwardPublicationCorrectionAsync(companyId, tenderId,
+                    correction.Id, true, "Prior publication reviewer cannot approve the correction.",
+                    "INDEPENDENT-CORRECTION-REVIEW-001", publicationReviewerId,
+                    "award-publication-correction-review-prior-reviewer"));
+            var correctionReview = await publicationService.ReviewAwardPublicationCorrectionAsync(companyId, tenderId,
+                correction.Id, true, "Corrected evidence independently checked and accepted.",
+                "INDEPENDENT-CORRECTION-REVIEW-001", correctionReviewerId,
+                "award-publication-correction-review-001");
+            Assert.Equal("ProcurementAwardPublicationCorrectionReviewed", correctionReview.EventType);
+            var correctionReviewRetry = await publicationService.ReviewAwardPublicationCorrectionAsync(companyId, tenderId,
+                correction.Id, true, "Corrected evidence independently checked and accepted.",
+                "INDEPENDENT-CORRECTION-REVIEW-001", correctionReviewerId,
+                "award-publication-correction-review-001");
+            Assert.Equal(correctionReview.Id, correctionReviewRetry.Id);
+            var correctedStatus = await publicationService.GetAwardPublicationStatusAsync(companyId, tenderId);
+            Assert.True(correctedStatus.IsComplete);
+            Assert.True(correctedStatus.PublicationRecorded);
+            Assert.True(correctedStatus.IndependentlyReviewed);
+            Assert.True(correctedStatus.ReviewAccepted);
+            Assert.Equal(2, await ctx.ProcurementLifecycleEvents.CountAsync(x =>
+                x.CompanyId == companyId && x.TenderNoticeId == tenderId &&
+                (x.EventType == "ProcurementAwardPublicationRecorded" ||
+                 x.EventType == "ProcurementAwardPublicationCorrectionProposed")));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.SubmitAwardPublicationCorrectionAsync(companyId, tenderId, publication.Id,
+                    new DateTime(2027, 1, 2, 10, 0, 0, DateTimeKind.Utc),
+                    "Official Gazette", "GAZETTE-AWARD-001-ALTERED",
+                    "GAZETTE-PDF-CORRECTED-EVIDENCE-002",
+                    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                    null, true, new DateTime(2027, 1, 2, 11, 0, 0, DateTimeKind.Utc),
+                    "PRAZ-SUBMISSION-ALTERED", "PRAZ-TRANSMISSION-ALTERED",
+                    "Attempt to supersede a non-current publication record.",
+                    "AUTHORITY-CORRECTION-APPROVAL-002",
+                    Guid.NewGuid(), "award-publication-correction-002"));
+
             var firstMonitoringRun = await publicationService.MonitorAwardPublicationDeadlinesAsync(
                 companyId, new DateTime(2027, 1, 2, 12, 0, 0, DateTimeKind.Utc));
             Assert.Equal(1, firstMonitoringRun.Raised);
@@ -4084,7 +4157,15 @@ namespace ApexERP.Tests
 
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(23, events.Count);
+            Assert.Equal(25, events.Count);
+            Assert.Equal(events.Count, events[^1].Sequence);
+            for (var eventIndex = 0; eventIndex < events.Count; eventIndex++)
+            {
+                Assert.Equal(eventIndex + 1, events[eventIndex].Sequence);
+                Assert.Equal(eventIndex == 0 ? string.Empty : events[eventIndex - 1].EventHash,
+                    events[eventIndex].PreviousEventHash);
+                Assert.Equal(64, events[eventIndex].EventHash.Length);
+            }
             Assert.Equal("TenderAwardFinalised", events[0].EventType);
             Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
             Assert.Equal("StandstillStarted", events[2].EventType);
@@ -4099,11 +4180,13 @@ namespace ApexERP.Tests
             Assert.Equal("ProcurementContractExecuted", events[11].EventType);
             Assert.Equal("ProcurementAwardPublicationRecorded", events[12].EventType);
             Assert.Equal("ProcurementAwardPublicationReviewed", events[13].EventType);
-            Assert.Equal("ProcurementContractAmendmentProposed", events[14].EventType);
-            Assert.Equal("ProcurementContractAmendmentReviewed", events[15].EventType);
-            Assert.Equal("ProcurementContractAmendmentExecuted", events[16].EventType);
-            Assert.Equal("ProcurementContractPurchaseOrderLinkProposed", events[17].EventType);
-            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", events[18].EventType);
+            Assert.Equal("ProcurementAwardPublicationCorrectionProposed", events[14].EventType);
+            Assert.Equal("ProcurementAwardPublicationCorrectionReviewed", events[15].EventType);
+            Assert.Equal("ProcurementContractAmendmentProposed", events[16].EventType);
+            Assert.Equal("ProcurementContractAmendmentReviewed", events[17].EventType);
+            Assert.Equal("ProcurementContractAmendmentExecuted", events[18].EventType);
+            Assert.Equal("ProcurementContractPurchaseOrderLinkProposed", events[19].EventType);
+            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", events[20].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);

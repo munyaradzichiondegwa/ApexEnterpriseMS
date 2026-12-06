@@ -1813,6 +1813,182 @@ public sealed class ProcurementLifecycleService
         }, ct);
     }
 
+    /// <summary>
+    /// Submits a proposed correction. It remains pending and does not replace effective evidence
+    /// until a separately authenticated reviewer approves it.
+    /// </summary>
+    public Task<ProcurementLifecycleEvent> SubmitAwardPublicationCorrectionAsync(
+        Guid companyId, Guid tenderNoticeId, Guid supersededPublicationEventId,
+        DateTime publishedAtUtc, string publicationChannel, string publicationReference,
+        string publicationEvidenceReference, string publishedContentSha256, string? publicUrl,
+        bool sameMannerAsOriginalConfirmed, DateTime authorityCopySentAtUtc,
+        string authoritySubmissionReference, string authoritySubmissionEvidenceReference,
+        string correctionReason, string authorityCorrectionEvidenceReference,
+        Guid correctingActorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (supersededPublicationEventId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(publicationChannel) ||
+            string.IsNullOrWhiteSpace(publicationReference) ||
+            string.IsNullOrWhiteSpace(publicationEvidenceReference) ||
+            !IsSha256(publishedContentSha256) || !sameMannerAsOriginalConfirmed ||
+            string.IsNullOrWhiteSpace(authoritySubmissionReference) ||
+            string.IsNullOrWhiteSpace(authoritySubmissionEvidenceReference) ||
+            string.IsNullOrWhiteSpace(correctionReason) ||
+            string.IsNullOrWhiteSpace(authorityCorrectionEvidenceReference) ||
+            correctingActorId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A correction must include the superseded record, complete replacement publication evidence, reason, documentary authority and idempotency key.");
+
+        var publishedAt = NormaliseUtc(publishedAtUtc);
+        var authoritySentAt = NormaliseUtc(authorityCopySentAtUtc);
+        var now = NormaliseUtc(_utcNow());
+        if (publishedAt > now.AddMinutes(5) || authoritySentAt > now.AddMinutes(5))
+            throw new InvalidOperationException("Corrected publication and Authority-copy timestamps cannot be in the future.");
+        if (authoritySentAt < publishedAt)
+            throw new InvalidOperationException("The corrected Authority-copy submission cannot predate publication.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            if (events.Any(x => x.EventType == "TenderAwardCancelled"))
+                throw new InvalidOperationException("A cancelled award cannot have its publication evidence corrected.");
+            var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
+                ?? throw new InvalidOperationException("The immutable award decision is missing.");
+            var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
+            var dueDate = awardDate.AddMonths(1);
+            var publicationDate = DateOnly.FromDateTime(publishedAt.AddHours(2));
+            var authorityDate = DateOnly.FromDateTime(authoritySentAt.AddHours(2));
+            if (publicationDate < awardDate || authorityDate < awardDate)
+                throw new InvalidOperationException("Corrected publication evidence cannot predate the award decision.");
+            var correctedPublication = new AwardPublicationPayload(1, award.Id, award.EventAtUtc,
+                awardDate, dueDate, publishedAt, publicationChannel.Trim(), publicationReference.Trim(),
+                publicationEvidenceReference.Trim(), publishedContentSha256.Trim().ToLowerInvariant(),
+                publicUrl?.Trim(), sameMannerAsOriginalConfirmed, authoritySentAt,
+                authoritySubmissionReference.Trim(), authoritySubmissionEvidenceReference.Trim());
+            var payload = new AwardPublicationCorrectionPayload(1, supersededPublicationEventId,
+                correctedPublication, correctionReason.Trim(), authorityCorrectionEvidenceReference.Trim());
+            var priorCorrection = events.FirstOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationCorrectionProposed" && x.IdempotencyKey == idempotencyKey);
+            if (priorCorrection != null)
+            {
+                if (priorCorrection.ActorId != correctingActorId ||
+                    priorCorrection.PayloadJson != JsonSerializer.Serialize(payload, JsonOptions))
+                    throw new InvalidOperationException("The correction idempotency key was reused with a different actor or payload.");
+                return priorCorrection;
+            }
+
+            var latestEffectivePublication = events.LastOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationRecorded" ||
+                (x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+                 events.Any(r => r.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                     JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.CorrectionEventId == x.Id &&
+                     JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.Accepted == true)))
+                ?? throw new InvalidOperationException("There is no effective publication record to correct.");
+            if (latestEffectivePublication.Id != supersededPublicationEventId)
+                throw new InvalidOperationException("Only the latest approved effective publication record may be superseded.");
+            var unresolvedCorrection = events.Any(x =>
+                x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+                JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(x.PayloadJson, JsonOptions)?.SupersedesPublicationEventId == supersededPublicationEventId &&
+                !events.Any(r => r.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                    JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.CorrectionEventId == x.Id));
+            if (unresolvedCorrection)
+                throw new InvalidOperationException("An independent determination is already outstanding for this publication record.");
+            var priorReviewEvent = events.LastOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationReviewed" &&
+                JsonSerializer.Deserialize<AwardPublicationReviewPayload>(x.PayloadJson, JsonOptions)?.PublicationEventId == latestEffectivePublication.Id);
+            var priorCorrectionReview = events.LastOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(x.PayloadJson, JsonOptions)?.CorrectionEventId == latestEffectivePublication.Id);
+            var priorAccepted = latestEffectivePublication.EventType == "ProcurementAwardPublicationRecorded"
+                ? priorReviewEvent != null && JsonSerializer.Deserialize<AwardPublicationReviewPayload>(priorReviewEvent.PayloadJson, JsonOptions)?.Accepted == true
+                : priorCorrectionReview != null && JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(priorCorrectionReview.PayloadJson, JsonOptions)?.Accepted == true;
+            if (!priorAccepted)
+                throw new InvalidOperationException("The effective publication record must have an accepted independent review before it can be corrected.");
+            if (correctingActorId == latestEffectivePublication.ActorId || correctingActorId == award.ActorId)
+                throw new InvalidOperationException("The original publication recorder and award decision-maker cannot submit the correction.");
+
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementAwardPublicationCorrectionProposed", payload, correctingActorId, idempotencyKey, token);
+            _audit.Record(companyId, correctingActorId, "Procurement.AwardPublicationCorrectionProposed", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { row.Id, SupersededPublicationEventId = latestEffectivePublication.Id,
+                    CorrectionReason = correctionReason.Trim() });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
+    /// <summary>Separately authenticates and records the independent determination of a proposed correction.</summary>
+    public Task<ProcurementLifecycleEvent> ReviewAwardPublicationCorrectionAsync(
+        Guid companyId, Guid tenderNoticeId, Guid correctionEventId, bool accepted,
+        string reviewReason, string reviewerAuthorityEvidenceReference, Guid reviewerId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (correctionEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
+            string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) ||
+            reviewerId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("Correction event, reasoned determination, authenticated reviewer authority and idempotency key are required.");
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            if (events.Any(x => x.EventType == "TenderAwardCancelled"))
+                throw new InvalidOperationException("A cancelled award cannot have its publication correction reviewed.");
+            var correction = events.SingleOrDefault(x =>
+                x.Id == correctionEventId && x.EventType == "ProcurementAwardPublicationCorrectionProposed")
+                ?? throw new InvalidOperationException("The proposed award-publication correction was not found.");
+            var payload = JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(correction.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The correction payload is invalid.");
+            var reviewPayload = new AwardPublicationCorrectionReviewPayload(1, correctionEventId,
+                accepted, reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            var prior = events.FirstOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(x.PayloadJson, JsonOptions)?.CorrectionEventId == correctionEventId);
+            if (prior != null)
+            {
+                if (prior.IdempotencyKey == idempotencyKey && prior.ActorId == reviewerId &&
+                    prior.PayloadJson == JsonSerializer.Serialize(reviewPayload, JsonOptions))
+                    return prior;
+                throw new InvalidOperationException("The proposed correction already has an independent determination; submit a new authorised correction rather than overwriting the review.");
+            }
+            var currentlyEffectivePublication = events.LastOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationRecorded" ||
+                (x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+                 events.Any(r => r.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                     JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.CorrectionEventId == x.Id &&
+                     JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.Accepted == true)));
+            if (currentlyEffectivePublication?.Id != payload.SupersedesPublicationEventId)
+                throw new InvalidOperationException("This correction no longer targets the currently effective publication record.");
+            var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
+                ?? throw new InvalidOperationException("The immutable award decision is missing.");
+            if (reviewerId == correction.ActorId || reviewerId == award.ActorId)
+                throw new InvalidOperationException("The correction submitter and award decision-maker cannot review the correction.");
+            var originalPublication = events.SingleOrDefault(x => x.Id == payload.SupersedesPublicationEventId)
+                ?? throw new InvalidOperationException("The publication record being superseded is missing.");
+            if (reviewerId == originalPublication.ActorId)
+                throw new InvalidOperationException("The original publication recorder cannot review the correction.");
+            var previousReview = events.LastOrDefault(x =>
+                (x.EventType == "ProcurementAwardPublicationReviewed" &&
+                 JsonSerializer.Deserialize<AwardPublicationReviewPayload>(x.PayloadJson, JsonOptions)?.PublicationEventId == originalPublication.Id) ||
+                (x.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                 JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(x.PayloadJson, JsonOptions)?.CorrectionEventId == originalPublication.Id));
+            if (previousReview != null && reviewerId == previousReview.ActorId)
+                throw new InvalidOperationException("The reviewer who approved the superseded publication cannot review its correction.");
+            var latestProposalForPublication = events.LastOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+                JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(x.PayloadJson, JsonOptions)?.SupersedesPublicationEventId == payload.SupersedesPublicationEventId);
+            if (latestProposalForPublication?.Id != correctionEventId)
+                throw new InvalidOperationException("Only the latest pending correction for the effective publication record may be reviewed.");
+            var row = await AppendEventAsync(companyId, tenderNoticeId,
+                "ProcurementAwardPublicationCorrectionReviewed", reviewPayload, reviewerId, idempotencyKey, token);
+            _audit.Record(companyId, reviewerId, "Procurement.AwardPublicationCorrectionReviewed", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { row.Id, CorrectionEventId = correctionEventId, Accepted = accepted });
+            await _db.SaveChangesAsync(token);
+            return row;
+        }, ct);
+    }
+
     public async Task<ProcurementAwardPublicationStatus> GetAwardPublicationStatusAsync(
         Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
     {
@@ -1821,26 +1997,44 @@ public sealed class ProcurementLifecycleService
             ?? throw new InvalidOperationException("The immutable tender award decision is missing; publication deadline cannot be calculated safely.");
         var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
         var dueDate = awardDate.AddMonths(1);
-        var publicationEvent = events.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationRecorded");
-        var reviewEvent = events.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationReviewed");
-        AwardPublicationPayload? publication = publicationEvent == null ? null :
+        var publicationEvent = events.LastOrDefault(x =>
+            x.EventType == "ProcurementAwardPublicationRecorded" ||
+            (x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+             events.Any(r => r.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                 JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.CorrectionEventId == x.Id &&
+                 JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.Accepted == true)));
+        var correction = publicationEvent?.EventType == "ProcurementAwardPublicationCorrectionProposed"
+            ? JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(publicationEvent.PayloadJson, JsonOptions)
+            : null;
+        var publication = publicationEvent == null ? null : correction?.CorrectedPublication ??
             JsonSerializer.Deserialize<AwardPublicationPayload>(publicationEvent.PayloadJson, JsonOptions);
-        AwardPublicationReviewPayload? review = reviewEvent == null ? null :
+        var correctionReviewEvent = correction == null ? null : events.LastOrDefault(x =>
+            x.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+            JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(x.PayloadJson, JsonOptions)?.CorrectionEventId == publicationEvent!.Id);
+        var reviewEvent = correction == null && publicationEvent != null
+            ? events.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationReviewed" &&
+                JsonSerializer.Deserialize<AwardPublicationReviewPayload>(x.PayloadJson, JsonOptions)?.PublicationEventId == publicationEvent.Id)
+            : null;
+        var review = reviewEvent == null ? null :
             JsonSerializer.Deserialize<AwardPublicationReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
+        var correctionReview = correctionReviewEvent == null ? null :
+            JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(correctionReviewEvent.PayloadJson, JsonOptions);
+        var independentlyReviewed = correction != null ? correctionReview != null : review != null;
+        var reviewAccepted = correction != null ? correctionReview?.Accepted == true : review?.Accepted == true;
         var blockers = new List<string>();
         if (publication == null) blockers.Add("Award notice publication and Authority-copy submission have not both been evidenced.");
-        if (review == null) blockers.Add("Independent review of publication evidence is outstanding.");
-        else if (!review.Accepted) blockers.Add("Publication evidence was not accepted by the independent reviewer.");
+        if (!independentlyReviewed) blockers.Add("Independent review of publication evidence is outstanding.");
+        else if (!reviewAccepted) blockers.Add("Publication evidence was not accepted by the independent reviewer.");
         var today = DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2));
         var overdue = today > dueDate && publication == null;
-        var complete = publication != null && review?.Accepted == true;
+        var complete = publication != null && reviewAccepted;
         var late = publication != null &&
             (DateOnly.FromDateTime(publication.PublishedAtUtc.AddHours(2)) > dueDate ||
              DateOnly.FromDateTime(publication.AuthorityCopySentAtUtc.AddHours(2)) > dueDate);
         if (overdue) blockers.Add("The section 68 one-month publication deadline has passed without both obligations being completed on time.");
         if (late) blockers.Add("One or both section 68 publication obligations were completed after the recorded deadline; the late-publication exception is retained.");
         return new ProcurementAwardPublicationStatus(tenderNoticeId, awardDate, dueDate,
-            publication != null, publication != null, review != null, review?.Accepted == true,
+            publication != null, publication != null, independentlyReviewed, reviewAccepted,
             overdue, complete, late, blockers);
     }
 
@@ -1870,7 +2064,12 @@ public sealed class ProcurementLifecycleService
                 if (award == null) continue;
                 var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
                 var dueDate = awardDate.AddMonths(1);
-                var publicationEvent = group.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationRecorded");
+                var publicationEvent = group.LastOrDefault(x =>
+                    x.EventType == "ProcurementAwardPublicationRecorded" ||
+                    (x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+                     group.Any(r => r.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                         JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.CorrectionEventId == x.Id &&
+                         JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.Accepted == true)));
                 string detector;
                 int score;
                 string description;
@@ -1884,7 +2083,9 @@ public sealed class ProcurementLifecycleService
                 }
                 else
                 {
-                    var publication = JsonSerializer.Deserialize<AwardPublicationPayload>(publicationEvent.PayloadJson, JsonOptions);
+                    var publication = publicationEvent.EventType == "ProcurementAwardPublicationCorrectionProposed"
+                        ? JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(publicationEvent.PayloadJson, JsonOptions)?.CorrectedPublication
+                        : JsonSerializer.Deserialize<AwardPublicationPayload>(publicationEvent.PayloadJson, JsonOptions);
                     if (publication == null)
                     {
                         detector = "PROCUREMENT_AWARD_PUBLICATION_EVIDENCE_INVALID";
@@ -1944,6 +2145,10 @@ public sealed class ProcurementLifecycleService
         bool SameMannerAsOriginalConfirmed, DateTime AuthorityCopySentAtUtc,
         string AuthoritySubmissionReference, string AuthoritySubmissionEvidenceReference);
     private sealed record AwardPublicationReviewPayload(int SchemaVersion, Guid PublicationEventId,
+        bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
+    private sealed record AwardPublicationCorrectionPayload(int SchemaVersion, Guid SupersedesPublicationEventId,
+        AwardPublicationPayload CorrectedPublication, string CorrectionReason, string AuthorityCorrectionEvidenceReference);
+    private sealed record AwardPublicationCorrectionReviewPayload(int SchemaVersion, Guid CorrectionEventId,
         bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
     private sealed record ContractAmendmentProposalPayload(int SchemaVersion,
         Guid OriginalContractExecutionEventId, Guid? PreviousAmendmentExecutionEventId, int AmendmentNumber,
