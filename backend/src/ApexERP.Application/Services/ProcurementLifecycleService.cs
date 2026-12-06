@@ -463,9 +463,9 @@ public sealed class ProcurementLifecycleService
 
             var pmuAdvisers = members.Where(x => x.IsPmuAdviser).ToList();
             var votingMembers = members.Where(x => x.HasVotingRights && !x.IsPmuAdviser && !x.ConflictDeclared).ToList();
-            if (pmuAdvisers.Count != 1 || pmuAdvisers[0].HasVotingRights ||
+            if (pmuAdvisers.Count != 1 || pmuAdvisers[0].HasVotingRights || pmuAdvisers[0].ConflictDeclared ||
                 members.Any(x => x.IsPmuAdviser && x.HasVotingRights))
-                throw new InvalidOperationException("Section 18 requires one procurement-management-unit member to attend as a non-voting adviser.");
+                throw new InvalidOperationException("Section 18 requires one non-conflicted procurement-management-unit member to attend as a non-voting adviser.");
             var technicalMember = votingMembers.FirstOrDefault(x => x.IsRequirementsOrTechnicalSpecificationsExpert);
             var financialMember = votingMembers.FirstOrDefault(x => x.IsFinancialOfficer &&
                 (technicalMember == null || x.UserId != technicalMember.UserId));
