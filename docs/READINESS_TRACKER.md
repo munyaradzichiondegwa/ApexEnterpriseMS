@@ -300,3 +300,6 @@ PR #52's committee changes are included in PR #53; keep PR #52 draft and do not 
 
 
 - **Bid currency verification — 6 December 2026:** workflow [#47663762424](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47663762424) passed all three jobs: backend/PostgreSQL **524 passed, 0 failed, 0 skipped**; frontend typecheck/tests/build passed; migration drift, clean install, hardening, RLS runtime boot and backup/restore passed. This run verified the mixed-currency opening rejection, bid-security currency validation and PMU empty-opening compatibility. Workflow #2122 is running against the subsequent evaluation-report currency-snapshot and final award revalidation changes.
+
+
+- **Restricted vendor portal (6 December 2026):** added tender/vendor-scoped, expiring hashed-token invitations, revocation on reissue, anonymous read access limited to the invited tender, one-bid submission with evidence reference/digest, exact retry semantics and SMTP invitation dispatch when configured. The supplier UI is `/vendor-portal`; the API validates the same vendor eligibility, prequalification, method-selection and deadline rules as staff capture. PostgreSQL integration coverage added. Remaining boundary: existing vendors only; no public registration, binary file upload/byte verification, or final SMTP delivery receipt.
