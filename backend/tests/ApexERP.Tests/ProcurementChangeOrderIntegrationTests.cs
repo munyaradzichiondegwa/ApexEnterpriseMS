@@ -1080,6 +1080,10 @@ public sealed class ProcurementChangeOrderIntegrationTests
             "Bank Guarantee", "BG-CO-001", "Test Bank", 10m, "USD",
             new DateOnly(2027, 12, 31), "SECURITY-EVIDENCE-CO-001",
             securityVerifier, "security-verify-co-001");
+        var issuerVerifier = Guid.NewGuid();
+        await lifecycle.RecordPerformanceSecurityIssuerVerificationAsync(companyId, tenderId, draft.Id,
+            "BG-CO-001", "Test Bank", "Telephone", "Bank officer",
+            "ISSUER-CALL-LOG-CO-001", issuerVerifier, "issuer-confirmation-co-001");
         var executedContract = await lifecycle.ExecuteContractAsync(companyId, tenderId, draft.Id,
             originalContractDigest, "SIGNED-CONTRACT-CO-001", "Accounting Officer",
             "Accounting Officer", "AUTH-CONTRACT-CO-001", contractExecutor, "contract-execute-co-001");
