@@ -857,6 +857,39 @@ namespace ApexERP.Tests
             Assert.Equal(10_000m, schedule.EvaluationCommitteeThresholdUsd);
             Assert.True(schedule.RequiresEvaluationCommittee);
 
+            // Legacy tenders must be backfilled from the original published record, never inferred.
+            var legacyTender = await tenderService.CreateTenderAsync(companyId, "Legacy tender requiring schedule backfill",
+                "Legacy specifications", closing.UtcDateTime);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.BeginEvaluationAsync(companyId, legacyTender.Id));
+            var backfilledSchedule = await tenderService.BackfillLegacyTenderScheduleAsync(
+                companyId, legacyTender.Id, new DateOnly(2026, 11, 27), "NationalOnly", closing, opening,
+                "PRAZ Conference Hall", "Bidding document clause 4.2", "Goods", 15_000m, "USD", 1m,
+                true, true, true, true, "ESTIMATE/LEGACY-15000", null, null,
+                "PUBLISHED-BIDDING-DOCUMENT/LEGACY-001", makerId, "legacy-schedule-backfill-001");
+            Assert.True(backfilledSchedule.IsLegacyBackfill);
+            Assert.Equal("PUBLISHED-BIDDING-DOCUMENT/LEGACY-001", backfilledSchedule.BackfillSourceEvidenceReference);
+            Assert.True(backfilledSchedule.RequiresEvaluationCommittee);
+            var backfillReplay = await tenderService.BackfillLegacyTenderScheduleAsync(
+                companyId, legacyTender.Id, new DateOnly(2026, 11, 27), "NationalOnly", closing, opening,
+                "PRAZ Conference Hall", "Bidding document clause 4.2", "Goods", 15_000m, "USD", 1m,
+                true, true, true, true, "ESTIMATE/LEGACY-15000", null, null,
+                "PUBLISHED-BIDDING-DOCUMENT/LEGACY-001", makerId, "legacy-schedule-backfill-001");
+            Assert.Equal(backfilledSchedule.RecordedAt, backfillReplay.RecordedAt);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.BackfillLegacyTenderScheduleAsync(
+                    companyId, legacyTender.Id, new DateOnly(2026, 11, 27), "NationalOnly", closing, opening,
+                    "PRAZ Conference Hall", "Bidding document clause 4.2", "Goods", 16_000m, "USD", 1m,
+                    true, true, true, true, "ESTIMATE/LEGACY-15000", null, null,
+                    "PUBLISHED-BIDDING-DOCUMENT/LEGACY-001", makerId, "legacy-schedule-backfill-001"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.BackfillLegacyTenderScheduleAsync(
+                    companyId, legacyTender.Id, new DateOnly(2026, 11, 27), "NationalOnly",
+                    closing.AddMinutes(1), opening, "PRAZ Conference Hall", "Bidding document clause 4.2",
+                    "Goods", 15_000m, "USD", 1m, true, true, true, true,
+                    "ESTIMATE/LEGACY-15000", null, null, "PUBLISHED-BIDDING-DOCUMENT/LEGACY-002",
+                    makerId, "legacy-schedule-invalid-deadline"));
+
             var foreignCurrencyTender = await tenderService.CreateRegulatedTenderAsync(companyId,
                 "Foreign-currency works tender", null, new DateOnly(2026, 11, 27), "NationalOnly",
                 closing, opening, "PRAZ Conference Hall", "Bidding document clause 4.2",
