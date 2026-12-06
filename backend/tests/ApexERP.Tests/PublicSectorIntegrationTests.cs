@@ -462,6 +462,20 @@ namespace ApexERP.Tests
             var incompleteOpening = openingRequest with { BidEntries = new[] { openingRequest.BidEntries[0] } };
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.RecordPublicBidOpeningAsync(companyId, tenderId, incompleteOpening, submitterId));
+            var malformedSecurityCurrencyOpening = openingRequest with
+            {
+                BidEntries = openingRequest.BidEntries.Select((entry, index) =>
+                    index == 0 ? entry with
+                    {
+                        BidSecurityProvided = true,
+                        BidSecurityForm = "BankGuarantee",
+                        BidSecurityCurrency = "US",
+                        BidSecurityAmount = 100m
+                    } : entry).ToArray()
+            };
+            var malformedSecurityCurrencyError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RecordPublicBidOpeningAsync(companyId, tenderId, malformedSecurityCurrencyOpening, submitterId));
+            Assert.Contains("three-letter uppercase currency code", malformedSecurityCurrencyError.Message);
             var mixedCurrencyOpening = openingRequest with
             {
                 BidEntries = openingRequest.BidEntries.Select((entry, index) =>
