@@ -1257,10 +1257,13 @@ public sealed class ProcurementLifecycleService
                 revisedTotal == po.Total)
                 throw new InvalidOperationException("The proposed change order does not change the PO line schedule or total.");
 
+            // A PO may have successive change orders as successive contract amendments
+            // are executed. Only another proposal against this same amendment is a duplicate;
+            // an executed change order for an earlier amendment is the prerequisite for the
+            // next amendment, not a permanent lock on the PO.
             var priorChangeOrders = events.Where(x => x.EventType == "ProcurementPurchaseOrderChangeOrderProposed")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PurchaseOrderChangeOrderProposalPayload>(x.PayloadJson, JsonOptions)))
-                .Where(x => x.Payload?.PurchaseOrderId == purchaseOrderId ||
-                    x.Payload?.ContractAmendmentExecutionEventId == contractAmendmentExecutionEventId);
+                .Where(x => x.Payload?.ContractAmendmentExecutionEventId == contractAmendmentExecutionEventId);
             foreach (var prior in priorChangeOrders)
             {
                 var reviewEvent = events.FirstOrDefault(x => x.EventType == "ProcurementPurchaseOrderChangeOrderReviewed" &&
