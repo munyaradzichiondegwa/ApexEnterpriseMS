@@ -28,3 +28,10 @@ The system records the supplied legal and evidential basis. Legal/PRAZ confirmat
 The current `POST /api/v1/public-sector/tenders/{tenderId}/bids` endpoint is an internal, staff-mediated submission route. It requires the dedicated `public-sector.tenders.bids.submit` permission; the authenticated staff actor is audited and cannot submit anonymously. The service validates that the vendor belongs to the procuring company, is approved and not blacklisted, holds current registration and tax-clearance evidence, satisfies any tender-specific prequalification decision, and has not already bid. The server supplies the submission timestamp and records late bids as rejected.
 
 This is deliberately not represented as a public bidder portal. A production vendor portal must authenticate a vendor organisation and its authorised representatives independently of staff accounts, enforce vendor-to-company/representative scope, support secure document upload and receipt acknowledgements, and prevent the caller from choosing another vendor's identity. Do not expose the internal endpoint anonymously or remove its permission requirement as a workaround.
+
+
+## Bid evaluation access control
+
+- Bid capture uses the dedicated `public-sector.tenders.bids.submit` permission.
+- Bid scoring requires `public-sector.tenders.award` at the API boundary and is separately constrained in the service to a current, non-conflicted voting evaluation-committee member or the recorded PMU evaluation officer, according to the tender's statutory threshold route.
+- Evaluation scores remain subject to the tender-locked weighting matrix; a caller cannot change weights after the first scored bid. The award path requires every eligible bid to be scored and selects only the highest-scoring eligible bid.
