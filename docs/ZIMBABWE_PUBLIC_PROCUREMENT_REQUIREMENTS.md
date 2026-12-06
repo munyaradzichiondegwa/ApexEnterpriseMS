@@ -82,3 +82,12 @@ The event-sourced lifecycle now supports appointment amendments before evaluatio
 
 
 - **Verification update — 6 December 2026:** workflow [#47661940024](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47661940024) passed all three jobs. Backend/PostgreSQL: **524 passed, 0 failed, 0 skipped**. Frontend typecheck/tests/production build passed. Migration drift, clean install, hardening, RLS runtime boot and backup/restore checks passed. This verifies the internal catalogue, approval replay and tender bid/evaluation selection gate; it does not verify external PRAZ/e-GP, signature, issuer or DMS providers.
+
+
+## Bid currency integrity gate — 6 December 2026
+
+- Every public bid-opening entry must use the currency declared in the approved procurement estimate; the recorded read-out amount must continue to reconcile to the submitted bid amount.
+- Bid opening rejects mixed-currency entries or a missing estimate currency. Evaluation re-reads the immutable opening register and rechecks that it accounts for every eligible bid exactly once and that every entry remains in the approved estimate currency.
+- No exchange rate is inferred or supplied by the bidder. Multi-currency tenders remain blocked until an independently approved, date-specific FX conversion workflow and evidence source are implemented.
+- PostgreSQL regression coverage verifies that an otherwise complete public opening is rejected when one bid is presented in a currency different from the approved estimate currency.
+- This control does not claim to implement a live FX feed or a multi-currency conversion engine.
