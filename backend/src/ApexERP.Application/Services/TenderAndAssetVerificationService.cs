@@ -361,7 +361,7 @@ namespace ApexERP.Application.Services
 
         /// <summary>Submits a bid. Late bids are rejected automatically by comparing the server's
         /// own clock against the tender's deadline -- not a manual review step.</summary>
-        public Task<TenderBid> SubmitBidAsync(Guid companyId, Guid tenderNoticeId, Guid vendorId, decimal priceAmount, CancellationToken ct = default)
+        public Task<TenderBid> SubmitBidAsync(Guid companyId, Guid tenderNoticeId, Guid vendorId, decimal priceAmount, CancellationToken ct = default, string? submissionEvidenceJson = null)
         {
             if (priceAmount <= 0) throw new InvalidOperationException("A bid price must be greater than zero.");
 
@@ -403,6 +403,7 @@ namespace ApexERP.Application.Services
                     TenderNoticeId = tenderNoticeId,
                     VendorId = vendorId,
                     PriceAmount = priceAmount,
+                    Notes = submissionEvidenceJson,
                     SubmittedAt = now,
                     IsLateRejected = now > tender.SubmissionDeadline
                 };
