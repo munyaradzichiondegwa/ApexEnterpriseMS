@@ -155,10 +155,17 @@ namespace ApexERP.API.Controllers
         });
         [HttpGet("evidence/file/{id:guid}")] public Task<IActionResult> Download(Guid id) => Run(async () =>
         {
-            var (f, ok) = await _evidence.DownloadAsync(CompanyId, id, UserId);
-            Response.Headers["X-Content-Integrity"] = ok ? "verified" : "MISMATCH";
-            Response.Headers["X-Content-Type-Options"] = "nosniff";
-            return File(f.Content, f.ContentType, f.FileName);
+            try
+            {
+                var (f, ok) = await _evidence.DownloadAsync(CompanyId, id, UserId);
+                Response.Headers["X-Content-Integrity"] = ok ? "verified" : "MISMATCH";
+                Response.Headers["X-Content-Type-Options"] = "nosniff";
+                return File(f.Content, f.ContentType, f.FileName);
+            }
+            catch (EvidenceDisposedException ex)
+            {
+                return StatusCode(410, new { error = ex.Message, code = "EVIDENCE_DISPOSED" });
+            }
         });
         [HttpGet("trace/account/{accountId:guid}")] public Task<IActionResult> TraceAccount(Guid accountId, [FromQuery] DateTime from, [FromQuery] DateTime to, [FromQuery] int page = 1, [FromQuery] int pageSize = 50) =>
             Run(async () => Ok(await _evidence.AccountActivityAsync(CompanyId, accountId, from, to, page, pageSize)));
