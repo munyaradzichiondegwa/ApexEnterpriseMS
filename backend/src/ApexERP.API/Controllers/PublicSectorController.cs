@@ -86,7 +86,8 @@ namespace ApexERP.API.Controllers
         string OpeningLocation, string BiddingDocumentsOpeningClauseReference,
         string ProcurementCategory, decimal EstimatedPrice, string EstimateCurrency,
         decimal EstimateToUsdRate, bool EstimateNetOfTaxesAndDuties,
-        bool EstimateIncludesOptionsAndRenewals, string EstimateBasisEvidenceReference,
+        bool EstimateIncludesOptionsAndRenewals, bool EstimateIncludesAllLots,
+        bool EstimateNoThresholdAvoidanceAttested, string EstimateBasisEvidenceReference,
         string? FxRateSourceReference, DateOnly? FxRateEffectiveDate);
     public record CreateProcurementCalendarDraftRequest(int Year, int Version, string SourceReference,
         string SourceUrl, bool CompletenessAttested, IReadOnlyList<ZimbabwePublicHoliday> Holidays);
@@ -1183,6 +1184,7 @@ namespace ApexERP.API.Controllers
                     openingAtZimbabweTime, req.OpeningLocation, req.BiddingDocumentsOpeningClauseReference,
                     req.ProcurementCategory, req.EstimatedPrice, req.EstimateCurrency, req.EstimateToUsdRate,
                     req.EstimateNetOfTaxesAndDuties, req.EstimateIncludesOptionsAndRenewals,
+                    req.EstimateIncludesAllLots, req.EstimateNoThresholdAvoidanceAttested,
                     req.EstimateBasisEvidenceReference, req.FxRateSourceReference, req.FxRateEffectiveDate, UserId));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
