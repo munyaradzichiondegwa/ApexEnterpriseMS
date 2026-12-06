@@ -4550,6 +4550,9 @@ namespace ApexERP.Tests
                 var replay = await service.AdjustCommitmentAsync(companyId, commitmentId, -20m,
                     "Approved scope reduction", "AUTH:PO-ADJ-01", actorId, "adjustment-001");
                 Assert.Equal(80m, replay.Amount);
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.AdjustCommitmentAsync(companyId, commitmentId, -20m,
+                        "Approved scope reduction", "AUTH:PO-ADJ-DIFFERENT", actorId, "adjustment-001"));
 
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     service.AdjustCommitmentAsync(companyId, commitmentId, -60m,
@@ -4563,6 +4566,7 @@ namespace ApexERP.Tests
             Assert.Equal(-20m, entries[2].AmountDelta);
             Assert.Equal(50m, entries[2].OutstandingAmount);
             Assert.Equal("COMMITMENT-ADJUSTMENT:adjustment-001", entries[2].SourceReference);
+            Assert.Equal("Approved scope reduction | Authority evidence: AUTH:PO-ADJ-01", entries[2].Reason);
             Assert.Equal(80m, (await verify.Commitments.SingleAsync(x => x.Id == commitmentId)).Amount);
         }
 
