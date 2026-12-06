@@ -269,3 +269,13 @@ PR #28 remains draft and unmerged. `main` remains unchanged.
 - Remaining external/legal gates: public vendor self-service portal, PRAZ/e-GP and notification-provider integrations, external statutory identity/signatory verification, independent performance-security issuer confirmation, qualified e-signature/physical witness verification, and production DMS/object-store/WAL/backup expiry and secure-erasure controls.
 
 PR #52's committee changes are included in PR #53; keep PR #52 draft and do not merge it separately. PR #53 remains draft and unmerged. main is unchanged.
+
+
+### Structured evaluation-report control — 6 December 2026
+
+- Added a Section 69 file-version-bound evaluation-report attestation and independent review workflow.
+- The server snapshots all timely eligible bids and the locked price/technical/local-content score weights; recalculates weighted totals; checks the recommended vendor against the authoritative ranking; and records criteria, responsiveness, arithmetic, currency and signed-report evidence references.
+- Award approval and final award now require the latest accepted, retained, non-held report version, an accepted independent structured review and an unchanged bid/score/weight/ranking snapshot. Any new report revision or changed bid snapshot invalidates the earlier attestation.
+- Added separate permissions for report submit and review, separate API routes, and PostgreSQL regression coverage for incorrect recommendation, missing attestation, revision invalidation and accepted review.
+- The report/signature evidence references are still human-reviewed references: cryptographic signature verification, independent parsing of report bytes, authoritative criteria/standard-document catalogue and per-bid calculation-evidence verification remain acceptance work.
+- Current head CI run #2069 is verifying the new workflow; do not mark this batch verified until all three jobs pass.
