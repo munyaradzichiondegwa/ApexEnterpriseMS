@@ -518,31 +518,50 @@ namespace ApexERP.Application.Services
 
         /// <summary>Submits the proposed winning bid to the configured multi-tier approval chain.
         /// The approval references the immutable bid ID, so a different vendor/bid cannot be substituted later.</summary>
-        public async Task<WorkflowRequest> SubmitAwardForApprovalAsync(Guid companyId, Guid tenderNoticeId,
+        public Task<WorkflowRequest> SubmitAwardForApprovalAsync(Guid companyId, Guid tenderNoticeId,
             Guid winningVendorId, Guid submittedBy, CancellationToken ct = default)
         {
-            var tender = await _db.TenderNotices.FirstOrDefaultAsync(t => t.Id == tenderNoticeId && t.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Tender notice not found.");
-            if (tender.Status != TenderStatus.Evaluation)
-                throw new InvalidOperationException("Only a tender under evaluation can be submitted for award approval.");
+            return _db.InTransactionAsync(async token =>
+            {
+                // A single tender may have only one live approval request for a given winning bid.
+                // The transaction-scoped lock closes the duplicate-submit race across API workers.
+                await _db.AcquireTransactionLockAsync(
+                    $"tender-award-submission:{companyId:N}:{tenderNoticeId:N}", token);
+                var tender = await _db.TenderNotices.FirstOrDefaultAsync(t =>
+                    t.Id == tenderNoticeId && t.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Tender notice not found.");
+                if (tender.Status != TenderStatus.Evaluation)
+                    throw new InvalidOperationException("Only a tender under evaluation can be submitted for award approval.");
 
-            var eligibleBids = await _db.TenderBids.Where(b => b.CompanyId == companyId &&
-                b.TenderNoticeId == tenderNoticeId && !b.IsLateRejected).ToListAsync(ct);
-            if (eligibleBids.Count == 0 || eligibleBids.Any(b => b.TotalScore <= 0))
-                throw new InvalidOperationException("Every eligible bid must be scored before award approval.");
-            var selected = eligibleBids.FirstOrDefault(b => b.VendorId == winningVendorId)
-                ?? throw new InvalidOperationException("The selected vendor has no eligible bid for this tender.");
-            var highest = eligibleBids.OrderByDescending(b => b.TotalScore).ThenBy(b => b.PriceAmount)
-                .ThenBy(b => b.SubmittedAt).First();
-            if (selected.Id != highest.Id)
-                throw new InvalidOperationException("Only the highest-scoring eligible bid can be submitted for award approval.");
-            var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == winningVendorId && v.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("The selected vendor is not registered in this company.");
-            EnsureVendorEligible(vendor);
+                var eligibleBids = await _db.TenderBids.Where(b => b.CompanyId == companyId &&
+                    b.TenderNoticeId == tenderNoticeId && !b.IsLateRejected).ToListAsync(token);
+                if (eligibleBids.Count == 0 || eligibleBids.Any(b => b.TotalScore <= 0))
+                    throw new InvalidOperationException("Every eligible bid must be scored before award approval.");
+                var selected = eligibleBids.FirstOrDefault(b => b.VendorId == winningVendorId)
+                    ?? throw new InvalidOperationException("The selected vendor has no eligible bid for this tender.");
+                var highest = eligibleBids.OrderByDescending(b => b.TotalScore).ThenBy(b => b.PriceAmount)
+                    .ThenBy(b => b.SubmittedAt).First();
+                if (selected.Id != highest.Id)
+                    throw new InvalidOperationException("Only the highest-scoring eligible bid can be submitted for award approval.");
+                var vendor = await _db.Vendors.FirstOrDefaultAsync(v =>
+                    v.Id == winningVendorId && v.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The selected vendor is not registered in this company.");
+                EnsureVendorEligible(vendor);
 
-            return await _approvalChains.SubmitForApprovalAsync(companyId, "TenderAward", selected.Id,
-                "TenderBid", submittedBy, selected.PriceAmount, null,
-                $"Approve award of tender {tender.TenderNo} to vendor {winningVendorId}.", ct);
+                var existing = await _db.WorkflowRequests
+                    .Where(w => w.CompanyId == companyId && w.RequestType == "TenderAward" &&
+                        w.ReferenceTable == "TenderBid" && w.ReferenceId == selected.Id &&
+                        w.Amount == selected.PriceAmount && w.FundCentreId == null &&
+                        (w.Status == WorkflowStatus.Pending || w.Status == WorkflowStatus.Approved))
+                    .OrderByDescending(w => w.CreatedAt)
+                    .FirstOrDefaultAsync(token);
+                if (existing != null)
+                    return existing;
+
+                return await _approvalChains.SubmitForApprovalAsync(companyId, "TenderAward", selected.Id,
+                    "TenderBid", submittedBy, selected.PriceAmount, null,
+                    $"Approve award of tender {tender.TenderNo} to vendor {winningVendorId}.", token);
+            }, ct);
         }
 
         public async Task<TenderNotice> AwardAsync(Guid companyId, Guid tenderNoticeId, Guid winningVendorId, string justification, CancellationToken ct = default)

@@ -477,6 +477,10 @@ namespace ApexERP.Tests
             await ctx.SaveChangesAsync();
             var approvalService = new ApprovalChainService(ctx);
             var approvalRequest = await service.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId);
+            var repeatedApprovalRequest = await service.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId);
+            Assert.Equal(approvalRequest.Id, repeatedApprovalRequest.Id);
+            Assert.Single(await ctx.WorkflowRequests.Where(x => x.CompanyId == companyId &&
+                x.RequestType == "TenderAward" && x.ReferenceId == bidId).ToListAsync());
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.AwardAsync(companyId, tenderId, vendorId, "Award must not bypass approval."));
             await approvalService.DecideAsync(companyId, approvalRequest.Id, approverId, true, "Reviewed evaluation matrix and eligibility.");
