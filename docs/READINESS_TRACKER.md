@@ -294,3 +294,6 @@ PR #52's committee changes are included in PR #53; keep PR #52 draft and do not 
 
 
 - **Bid currency integrity:** public opening now rejects a bid currency that differs from the approved procurement estimate currency; evaluation revalidates the opening register's complete bid set and currency before scoring. Regression test added. Multi-currency tenders remain unsupported pending an independently approved date-specific FX conversion workflow; no FX rate is fabricated.
+
+
+- **Bid-currency and evaluation evidence control (6 December 2026):** opening rejects mixed currencies and currencies inconsistent with the approved estimate; bid-security currency codes are validated; scoring/award progression revalidates the opening register against the complete bid population and exact amounts; evaluation-report snapshots now bind bid currency. Tests cover opening, scoring, award and post-attestation tampering. Multi-currency FX conversion remains outstanding pending an authoritative rate source and independent approval workflow. CI run #2114 pending.
