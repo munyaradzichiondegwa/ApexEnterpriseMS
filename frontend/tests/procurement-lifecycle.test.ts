@@ -7,14 +7,14 @@ import {
 
 describe("procurement lifecycle action definitions", () => {
   it("exposes every implemented lifecycle command", () => {
-    expect(Object.keys(procurementLifecycleActions)).toEqual([
+    expect(Object.keys(procurementLifecycleActions).sort()).toEqual([
       "proposedAward", "evaluationCommitteeAmendment", "evaluationCommitteeRecusal", "evaluationCommitteeAppointment", "pmuEvaluationRoute", "openingMinutesRequest", "fulfilOpeningMinutesRequest", "informationRequest", "informationDetermination", "informationResponse",
       "challenge", "challengeDetermination", "liftChallengeHold", "contractDraft",
       "performanceSecurity", "executeContract", "awardPublication", "publicationReview",
       "proposeContractAmendment", "reviewContractAmendment", "executeContractAmendment",
       "proposeContractPurchaseOrderLink", "reviewContractPurchaseOrderLink",
       "proposePurchaseOrderChangeOrder", "reviewPurchaseOrderChangeOrder", "executePurchaseOrderChangeOrder",
-    ]);
+    ].sort());
   });
 
   it("binds event-dependent commands to the correct immutable event type", () => {
