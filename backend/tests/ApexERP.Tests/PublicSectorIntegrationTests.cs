@@ -5194,8 +5194,11 @@ namespace ApexERP.Tests
             var companyId = Guid.NewGuid();
             var tenderId = Guid.NewGuid();
             var roleId = Guid.NewGuid();
+            var delegateRoleId = Guid.NewGuid();
             var proposerId = Guid.NewGuid();
             var reviewerId = Guid.NewGuid();
+            var emergencyDelegateId = Guid.NewGuid();
+            var emergencyDelegationId = Guid.NewGuid();
             var documentBytes = Encoding.UTF8.GetBytes("retained procurement document bytes");
             var documentHash = Convert.ToHexString(SHA256.HashData(documentBytes));
             var documentEvidenceId = Guid.NewGuid();
