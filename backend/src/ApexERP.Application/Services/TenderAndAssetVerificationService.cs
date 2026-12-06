@@ -7,11 +7,9 @@ using System.Text.Json;
 namespace ApexERP.Application.Services
 {
     /// <summary>
-    /// PPDPA-compliant e-tendering (PRD Module 16). The bid-timestamping, late-rejection, and
-    /// weighted evaluation scoring below are real, server-enforced logic. A full public-facing
-    /// vendor self-registration website is a separate, larger UI investment than this pass covers
-    /// -- vendors here submit bids through the same authenticated app as internal users, which is
-    /// functionally complete but not yet a distinct public portal experience.
+    /// PPDPA-compliant e-tendering (PRD Module 16). Bid timestamping, late-rejection and
+    /// weighted evaluation scoring are server-enforced. Public supplier self-registration and
+    /// tender-specific invited-bid submission are exposed through the separate vendor portal.
     /// </summary>
     public sealed record TenderProcurementScheduleDocument(
         string ProcurementScope, DateOnly GazettePublicationDate, int MinimumWorkingDays,

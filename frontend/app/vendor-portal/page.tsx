@@ -25,8 +25,35 @@ export default function VendorPortalPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [registration, setRegistration] = useState({
+    companyId: "", name: "", email: "", contact: "", phone: "", address: "", category: "",
+  });
 
   const headers = () => ({ "X-Vendor-Portal-Token": token.trim() });
+
+  async function registerSupplier(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const response = await vendorPortalApi.post("/vendor-portal/registrations", {
+        companyId: registration.companyId.trim(),
+        name: registration.name.trim(),
+        email: registration.email.trim(),
+        contact: registration.contact.trim() || null,
+        phone: registration.phone.trim() || null,
+        address: registration.address.trim() || null,
+        category: registration.category.trim() || null,
+      });
+      setMessage(response.data.message || "Registration received and pending independent approval.");
+      setRegistration({ companyId: "", name: "", email: "", contact: "", phone: "", address: "", category: "" });
+    } catch (err) {
+      setError(extractErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function openPortal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -87,6 +114,64 @@ export default function VendorPortalPage() {
             Your invitation token is a secret: do not forward it or include it in correspondence.
           </p>
         </header>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h2 className="text-lg font-semibold">Register as a supplier</h2>
+          <p className="mt-2 text-sm text-slate-600">
+            Suppliers may register interest with a procuring organisation. Registration does not grant tender access or procurement eligibility.
+            An authorised officer must independently verify statutory documents before approval.
+          </p>
+          <form onSubmit={registerSupplier} className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label htmlFor="registration-company" className="block text-sm font-medium">Procuring organisation ID</label>
+              <input id="registration-company" required value={registration.companyId}
+                onChange={(event) => setRegistration({ ...registration, companyId: event.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3 font-mono text-sm"
+                placeholder="Organisation ID supplied in the procurement notice" />
+            </div>
+            <div>
+              <label htmlFor="registration-name" className="block text-sm font-medium">Registered supplier name</label>
+              <input id="registration-name" required maxLength={200} value={registration.name}
+                onChange={(event) => setRegistration({ ...registration, name: event.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3" />
+            </div>
+            <div>
+              <label htmlFor="registration-email" className="block text-sm font-medium">Contact email</label>
+              <input id="registration-email" type="email" required maxLength={254} value={registration.email}
+                onChange={(event) => setRegistration({ ...registration, email: event.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3" />
+            </div>
+            <div>
+              <label htmlFor="registration-contact" className="block text-sm font-medium">Contact person</label>
+              <input id="registration-contact" maxLength={160} value={registration.contact}
+                onChange={(event) => setRegistration({ ...registration, contact: event.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3" />
+            </div>
+            <div>
+              <label htmlFor="registration-phone" className="block text-sm font-medium">Telephone</label>
+              <input id="registration-phone" maxLength={40} value={registration.phone}
+                onChange={(event) => setRegistration({ ...registration, phone: event.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3" />
+            </div>
+            <div>
+              <label htmlFor="registration-address" className="block text-sm font-medium">Business address</label>
+              <input id="registration-address" maxLength={500} value={registration.address}
+                onChange={(event) => setRegistration({ ...registration, address: event.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3" />
+            </div>
+            <div>
+              <label htmlFor="registration-category" className="block text-sm font-medium">Goods / services category</label>
+              <input id="registration-category" maxLength={100} value={registration.category}
+                onChange={(event) => setRegistration({ ...registration, category: event.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3" />
+            </div>
+            <div className="sm:col-span-2">
+              <button disabled={busy} className="rounded-lg bg-[#19385d] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">
+                {busy ? "Submitting registration…" : "Submit supplier registration"}
+              </button>
+            </div>
+          </form>
+        </section>
 
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <h2 className="text-lg font-semibold">Open your invitation</h2>
