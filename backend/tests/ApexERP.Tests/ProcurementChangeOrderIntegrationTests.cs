@@ -289,6 +289,50 @@ public sealed class ProcurementChangeOrderIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Contract_to_po_link_review_waits_for_the_shared_goods_receipt_purchase_order_lock()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: false, reviewContractPoLink: false);
+
+        var tenantId = await scenario.Context.Companies.Where(x => x.Id == scenario.CompanyId)
+            .Select(x => x.TenantId).SingleAsync() ?? throw new InvalidOperationException("Tenant missing.");
+        await using var lockContext = db.NewContext(scenario.CompanyId, Guid.NewGuid(), tenantId);
+        var lockAcquired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseLock = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lockHolder = lockContext.InTransactionAsync(async token =>
+        {
+            await lockContext.AcquireTransactionLockAsync(
+                $"purchase-order:{scenario.CompanyId:N}:{scenario.PurchaseOrderId:N}", token);
+            lockAcquired.TrySetResult(true);
+            await releaseLock.Task.WaitAsync(token);
+            return true;
+        });
+
+        await lockAcquired.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var independentReviewer = Guid.NewGuid();
+        var review = scenario.Lifecycle.ReviewContractPurchaseOrderLinkAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.LinkProposalEventId,
+            true, "Approved PO and executed contract independently reconciled",
+            "AUTH-CONTRACT-PO-REVIEW-LOCK", independentReviewer,
+            "contract-po-link-review-lock");
+        try
+        {
+            await Task.Delay(150);
+            Assert.False(review.IsCompleted);
+        }
+        finally
+        {
+            releaseLock.TrySetResult(true);
+        }
+
+        await lockHolder;
+        var reviewed = await review;
+        Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", reviewed.EventType);
+        Assert.Equal(independentReviewer, reviewed.ActorId);
+    }
+
+    [PostgresFact]
     public async Task Change_order_execution_waits_for_the_shared_goods_receipt_purchase_order_lock()
     {
         await using var db = await TestDb.CreateAsync();
