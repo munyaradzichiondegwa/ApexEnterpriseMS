@@ -4147,7 +4147,7 @@ namespace ApexERP.Tests
                 "AMENDMENT-SIGNATORY-AUTHORITY-002", changeAmendmentExecutorId,
                 "contract-amendment-execute-002");
             Assert.Equal("ProcurementContractAmendmentExecuted", changeAmendmentExecution.EventType);
-            Assert.Equal(changeAmendmentReview.EventType, "ProcurementContractAmendmentReviewed");
+            Assert.Equal("ProcurementContractAmendmentReviewed", changeAmendmentReview.EventType);
 
             var changeOrderProposerId = Guid.NewGuid();
             var changeOrderReviewerId = Guid.NewGuid();
