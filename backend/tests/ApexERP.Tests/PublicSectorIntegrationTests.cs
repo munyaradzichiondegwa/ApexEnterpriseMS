@@ -5434,6 +5434,13 @@ namespace ApexERP.Tests
                     new DateOnly(2026, 11, 27), "PREQUAL-NOTICE-001", "CRITERIA/V2",
                     "GAZETTE/PREQUAL/001", issuerId, "prequal-notice-001"));
 
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
+                    vendorId, "APPLICATION-BEFORE-NOTICE",
+                    new DateTime(2026, 11, 27, 8, 0, 0, DateTimeKind.Utc),
+                    "APPLICATION-EVIDENCE/BEFORE-NOTICE", applicantRecorderId,
+                    "prequal-application-before-notice"));
+
             var application = await lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
                 vendorId, "APPLICATION-001", new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Utc),
                 "APPLICATION-EVIDENCE/001", applicantRecorderId, "prequal-application-001");
