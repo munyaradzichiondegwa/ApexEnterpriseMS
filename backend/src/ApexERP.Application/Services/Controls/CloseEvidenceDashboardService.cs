@@ -150,6 +150,11 @@ namespace ApexERP.Application.Services
     }
 
     /// <summary>Supporting documents with tamper detection, plus statement-to-source drill-down (spec 12.3, 13.4).</summary>
+    public sealed class EvidenceDisposedException : InvalidOperationException
+    {
+        public EvidenceDisposedException(string message) : base(message) { }
+    }
+
     public class EvidenceService
     {
         private readonly ApexErpDbContext _db;
@@ -236,6 +241,13 @@ namespace ApexERP.Application.Services
         {
             AssertCompanyContext(companyId);
             var e = await _db.AuditEvidenceReferences.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Evidence not found.");
+            if (e.Description?.StartsWith("DISPOSED:", StringComparison.Ordinal) == true)
+            {
+                _audit.Record(companyId, userId, "Evidence.DownloadDeniedDisposed", "Audit",
+                    e.EntityType, e.EntityId, null, new { e.FileName, e.Sha256, e.SizeBytes });
+                await _db.SaveChangesAsync(ct);
+                throw new EvidenceDisposedException("This evidence content has been disposed under an approved retention decision.");
+            }
             var ok = string.Equals(Convert.ToHexString(SHA256.HashData(e.Content)), e.Sha256, StringComparison.OrdinalIgnoreCase);
             _audit.Record(companyId, userId, "Evidence.Downloaded", "Audit", e.EntityType, e.EntityId, null, new { e.FileName, ok });
             await _db.SaveChangesAsync(ct);
