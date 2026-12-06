@@ -5,7 +5,7 @@ PR #53 provides a first-party procurement DMS adapter backed by the tenant-scope
 ## Upload and register a procurement document
 
 1. Upload the file to the tender using the existing evidence endpoint:
-   `POST /api/v1/controls/evidence/TenderNotice/{tenderNoticeId}`
+   `POST /api/v1/controls/ops/evidence/TenderNotice/{tenderNoticeId}`
    Send the file as multipart form data and set the description to the exact value
    `procurement-document:{documentReference}:{versionNumber}`.
 2. Retain the returned evidence record ID. Supply that ID as `StorageEvidenceReference`, set `StorageProviderCode` to `APEX-EVIDENCE`, and submit the file proposal.
@@ -33,6 +33,8 @@ The authority adapter requires an active user in the procuring company and the `
 4. The command locks the tender lifecycle, rechecks retention and active legal holds, verifies the stored bytes again, and erases the content bytes in the same database transaction as the immutable disposal event. The evidence row, original SHA-256, byte count and disposal event remain as a tombstone.
 
 Disposal is not available for pending-review records, unexpired retention, active legal holds, altered/missing objects, invalid authority or unsupported storage-provider references. Online content erasure does not itself rewrite database backups, WAL archives or external backup copies; those remain subject to the organisation's approved backup-retention and secure-erasure policy.
+
+After a disposal decision, the general evidence download endpoint returns HTTP 410 (`EVIDENCE_DISPOSED`) for that tombstone and records a denied-download audit event. The evidence metadata remains available for audit, but its erased content cannot be retrieved through the ordinary evidence API.
 
 ## External DMS and authority systems
 
