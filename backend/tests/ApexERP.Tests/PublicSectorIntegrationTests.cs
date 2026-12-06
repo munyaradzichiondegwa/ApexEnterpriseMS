@@ -863,6 +863,16 @@ namespace ApexERP.Tests
                 companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)));
             snapshotBid.TotalScore = acceptedSnapshotTotal;
             await ctx.SaveChangesAsync();
+            openingSetting.Value = JsonSerializer.Serialize(openingRecord with
+            {
+                BidEntries = openingRecord.BidEntries.Select((entry, index) =>
+                    index == 1 ? entry with { Currency = "EUR" } : entry).ToArray()
+            });
+            await ctx.SaveChangesAsync();
+            Assert.False(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
+                companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)));
+            openingSetting.Value = originalOpeningJson;
+            await ctx.SaveChangesAsync();
             Assert.True(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
                 companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)));
             await using var isolatedReportContext = db.NewContext(companyId, submitterId);
