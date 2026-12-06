@@ -313,6 +313,106 @@ public sealed class ProcurementLifecycleService
         }, ct);
     }
 
+    /// <summary>Records a bidder's request for the retained public-opening minutes.
+    /// The request is available only where the immutable opening record confirms that minutes
+    /// are available on request. The request and fulfilment are separately hash-chained events.</summary>
+    public Task<ProcurementLifecycleEvent> RecordOpeningMinutesRequestAsync(
+        Guid companyId, Guid tenderNoticeId, Guid requestingVendorId, string requestReference,
+        DateTime receivedAtUtc, string evidenceReference, Guid actorId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (requestingVendorId == Guid.Empty || string.IsNullOrWhiteSpace(requestReference) ||
+            string.IsNullOrWhiteSpace(evidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A bidder, request reference, receipt evidence and idempotency key are required.");
+        var receivedAt = NormaliseUtc(receivedAtUtc);
+        if (receivedAt > NormaliseUtc(_utcNow()).AddMinutes(5))
+            throw new InvalidOperationException("The recorded minutes-request receipt time cannot be in the future.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            var openingSetting = await _db.CompanySettings.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Key == $"procurement.tender.opening:{tenderNoticeId:N}", token)
+                ?? throw new InvalidOperationException("The tender has no retained public-opening minutes.");
+            var opening = JsonSerializer.Deserialize<TenderBidOpeningDocument>(openingSetting.Value, JsonOptions)
+                ?? throw new InvalidOperationException("The retained public-opening record is invalid.");
+            if (!opening.MinutesAvailableOnRequest)
+                throw new InvalidOperationException("The opening record does not attest that minutes are available to bidders on request.");
+            if (!opening.BidEntries.Any(x => x.VendorId == requestingVendorId))
+                throw new InvalidOperationException("Only a bidder recorded in the public-opening minutes may request those minutes.");
+            if (receivedAt < opening.OpenedAt.ToUniversalTime().AddMinutes(-5))
+                throw new InvalidOperationException("A request for opening minutes cannot predate the public opening.");
+
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var payload = new OpeningMinutesRequestPayload(1, requestingVendorId,
+                requestReference.Trim(), receivedAt, evidenceReference.Trim(), opening.MinutesEvidenceReference);
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "TenderOpeningMinutesRequested",
+                    payload, actorId, idempotencyKey, token);
+            var duplicate = events.Where(x => x.EventType == "TenderOpeningMinutesRequested")
+                .Select(x => JsonSerializer.Deserialize<OpeningMinutesRequestPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => string.Equals(x?.RequestReference, payload.RequestReference, StringComparison.Ordinal));
+            if (duplicate)
+                throw new InvalidOperationException("An opening-minutes request with this reference already exists for the tender.");
+
+            _audit.Record(companyId, actorId, "Procurement.OpeningMinutesRequested", "PublicSector",
+                nameof(TenderNotice), tender.Id, null,
+                new { requestingVendorId, RequestReference = payload.RequestReference, payload.ReceivedAtUtc });
+            return await AppendEventAsync(companyId, tenderNoticeId, "TenderOpeningMinutesRequested",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records evidenced fulfilment of a bidder's opening-minutes request.
+    /// The requester cannot certify their own request as fulfilled.</summary>
+    public Task<ProcurementLifecycleEvent> FulfilOpeningMinutesRequestAsync(
+        Guid companyId, Guid tenderNoticeId, Guid requestEventId, DateTime suppliedAtUtc,
+        string responseReference, string evidenceReference, Guid actorId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (requestEventId == Guid.Empty || string.IsNullOrWhiteSpace(responseReference) ||
+            string.IsNullOrWhiteSpace(evidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The minutes request, response reference, fulfilment evidence and idempotency key are required.");
+        var suppliedAt = NormaliseUtc(suppliedAtUtc);
+        if (suppliedAt > NormaliseUtc(_utcNow()).AddMinutes(5))
+            throw new InvalidOperationException("The recorded minutes-fulfilment time cannot be in the future.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var requestEvent = events.SingleOrDefault(x =>
+                x.Id == requestEventId && x.EventType == "TenderOpeningMinutesRequested")
+                ?? throw new InvalidOperationException("The opening-minutes request was not found for this tender.");
+            var request = JsonSerializer.Deserialize<OpeningMinutesRequestPayload>(requestEvent.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The opening-minutes request payload is invalid.");
+            if (requestEvent.ActorId == actorId)
+                throw new InvalidOperationException("The request recorder cannot certify fulfilment of their own minutes request.");
+            if (suppliedAt < request.ReceivedAtUtc)
+                throw new InvalidOperationException("The minutes-fulfilment time cannot precede receipt of the request.");
+
+            var payload = new OpeningMinutesFulfilmentPayload(1, requestEventId, suppliedAt,
+                responseReference.Trim(), evidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "TenderOpeningMinutesFulfilled",
+                    payload, actorId, idempotencyKey, token);
+            var alreadyFulfilled = events.Where(x => x.EventType == "TenderOpeningMinutesFulfilled")
+                .Select(x => JsonSerializer.Deserialize<OpeningMinutesFulfilmentPayload>(x.PayloadJson, JsonOptions))
+                .Any(x => x?.RequestEventId == requestEventId);
+            if (alreadyFulfilled)
+                throw new InvalidOperationException("This opening-minutes request has already been fulfilled.");
+
+            _audit.Record(companyId, actorId, "Procurement.OpeningMinutesFulfilled", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { requestEventId, suppliedAt, ResponseReference = payload.ResponseReference });
+            return await AppendEventAsync(companyId, tenderNoticeId, "TenderOpeningMinutesFulfilled",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
     /// <summary>Records a bidder challenge. The filing alone does not automatically
     /// suspend procurement; its legal effect must be separately determined.</summary>
     public Task<ProcurementLifecycleEvent> RecordChallengeAsync(
@@ -2809,6 +2909,11 @@ public sealed class ProcurementLifecycleService
             expectedSequence++;
         }
     }
+
+    private sealed record OpeningMinutesRequestPayload(int SchemaVersion, Guid RequestingVendorId,
+        string RequestReference, DateTime ReceivedAtUtc, string EvidenceReference, string OriginalMinutesEvidenceReference);
+    private sealed record OpeningMinutesFulfilmentPayload(int SchemaVersion, Guid RequestEventId,
+        DateTime SuppliedAtUtc, string ResponseReference, string EvidenceReference);
 
     private sealed record ProcurementChallengePayload(int SchemaVersion, Guid ChallengingVendorId,
         string ChallengeReference, DateTime FiledAtUtc, string Grounds, string EvidenceReference);
