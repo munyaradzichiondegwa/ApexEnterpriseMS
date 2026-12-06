@@ -1720,9 +1720,12 @@ public sealed class ProcurementLifecycleService
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var existingEvents = await GetEventsAsync(companyId, tenderNoticeId, token);
             var idempotencyKey = $"tender-award-finalised:{winningBidId:N}";
-            if (existingEvents.Count > 0 &&
-                !existingEvents.Any(x => x.EventType == "TenderAwardFinalised" && x.IdempotencyKey == idempotencyKey))
-                throw new InvalidOperationException("Tender award finalisation must be the first procurement lifecycle event.");
+            var awardAlreadyRecorded = existingEvents.Any(x =>
+                x.EventType == "TenderAwardFinalised" && x.IdempotencyKey == idempotencyKey);
+            var onlyPermittedPreAwardEvents = existingEvents.All(x =>
+                x.EventType is "TenderOpeningMinutesRequested" or "TenderOpeningMinutesFulfilled");
+            if (existingEvents.Count > 0 && !awardAlreadyRecorded && !onlyPermittedPreAwardEvents)
+                throw new InvalidOperationException("Tender award finalisation must precede all post-award procurement lifecycle events; only public-opening minutes requests may precede it.");
 
             var payload = new TenderAwardFinalisedPayload(1, winningBidId, winningVendorId,
                 approvalWorkflowId, awardJustification.Trim());
