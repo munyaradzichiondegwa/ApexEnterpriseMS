@@ -177,6 +177,9 @@ namespace ApexERP.API.Controllers
     public record VerifyProcurementPerformanceSecurity(Guid ContractDraftEventId, string InstrumentType,
         string InstrumentReference, string IssuingInstitution, decimal SecuredAmount, string Currency,
         DateOnly ExpiryDate, string EvidenceReference, string IdempotencyKey);
+    public record AttestPerformanceSecurityIssuerVerification(Guid ContractDraftEventId,
+        string InstrumentReference, string IssuingInstitution, string VerificationChannel,
+        string IssuerContact, string ConfirmationEvidenceReference, string IdempotencyKey);
     public record ExecuteProcurementContract(Guid ContractDraftEventId, string ExecutedDocumentSha256,
         string SignedContractEvidenceReference, string SignatoryName, string SignatoryRole,
         string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
@@ -1839,6 +1842,23 @@ namespace ApexERP.API.Controllers
                     contractDraftEventId, req.InstrumentType, req.InstrumentReference,
                     req.IssuingInstitution, req.SecuredAmount, req.Currency, req.ExpiryDate,
                     req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/drafts/{contractDraftEventId}/performance-security/issuer-confirmation")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> AttestPerformanceSecurityIssuerConfirmation(Guid id,
+            Guid contractDraftEventId, AttestPerformanceSecurityIssuerVerification req, CancellationToken ct)
+        {
+            if (req.ContractDraftEventId != contractDraftEventId)
+                return BadRequest(new { error = "The route and contract draft event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordPerformanceSecurityIssuerVerificationAsync(
+                    CompanyId, id, contractDraftEventId, req.InstrumentReference, req.IssuingInstitution,
+                    req.VerificationChannel, req.IssuerContact, req.ConfirmationEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
