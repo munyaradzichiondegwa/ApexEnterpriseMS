@@ -374,6 +374,13 @@ namespace ApexERP.Tests
         }
 
         [Fact]
+        public void Internal_tender_bid_submission_requires_the_procurement_award_permission()
+        {
+            Assert.Equal("public-sector.tenders.award",
+                Permission(Find(typeof(PublicSectorController), nameof(PublicSectorController.SubmitBid))));
+        }
+
+        [Fact]
         public void Administration_endpoints_are_protected_by_admin_permissions()
         {
             var admin = Descriptors().Where(d => d.ControllerName == "Admin").ToList();
