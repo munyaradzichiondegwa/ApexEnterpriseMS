@@ -29,7 +29,9 @@ public sealed record ProcurementAwardPublicationMonitoringResult(
 
 public sealed record ProcurementFileRegisterResult(Guid ProposalEventId, string DocumentType,
     string DocumentReference, string Title, int VersionNumber, string Sha256, string Confidentiality,
-    string Status, Guid SubmittedBy, Guid? ReviewedBy);
+    string Status, Guid SubmittedBy, Guid? ReviewedBy,
+    string? RetentionScheduleReference = null, DateOnly? RetentionExpiresOn = null,
+    bool UnderLegalHold = false);
 
 public sealed record ProcurementEvaluationCommitteeMember(
     Guid UserId, string FullName, string Role, string ExpertiseArea,
@@ -3006,6 +3008,129 @@ public sealed class ProcurementLifecycleService
         return new DateTime(utc.Ticks - (utc.Ticks % 10), DateTimeKind.Utc);
     }
 
+    public async Task<ProcurementLifecycleEvent> RecordProcurementRetentionScheduleAsync(
+        Guid companyId, Guid tenderNoticeId, string scheduleReference, string documentType,
+        int retentionDays, DateOnly effectiveFrom, DateOnly? effectiveTo,
+        string legalAuthorityReference, string authorityEvidenceReference,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(scheduleReference) || string.IsNullOrWhiteSpace(documentType) ||
+            retentionDays is < 1 or > 36500 || effectiveFrom == default ||
+            (effectiveTo.HasValue && effectiveTo.Value < effectiveFrom) ||
+            string.IsNullOrWhiteSpace(legalAuthorityReference) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) || actorId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A valid schedule reference, document type, retention period, effective dates, legal authority, authority evidence and idempotency key are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            if (!await _db.TenderNotices.AnyAsync(x => x.CompanyId == companyId && x.Id == tenderNoticeId, token))
+                throw new InvalidOperationException("Tender notice not found.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The retention-schedule recorder must be an active user of the procuring company.");
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            if (events.Any(x => x.EventType == "ProcurementRetentionScheduleRecorded" &&
+                JsonSerializer.Deserialize<ProcurementRetentionSchedulePayload>(x.PayloadJson, JsonOptions)?.ScheduleReference == scheduleReference.Trim()))
+                throw new InvalidOperationException("This retention schedule reference is already recorded for the tender; issue a new versioned reference.");
+            var payload = new ProcurementRetentionSchedulePayload(1, scheduleReference.Trim(),
+                documentType.Trim(), retentionDays, effectiveFrom, effectiveTo,
+                legalAuthorityReference.Trim(), authorityEvidenceReference.Trim());
+            _audit.Record(companyId, actorId, "Procurement.RetentionScheduleRecorded", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null, payload);
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementRetentionScheduleRecorded",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    public async Task<ProcurementLifecycleEvent> PlaceProcurementLegalHoldAsync(
+        Guid companyId, Guid tenderNoticeId, string holdReference, string reason,
+        string authorityEvidenceReference, string? documentReference, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(holdReference) || string.IsNullOrWhiteSpace(reason) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) || actorId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A hold reference, reason, authority evidence, actor and idempotency key are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            if (!await _db.TenderNotices.AnyAsync(x => x.CompanyId == companyId && x.Id == tenderNoticeId, token))
+                throw new InvalidOperationException("Tender notice not found.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The legal-hold recorder must be an active user of the procuring company.");
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var held = events.Where(x => x.EventType == "ProcurementLegalHoldPlaced" || x.EventType == "ProcurementLegalHoldReleased")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ProcurementLegalHoldPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.HoldReference == holdReference.Trim())
+                .OrderBy(x => x.Event.Sequence).LastOrDefault();
+            if (held.Event != null && held.Event.EventType == "ProcurementLegalHoldPlaced")
+                throw new InvalidOperationException("This legal hold is already active.");
+            var payload = new ProcurementLegalHoldPayload(1, holdReference.Trim(), reason.Trim(),
+                authorityEvidenceReference.Trim(), string.IsNullOrWhiteSpace(documentReference) ? null : documentReference.Trim());
+            _audit.Record(companyId, actorId, "Procurement.LegalHoldPlaced", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null, payload);
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementLegalHoldPlaced",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    public async Task<ProcurementLifecycleEvent> ReleaseProcurementLegalHoldAsync(
+        Guid companyId, Guid tenderNoticeId, string holdReference, string releaseReason,
+        string authorityEvidenceReference, Guid actorId, string idempotencyKey,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(holdReference) || string.IsNullOrWhiteSpace(releaseReason) ||
+            string.IsNullOrWhiteSpace(authorityEvidenceReference) || actorId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A hold reference, release reason, authority evidence, actor and idempotency key are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var held = events.Where(x => x.EventType == "ProcurementLegalHoldPlaced" || x.EventType == "ProcurementLegalHoldReleased")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ProcurementLegalHoldPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload?.HoldReference == holdReference.Trim())
+                .OrderBy(x => x.Event.Sequence).LastOrDefault();
+            if (held.Event == null || held.Event.EventType != "ProcurementLegalHoldPlaced")
+                throw new InvalidOperationException("No active legal hold with this reference exists for the tender.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The legal-hold releaser must be an active user of the procuring company.");
+            var payload = new ProcurementLegalHoldPayload(1, holdReference.Trim(), releaseReason.Trim(),
+                authorityEvidenceReference.Trim(), held.Payload?.DocumentReference);
+            _audit.Record(companyId, actorId, "Procurement.LegalHoldReleased", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null, payload);
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementLegalHoldReleased",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    public async Task<bool> IsProcurementFileDisposalPermittedAsync(
+        Guid companyId, Guid tenderNoticeId, Guid proposalEventId, CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var proposal = events.SingleOrDefault(x => x.Id == proposalEventId && x.EventType == "ProcurementFileProposed")
+            ?? throw new InvalidOperationException("The procurement-file proposal was not found.");
+        var file = JsonSerializer.Deserialize<ProcurementFileProposalPayload>(proposal.PayloadJson, JsonOptions)
+            ?? throw new InvalidOperationException("The procurement-file proposal payload is invalid.");
+        var schedules = events.Where(x => x.EventType == "ProcurementRetentionScheduleRecorded")
+            .Select(x => JsonSerializer.Deserialize<ProcurementRetentionSchedulePayload>(x.PayloadJson, JsonOptions))
+            .Where(x => x != null && x.ScheduleReference == file.RetentionScheduleReference &&
+                (x.DocumentType == "*" || x.DocumentType == file.DocumentType) &&
+                x.EffectiveFrom <= file.DocumentDate && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= file.DocumentDate))
+            .ToList();
+        var schedule = schedules.LastOrDefault()
+            ?? throw new InvalidOperationException("The procurement file has no applicable authoritative retention schedule.");
+        var expiry = file.DocumentDate.AddDays(schedule.RetentionDays);
+        if (DateOnly.FromDateTime(_utcNow().AddHours(2)) < expiry) return false;
+        var holds = events.Where(x => x.EventType == "ProcurementLegalHoldPlaced" || x.EventType == "ProcurementLegalHoldReleased")
+            .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ProcurementLegalHoldPayload>(x.PayloadJson, JsonOptions)))
+            .Where(x => x.Payload != null && (x.Payload.DocumentReference == null ||
+                string.Equals(x.Payload.DocumentReference, file.DocumentReference, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(x => x.Event.Sequence).ToList();
+        return !holds.GroupBy(x => x.Payload!.HoldReference)
+            .Any(g => g.OrderBy(x => x.Event.Sequence).Last().Event.EventType == "ProcurementLegalHoldPlaced");
+    }
+
     public async Task<ProcurementFileRegisterResult> ProposeProcurementFileAsync(
         Guid companyId, Guid tenderNoticeId, string documentType, string documentReference,
         string title, int versionNumber, string sha256, DateOnly documentDate,
@@ -3042,6 +3167,14 @@ public sealed class ProcurementLifecycleService
             if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
                 throw new InvalidOperationException("The procurement-file submitter must be an active user of the procuring company.");
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var retentionSchedule = events.Where(x => x.EventType == "ProcurementRetentionScheduleRecorded")
+                .Select(x => JsonSerializer.Deserialize<ProcurementRetentionSchedulePayload>(x.PayloadJson, JsonOptions))
+                .Where(x => x != null && x.ScheduleReference == retentionScheduleReference.Trim() &&
+                    (x.DocumentType == "*" || x.DocumentType == documentType.Trim()) &&
+                    x.EffectiveFrom <= documentDate && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= documentDate))
+                .LastOrDefault();
+            if (retentionSchedule == null)
+                throw new InvalidOperationException("The document date and type must be covered by a previously recorded authoritative retention schedule.");
             var payload = new ProcurementFileProposalPayload(1, documentType.Trim(), documentReference.Trim(),
                 title.Trim(), versionNumber, sha256.ToLowerInvariant(), documentDate, confidentiality.Trim(),
                 retentionScheduleReference.Trim(), storageEvidenceReference.Trim(), storageVerification.ProviderCode,
@@ -3160,10 +3293,23 @@ public sealed class ProcurementLifecycleService
                 JsonSerializer.Deserialize<ProcurementFileReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposal.Id);
             var review = reviewEvent == null ? null :
                 JsonSerializer.Deserialize<ProcurementFileReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
+            var schedule = events.Where(x => x.EventType == "ProcurementRetentionScheduleRecorded")
+                .Select(x => JsonSerializer.Deserialize<ProcurementRetentionSchedulePayload>(x.PayloadJson, JsonOptions))
+                .Where(x => x != null && x.ScheduleReference == payload.RetentionScheduleReference &&
+                    (x.DocumentType == "*" || x.DocumentType == payload.DocumentType) &&
+                    x.EffectiveFrom <= payload.DocumentDate && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= payload.DocumentDate))
+                .LastOrDefault();
+            var activeHold = events.Where(x => x.EventType == "ProcurementLegalHoldPlaced" || x.EventType == "ProcurementLegalHoldReleased")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ProcurementLegalHoldPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload != null && (x.Payload.DocumentReference == null ||
+                    string.Equals(x.Payload.DocumentReference, payload.DocumentReference, StringComparison.OrdinalIgnoreCase)))
+                .GroupBy(x => x.Payload!.HoldReference)
+                .Any(g => g.OrderBy(x => x.Event.Sequence).Last().Event.EventType == "ProcurementLegalHoldPlaced");
             results.Add(new ProcurementFileRegisterResult(proposal.Id, payload.DocumentType,
                 payload.DocumentReference, payload.Title, payload.VersionNumber, payload.Sha256,
                 payload.Confidentiality, review == null ? "PendingReview" : review.Accepted ? "Accepted" : "Rejected",
-                proposal.ActorId, reviewEvent?.ActorId));
+                proposal.ActorId, reviewEvent?.ActorId, payload.RetentionScheduleReference,
+                schedule == null ? null : payload.DocumentDate.AddDays(schedule.RetentionDays), activeHold));
         }
         return results.OrderBy(x => x.DocumentReference, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.VersionNumber).ToList();
@@ -3267,6 +3413,11 @@ public sealed class ProcurementLifecycleService
         string Confidentiality, string RetentionScheduleReference, string StorageEvidenceReference,
         string? StorageProviderCode = null, string? StorageVerificationEvidenceReference = null,
         long StoredByteLength = 0);
+    private sealed record ProcurementRetentionSchedulePayload(int SchemaVersion, string ScheduleReference,
+        string DocumentType, int RetentionDays, DateOnly EffectiveFrom, DateOnly? EffectiveTo,
+        string LegalAuthorityReference, string AuthorityEvidenceReference);
+    private sealed record ProcurementLegalHoldPayload(int SchemaVersion, string HoldReference,
+        string Reason, string AuthorityEvidenceReference, string? DocumentReference);
     private sealed record ProcurementFileReviewPayload(int SchemaVersion, Guid ProposalEventId,
         bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
 
