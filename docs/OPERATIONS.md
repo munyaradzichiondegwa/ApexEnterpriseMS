@@ -53,13 +53,25 @@ This guide covers what a person running the system needs: first-time upgrade ste
 | `controls.exceptions.review` | Independently review and close a control exception |
 | `controls.reconciliation.signoff`, `controls.bank-rec.certify`, `controls.period.certify` | Sign off reconciliations, certify bank reconciliations, certify a period |
 | `controls.evidence.manage` | Attach evidence |
+| `public-sector.procurement-files.commercial.read` | Read commercial-in-confidence procurement file register entries |
+| `public-sector.procurement-files.confidential.read` | Read confidential procurement file register entries |
+| `public-sector.procurement-files.highly-confidential.read` | Read highly confidential procurement file register entries |
+| `public-sector.procurement-retention.manage` | Record retention schedules, assess disposal eligibility and execute controlled file disposal |
+| `public-sector.procurement-legal-hold.manage` | Place and release procurement legal holds |
+| `public-sector.procurement-evidence.verify` | Verify procurement evidence and internal authority (or delegate that authority) |
 | `integrations.manage` | Configure payment integrations and requeue dead letters |
 
 The module permissions `automation.*`, `controls.*` and `integrations.*` also exist (read/write). Segregation-of-duties conflicts between these are checked when a role is created (header `X-Accept-SoD-Risk` records a justified exception).
 
+## 3A. Procurement file governance
+
+The Section 69 file register, retention, legal-hold and disposal workflow is documented in `docs/PROCUREMENT_FILE_GOVERNANCE.md`. The first-party provider codes are `APEX-EVIDENCE` for tender document storage and `APEX-EVIDENCE-AUTHORITY` for internal authority evidence. Grant the permissions above by role using least privilege; file classification is enforced by the API on every register read.
+
+The first-party authority provider verifies ApexERP users and active delegations. It is not a connection to an external statutory identity registry. External statutory identity, PRAZ/e-GP and third-party DMS integrations require their published API specifications, endpoint trust configuration and credentials. Procurement content disposal removes online database content and retains an audit tombstone; it does not erase backup/WAL copies ahead of the configured infrastructure retention schedule.
+
 ## 4. Backups and recovery
 
-* **Backups:** `scripts/backup.sh` (daily via the `backup` service in `docker-compose.prod.yml`). Compressed, optionally AES-256 encrypted, checksummed, pruned after `BACKUP_RETENTION_DAYS`. **Copy backups off the machine** (`BACKUP_COPY_CMD`, for example `rclone copy {} remote:bucket`). A backup on the same disk as the database is not a backup.
+* **Backups:** `scripts/backup.sh` (daily via the `backup` service in `docker-compose.prod.yml`). Compressed, AES-256 encrypted in production, checksummed, and locally pruned after `BACKUP_RETENTION_DAYS`. **Copy backups off the machine** (`BACKUP_COPY_CMD`, for example `rclone copy {} remote:bucket`). Configure `BACKUP_PRUNE_CMD` to expire off-site copies using the same retention window (for example `rclone delete remote:bucket --min-age {}d`; `{}` is replaced with the configured number of days). These commands are trusted operator configuration. For object stores with versioning, retention lock or legal hold, configure and verify version-expiry separately: deleting a current object does not necessarily erase prior versions or immutable copies. A backup on the same disk as the database is not a backup.
 * **Prove it restores:** run `scripts/restore-test.sh` at least weekly (CI runs it too). It restores into a scratch database, verifies the checksum, confirms the ledger still balances, reports the backup's age and the restore time, and exits non-zero on any failure.
 * **Targets** (adjust to the business; the numbers below are what the default setup achieves):
   * RPO (data you can lose): up to 24 hours with the daily backup. For less, run `backup.sh` more often or enable PostgreSQL WAL archiving for point-in-time recovery.

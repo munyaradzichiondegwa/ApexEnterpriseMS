@@ -123,7 +123,10 @@ jobs:
             -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
             -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=apexerp \
             -e PGPASSWORD=ci_only_password -e PGDATABASE=apexerp_ci -e BACKUP_DIR=/tmp/backups \
-            postgres:16-alpine sh -c "apk add --no-cache bash coreutils >/dev/null && bash scripts/backup.sh && bash scripts/restore-test.sh"
+            -e BACKUP_RETENTION_DAYS=14 \
+            -e 'BACKUP_COPY_CMD=printf "%s\\n" {} >> /tmp/offsite-copies' \
+            -e 'BACKUP_PRUNE_CMD=printf "%s\\n" {} > /tmp/offsite-prune-days' \
+            postgres:16-alpine sh -c 'apk add --no-cache bash coreutils >/dev/null && bash scripts/backup.sh && [ "$(wc -l < /tmp/offsite-copies)" -eq 2 ] && grep -q ".dump" /tmp/offsite-copies && grep -q ".sha256" /tmp/offsite-copies && [ "$(cat /tmp/offsite-prune-days)" = 14 ] && bash scripts/restore-test.sh'
       - name: Verify RLS rollback script
         run: psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/002_row_level_security_disable.sql
 

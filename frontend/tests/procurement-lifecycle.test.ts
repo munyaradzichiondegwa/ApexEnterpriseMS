@@ -7,13 +7,37 @@ import {
 
 describe("procurement lifecycle action definitions", () => {
   it("exposes every implemented lifecycle command", () => {
-    expect(Object.keys(procurementLifecycleActions)).toEqual([
-      "proposedAward", "evaluationCommitteeAppointment", "pmuEvaluationRoute", "procurementFileRegistration", "reviewProcurementFile", "openingMinutesRequest", "fulfilOpeningMinutesRequest", "informationRequest", "informationDetermination", "informationResponse",
-      "challenge", "challengeDetermination", "liftChallengeHold", "contractDraft",
-      "performanceSecurity", "executeContract", "awardPublication", "publicationReview",
-      "proposeContractAmendment", "reviewContractAmendment", "executeContractAmendment",
-      "proposeContractPurchaseOrderLink", "reviewContractPurchaseOrderLink",
-      "proposePurchaseOrderChangeOrder", "reviewPurchaseOrderChangeOrder", "executePurchaseOrderChangeOrder",
+    expect(Object.keys(procurementLifecycleActions).sort()).toEqual([
+      "awardPublication",
+      "challenge",
+      "challengeDetermination",
+      "contractDraft",
+      "evaluationCommitteeAmendment",
+      "evaluationCommitteeAppointment",
+      "evaluationCommitteeRecusal",
+      "evaluationReportAttestation",
+      "executeContract",
+      "executeContractAmendment",
+      "executePurchaseOrderChangeOrder",
+      "fulfilOpeningMinutesRequest",
+      "informationDetermination",
+      "informationRequest",
+      "informationResponse",
+      "liftChallengeHold",
+      "openingMinutesRequest",
+      "performanceSecurity",
+      "pmuEvaluationRoute",
+      "procurementFileRegistration",
+      "proposeContractAmendment",
+      "proposeContractPurchaseOrderLink",
+      "proposePurchaseOrderChangeOrder",
+      "proposedAward",
+      "publicationReview",
+      "reviewContractAmendment",
+      "reviewContractPurchaseOrderLink",
+      "reviewEvaluationReportAttestation",
+      "reviewProcurementFile",
+      "reviewPurchaseOrderChangeOrder",
     ]);
   });
 
@@ -42,6 +66,8 @@ describe("procurement lifecycle action definitions", () => {
     expect(getLifecycleActionSourceEventType("pmuEvaluationRoute")).toBeNull();
     expect(getLifecycleActionSourceEventType("procurementFileRegistration")).toBeNull();
     expect(getLifecycleActionSourceEventType("reviewProcurementFile")).toBe("ProcurementFileProposed");
+    expect(getLifecycleActionSourceEventType("evaluationReportAttestation")).toBe("ProcurementFileProposed");
+    expect(getLifecycleActionSourceEventType("reviewEvaluationReportAttestation")).toBe("EvaluationReportAttested");
     expect(getLifecycleActionSourceEventType("openingMinutesRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("informationRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("challenge")).toBeNull();
@@ -55,6 +81,28 @@ describe("buildLifecycleActionRequest", () => {
     const result = buildLifecycleActionRequest("proposedAward", '{"noticeReference":"N-1"}', "", "retry-key");
     expect(result.endpoint).toBe("proposed-award-notice");
     expect(result.payload).toMatchObject({ noticeReference: "N-1", idempotencyKey: "retry-key" });
+  });
+
+  it("binds evaluation-report attestation to the selected Section 69 file version", () => {
+    const result = buildLifecycleActionRequest(
+      "evaluationReportAttestation",
+      '{"criteriaVersion":"CRITERIA-V1","recommendedVendorId":"vendor-1"}',
+      "file-proposal/123",
+      "attestation-key",
+    );
+    expect(result.endpoint).toBe("evaluation-report/attestation");
+    expect(result.payload.fileProposalEventId).toBe("file-proposal/123");
+  });
+
+  it("binds evaluation-report review to the attestation event", () => {
+    const result = buildLifecycleActionRequest(
+      "reviewEvaluationReportAttestation",
+      '{"accepted":true,"reviewReason":"Verified","reviewEvidenceReference":"AUTH/REPORT/1"}',
+      "attestation/123",
+      "review-key",
+    );
+    expect(result.endpoint).toBe("evaluation-report/attestation/attestation%2F123/review");
+    expect(result.payload.attestationEventId).toBe("attestation/123");
   });
 
   it("preserves a caller-supplied idempotency key", () => {

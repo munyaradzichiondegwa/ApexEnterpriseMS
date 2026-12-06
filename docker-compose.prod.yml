@@ -59,6 +59,7 @@ services:
       BACKUP_PASSPHRASE: "${BACKUP_PASSPHRASE:?set BACKUP_PASSPHRASE}"
       BACKUP_RETENTION_DAYS: "${BACKUP_RETENTION_DAYS:-14}"
       BACKUP_COPY_CMD: "${BACKUP_COPY_CMD:-}"
+      BACKUP_PRUNE_CMD: "${BACKUP_PRUNE_CMD:-}"
     volumes:
       - apexerp_backups:/backups
       - ./scripts:/scripts:ro
