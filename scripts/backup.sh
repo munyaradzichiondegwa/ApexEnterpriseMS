@@ -42,9 +42,9 @@ chmod 600 "$file" "$file.sha256"
 echo "[backup] $(du -h "$file" | cut -f1) written, checksum recorded"
 
 if [[ -n "${BACKUP_COPY_CMD:-}" ]]; then
-  echo "[backup] copying off-site"
+  echo "[backup] copying off-site backup and checksum"
   eval "${BACKUP_COPY_CMD//\{\}/\"$file\"}"
-fi
+  eval "${BACKUP_COPY_CMD//\{\}/\"$file.sha256\"}"
 
 if [[ -n "${BACKUP_PRUNE_CMD:-}" ]]; then
   echo "[backup] pruning off-site backups older than ${RETENTION} days"
