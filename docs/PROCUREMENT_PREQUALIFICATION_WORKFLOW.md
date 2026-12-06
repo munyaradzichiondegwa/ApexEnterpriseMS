@@ -21,3 +21,10 @@ All endpoints require `PublicSectorTendersAward`. The authenticated actor is ser
 - A formal correction to an already recorded notice is not an overwrite; it requires a separately approved correction process. Existing events remain immutable.
 
 The system records the supplied legal and evidential basis. Legal/PRAZ confirmation of the criteria, method, application rules and any sector-specific requirements remains a production acceptance prerequisite.
+
+
+## Bid submission boundary
+
+The current `POST /api/v1/public-sector/tenders/{tenderId}/bids` endpoint is an internal, staff-mediated submission route. It requires `PublicSectorTendersAward`; the authenticated staff actor is audited and cannot submit anonymously. The service validates that the vendor belongs to the procuring company, is approved and not blacklisted, holds current registration and tax-clearance evidence, satisfies any tender-specific prequalification decision, and has not already bid. The server supplies the submission timestamp and records late bids as rejected.
+
+This is deliberately not represented as a public bidder portal. A production vendor portal must authenticate a vendor organisation and its authorised representatives independently of staff accounts, enforce vendor-to-company/representative scope, support secure document upload and receipt acknowledgements, and prevent the caller from choosing another vendor's identity. Do not expose the internal endpoint anonymously or remove its permission requirement as a workaround.
