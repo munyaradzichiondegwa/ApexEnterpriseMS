@@ -99,6 +99,18 @@ namespace ApexERP.API.Controllers
     public record RecordPmuEvaluationRouteRequest(string PmuUnitReference,
         string EvaluationBasisReference, string AccountingOfficerAuthorityEvidenceReference,
         IReadOnlyList<Guid> PmuEvaluationMemberUserIds, string IdempotencyKey);
+    public record ProposeProcurementFileRequest(string DocumentType, string DocumentReference,
+        string Title, int VersionNumber, string Sha256, DateOnly DocumentDate, string Confidentiality,
+        string RetentionScheduleReference, string StorageEvidenceReference, string IdempotencyKey);
+    public record ReviewProcurementFileRequest(Guid ProposalEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record AmendEvaluationCommitteeAppointmentRequest(Guid SupersedesAppointmentEventId,
+        string AmendmentReason, string AppointmentReference, string AppointmentDocumentSha256,
+        DateOnly AppointmentDate, string AppointingOfficerAuthorityEvidenceReference,
+        IReadOnlyList<ProcurementEvaluationCommitteeMember> Members, string IdempotencyKey);
+    public record RecordEvaluationCommitteeMemberRecusalRequest(Guid MemberUserId, string Reason,
+        string ConflictDeclarationEvidenceReference, string RecusalEvidenceReference,
+        string AccountingOfficerAuthorityEvidenceReference, string IdempotencyKey);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
     public record ScoreBidRequest(decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
     public record AwardTenderRequest(Guid WinningVendorId, string Justification);
@@ -512,6 +524,44 @@ namespace ApexERP.API.Controllers
                 return Ok(fc);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/procurement-file-register")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementFileRegister(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetProcurementFileRegisterAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-files")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposeProcurementFile(Guid id, ProposeProcurementFileRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposeProcurementFileAsync(CompanyId, id,
+                    req.DocumentType, req.DocumentReference, req.Title, req.VersionNumber, req.Sha256,
+                    req.DocumentDate, req.Confidentiality, req.RetentionScheduleReference,
+                    req.StorageEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-files/{proposalEventId}/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementFile(Guid id, Guid proposalEventId,
+            ReviewProcurementFileRequest req, CancellationToken ct)
+        {
+            if (req.ProposalEventId != proposalEventId)
+                return BadRequest(new { error = "The route proposal ID and request proposal ID must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewProcurementFileAsync(CompanyId, id,
+                    proposalEventId, req.Accepted, req.ReviewReason, req.ReviewerAuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("fund-centres/{id}/utilization")]
@@ -1212,6 +1262,36 @@ namespace ApexERP.API.Controllers
                 return Ok(await _procurementLifecycle.RecordEvaluationCommitteeAppointmentAsync(CompanyId, id,
                     req.AppointmentReference, req.AppointmentDocumentSha256, req.AppointmentDate,
                     req.AppointingOfficerAuthorityEvidenceReference, req.Members, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-committee/amendment")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> AmendEvaluationCommitteeAppointment(Guid id,
+            AmendEvaluationCommitteeAppointmentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.AmendEvaluationCommitteeAppointmentAsync(CompanyId, id,
+                    req.SupersedesAppointmentEventId, req.AmendmentReason, req.AppointmentReference,
+                    req.AppointmentDocumentSha256, req.AppointmentDate,
+                    req.AppointingOfficerAuthorityEvidenceReference, req.Members, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-committee/recusal")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordEvaluationCommitteeMemberRecusal(Guid id,
+            RecordEvaluationCommitteeMemberRecusalRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(CompanyId, id,
+                    req.MemberUserId, req.Reason, req.ConflictDeclarationEvidenceReference,
+                    req.RecusalEvidenceReference, req.AccountingOfficerAuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }

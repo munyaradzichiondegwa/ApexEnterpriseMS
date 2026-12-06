@@ -75,6 +75,8 @@ namespace ApexERP.Tests
             var subProgram = await service.CreateFundCentreAsync(companyId, "SUB-01", "Primary Sub-Programme",
                 FundCentreLevel.SubProgram, program.Id, 2026, 0m, 0m);
 
+
+
             Assert.Equal(FundCentreLevel.Vote, vote.Level);
             Assert.Equal(FundCentreLevel.Program, program.Level);
             Assert.Equal(FundCentreLevel.SubProgram, subProgram.Level);
@@ -354,7 +356,10 @@ namespace ApexERP.Tests
             var submitterId = Guid.NewGuid();
             var approverId = Guid.NewGuid();
             var financialMemberId = Guid.NewGuid();
+            var replacementFinancialId = Guid.NewGuid();
             var legalMemberId = Guid.NewGuid();
+            var commercialMemberId = Guid.NewGuid();
+            var conflictedMemberId = Guid.NewGuid();
             var accountingOfficerId = Guid.NewGuid();
             await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
@@ -376,7 +381,10 @@ namespace ApexERP.Tests
                     new User { Id = submitterId, CompanyId = companyId, Email = "submitter@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = approverId, CompanyId = companyId, Email = "approver@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = financialMemberId, CompanyId = companyId, Email = "finance-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = replacementFinancialId, CompanyId = companyId, Email = "replacement-finance@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = legalMemberId, CompanyId = companyId, Email = "legal-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = commercialMemberId, CompanyId = companyId, Email = "commercial-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = conflictedMemberId, CompanyId = companyId, Email = "conflicted-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
                     new User { Id = accountingOfficerId, CompanyId = companyId, Email = "accounting-officer@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true });
                 seed.ApprovalChains.Add(new ApprovalChain
                 {
@@ -506,7 +514,11 @@ namespace ApexERP.Tests
                 new ProcurementEvaluationCommitteeMember(financialMemberId, "Financial Officer", "Financial Officer", "Financial",
                     false, true, false, true, false, false, "COI/FIN/001", null, "APPOINT/FIN/001"),
                 new ProcurementEvaluationCommitteeMember(legalMemberId, "Legal Specialist", "Legal Specialist", "Legal",
-                    false, true, false, false, true, false, "COI/LEGAL/001", null, "APPOINT/LEGAL/001")
+                    false, true, false, false, true, false, "COI/LEGAL/001", null, "APPOINT/LEGAL/001"),
+                new ProcurementEvaluationCommitteeMember(commercialMemberId, "Commercial Specialist", "Commercial Specialist", "Commercial",
+                    false, true, false, false, true, false, "COI/COMM/001", null, "APPOINT/COMM/001"),
+                new ProcurementEvaluationCommitteeMember(conflictedMemberId, "Conflicted Procurement Adviser", "Technical Adviser", "Technical",
+                    false, false, false, false, false, true, "COI/DECLARED/001", "RECUSAL/DECLARED/001", "APPOINT/DECLARED/001")
             };
             var incompleteCommittee = committeeMembers.Take(3).ToArray();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -524,6 +536,13 @@ namespace ApexERP.Tests
                 committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
                     "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
                     "AO-DELEGATION/001", committeeMembers, approverId, "committee-appointing-member"));
+            var conflictedPmuRoster = committeeMembers.Select(x => x.UserId == submitterId
+                ? x with { ConflictDeclared = true, RecusalEvidenceReference = "RECUSAL/PMU/001" }
+                : x).ToArray();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/001", conflictedPmuRoster, accountingOfficerId, "committee-pmu-conflict"));
             var conflictedVotingRoster = committeeMembers.Select(x => x.UserId == legalMemberId
                 ? x with { ConflictDeclared = true, RecusalEvidenceReference = null }
                 : x).ToArray();
@@ -531,6 +550,7 @@ namespace ApexERP.Tests
                 committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
                     "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
                     "AO-DELEGATION/001", conflictedVotingRoster, accountingOfficerId, "committee-conflict"));
+
             var committeeAppointment = await committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(
                 companyId, tenderId, "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
                 "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
@@ -539,10 +559,80 @@ namespace ApexERP.Tests
                 "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
             Assert.Equal(committeeAppointment.Id, committeeAppointmentReplay.Id);
             Assert.Equal("ProcurementEvaluationCommitteeAppointed", committeeAppointment.EventType);
+            Assert.True(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, conflictedMemberId));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(companyId, tenderId,
+                    legalMemberId, "A committee member cannot independently make the accounting-officer recusal decision",
+                    "COI/LEGAL/POST-APPT-001", "RECUSAL/LEGAL/001", "AO-DELEGATION/RECUSAL-001",
+                    approverId, "committee-member-attempted-recusal"));
+            var financialRecusal = await committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(
+                companyId, tenderId, financialMemberId, "Declared financial interest after appointment",
+                "COI/FIN/POST-APPT-001", "RECUSAL/FIN/001", "AO-DELEGATION/RECUSAL-001",
+                accountingOfficerId, "committee-financial-recusal-001");
+            var financialRecusalReplay = await committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(
+                companyId, tenderId, financialMemberId, "Declared financial interest after appointment",
+                "COI/FIN/POST-APPT-001", "RECUSAL/FIN/001", "AO-DELEGATION/RECUSAL-001",
+                accountingOfficerId, "committee-financial-recusal-001");
+            Assert.Equal(financialRecusal.Id, financialRecusalReplay.Id);
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, financialMemberId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(companyId, tenderId,
+                    financialMemberId, "Self-recusal is not independent", "COI/SELF/001", "RECUSAL/SELF/001",
+                    "AO-DELEGATION/RECUSAL-001", financialMemberId, "committee-self-recusal"));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    committeeAppointment.Id, "Attempt to reinstate a recused member",
+                    "AO-APPT-REJECTED", new string('b', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/002", committeeMembers, accountingOfficerId, "committee-reinstate-recused"));
+            var amendedCommitteeMembers = committeeMembers.Where(x => x.UserId != conflictedMemberId)
+                .Select(x => x.UserId == financialMemberId
+                    ? new ProcurementEvaluationCommitteeMember(replacementFinancialId, "Replacement Financial Officer",
+                        "Financial Officer", "Financial", false, true, false, true, false, false,
+                        "COI/FIN/002", null, "APPOINT/FIN/002")
+                    : x).ToArray();
+            var reinstatedDeclaredConflictRoster = amendedCommitteeMembers.Append(
+                committeeMembers.Single(x => x.UserId == conflictedMemberId) with
+                { ConflictDeclared = false, HasVotingRights = true, RecusalEvidenceReference = null }).ToArray();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    committeeAppointment.Id, "Attempt to reinstate a member with an existing conflict declaration",
+                    "AO-APPT-REJECTED-CONFLICT", new string('e', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/REJECTED", reinstatedDeclaredConflictRoster,
+                    accountingOfficerId, "committee-reinstate-declared-conflict"));
+            var committeeAmendment = await committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, committeeAppointment.Id, "Replace recused financial officer before evaluation",
+                "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
+                "AO-DELEGATION/002", amendedCommitteeMembers, accountingOfficerId, "committee-amendment-001");
+            var committeeAmendmentReplay = await committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, committeeAppointment.Id, "Replace recused financial officer before evaluation",
+                "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
+                "AO-DELEGATION/002", amendedCommitteeMembers, accountingOfficerId, "committee-amendment-001");
+            Assert.Equal(committeeAmendment.Id, committeeAmendmentReplay.Id);
+            Assert.Equal("ProcurementEvaluationCommitteeAppointmentAmended", committeeAmendment.EventType);
+            Assert.True(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, financialMemberId));
+            Assert.True(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, replacementFinancialId));
+            var commercialCommitteeUser = await ctx.Users.SingleAsync(x => x.Id == commercialMemberId);
+            commercialCommitteeUser.IsActive = false;
+            await ctx.SaveChangesAsync();
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
+            commercialCommitteeUser.IsActive = true;
+            await ctx.SaveChangesAsync();
+            Assert.True(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    committeeAppointment.Id, "Stale appointment must be rejected",
+                    "AO-APPT-003", new string('c', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/003", amendedCommitteeMembers, accountingOfficerId, "committee-amendment-stale"));
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
-                    "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
-                    "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-duplicate"));
+                    "AO-APPT-003", new string('c', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/003", amendedCommitteeMembers, accountingOfficerId, "committee-appointment-duplicate"));
             await using (var unauthorisedScorerContext = db.NewContext(companyId, accountingOfficerId))
             {
                 var unauthorisedScorer = new TenderService(unauthorisedScorerContext,
@@ -562,6 +652,33 @@ namespace ApexERP.Tests
             Assert.Equal(2, Assert.Single(openedList).BidCount);
             var evaluation = await service.BeginEvaluationAsync(companyId, tenderId);
             Assert.Equal(TenderStatus.Evaluation, evaluation.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    committeeAmendment.Id, "Amendment after evaluation is blocked",
+                    "AO-APPT-004", new string('d', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/004", amendedCommitteeMembers, accountingOfficerId, "committee-amendment-after-evaluation"));
+            var committeeAmendmentAfterEvaluation = await committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, committeeAppointment.Id, "Replace recused financial officer before evaluation",
+                "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
+                "AO-DELEGATION/002", amendedCommitteeMembers, accountingOfficerId, "committee-amendment-001");
+            Assert.Equal(committeeAmendment.Id, committeeAmendmentAfterEvaluation.Id);
+            var legalRecusal = await committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(
+                companyId, tenderId, legalMemberId, "Conflict identified during evaluation",
+                "COI/LEGAL/POST-APPT-001", "RECUSAL/LEGAL/001", "AO-DELEGATION/RECUSAL-002",
+                accountingOfficerId, "committee-legal-recusal-001");
+            var legalRecusalReplay = await committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(
+                companyId, tenderId, legalMemberId, "Conflict identified during evaluation",
+                "COI/LEGAL/POST-APPT-001", "RECUSAL/LEGAL/001", "AO-DELEGATION/RECUSAL-002",
+                accountingOfficerId, "committee-legal-recusal-001");
+            Assert.Equal(legalRecusal.Id, legalRecusalReplay.Id);
+            Assert.True(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, legalMemberId));
+            await using (var recusedScorerContext = db.NewContext(companyId, legalMemberId))
+            {
+                var recusedScorer = new TenderService(recusedScorerContext, new ApprovalChainService(recusedScorerContext));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    recusedScorer.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.4m, 0.4m, 0.2m));
+            }
             var committeeAppointmentAfterEvaluation = await committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(
                 companyId, tenderId, "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
                 "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
@@ -5047,6 +5164,103 @@ namespace ApexERP.Tests
                 .Where(x => x.CommitmentId == commitmentId).ToListAsync(), x => x.EventType == "Adjusted");
         }
 
+
+
+        [PostgresFact]
+        public async Task Procurement_file_register_is_versioned_immutable_and_maker_checker_controlled()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var tenderId = Guid.NewGuid();
+            var roleId = Guid.NewGuid();
+            var proposerId = Guid.NewGuid();
+            var reviewerId = Guid.NewGuid();
+            var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+            await using (var seed = db.NewContext(companyId, proposerId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Section 69 Procurement MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Roles.Add(new Role
+                {
+                    Id = roleId, CompanyId = companyId, Name = "Procurement Records Officer",
+                    PermissionsJson = "[]"
+                });
+                seed.Users.AddRange(
+                    new User { Id = proposerId, CompanyId = companyId, Email = "records-proposer@test.local",
+                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = reviewerId, CompanyId = companyId, Email = "records-reviewer@test.local",
+                        PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
+                seed.TenderNotices.Add(new TenderNotice
+                {
+                    Id = tenderId, CompanyId = companyId, TenderNo = "TND-2026-SEC69",
+                    Title = "Section 69 file register acceptance", SubmissionDeadline = DateTime.UtcNow.AddDays(10),
+                    Status = TenderStatus.Open, CreatedBy = proposerId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, proposerId);
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            var first = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                "BiddingDocument", "TND-2026-SEC69/BD-001", "Issued bidding document", 1,
+                new string('a', 64), today, "CommercialInConfidence",
+                "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001",
+                proposerId, "sec69-file-v1");
+            var firstReplay = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                "BiddingDocument", "TND-2026-SEC69/BD-001", "Issued bidding document", 1,
+                new string('a', 64), today, "CommercialInConfidence",
+                "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001",
+                proposerId, "sec69-file-v1");
+            Assert.Equal(first.ProposalEventId, firstReplay.ProposalEventId);
+            Assert.Equal("PendingReview", first.Status);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.ReviewProcurementFileAsync(companyId, tenderId, first.ProposalEventId,
+                    true, "I prepared this document registration", "AUTH/RECORDS/REVIEW",
+                    proposerId, "sec69-file-self-review"));
+
+            var accepted = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                first.ProposalEventId, true, "Digest and repository evidence checked",
+                "AUTH/RECORDS/REVIEW-001", reviewerId, "sec69-file-review-v1");
+            var acceptedReplay = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                first.ProposalEventId, true, "Digest and repository evidence checked",
+                "AUTH/RECORDS/REVIEW-001", reviewerId, "sec69-file-review-v1");
+            Assert.Equal("Accepted", accepted.Status);
+            Assert.Equal(accepted.ProposalEventId, acceptedReplay.ProposalEventId);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.ReviewProcurementFileAsync(companyId, tenderId, first.ProposalEventId,
+                    false, "Attempt to reverse acceptance", "AUTH/RECORDS/REVIEW-002",
+                    proposerId, "sec69-file-conflicting-review"));
+
+            var second = await lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                "BiddingDocument", "TND-2026-SEC69/BD-001", "Revised issued bidding document", 2,
+                new string('b', 64), today, "CommercialInConfidence",
+                "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001-V2",
+                proposerId, "sec69-file-v2");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                    "BiddingDocument", "TND-2026-SEC69/BD-001", "Skipped version", 4,
+                    new string('c', 64), today, "CommercialInConfidence",
+                    "RETENTION-SCHEDULE/PROCUREMENT/2026", "DMS/OBJECT/BD-001-V4",
+                    proposerId, "sec69-file-v4"));
+            var secondReview = await lifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                second.ProposalEventId, true, "Revised version verified",
+                "AUTH/RECORDS/REVIEW-003", reviewerId, "sec69-file-review-v2");
+            Assert.Equal("Accepted", secondReview.Status);
+
+            var register = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
+            Assert.Equal(2, register.Count);
+            Assert.Equal(new[] { 1, 2 }, register.OrderBy(x => x.VersionNumber).Select(x => x.VersionNumber));
+            Assert.All(register, x => Assert.Equal("Accepted", x.Status));
+            var events = await lifecycle.GetEventsAsync(companyId, tenderId);
+            Assert.Equal(4, events.Count(x => x.EventType == "ProcurementFileProposed" ||
+                x.EventType == "ProcurementFileReviewed"));
+            Assert.All(events.Where(x => x.EventType.StartsWith("ProcurementFile", StringComparison.Ordinal)),
+                x => Assert.Equal(64, x.EventHash.Length));
+        }
 
     }
 }

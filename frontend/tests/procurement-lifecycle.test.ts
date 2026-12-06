@@ -7,14 +7,36 @@ import {
 
 describe("procurement lifecycle action definitions", () => {
   it("exposes every implemented lifecycle command", () => {
-    expect(Object.keys(procurementLifecycleActions)).toEqual([
-      "proposedAward", "evaluationCommitteeAppointment", "pmuEvaluationRoute", "openingMinutesRequest", "fulfilOpeningMinutesRequest", "informationRequest", "informationDetermination", "informationResponse",
-      "challenge", "challengeDetermination", "liftChallengeHold", "contractDraft",
-      "performanceSecurity", "executeContract", "awardPublication", "publicationReview",
-      "proposeContractAmendment", "reviewContractAmendment", "executeContractAmendment",
-      "proposeContractPurchaseOrderLink", "reviewContractPurchaseOrderLink",
-      "proposePurchaseOrderChangeOrder", "reviewPurchaseOrderChangeOrder", "executePurchaseOrderChangeOrder",
-    ]);
+    expect(Object.keys(procurementLifecycleActions).sort()).toEqual([
+      "awardPublication",
+      "challenge",
+      "challengeDetermination",
+      "contractDraft",
+      "evaluationCommitteeAmendment",
+      "evaluationCommitteeAppointment",
+      "evaluationCommitteeRecusal",
+      "executeContract",
+      "executeContractAmendment",
+      "executePurchaseOrderChangeOrder",
+      "fulfilOpeningMinutesRequest",
+      "informationDetermination",
+      "informationRequest",
+      "informationResponse",
+      "liftChallengeHold",
+      "openingMinutesRequest",
+      "performanceSecurity",
+      "pmuEvaluationRoute",
+      "procurementFileRegistration",
+      "proposeContractAmendment",
+      "proposeContractPurchaseOrderLink",
+      "proposePurchaseOrderChangeOrder",
+      "proposedAward",
+      "publicationReview",
+      "reviewContractAmendment",
+      "reviewContractPurchaseOrderLink",
+      "reviewProcurementFile",
+      "reviewPurchaseOrderChangeOrder",
+    ].sort());;
   });
 
   it("binds event-dependent commands to the correct immutable event type", () => {
@@ -39,6 +61,8 @@ describe("procurement lifecycle action definitions", () => {
   it("does not require a related event for initial lifecycle commands", () => {
     expect(getLifecycleActionSourceEventType("proposedAward")).toBeNull();
     expect(getLifecycleActionSourceEventType("evaluationCommitteeAppointment")).toBeNull();
+    expect(getLifecycleActionSourceEventType("evaluationCommitteeAmendment")).toBeNull();
+    expect(getLifecycleActionSourceEventType("evaluationCommitteeRecusal")).toBeNull();
     expect(getLifecycleActionSourceEventType("pmuEvaluationRoute")).toBeNull();
     expect(getLifecycleActionSourceEventType("openingMinutesRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("informationRequest")).toBeNull();
