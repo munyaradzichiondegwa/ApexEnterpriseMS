@@ -5419,7 +5419,7 @@ namespace ApexERP.Tests
             await calendar.Create2026DraftAsync(companyId, issuerId);
             await calendar.ApproveAsync(companyId, 2026, 1, reviewerId);
             var lifecycle = new ProcurementLifecycleService(ctx, calendar,
-                utcNow: () => new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc));
+                utcNow: () => new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc));
 
             var notice = await lifecycle.IssuePrequalificationNoticeAsync(companyId, tenderIdValue,
                 new DateOnly(2026, 11, 27), "PREQUAL-NOTICE-001", "CRITERIA/V1",
@@ -5454,6 +5454,13 @@ namespace ApexERP.Tests
                 lifecycle.DeterminePrequalificationApplicationAsync(companyId, tenderIdValue,
                     application.Id, true, "Self-review must fail", "AUTH/PREQUAL/001",
                     applicantRecorderId, "prequal-self-review"));
+
+            var beforeDeadlineLifecycle = new ProcurementLifecycleService(ctx, calendar,
+                utcNow: () => new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                beforeDeadlineLifecycle.DeterminePrequalificationApplicationAsync(companyId, tenderIdValue,
+                    application.Id, true, "Decision before application window closed",
+                    "AUTH/PREQUAL/REVIEW-EARLY", reviewerId, "prequal-decision-early"));
 
             var decision = await lifecycle.DeterminePrequalificationApplicationAsync(companyId, tenderIdValue,
                 application.Id, true, "Eligibility evidence independently checked against published criteria.",
