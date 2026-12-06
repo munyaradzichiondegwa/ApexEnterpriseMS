@@ -101,7 +101,7 @@ namespace ApexERP.API.Controllers
         IReadOnlyList<Guid> PmuEvaluationMemberUserIds, string IdempotencyKey);
     public record ProposeProcurementFileRequest(string DocumentType, string DocumentReference,
         string Title, int VersionNumber, string Sha256, DateOnly DocumentDate, string Confidentiality,
-        string RetentionScheduleReference, string StorageEvidenceReference, string IdempotencyKey);
+        string RetentionScheduleReference, string StorageEvidenceReference, string StorageProviderCode, string IdempotencyKey);
     public record ReviewProcurementFileRequest(Guid ProposalEventId, bool Accepted,
         string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
@@ -1267,7 +1267,7 @@ namespace ApexERP.API.Controllers
                 return Ok(await _procurementLifecycle.ProposeProcurementFileAsync(CompanyId, id,
                     req.DocumentType, req.DocumentReference, req.Title, req.VersionNumber, req.Sha256,
                     req.DocumentDate, req.Confidentiality, req.RetentionScheduleReference,
-                    req.StorageEvidenceReference, UserId, req.IdempotencyKey, ct));
+                    req.StorageEvidenceReference, UserId, req.IdempotencyKey, ct, req.StorageProviderCode));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
