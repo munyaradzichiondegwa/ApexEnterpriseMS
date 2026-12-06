@@ -3456,6 +3456,8 @@ namespace ApexERP.Application.Services
             return await _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{fundCentreId:N}", token);
+                // Serialise commitment creation with PO cancellation and commitment adjustments.
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
                 var fundCentre = await _db.FundCentres.FirstOrDefaultAsync(f => f.Id == fundCentreId && f.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Fund centre not found.");
                 if (fundCentre.IsClosed) throw new InvalidOperationException("A closed fund centre cannot accept new commitments.");
