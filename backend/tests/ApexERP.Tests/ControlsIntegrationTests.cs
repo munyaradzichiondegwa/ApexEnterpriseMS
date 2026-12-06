@@ -382,8 +382,12 @@ namespace ApexERP.Tests
                 tombstone.Description = "DISPOSED:2026-12-06T12:00:00Z:Approved disposal test";
                 await disposalContext.SaveChangesAsync();
             }
-            await Assert.ThrowsAsync<EvidenceDisposedException>(() =>
-                evidence.DownloadAsync(companyA, disposed.Id, Approver));
+            await using (var disposedReadContext = db.NewContext(companyA, Approver))
+            {
+                var disposedEvidenceService = new EvidenceService(disposedReadContext, new AuditService(disposedReadContext));
+                await Assert.ThrowsAsync<EvidenceDisposedException>(() =>
+                    disposedEvidenceService.DownloadAsync(companyA, disposed.Id, Approver));
+            }
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 evidence.AttachAsync(companyA, nameof(ControlException), ownTarget.Id,
                     "forged-tombstone.pdf", "application/pdf", disposedBytes,
