@@ -4616,9 +4616,15 @@ namespace ApexERP.Tests
                 commitmentId = commitment.Id;
                 await service.RealiseCommitmentAsync(companyId, commitmentId, 25m,
                     CancellationToken.None, "AP:PO-CANCEL-PARTIAL");
+                var purchaseOrder = await apply.PurchaseOrders.SingleAsync(x => x.Id == poId);
+                purchaseOrder.Status = PurchaseOrderStatus.Cancelled;
+                await apply.SaveChangesAsync();
                 await service.CancelCommitmentForPoAsync(companyId, poId);
                 await service.CancelCommitmentForPoAsync(companyId, poId);
 
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.CommitAsync(companyId, fundCentreId, poId, 100m,
+                        false, null, actorId));
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     service.AdjustCommitmentAsync(companyId, commitmentId, -1m,
                         "Post-cancellation adjustment", "AUTH:PO-CANCEL-01",
