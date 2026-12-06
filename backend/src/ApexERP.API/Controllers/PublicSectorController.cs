@@ -83,7 +83,11 @@ namespace ApexERP.API.Controllers
     public record SubmitBudgetOverrideApprovalRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, string Reason);
     public record CreateTenderRequest(string Title, string? Specifications, DateTime SubmissionDeadline,
         DateOnly GazettePublicationDate, string ProcurementScope, DateTime OpeningDateTime,
-        string OpeningLocation, string BiddingDocumentsOpeningClauseReference);
+        string OpeningLocation, string BiddingDocumentsOpeningClauseReference,
+        string ProcurementCategory, decimal EstimatedPrice, string EstimateCurrency,
+        decimal EstimateToUsdRate, bool EstimateNetOfTaxesAndDuties,
+        bool EstimateIncludesOptionsAndRenewals, string EstimateBasisEvidenceReference,
+        string? FxRateSourceReference, DateOnly? FxRateEffectiveDate);
     public record CreateProcurementCalendarDraftRequest(int Year, int Version, string SourceReference,
         string SourceUrl, bool CompletenessAttested, IReadOnlyList<ZimbabwePublicHoliday> Holidays);
     public record CalculatePrequalificationDeadlineRequest(DateOnly GazettePublicationDate);
@@ -1169,7 +1173,10 @@ namespace ApexERP.API.Controllers
                 var openingAtZimbabweTime = new DateTimeOffset(localOpening, TimeSpan.FromHours(2));
                 return Ok(await _tender.CreateRegulatedTenderAsync(CompanyId, req.Title, req.Specifications,
                     req.GazettePublicationDate, req.ProcurementScope, closingAtZimbabweTime,
-                    openingAtZimbabweTime, req.OpeningLocation, req.BiddingDocumentsOpeningClauseReference, UserId));
+                    openingAtZimbabweTime, req.OpeningLocation, req.BiddingDocumentsOpeningClauseReference,
+                    req.ProcurementCategory, req.EstimatedPrice, req.EstimateCurrency, req.EstimateToUsdRate,
+                    req.EstimateNetOfTaxesAndDuties, req.EstimateIncludesOptionsAndRenewals,
+                    req.EstimateBasisEvidenceReference, req.FxRateSourceReference, req.FxRateEffectiveDate, UserId));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
