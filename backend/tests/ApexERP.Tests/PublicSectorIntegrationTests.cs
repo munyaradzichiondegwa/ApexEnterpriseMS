@@ -398,7 +398,7 @@ namespace ApexERP.Tests
                     "S.I. 5 of 2018 regulation 19; PPDPA Act section 46; S.I. 5 of 2018 regulation 27",
                     DateTime.UtcNow, submitterId, "Goods", 15_000m, "USD", 1m, 15_000m,
                     true, true, true, true, "ESTIMATE/GOODS-15000", null, null, 10_000m, true,
-                    "S.I. 5 of 2018 regulation 10(2) and (7); PRAZ Procurement Manual Module 6");
+                    "S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9); PRAZ Procurement Manual Module 6");
                 seed.CompanySettings.Add(new CompanySetting
                 {
                     CompanyId = companyId, Key = $"procurement.tender.schedule:{tenderId:N}",
@@ -733,7 +733,7 @@ namespace ApexERP.Tests
                     "S.I. 5 of 2018 regulation 19; PPDPA Act sections 17-18",
                     DateTime.UtcNow, creatorId, "Goods", 9_000m, "USD", 1m, 9_000m,
                     true, true, true, true, "ESTIMATE/GOODS-9000", null, null, 10_000m, false,
-                    "S.I. 5 of 2018 regulation 10(2) and (7); PRAZ Procurement Manual Module 6");
+                    "S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9); PRAZ Procurement Manual Module 6");
                 seed.CompanySettings.AddRange(
                     new CompanySetting
                     {
