@@ -510,7 +510,9 @@ namespace ApexERP.Tests
                 new ProcurementEvaluationCommitteeMember(financialMemberId, "Financial Officer", "Financial Officer", "Financial",
                     false, true, false, true, false, false, "COI/FIN/001", null, "APPOINT/FIN/001"),
                 new ProcurementEvaluationCommitteeMember(legalMemberId, "Legal Specialist", "Legal Specialist", "Legal",
-                    false, true, false, false, true, false, "COI/LEGAL/001", null, "APPOINT/LEGAL/001")
+                    false, true, false, false, true, false, "COI/LEGAL/001", null, "APPOINT/LEGAL/001"),
+                new ProcurementEvaluationCommitteeMember(commercialMemberId, "Commercial Specialist", "Commercial Specialist", "Commercial",
+                    false, true, false, false, true, false, "COI/COMM/001", null, "APPOINT/COMM/001")
             };
             var incompleteCommittee = committeeMembers.Take(3).ToArray();
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
