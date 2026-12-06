@@ -771,10 +771,12 @@ namespace ApexERP.Application.Services
                     "Award approval requires a current, independently accepted, retained and non-held EvaluationReport in the tender's Section 69 procurement file register.");
             foreach (var report in evaluationReports)
             {
-                if (!await _procurementLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
-                    companyId, tenderNoticeId, report.ProposalEventId, report.Sha256, ct))
+                var attestationStatus = await _procurementLifecycle.GetEvaluationReportAttestationStatusAsync(
+                    companyId, tenderNoticeId, report.ProposalEventId, report.Sha256, ct);
+                if (!attestationStatus.Accepted || !attestationStatus.SnapshotCurrent)
                     throw new InvalidOperationException(
-                        "Award approval requires an independently accepted structured evaluation-report attestation reconciled to every current eligible bid, the locked criteria weights and the recommended ranking.");
+                        "Award approval requires a current, independently accepted structured evaluation-report attestation. " +
+                        (attestationStatus.FailureReason ?? "The attestation is not accepted or current."));
             }
         }
 
