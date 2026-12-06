@@ -27,6 +27,10 @@ public sealed record ProposedAwardNoticeResult(
 public sealed record ProcurementAwardPublicationMonitoringResult(
     int Raised, int AlreadyTracked, int Overdue, int Late);
 
+public sealed record ProcurementFileRegisterResult(Guid ProposalEventId, string DocumentType,
+    string DocumentReference, string Title, int VersionNumber, string Sha256, string Confidentiality,
+    string Status, Guid SubmittedBy, Guid? ReviewedBy);
+
 public sealed record ProcurementEvaluationCommitteeMember(
     Guid UserId, string FullName, string Role, string ExpertiseArea,
     bool IsPmuAdviser, bool HasVotingRights, bool IsRequirementsOrTechnicalSpecificationsExpert,
@@ -3152,6 +3156,149 @@ public sealed class ProcurementLifecycleService
         return new DateTime(utc.Ticks - (utc.Ticks % 10), DateTimeKind.Utc);
     }
 
+    public async Task<ProcurementFileRegisterResult> ProposeProcurementFileAsync(
+        Guid companyId, Guid tenderNoticeId, string documentType, string documentReference,
+        string title, int versionNumber, string sha256, DateOnly documentDate,
+        string confidentiality, string retentionScheduleReference, string storageEvidenceReference,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        var allowedTypes = new[] { "ProcurementPlan", "Specifications", "BiddingDocument", "Clarification",
+            "BidSubmission", "BidOpeningRecord", "EvaluationReport", "ConflictDeclaration",
+            "AwardDecision", "Notice", "Contract", "ContractAmendment", "PerformanceSecurity",
+            "Challenge", "Correspondence", "Other" };
+        var allowedConfidentiality = new[] { "Public", "CommercialInConfidence", "Confidential", "HighlyConfidential" };
+        if (string.IsNullOrWhiteSpace(documentType) || !allowedTypes.Contains(documentType.Trim(), StringComparer.Ordinal) ||
+            string.IsNullOrWhiteSpace(documentReference) || string.IsNullOrWhiteSpace(title) ||
+            versionNumber < 1 || !IsSha256(sha256) || documentDate == default ||
+            documentDate > DateOnly.FromDateTime(_utcNow().AddHours(2)) ||
+            string.IsNullOrWhiteSpace(confidentiality) || !allowedConfidentiality.Contains(confidentiality.Trim(), StringComparer.Ordinal) ||
+            string.IsNullOrWhiteSpace(retentionScheduleReference) || string.IsNullOrWhiteSpace(storageEvidenceReference) ||
+            actorId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A supported document type, reference, title, positive version, SHA-256 digest, valid document date, confidentiality classification, retention-schedule reference, storage evidence, actor and idempotency key are required.");
+
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            if (!await _db.TenderNotices.AnyAsync(x => x.CompanyId == companyId && x.Id == tenderNoticeId, token))
+                throw new InvalidOperationException("Tender notice not found.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The procurement-file submitter must be an active user of the procuring company.");
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var payload = new ProcurementFileProposalPayload(1, documentType.Trim(), documentReference.Trim(),
+                title.Trim(), versionNumber, sha256.ToLowerInvariant(), documentDate, confidentiality.Trim(),
+                retentionScheduleReference.Trim(), storageEvidenceReference.Trim());
+            var priorByKey = events.SingleOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (priorByKey != null)
+            {
+                if (priorByKey.EventType != "ProcurementFileProposed" || priorByKey.ActorId != actorId ||
+                    priorByKey.PayloadJson != JsonSerializer.Serialize(payload, JsonOptions))
+                    throw new InvalidOperationException("The idempotency key conflicts with an existing procurement-file registration.");
+                var priorReview = events.SingleOrDefault(x => x.EventType == "ProcurementFileReviewed" &&
+                    JsonSerializer.Deserialize<ProcurementFileReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == priorByKey.Id);
+                var priorDecision = priorReview == null ? null :
+                    JsonSerializer.Deserialize<ProcurementFileReviewPayload>(priorReview.PayloadJson, JsonOptions);
+                return new ProcurementFileRegisterResult(priorByKey.Id, payload.DocumentType, payload.DocumentReference,
+                    payload.Title, payload.VersionNumber, payload.Sha256, payload.Confidentiality,
+                    priorDecision == null ? "PendingReview" : priorDecision.Accepted ? "Accepted" : "Rejected",
+                    priorByKey.ActorId, priorReview?.ActorId);
+            }
+            var proposals = events.Where(x => x.EventType == "ProcurementFileProposed")
+                .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ProcurementFileProposalPayload>(x.PayloadJson, JsonOptions)))
+                .Where(x => x.Payload != null && string.Equals(x.Payload.DocumentReference, documentReference.Trim(), StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var currentVersion = proposals.Where(x => events.Any(r => r.EventType == "ProcurementFileReviewed" &&
+                    JsonSerializer.Deserialize<ProcurementFileReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id &&
+                    JsonSerializer.Deserialize<ProcurementFileReviewPayload>(r.PayloadJson, JsonOptions)?.Accepted == true))
+                .Select(x => x.Payload!.VersionNumber).DefaultIfEmpty(0).Max();
+            if (versionNumber != currentVersion + 1)
+                throw new InvalidOperationException("A new file version must be the next sequential version after the latest independently accepted version.");
+            if (proposals.Any(x => !events.Any(r => r.EventType == "ProcurementFileReviewed" &&
+                    JsonSerializer.Deserialize<ProcurementFileReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id)))
+                throw new InvalidOperationException("An earlier file registration is still awaiting independent review.");
+            _audit.Record(companyId, actorId, "Procurement.FileRegistrationProposed", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { payload.DocumentType, payload.DocumentReference, payload.VersionNumber, payload.Sha256 });
+            var proposal = await AppendEventAsync(companyId, tenderNoticeId, "ProcurementFileProposed",
+                payload, actorId, idempotencyKey, token);
+            return new ProcurementFileRegisterResult(proposal.Id, documentType.Trim(), documentReference.Trim(),
+                title.Trim(), versionNumber, sha256.ToLowerInvariant(), confidentiality.Trim(),
+                "PendingReview", proposal.ActorId, null);
+        }, ct);
+    }
+
+    public async Task<ProcurementFileRegisterResult> ReviewProcurementFileAsync(
+        Guid companyId, Guid tenderNoticeId, Guid proposalEventId, bool accepted,
+        string reviewReason, string reviewerAuthorityEvidenceReference, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (proposalEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
+            string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) || actorId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The file proposal, reasoned determination, reviewer authority evidence, actor and idempotency key are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The procurement-file reviewer must be an active user of the procuring company.");
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var proposal = events.SingleOrDefault(x => x.Id == proposalEventId && x.EventType == "ProcurementFileProposed")
+                ?? throw new InvalidOperationException("The procurement-file proposal was not found for this tender.");
+            var payload = JsonSerializer.Deserialize<ProcurementFileProposalPayload>(proposal.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The procurement-file proposal payload is invalid.");
+            if (proposal.ActorId == actorId)
+                throw new InvalidOperationException("The file proposer cannot independently review their own registration.");
+            var existingReview = events.SingleOrDefault(x => x.EventType == "ProcurementFileReviewed" &&
+                JsonSerializer.Deserialize<ProcurementFileReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
+            var reviewPayload = new ProcurementFileReviewPayload(1, proposalEventId, accepted,
+                reviewReason.Trim(), reviewerAuthorityEvidenceReference.Trim());
+            if (existingReview != null)
+            {
+                var existing = JsonSerializer.Deserialize<ProcurementFileReviewPayload>(existingReview.PayloadJson, JsonOptions)!;
+                if (existingReview.ActorId != actorId || existing.Accepted != accepted ||
+                    existing.ReviewReason != reviewPayload.ReviewReason ||
+                    existing.ReviewerAuthorityEvidenceReference != reviewPayload.ReviewerAuthorityEvidenceReference ||
+                    existingReview.IdempotencyKey != idempotencyKey)
+                    throw new InvalidOperationException("This procurement-file proposal already has a conflicting independent determination.");
+                return new ProcurementFileRegisterResult(proposal.Id, payload.DocumentType, payload.DocumentReference,
+                    payload.Title, payload.VersionNumber, payload.Sha256, payload.Confidentiality,
+                    accepted ? "Accepted" : "Rejected", proposal.ActorId, existingReview.ActorId);
+            }
+            var competingReview = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (competingReview != null)
+                throw new InvalidOperationException("The idempotency key is already used by another procurement lifecycle event.");
+            _audit.Record(companyId, actorId, "Procurement.FileRegistrationReviewed", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { proposalEventId, accepted, payload.DocumentReference, payload.VersionNumber });
+            await AppendEventAsync(companyId, tenderNoticeId, "ProcurementFileReviewed",
+                reviewPayload, actorId, idempotencyKey, token);
+            return new ProcurementFileRegisterResult(proposal.Id, payload.DocumentType, payload.DocumentReference,
+                payload.Title, payload.VersionNumber, payload.Sha256, payload.Confidentiality,
+                accepted ? "Accepted" : "Rejected", proposal.ActorId, actorId);
+        }, ct);
+    }
+
+    public async Task<IReadOnlyList<ProcurementFileRegisterResult>> GetProcurementFileRegisterAsync(
+        Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var results = new List<ProcurementFileRegisterResult>();
+        foreach (var proposal in events.Where(x => x.EventType == "ProcurementFileProposed"))
+        {
+            var payload = JsonSerializer.Deserialize<ProcurementFileProposalPayload>(proposal.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("A procurement-file proposal payload is invalid.");
+            var reviewEvent = events.SingleOrDefault(x => x.EventType == "ProcurementFileReviewed" &&
+                JsonSerializer.Deserialize<ProcurementFileReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposal.Id);
+            var review = reviewEvent == null ? null :
+                JsonSerializer.Deserialize<ProcurementFileReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
+            results.Add(new ProcurementFileRegisterResult(proposal.Id, payload.DocumentType,
+                payload.DocumentReference, payload.Title, payload.VersionNumber, payload.Sha256,
+                payload.Confidentiality, review == null ? "PendingReview" : review.Accepted ? "Accepted" : "Rejected",
+                proposal.ActorId, reviewEvent?.ActorId));
+        }
+        return results.OrderBy(x => x.DocumentReference, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.VersionNumber).ToList();
+    }
+
     public async Task<IReadOnlyList<ProcurementLifecycleEvent>> GetEventsAsync(
         Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
     {
@@ -3205,6 +3352,12 @@ public sealed class ProcurementLifecycleService
         await _db.SaveChangesAsync(ct);
         return row;
     }
+
+    private sealed record ProcurementFileProposalPayload(int SchemaVersion, string DocumentType,
+        string DocumentReference, string Title, int VersionNumber, string Sha256, DateOnly DocumentDate,
+        string Confidentiality, string RetentionScheduleReference, string StorageEvidenceReference);
+    private sealed record ProcurementFileReviewPayload(int SchemaVersion, Guid ProposalEventId,
+        bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
 
     private static bool RecipientsMatch(
         IReadOnlyList<ProposedAwardRecipient> stored,
