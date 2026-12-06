@@ -495,6 +495,8 @@ namespace ApexERP.Tests
             Assert.Equal(approvalRequest.Id, repeatedApprovalRequest.Id);
             Assert.Single(await ctx.WorkflowRequests.Where(x => x.CompanyId == companyId &&
                 x.RequestType == "TenderAward" && x.ReferenceId == bidId).ToListAsync());
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                approvalService.DecideAsync(companyId, approvalRequest.Id, approverId, false, " "));
             await approvalService.DecideAsync(companyId, approvalRequest.Id, approverId, false,
                 "The evaluation report omitted the mandatory local-content verification evidence.");
             var rejectedWorkflow = await ctx.WorkflowRequests.Include(x => x.Approvals)
