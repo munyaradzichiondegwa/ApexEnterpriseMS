@@ -31,7 +31,7 @@ public sealed record ProcurementFileRegisterResult(Guid ProposalEventId, string 
     string DocumentReference, string Title, int VersionNumber, string Sha256, string Confidentiality,
     string Status, Guid SubmittedBy, Guid? ReviewedBy,
     string? RetentionScheduleReference = null, DateOnly? RetentionExpiresOn = null,
-    bool UnderLegalHold = false);
+    bool UnderLegalHold = false, bool Disposed = false);
 
 public sealed record ProcurementEvaluationCommitteeMember(
     Guid UserId, string FullName, string Role, string ExpertiseArea,
@@ -3129,6 +3129,12 @@ public sealed class ProcurementLifecycleService
             ?? throw new InvalidOperationException("The procurement-file proposal was not found.");
         var file = JsonSerializer.Deserialize<ProcurementFileProposalPayload>(proposal.PayloadJson, JsonOptions)
             ?? throw new InvalidOperationException("The procurement-file proposal payload is invalid.");
+        if (!events.Any(x => x.EventType == "ProcurementFileReviewed" &&
+            JsonSerializer.Deserialize<ProcurementFileReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId))
+            throw new InvalidOperationException("A procurement file cannot be evaluated for disposal before independent review.");
+        if (events.Any(x => x.EventType == "ProcurementFileDisposed" &&
+            JsonSerializer.Deserialize<ProcurementFileDisposalPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId))
+            return false;
         var schedules = events.Where(x => x.EventType == "ProcurementRetentionScheduleRecorded")
             .Select(x => JsonSerializer.Deserialize<ProcurementRetentionSchedulePayload>(x.PayloadJson, JsonOptions))
             .Where(x => x != null && x.ScheduleReference == file.RetentionScheduleReference &&
@@ -3146,6 +3152,84 @@ public sealed class ProcurementLifecycleService
             .OrderBy(x => x.Event.Sequence).ToList();
         return !holds.GroupBy(x => x.Payload!.HoldReference)
             .Any(g => g.OrderBy(x => x.Event.Sequence).Last().Event.EventType == "ProcurementLegalHoldPlaced");
+    }
+
+    public async Task<ProcurementLifecycleEvent> DisposeProcurementFileAsync(
+        Guid companyId, Guid tenderNoticeId, Guid proposalEventId, string disposalReason,
+        string disposalAuthorityEvidenceReference, Guid actorId, string idempotencyKey,
+        CancellationToken ct = default, string? authorityVerifierProviderCode = null)
+    {
+        if (proposalEventId == Guid.Empty || string.IsNullOrWhiteSpace(disposalReason) ||
+            disposalReason.Trim().Length < 15 || string.IsNullOrWhiteSpace(disposalAuthorityEvidenceReference) ||
+            actorId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("A file, documented disposal reason, authority evidence, active actor and idempotency key are required.");
+
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The disposal officer must be an active user of the procuring company.");
+
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var proposal = events.SingleOrDefault(x => x.Id == proposalEventId && x.EventType == "ProcurementFileProposed")
+                ?? throw new InvalidOperationException("The procurement-file proposal was not found for this tender.");
+            var file = JsonSerializer.Deserialize<ProcurementFileProposalPayload>(proposal.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The procurement-file proposal payload is invalid.");
+            var prior = events.SingleOrDefault(x => x.EventType == "ProcurementFileDisposed" &&
+                JsonSerializer.Deserialize<ProcurementFileDisposalPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
+            if (prior != null)
+            {
+                var priorPayload = JsonSerializer.Deserialize<ProcurementFileDisposalPayload>(prior.PayloadJson, JsonOptions)!;
+                if (prior.ActorId != actorId || prior.IdempotencyKey != idempotencyKey ||
+                    priorPayload.Reason != disposalReason.Trim() ||
+                    priorPayload.AuthorityEvidenceReference != disposalAuthorityEvidenceReference.Trim())
+                    throw new InvalidOperationException("This procurement file has already been disposed under a different decision.");
+                return prior;
+            }
+
+            var review = events.SingleOrDefault(x => x.EventType == "ProcurementFileReviewed" &&
+                JsonSerializer.Deserialize<ProcurementFileReviewPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposalEventId);
+            if (review == null)
+                throw new InvalidOperationException("A procurement file cannot be disposed before independent review.");
+            if (!await IsProcurementFileDisposalPermittedAsync(companyId, tenderNoticeId, proposalEventId, token))
+                throw new InvalidOperationException("The procurement file is not eligible for disposal: retention has not expired or an active legal hold applies.");
+
+            var authorityCode = authorityVerifierProviderCode ?? string.Empty;
+            await _procurementAuthorityVerifiers.VerifyAsync(authorityCode,
+                new ProcurementAuthorityEvidenceVerificationRequest(companyId, tenderNoticeId, actorId,
+                    "ProcurementFile.Dispose", disposalAuthorityEvidenceReference.Trim()), token);
+
+            var storage = await _procurementStorageVerifiers.VerifyAsync(file.StorageProviderCode ?? string.Empty,
+                new ProcurementDocumentStorageVerificationRequest(companyId, tenderNoticeId,
+                    file.DocumentReference, file.VersionNumber, file.StorageEvidenceReference, file.Sha256), token);
+            if (storage.StoredByteLength != file.StoredByteLength ||
+                !string.Equals(storage.EvidenceReference, file.StorageVerificationEvidenceReference, StringComparison.Ordinal))
+                throw new InvalidOperationException("The retained object changed after registration; disposal is blocked.");
+
+            if (!Guid.TryParse(file.StorageEvidenceReference, out var evidenceId))
+                throw new InvalidOperationException("The configured storage adapter does not expose a deletable first-party evidence object.");
+            var evidence = await _db.AuditEvidenceReferences.SingleOrDefaultAsync(x =>
+                x.Id == evidenceId && x.CompanyId == companyId && x.EntityType == nameof(TenderNotice) &&
+                x.EntityId == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("The retained procurement object no longer exists in the records repository.");
+            if (evidence.Content.Length != storage.StoredByteLength ||
+                !string.Equals(Convert.ToHexString(SHA256.HashData(evidence.Content)), file.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The stored bytes changed during the disposal operation.");
+
+            var payload = new ProcurementFileDisposalPayload(1, proposalEventId, file.DocumentReference,
+                file.VersionNumber, file.Sha256, evidence.SizeBytes, evidence.Id.ToString("D"),
+                disposalReason.Trim(), disposalAuthorityEvidenceReference.Trim());
+            // Retain the immutable evidence metadata and digest as a tombstone; erase only the
+            // content bytes after all retention, hold, authority and integrity checks pass.
+            evidence.Content = Array.Empty<byte>();
+            evidence.Description = $"DISPOSED:{DateTime.UtcNow:O}:{evidence.Description}";
+            _audit.Record(companyId, actorId, "Procurement.FileDisposed", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null, payload);
+            var disposed = await AppendEventAsync(companyId, tenderNoticeId, "ProcurementFileDisposed",
+                payload, actorId, idempotencyKey, token);
+            await _db.SaveChangesAsync(token);
+            return disposed;
+        }, ct);
     }
 
     public async Task<ProcurementFileRegisterResult> ProposeProcurementFileAsync(
@@ -3327,6 +3411,8 @@ public sealed class ProcurementLifecycleService
                     (x.DocumentType == "*" || x.DocumentType == payload.DocumentType) &&
                     x.EffectiveFrom <= payload.DocumentDate && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= payload.DocumentDate))
                 .LastOrDefault();
+            var disposed = events.Any(x => x.EventType == "ProcurementFileDisposed" &&
+                JsonSerializer.Deserialize<ProcurementFileDisposalPayload>(x.PayloadJson, JsonOptions)?.ProposalEventId == proposal.Id);
             var activeHold = events.Where(x => x.EventType == "ProcurementLegalHoldPlaced" || x.EventType == "ProcurementLegalHoldReleased")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ProcurementLegalHoldPayload>(x.PayloadJson, JsonOptions)))
                 .Where(x => x.Payload != null && (x.Payload.DocumentReference == null ||
@@ -3337,7 +3423,7 @@ public sealed class ProcurementLifecycleService
                 payload.DocumentReference, payload.Title, payload.VersionNumber, payload.Sha256,
                 payload.Confidentiality, review == null ? "PendingReview" : review.Accepted ? "Accepted" : "Rejected",
                 proposal.ActorId, reviewEvent?.ActorId, payload.RetentionScheduleReference,
-                schedule == null ? null : payload.DocumentDate.AddDays(schedule.RetentionDays), activeHold));
+                schedule == null ? null : payload.DocumentDate.AddDays(schedule.RetentionDays), activeHold, disposed));
         }
         return results.OrderBy(x => x.DocumentReference, StringComparer.OrdinalIgnoreCase)
             .ThenBy(x => x.VersionNumber).ToList();
@@ -3446,6 +3532,9 @@ public sealed class ProcurementLifecycleService
         string LegalAuthorityReference, string AuthorityEvidenceReference);
     private sealed record ProcurementLegalHoldPayload(int SchemaVersion, string HoldReference,
         string Reason, string AuthorityEvidenceReference, string? DocumentReference);
+    private sealed record ProcurementFileDisposalPayload(int SchemaVersion, Guid ProposalEventId,
+        string DocumentReference, int VersionNumber, string Sha256, long StoredByteLength,
+        string StorageEvidenceReference, string Reason, string AuthorityEvidenceReference);
     private sealed record ProcurementFileReviewPayload(int SchemaVersion, Guid ProposalEventId,
         bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
 
