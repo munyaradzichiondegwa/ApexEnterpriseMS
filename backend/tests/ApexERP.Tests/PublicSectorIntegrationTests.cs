@@ -5221,7 +5221,7 @@ namespace ApexERP.Tests
                     BaseCurrency = "USD", FunctionalCurrency = "USD" });
                 seed.Roles.AddRange(
                     new Role { Id = roleId, CompanyId = companyId, Name = "Records Authority",
-                        PermissionsJson = "[\"public-sector.procurement-evidence.verify\"]" },
+                        PermissionsJson = "[\"public-sector.procurement-evidence.verify\",\"controls.governance.approve\"]" },
                     new Role { Id = delegateRoleId, CompanyId = companyId, Name = "Emergency Delegate",
                         PermissionsJson = "[]" });
                 seed.Users.AddRange(
