@@ -5159,9 +5159,13 @@ namespace ApexERP.Tests
             var heldRegister = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
             Assert.All(heldRegister, x => Assert.True(x.UnderLegalHold));
             Assert.False(await lifecycle.IsProcurementFileDisposalPermittedAsync(companyId, tenderId, first.ProposalEventId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.ReleaseProcurementLegalHoldAsync(companyId, tenderId,
+                    "LEGAL-HOLD/INVESTIGATION-001", "Self-approved release",
+                    "AUTH/LEGAL/HOLD-SELF-RELEASE", reviewerId, "sec69-hold-self-release"));
             await lifecycle.ReleaseProcurementLegalHoldAsync(companyId, tenderId,
                 "LEGAL-HOLD/INVESTIGATION-001", "Investigation formally concluded",
-                "AUTH/LEGAL/HOLD-RELEASE-001", reviewerId, "sec69-hold-release");
+                "AUTH/LEGAL/HOLD-RELEASE-001", proposerId, "sec69-hold-release");
             var releasedRegister = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
             Assert.All(releasedRegister, x => Assert.False(x.UnderLegalHold));
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
