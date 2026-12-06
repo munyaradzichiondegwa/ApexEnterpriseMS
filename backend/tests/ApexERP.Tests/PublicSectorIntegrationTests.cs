@@ -582,6 +582,15 @@ namespace ApexERP.Tests
                     "Financial Officer", "Financial", false, true, false, true, false, false,
                     "COI/FIN/002", null, "APPOINT/FIN/002")
                 : x).ToArray();
+            var reinstatedDeclaredConflictRoster = amendedCommitteeMembers.Select(x => x.UserId == conflictedMemberId
+                ? x with { ConflictDeclared = false, HasVotingRights = true, RecusalEvidenceReference = null }
+                : x).ToArray();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    committeeAppointment.Id, "Attempt to reinstate a member with an existing conflict declaration",
+                    "AO-APPT-REJECTED-CONFLICT", new string('e', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/REJECTED", reinstatedDeclaredConflictRoster,
+                    accountingOfficerId, "committee-reinstate-declared-conflict"));
             var committeeAmendment = await committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(
                 companyId, tenderId, committeeAppointment.Id, "Replace recused financial officer before evaluation",
                 "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
