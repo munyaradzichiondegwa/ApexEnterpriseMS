@@ -537,6 +537,7 @@ namespace ApexERP.Tests
                 committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
                     "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
                     "AO-DELEGATION/001", conflictedVotingRoster, accountingOfficerId, "committee-conflict"));
+
             var committeeAppointment = await committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(
                 companyId, tenderId, "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
                 "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
@@ -545,16 +546,62 @@ namespace ApexERP.Tests
                 "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
             Assert.Equal(committeeAppointment.Id, committeeAppointmentReplay.Id);
             Assert.Equal("ProcurementEvaluationCommitteeAppointed", committeeAppointment.EventType);
+
+            var financialRecusal = await committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(
+                companyId, tenderId, financialMemberId, "Declared financial interest after appointment",
+                "COI/FIN/POST-APPT-001", "RECUSAL/FIN/001", "AO-DELEGATION/RECUSAL-001",
+                accountingOfficerId, "committee-financial-recusal-001");
+            var financialRecusalReplay = await committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(
+                companyId, tenderId, financialMemberId, "Declared financial interest after appointment",
+                "COI/FIN/POST-APPT-001", "RECUSAL/FIN/001", "AO-DELEGATION/RECUSAL-001",
+                accountingOfficerId, "committee-financial-recusal-001");
+            Assert.Equal(financialRecusal.Id, financialRecusalReplay.Id);
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, financialMemberId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(companyId, tenderId,
+                    financialMemberId, "Self-recusal is not independent", "COI/SELF/001", "RECUSAL/SELF/001",
+                    "AO-DELEGATION/RECUSAL-001", financialMemberId, "committee-self-recusal"));
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    committeeAppointment.Id, "Attempt to reinstate a recused member",
+                    "AO-APPT-REJECTED", new string('b', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/002", committeeMembers, accountingOfficerId, "committee-reinstate-recused"));
+            var amendedCommitteeMembers = committeeMembers.Select(x => x.UserId == financialMemberId
+                ? new ProcurementEvaluationCommitteeMember(replacementFinancialId, "Replacement Financial Officer",
+                    "Financial Officer", "Financial", false, true, false, true, false, false,
+                    "COI/FIN/002", null, "APPOINT/FIN/002")
+                : x).ToArray();
+            var committeeAmendment = await committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, committeeAppointment.Id, "Replace recused financial officer before evaluation",
+                "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
+                "AO-DELEGATION/002", amendedCommitteeMembers, accountingOfficerId, "committee-amendment-001");
+            var committeeAmendmentReplay = await committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, committeeAppointment.Id, "Replace recused financial officer before evaluation",
+                "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
+                "AO-DELEGATION/002", amendedCommitteeMembers, accountingOfficerId, "committee-amendment-001");
+            Assert.Equal(committeeAmendment.Id, committeeAmendmentReplay.Id);
+            Assert.Equal("ProcurementEvaluationCommitteeAppointmentAmended", committeeAmendment.EventType);
+            Assert.True(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, financialMemberId));
+            Assert.True(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, replacementFinancialId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.AmendEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    committeeAppointment.Id, "Stale appointment must be rejected",
+                    "AO-APPT-003", new string('c', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/003", amendedCommitteeMembers, accountingOfficerId, "committee-amendment-stale"));
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
-                    "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
-                    "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-duplicate"));
+                    "AO-APPT-003", new string('c', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/003", amendedCommitteeMembers, accountingOfficerId, "committee-appointment-duplicate"));
             await using (var unauthorisedScorerContext = db.NewContext(companyId, accountingOfficerId))
             {
                 var unauthorisedScorer = new TenderService(unauthorisedScorerContext,
                     new ApprovalChainService(unauthorisedScorerContext));
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                    unauthorisedScorer.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.4m, 0.4m, 0.2m));
+                    unauthorisedScorer.ScoreBidAsync(companyId, tenderId, 80m, 90m, 70m, 0.4m, 0.4m, 0.2m));
             }
 
             var genericSettings = new SettingsService(ctx);
