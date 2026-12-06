@@ -3261,20 +3261,6 @@ public sealed class ProcurementLifecycleService
                 ?? throw new InvalidOperationException("The procurement-file proposal was not found for this tender.");
             var payload = JsonSerializer.Deserialize<ProcurementFileProposalPayload>(proposal.PayloadJson, JsonOptions)
                 ?? throw new InvalidOperationException("The procurement-file proposal payload is invalid.");
-            // Re-read and hash the stored object at decision time: a previous successful upload
-            // cannot authorize a later substituted or corrupted object.
-            var storageVerification = await _procurementStorageVerifiers.VerifyAsync(
-                payload.StorageProviderCode ?? string.Empty,
-                new ProcurementDocumentStorageVerificationRequest(companyId, tenderNoticeId,
-                    payload.DocumentReference, payload.VersionNumber, payload.StorageEvidenceReference,
-                    payload.Sha256), token);
-            if (storageVerification.StoredByteLength != payload.StoredByteLength ||
-                !string.Equals(storageVerification.EvidenceReference, payload.StorageVerificationEvidenceReference,
-                    StringComparison.Ordinal))
-                throw new InvalidOperationException("The retained document object or its verification evidence changed after registration.");
-            await _procurementAuthorityVerifiers.VerifyAsync(authorityVerifierProviderCode ?? string.Empty,
-                new ProcurementAuthorityEvidenceVerificationRequest(companyId, tenderNoticeId, actorId,
-                    "ProcurementFile.Review", reviewerAuthorityEvidenceReference.Trim()), token);
             if (proposal.ActorId == actorId)
                 throw new InvalidOperationException("The file proposer cannot independently review their own registration.");
             var existingReview = events.SingleOrDefault(x => x.EventType == "ProcurementFileReviewed" &&
@@ -3289,10 +3275,25 @@ public sealed class ProcurementLifecycleService
                     existing.ReviewerAuthorityEvidenceReference != reviewPayload.ReviewerAuthorityEvidenceReference ||
                     existingReview.IdempotencyKey != idempotencyKey)
                     throw new InvalidOperationException("This procurement-file proposal already has a conflicting independent determination.");
+                // A replay of an already committed decision returns the immutable result. It does
+                // not depend on the continued availability of external DMS/authority providers.
                 return new ProcurementFileRegisterResult(proposal.Id, payload.DocumentType, payload.DocumentReference,
                     payload.Title, payload.VersionNumber, payload.Sha256, payload.Confidentiality,
                     accepted ? "Accepted" : "Rejected", proposal.ActorId, existingReview.ActorId);
             }
+            // New decisions must independently re-read and hash the retained object.
+            var storageVerification = await _procurementStorageVerifiers.VerifyAsync(
+                payload.StorageProviderCode ?? string.Empty,
+                new ProcurementDocumentStorageVerificationRequest(companyId, tenderNoticeId,
+                    payload.DocumentReference, payload.VersionNumber, payload.StorageEvidenceReference,
+                    payload.Sha256), token);
+            if (storageVerification.StoredByteLength != payload.StoredByteLength ||
+                !string.Equals(storageVerification.EvidenceReference, payload.StorageVerificationEvidenceReference,
+                    StringComparison.Ordinal))
+                throw new InvalidOperationException("The retained document object or its verification evidence changed after registration.");
+            await _procurementAuthorityVerifiers.VerifyAsync(authorityVerifierProviderCode ?? string.Empty,
+                new ProcurementAuthorityEvidenceVerificationRequest(companyId, tenderNoticeId, actorId,
+                    "ProcurementFile.Review", reviewerAuthorityEvidenceReference.Trim()), token);
             var competingReview = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
             if (competingReview != null)
                 throw new InvalidOperationException("The idempotency key is already used by another procurement lifecycle event.");
