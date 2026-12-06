@@ -46,6 +46,7 @@ if [[ -n "${BACKUP_COPY_CMD:-}" ]]; then
   eval "${BACKUP_COPY_CMD//\{\}/\"$file\"}"
   eval "${BACKUP_COPY_CMD//\{\}/\"$file.sha256\"}"
 
+fi
 if [[ -n "${BACKUP_PRUNE_CMD:-}" ]]; then
   echo "[backup] pruning off-site backups older than ${RETENTION} days"
   eval "${BACKUP_PRUNE_CMD//\{\}/$RETENTION}"
