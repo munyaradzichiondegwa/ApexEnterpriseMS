@@ -706,7 +706,7 @@ public sealed class ProcurementLifecycleService
         var recusedIds = events.Where(x => x.EventType == "ProcurementEvaluationCommitteeMemberRecused")
             .Select(x => JsonSerializer.Deserialize<CommitteeMemberRecusalPayload>(x.PayloadJson, JsonOptions)?.MemberUserId)
             .Where(x => x.HasValue).Select(x => x!.Value).ToHashSet();
-        var effectiveMembers = payload.Members.Where(x => !recusedIds.Contains(x.UserId)).ToList();
+        var effectiveMembers = payload.Members.Where(x => !recusedIds.Contains(x.UserId) && !x.ConflictDeclared).ToList();
         if (!HasValidCommitteeComposition(effectiveMembers)) return false;
         var memberIds = effectiveMembers.Select(x => x.UserId).ToArray();
         var activeMembers = await _db.Users.Where(x => x.CompanyId == companyId &&
