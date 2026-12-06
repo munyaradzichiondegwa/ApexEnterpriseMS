@@ -56,10 +56,15 @@ public sealed class ApexEvidenceProcurementDocumentStorageVerifier : IProcuremen
 public sealed class ApexEvidenceProcurementAuthorityVerifier : IProcurementAuthorityEvidenceVerifier
 {
     private readonly ApexErpDbContext _db;
+    private readonly Func<DateTime> _utcNow;
     public const string Code = "APEX-EVIDENCE-AUTHORITY";
     public string ProviderCode => Code;
 
-    public ApexEvidenceProcurementAuthorityVerifier(ApexErpDbContext db) => _db = db;
+    public ApexEvidenceProcurementAuthorityVerifier(ApexErpDbContext db, Func<DateTime>? utcNow = null)
+    {
+        _db = db;
+        _utcNow = utcNow ?? (() => DateTime.UtcNow);
+    }
 
     public async Task<ProcurementAuthorityEvidenceVerificationResult> VerifyAsync(
         ProcurementAuthorityEvidenceVerificationRequest request, CancellationToken ct)
@@ -91,11 +96,14 @@ public sealed class ApexEvidenceProcurementAuthorityVerifier : IProcurementAutho
         var authorised = PermissionEvaluator.Has(actor.Role.PermissionsJson, required);
         if (!authorised)
         {
-            var now = DateTime.UtcNow;
+            var now = _utcNow();
             var delegations = await _db.ApprovalDelegations.Where(d =>
                 d.CompanyId == request.CompanyId && d.DelegateUserId == request.ActorId &&
                 d.RevokedAt == null && d.ValidFrom <= now && d.ValidTo >= now &&
-                (d.EntityType == null || d.EntityType == request.ActionCode)).ToListAsync(ct);
+                (d.EntityType == null || d.EntityType == request.ActionCode) &&
+                // Emergency access is provisional until an independent post-use review is recorded.
+                (!d.IsEmergency || (d.ReviewedBy.HasValue && d.ReviewedAt.HasValue &&
+                    d.ReviewedBy.Value != request.ActorId))).ToListAsync(ct);
             foreach (var delegation in delegations)
             {
                 var delegator = await _db.Users.Include(x => x.Role).SingleOrDefaultAsync(x =>
