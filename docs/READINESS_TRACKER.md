@@ -321,3 +321,24 @@ PR #52's committee changes are included in PR #53; keep PR #52 draft and do not 
 - Suppliers can view only their invited tender and submit one bid with a document-storage reference and supplied SHA-256 digest. Exact retries replay the original submission; changed payloads are rejected. The normal vendor eligibility, prequalification, procurement-method and server-side deadline checks remain in force.
 - SMTP invitation sending is optional and requires VendorPortal:BaseUrl and SMTP configuration. The result is explicitly labelled AcceptedBySmtpRelay; it is not treated as proof of final delivery.
 - Boundaries: existing vendor records only (no public registration); the portal records a DMS reference and digest but does not upload or independently hash binary document bytes; provider delivery receipts remain outstanding.
+
+
+## Procurement readiness reconciliation — 6 December 2026
+
+This section supersedes earlier readiness statements in this tracker that describe the vendor portal's public registration and binary evidence upload as outstanding.
+
+### Verified internal capabilities
+- Vendor self-registration, email verification, staff-controlled eligibility approval, tender invitation access, server-side binary evidence upload and server-calculated SHA-256 verification are implemented. Email verification alone does not grant procurement eligibility.
+- AP direct settlement revalidates active supplier/payment hold, invoice supplier/status/currency/match state, positive allocations and procurement milestone certification under deterministic invoice and PO/commitment locks.
+- The AP currency-mismatch regression and corrected vendor-registration eligibility test passed in GitHub Actions workflow [#47679393450](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47679393450). Backend/PostgreSQL, frontend, migration drift, clean install, RLS, hardening and backup/restore jobs all passed.
+- The standalone AP hardening PR #33 and committee integration PR #52 are closed as superseded by the consolidated procurement review branch. Neither was merged independently.
+
+### Remaining acceptance and deployment gates
+- External PRAZ/e-GP and statutory identity/signatory verification require authoritative API specifications, trust configuration and credentials.
+- Qualified digital-signature verification requires the approved trust anchors, revocation policy and signature format. Uploaded signature evidence is not itself cryptographic validation.
+- Independent performance-security issuer confirmation requires issuer-side verification channels or APIs.
+- Third-party DMS, final notification-delivery receipts and outbound payment disbursement require provider specifications, credentials and sandbox/production access. The first-party evidence repository and SMTP relay acceptance are not substitutes for provider-side delivery/issuer confirmation.
+- Multi-currency bid evaluation remains fail-closed until a date-specific FX source, evidence record and independent approval workflow are implemented. No exchange rate is inferred.
+- Object-store version expiry, immutable-copy/WAL retention and secure-erasure verification must be configured and tested in the target hosting environment.
+
+These are not marked complete by internal mocks, evidence references or successful local database tests. PR #53 remains draft and unmerged; `main` is unchanged.
