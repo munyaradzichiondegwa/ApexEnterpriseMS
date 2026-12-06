@@ -5182,9 +5182,17 @@ namespace ApexERP.Tests
             Assert.All(register, x => Assert.Equal("RETENTION-SCHEDULE/PROCUREMENT/2026", x.RetentionScheduleReference));
             Assert.All(register, x => Assert.False(x.UnderLegalHold));
             Assert.All(register, x => Assert.NotNull(x.RetentionExpiresOn));
-            await lifecycle.PlaceProcurementLegalHoldAsync(companyId, tenderId,
+            var placedHold = await lifecycle.PlaceProcurementLegalHoldAsync(companyId, tenderId,
                 "LEGAL-HOLD/INVESTIGATION-001", "Preserve records pending investigation",
                 "AUTH/LEGAL/HOLD-001", "TND-2026-SEC69/BD-001", reviewerId, "sec69-hold-place", default, "TEST-AUTHORITY");
+            var placedHoldReplay = await lifecycle.PlaceProcurementLegalHoldAsync(companyId, tenderId,
+                "LEGAL-HOLD/INVESTIGATION-001", "Preserve records pending investigation",
+                "AUTH/LEGAL/HOLD-001", "TND-2026-SEC69/BD-001", reviewerId, "sec69-hold-place", default, "TEST-AUTHORITY");
+            Assert.Equal(placedHold.Id, placedHoldReplay.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.PlaceProcurementLegalHoldAsync(companyId, tenderId,
+                    "LEGAL-HOLD/INVESTIGATION-001", "Altered reason must conflict with the original idempotency key",
+                    "AUTH/LEGAL/HOLD-001", "TND-2026-SEC69/BD-001", reviewerId, "sec69-hold-place", default, "TEST-AUTHORITY"));
             var heldRegister = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
             Assert.All(heldRegister, x => Assert.True(x.UnderLegalHold));
             Assert.False(await lifecycle.IsProcurementFileDisposalPermittedAsync(companyId, tenderId, first.ProposalEventId));
@@ -5192,9 +5200,17 @@ namespace ApexERP.Tests
                 lifecycle.ReleaseProcurementLegalHoldAsync(companyId, tenderId,
                     "LEGAL-HOLD/INVESTIGATION-001", "Self-approved release",
                     "AUTH/LEGAL/HOLD-SELF-RELEASE", reviewerId, "sec69-hold-self-release", default, "TEST-AUTHORITY"));
-            await lifecycle.ReleaseProcurementLegalHoldAsync(companyId, tenderId,
+            var releasedHold = await lifecycle.ReleaseProcurementLegalHoldAsync(companyId, tenderId,
                 "LEGAL-HOLD/INVESTIGATION-001", "Investigation formally concluded",
                 "AUTH/LEGAL/HOLD-RELEASE-001", proposerId, "sec69-hold-release", default, "TEST-AUTHORITY");
+            var releasedHoldReplay = await lifecycle.ReleaseProcurementLegalHoldAsync(companyId, tenderId,
+                "LEGAL-HOLD/INVESTIGATION-001", "Investigation formally concluded",
+                "AUTH/LEGAL/HOLD-RELEASE-001", proposerId, "sec69-hold-release", default, "TEST-AUTHORITY");
+            Assert.Equal(releasedHold.Id, releasedHoldReplay.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.ReleaseProcurementLegalHoldAsync(companyId, tenderId,
+                    "LEGAL-HOLD/INVESTIGATION-001", "Altered release reason conflicts with the original idempotency key",
+                    "AUTH/LEGAL/HOLD-RELEASE-001", proposerId, "sec69-hold-release", default, "TEST-AUTHORITY"));
             var releasedRegister = await lifecycle.GetProcurementFileRegisterAsync(companyId, tenderId);
             Assert.All(releasedRegister, x => Assert.False(x.UnderLegalHold));
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
