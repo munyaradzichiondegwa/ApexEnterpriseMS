@@ -292,6 +292,12 @@ public sealed class VendorPortalController : ApiControllerBase
         var vendor = await _db.Vendors.SingleOrDefaultAsync(x =>
             x.CompanyId == CompanyId && x.Id == request.VendorId, ct);
         if (vendor == null) return NotFound(new { error = "Vendor not found in this company." });
+        var eligibilityDate = DateTime.UtcNow.Date;
+        if (!vendor.IsApproved || vendor.IsBlacklisted)
+            return Conflict(new { error = "Only independently approved, non-blacklisted suppliers may receive tender portal invitations." });
+        if (!vendor.TaxClearanceValidTo.HasValue || vendor.TaxClearanceValidTo.Value.Date < eligibilityDate ||
+            !vendor.RegistrationValidTo.HasValue || vendor.RegistrationValidTo.Value.Date < eligibilityDate)
+            return Conflict(new { error = "Current tax-clearance and company-registration validity are required before issuing supplier portal access." });
         if (string.IsNullOrWhiteSpace(vendor.Email))
             return Conflict(new { error = "The vendor has no registered email address. Verify the contact details before issuing portal access." });
         try { _ = new MailAddress(vendor.Email.Trim()); }
