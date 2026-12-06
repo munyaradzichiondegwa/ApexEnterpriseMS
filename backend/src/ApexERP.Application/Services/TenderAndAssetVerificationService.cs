@@ -633,6 +633,17 @@ namespace ApexERP.Application.Services
                     !request.BidEntries.Select(x => x.BidId).ToHashSet().SetEquals(timelyBids.Select(x => x.Id)))
                     throw new InvalidOperationException("The opening register must account for every timely bid exactly once; late bids must not be opened.");
 
+                // Bid prices are ranked and weighted as monetary values. Until an independently
+                // approved, date-specific FX conversion workflow exists, every bid must use the
+                // currency declared in the approved procurement estimate. Never compare unlike
+                // currencies or silently assume an exchange rate.
+                var estimateCurrency = schedule.EstimateCurrency?.Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(estimateCurrency) ||
+                    request.BidEntries.Any(x => !string.Equals(
+                        x.Currency?.Trim(), estimateCurrency, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException(
+                        "Every bid currency must match the approved tender estimate currency. Multi-currency bids require an independently approved, date-specific FX conversion workflow, which is not configured.");
+
                 var vendorIds = timelyBids.Select(b => b.VendorId).Distinct().ToList();
                 var vendors = await _db.Vendors.Where(v => v.CompanyId == companyId && vendorIds.Contains(v.Id))
                     .ToDictionaryAsync(v => v.Id, v => v.Name, token);
@@ -769,6 +780,22 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 var schedule = await GetProcurementScheduleAsync(companyId, tender.Id, token)
                     ?? throw new InvalidOperationException("The tender has no procurement evaluation route.");
+                var openingRecord = await GetPublicBidOpeningAsync(companyId, tender.Id, token);
+                if (openingRecord != null)
+                {
+                    var estimateCurrency = schedule.EstimateCurrency?.Trim().ToUpperInvariant();
+                    var eligibleBids = await _db.TenderBids.AsNoTracking().Where(x =>
+                        x.CompanyId == companyId && x.TenderNoticeId == tender.Id &&
+                        !x.IsLateRejected && x.SubmittedAt <= tender.SubmissionDeadline).ToListAsync(token);
+                    if (string.IsNullOrWhiteSpace(estimateCurrency) ||
+                        openingRecord.BidEntries.Count != eligibleBids.Count ||
+                        openingRecord.BidEntries.Select(x => x.BidId).Distinct().Count() != openingRecord.BidEntries.Count ||
+                        !openingRecord.BidEntries.Select(x => x.BidId).ToHashSet().SetEquals(eligibleBids.Select(x => x.Id)) ||
+                        openingRecord.BidEntries.Any(x => !string.Equals(
+                            x.Currency?.Trim(), estimateCurrency, StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidOperationException(
+                            "Bid evaluation is blocked because the public opening register does not reconcile every eligible bid in the approved tender estimate currency. An independently approved FX conversion workflow is required for multi-currency bids.");
+                }
                 if (!schedule.EstimatedPriceUsd.HasValue || !schedule.EvaluationCommitteeThresholdUsd.HasValue ||
                     schedule.RequiresEvaluationCommittee == null)
                     throw new InvalidOperationException("Legacy or incomplete procurement estimates must be backfilled and evidenced before bid scoring.");
