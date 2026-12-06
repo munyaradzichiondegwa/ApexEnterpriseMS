@@ -726,6 +726,11 @@ namespace ApexERP.Tests
                 "CRITERIA/EVIDENCE/V1", "RESPONSIVENESS/ASSESSMENT/V1",
                 "ARITHMETIC/RECONCILIATION/V1", "CURRENCY/CONVERSION/V1",
                 "SIGNATURE/EVIDENCE/V1", vendorId, submitterId, "evaluation-report-attestation-v1");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.ReviewEvaluationReportAttestationAsync(companyId, tenderId,
+                    evaluationReportAttestation.Id, true, "Self-review must be rejected",
+                    "AUTH/EVALUATION-REPORT/SELF-REVIEW", submitterId,
+                    "evaluation-report-attestation-self-review"));
             var evaluationReportAttestationReview = await committeeLifecycle.ReviewEvaluationReportAttestationAsync(
                 companyId, tenderId, evaluationReportAttestation.Id, true,
                 "Verified the signed report against the locked criteria and complete eligible-bid score snapshot.",
@@ -762,6 +767,17 @@ namespace ApexERP.Tests
                 "evaluation-report-attestation-review-v2");
             Assert.True(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
                 companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)));
+            var snapshotBid = await ctx.TenderBids.SingleAsync(x => x.Id == bidId);
+            var acceptedSnapshotTotal = snapshotBid.TotalScore;
+            snapshotBid.TotalScore = acceptedSnapshotTotal + 1m;
+            await ctx.SaveChangesAsync();
+            Assert.False(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
+                companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)));
+            snapshotBid.TotalScore = acceptedSnapshotTotal;
+            await ctx.SaveChangesAsync();
+            Assert.True(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
+                companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)));
+
 
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
