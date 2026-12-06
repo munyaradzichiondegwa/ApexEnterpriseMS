@@ -443,6 +443,10 @@ namespace ApexERP.Tests
             Assert.Equal(2, openingRecord.BidEntries.Count);
 
             var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordOpeningMinutesRequestAsync(companyId, tenderId, vendorId,
+                    "MINUTES-REQ-PREOPEN", openingRecord.OpenedAt.UtcDateTime.AddMinutes(-1),
+                    "BIDDER-PORTAL/REQUEST-PREOPEN", submitterId, "opening-minutes-request-preopen"));
             var minutesReceivedAt = DateTime.UtcNow;
             var minutesRequest = await lifecycle.RecordOpeningMinutesRequestAsync(companyId, tenderId,
                 vendorId, "MINUTES-REQ-001", minutesReceivedAt, "BIDDER-PORTAL/REQUEST-001",
