@@ -3067,18 +3067,21 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("Tender notice not found.");
             if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
                 throw new InvalidOperationException("The legal-hold recorder must be an active user of the procuring company.");
+            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var payload = new ProcurementLegalHoldPayload(1, holdReference.Trim(), reason.Trim(),
+                authorityEvidenceReference.Trim(), string.IsNullOrWhiteSpace(documentReference) ? null : documentReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementLegalHoldPlaced",
+                    payload, actorId, idempotencyKey, token);
             await _procurementAuthorityVerifiers.VerifyAsync(authorityVerifierProviderCode ?? string.Empty,
                 new ProcurementAuthorityEvidenceVerificationRequest(companyId, tenderNoticeId, actorId,
                     "LegalHold.Place", authorityEvidenceReference.Trim()), token);
-            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var held = events.Where(x => x.EventType == "ProcurementLegalHoldPlaced" || x.EventType == "ProcurementLegalHoldReleased")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ProcurementLegalHoldPayload>(x.PayloadJson, JsonOptions)))
                 .Where(x => x.Payload?.HoldReference == holdReference.Trim())
                 .OrderBy(x => x.Event.Sequence).LastOrDefault();
             if (held.Event != null && held.Event.EventType == "ProcurementLegalHoldPlaced")
                 throw new InvalidOperationException("This legal hold is already active.");
-            var payload = new ProcurementLegalHoldPayload(1, holdReference.Trim(), reason.Trim(),
-                authorityEvidenceReference.Trim(), string.IsNullOrWhiteSpace(documentReference) ? null : documentReference.Trim());
             _audit.Record(companyId, actorId, "Procurement.LegalHoldPlaced", "PublicSector",
                 nameof(TenderNotice), tenderNoticeId, null, payload);
             return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementLegalHoldPlaced",
@@ -3099,6 +3102,18 @@ public sealed class ProcurementLifecycleService
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var retry = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (retry != null)
+            {
+                var retryPayload = JsonSerializer.Deserialize<ProcurementLegalHoldPayload>(retry.PayloadJson, JsonOptions);
+                if (retry.EventType != "ProcurementLegalHoldReleased" || retry.ActorId != actorId ||
+                    retryPayload == null || retryPayload.HoldReference != holdReference.Trim() ||
+                    retryPayload.Reason != releaseReason.Trim() ||
+                    retryPayload.AuthorityEvidenceReference != authorityEvidenceReference.Trim())
+                    throw new InvalidOperationException("The legal-hold release idempotency key conflicts with an existing event actor or payload.");
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementLegalHoldReleased",
+                    retryPayload, actorId, idempotencyKey, token);
+            }
             var held = events.Where(x => x.EventType == "ProcurementLegalHoldPlaced" || x.EventType == "ProcurementLegalHoldReleased")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ProcurementLegalHoldPayload>(x.PayloadJson, JsonOptions)))
                 .Where(x => x.Payload?.HoldReference == holdReference.Trim())
