@@ -652,14 +652,6 @@ public sealed class ProcurementLifecycleService
                 x.CompanyId == companyId && x.Id == tenderNoticeId, token)
                 ?? throw new InvalidOperationException("Tender notice not found.");
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
-            var appointment = events.LastOrDefault(x =>
-                x.EventType is "ProcurementEvaluationCommitteeAppointed" or "ProcurementEvaluationCommitteeAppointmentAmended")
-                ?? throw new InvalidOperationException("No evaluation committee appointment exists for this tender.");
-            var appointmentPayload = JsonSerializer.Deserialize<EvaluationCommitteeAppointmentPayload>(appointment.PayloadJson, JsonOptions)
-                ?? throw new InvalidOperationException("The current committee appointment payload is invalid.");
-            if (!appointmentPayload.Members.Any(x => x.UserId == memberUserId))
-                throw new InvalidOperationException("The named user is not a member of the current evaluation committee.");
-
             var payload = new CommitteeMemberRecusalPayload(1, memberUserId, reason.Trim(),
                 conflictDeclarationEvidenceReference.Trim(), recusalEvidenceReference.Trim(),
                 accountingOfficerAuthorityEvidenceReference.Trim());
@@ -671,6 +663,13 @@ public sealed class ProcurementLifecycleService
                 return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementEvaluationCommitteeMemberRecused",
                     payload, actorId, idempotencyKey, token);
             }
+            var appointment = events.LastOrDefault(x =>
+                x.EventType is "ProcurementEvaluationCommitteeAppointed" or "ProcurementEvaluationCommitteeAppointmentAmended")
+                ?? throw new InvalidOperationException("No evaluation committee appointment exists for this tender.");
+            var appointmentPayload = JsonSerializer.Deserialize<EvaluationCommitteeAppointmentPayload>(appointment.PayloadJson, JsonOptions)
+                ?? throw new InvalidOperationException("The current committee appointment payload is invalid.");
+            if (!appointmentPayload.Members.Any(x => x.UserId == memberUserId))
+                throw new InvalidOperationException("The named user is not a member of the current evaluation committee.");
             if (tender.Status is TenderStatus.Awarded or TenderStatus.Cancelled)
                 throw new InvalidOperationException("A committee recusal cannot be recorded after the procurement has been finalised or cancelled.");
             if (events.Any(x => x.EventType == "ProcurementEvaluationCommitteeMemberRecused" &&
