@@ -730,17 +730,17 @@ namespace ApexERP.Tests
 
             var route = await lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
                 "PMU/MDA/01", "Below-threshold estimate supported by approved procurement plan.",
-                "AO-AUTHORITY/PMU/001", pmuOfficerId, "pmu-route-001");
+                "AO-AUTHORITY/PMU/001", new[] { pmuOfficerId }, pmuOfficerId, "pmu-route-001");
             var replay = await lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
                 "PMU/MDA/01", "Below-threshold estimate supported by approved procurement plan.",
-                "AO-AUTHORITY/PMU/001", pmuOfficerId, "pmu-route-001");
+                "AO-AUTHORITY/PMU/001", new[] { pmuOfficerId }, pmuOfficerId, "pmu-route-001");
             Assert.Equal(route.Id, replay.Id);
             Assert.True(await lifecycle.IsPmuEvaluationOfficerAsync(companyId, tenderId, pmuOfficerId));
             Assert.False(await lifecycle.IsPmuEvaluationOfficerAsync(companyId, tenderId, outsiderId));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
                     "PMU/MDA/01", "Duplicate route", "AO-AUTHORITY/PMU/001",
-                    outsiderId, "pmu-route-duplicate"));
+                    new[] { outsiderId }, outsiderId, "pmu-route-duplicate"));
 
             var evaluation = await tenderService.BeginEvaluationAsync(companyId, tenderId);
             Assert.Equal(TenderStatus.Evaluation, evaluation.Status);
