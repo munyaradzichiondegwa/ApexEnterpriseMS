@@ -92,6 +92,14 @@ namespace ApexERP.API.Controllers
     public record CreateProcurementCalendarDraftRequest(int Year, int Version, string SourceReference,
         string SourceUrl, bool CompletenessAttested, IReadOnlyList<ZimbabwePublicHoliday> Holidays);
     public record CalculatePrequalificationDeadlineRequest(DateOnly GazettePublicationDate);
+    public record BackfillLegacyTenderScheduleRequest(DateOnly GazettePublicationDate, string ProcurementScope,
+        DateTimeOffset ProposedClosingDateTime, DateTimeOffset ScheduledOpeningDateTime,
+        string ScheduledOpeningLocation, string BiddingDocumentsOpeningClauseReference,
+        string ProcurementCategory, decimal EstimatedPrice, string EstimateCurrency, decimal EstimateToUsdRate,
+        bool EstimateNetOfTaxesAndDuties, bool EstimateIncludesOptionsAndRenewals,
+        bool EstimateIncludesAllLots, bool EstimateNoThresholdAvoidanceAttested,
+        string EstimateBasisEvidenceReference, string? FxRateSourceReference, DateOnly? FxRateEffectiveDate,
+        string PublishedScheduleEvidenceReference, string IdempotencyKey);
     public record RecordEvaluationCommitteeAppointmentRequest(string AppointmentReference,
         string AppointmentDocumentSha256, DateOnly AppointmentDate,
         string AppointingOfficerAuthorityEvidenceReference,
@@ -1176,6 +1184,26 @@ namespace ApexERP.API.Controllers
         {
             var record = await _tender.GetPublicBidOpeningAsync(CompanyId, id);
             return record == null ? NotFound() : Ok(record);
+        }
+
+        [HttpPost("tenders/{id}/procurement-schedule/backfill")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> BackfillLegacyTenderSchedule(Guid id,
+            BackfillLegacyTenderScheduleRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _tender.BackfillLegacyTenderScheduleAsync(CompanyId, id,
+                    req.GazettePublicationDate, req.ProcurementScope, req.ProposedClosingDateTime,
+                    req.ScheduledOpeningDateTime, req.ScheduledOpeningLocation,
+                    req.BiddingDocumentsOpeningClauseReference, req.ProcurementCategory,
+                    req.EstimatedPrice, req.EstimateCurrency, req.EstimateToUsdRate,
+                    req.EstimateNetOfTaxesAndDuties, req.EstimateIncludesOptionsAndRenewals,
+                    req.EstimateIncludesAllLots, req.EstimateNoThresholdAvoidanceAttested,
+                    req.EstimateBasisEvidenceReference, req.FxRateSourceReference, req.FxRateEffectiveDate,
+                    req.PublishedScheduleEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("tenders/{id}/procurement-schedule")]
