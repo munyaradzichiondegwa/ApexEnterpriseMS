@@ -430,7 +430,7 @@ public sealed class ProcurementLifecycleService
     {
         if (string.IsNullOrWhiteSpace(appointmentReference) || !IsSha256(appointmentDocumentSha256) ||
             appointmentDate == default || string.IsNullOrWhiteSpace(appointingOfficerAuthorityEvidenceReference) ||
-            string.IsNullOrWhiteSpace(idempotencyKey) || members == null)
+            actorId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey) || members == null)
             throw new InvalidOperationException("The appointment reference, signed appointment digest, date, appointing-officer authority evidence, member roster and idempotency key are required.");
 
         return _db.InTransactionAsync(async token =>
@@ -486,6 +486,8 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("Every committee member must be an active user of the procuring company.");
             if (memberIds.Contains(actorId))
                 throw new InvalidOperationException("The appointing accounting officer must be independent of the appointed committee roster.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The appointing accounting officer must be an active user of the procuring company.");
 
             var payload = new EvaluationCommitteeAppointmentPayload(1, appointmentReference.Trim(),
                 appointmentDocumentSha256.ToLowerInvariant(), appointmentDate,
