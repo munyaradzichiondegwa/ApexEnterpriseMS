@@ -671,7 +671,7 @@ public sealed class ProcurementLifecycleService
                 return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementEvaluationCommitteeMemberRecused",
                     payload, actorId, idempotencyKey, token);
             }
-            if (tender.Status is TenderStatus.Awarded or TenderStatus.Closed or TenderStatus.Cancelled)
+            if (tender.Status is TenderStatus.Awarded or TenderStatus.Cancelled)
                 throw new InvalidOperationException("A committee recusal cannot be recorded after the procurement has been finalised or cancelled.");
             if (events.Any(x => x.EventType == "ProcurementEvaluationCommitteeMemberRecused" &&
                 JsonSerializer.Deserialize<CommitteeMemberRecusalPayload>(x.PayloadJson, JsonOptions)?.MemberUserId == memberUserId))
