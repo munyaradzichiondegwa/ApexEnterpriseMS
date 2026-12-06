@@ -1978,20 +1978,29 @@ public sealed class ProcurementLifecycleService
         var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
         var dueDate = awardDate.AddMonths(1);
         var publicationEvent = events.LastOrDefault(x =>
-            x.EventType is "ProcurementAwardPublicationRecorded" or "ProcurementAwardPublicationCorrected");
-        var correction = publicationEvent?.EventType == "ProcurementAwardPublicationCorrected"
+            x.EventType == "ProcurementAwardPublicationRecorded" ||
+            (x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+             events.Any(r => r.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                 JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.CorrectionEventId == x.Id &&
+                 JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.Accepted == true)));
+        var correction = publicationEvent?.EventType == "ProcurementAwardPublicationCorrectionProposed"
             ? JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(publicationEvent.PayloadJson, JsonOptions)
             : null;
         var publication = publicationEvent == null ? null : correction?.CorrectedPublication ??
             JsonSerializer.Deserialize<AwardPublicationPayload>(publicationEvent.PayloadJson, JsonOptions);
+        var correctionReviewEvent = correction == null ? null : events.LastOrDefault(x =>
+            x.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+            JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(x.PayloadJson, JsonOptions)?.CorrectionEventId == publicationEvent!.Id);
         var reviewEvent = correction == null && publicationEvent != null
             ? events.LastOrDefault(x => x.EventType == "ProcurementAwardPublicationReviewed" &&
                 JsonSerializer.Deserialize<AwardPublicationReviewPayload>(x.PayloadJson, JsonOptions)?.PublicationEventId == publicationEvent.Id)
             : null;
         var review = reviewEvent == null ? null :
             JsonSerializer.Deserialize<AwardPublicationReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
-        var independentlyReviewed = correction != null || review != null;
-        var reviewAccepted = correction != null || review?.Accepted == true;
+        var correctionReview = correctionReviewEvent == null ? null :
+            JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(correctionReviewEvent.PayloadJson, JsonOptions);
+        var independentlyReviewed = correction != null ? correctionReview != null : review != null;
+        var reviewAccepted = correction != null ? correctionReview?.Accepted == true : review?.Accepted == true;
         var blockers = new List<string>();
         if (publication == null) blockers.Add("Award notice publication and Authority-copy submission have not both been evidenced.");
         if (!independentlyReviewed) blockers.Add("Independent review of publication evidence is outstanding.");
@@ -2036,7 +2045,11 @@ public sealed class ProcurementLifecycleService
                 var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
                 var dueDate = awardDate.AddMonths(1);
                 var publicationEvent = group.LastOrDefault(x =>
-                    x.EventType is "ProcurementAwardPublicationRecorded" or "ProcurementAwardPublicationCorrected");
+                    x.EventType == "ProcurementAwardPublicationRecorded" ||
+                    (x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+                     group.Any(r => r.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
+                         JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.CorrectionEventId == x.Id &&
+                         JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.Accepted == true)));
                 string detector;
                 int score;
                 string description;
@@ -2050,7 +2063,7 @@ public sealed class ProcurementLifecycleService
                 }
                 else
                 {
-                    var publication = publicationEvent.EventType == "ProcurementAwardPublicationCorrected"
+                    var publication = publicationEvent.EventType == "ProcurementAwardPublicationCorrectionProposed"
                         ? JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(publicationEvent.PayloadJson, JsonOptions)?.CorrectedPublication
                         : JsonSerializer.Deserialize<AwardPublicationPayload>(publicationEvent.PayloadJson, JsonOptions);
                     if (publication == null)
@@ -2114,8 +2127,9 @@ public sealed class ProcurementLifecycleService
     private sealed record AwardPublicationReviewPayload(int SchemaVersion, Guid PublicationEventId,
         bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
     private sealed record AwardPublicationCorrectionPayload(int SchemaVersion, Guid SupersedesPublicationEventId,
-        AwardPublicationPayload CorrectedPublication, string CorrectionReason, string AuthorityCorrectionEvidenceReference,
-        Guid IndependentReviewerId, string ReviewerAuthorityEvidenceReference);
+        AwardPublicationPayload CorrectedPublication, string CorrectionReason, string AuthorityCorrectionEvidenceReference);
+    private sealed record AwardPublicationCorrectionReviewPayload(int SchemaVersion, Guid CorrectionEventId,
+        bool Accepted, string ReviewReason, string ReviewerAuthorityEvidenceReference);
     private sealed record ContractAmendmentProposalPayload(int SchemaVersion,
         Guid OriginalContractExecutionEventId, Guid? PreviousAmendmentExecutionEventId, int AmendmentNumber,
         string AmendmentReference, string Reason, string DocumentSha256, decimal RevisedContractValue,
