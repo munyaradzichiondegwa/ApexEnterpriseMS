@@ -3550,13 +3550,14 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Commitment not found in this company.");
 
                 var sourceReference = $"COMMITMENT-ADJUSTMENT:{idempotencyKey.Trim()}";
+                var ledgerReason = $"{reason.Trim()} | Authority evidence: {authorityEvidenceReference.Trim()}";
                 var prior = await _db.CommitmentLedgerEntries.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.CommitmentId == commitmentId &&
                     x.EventType == "Adjusted" && x.SourceReference == sourceReference, token);
                 if (prior != null)
                 {
                     if (prior.ActorId != actorId || prior.AmountDelta != amountDelta ||
-                        !string.Equals(prior.Reason, reason.Trim(), StringComparison.Ordinal))
+                        !string.Equals(prior.Reason, ledgerReason, StringComparison.Ordinal))
                         throw new InvalidOperationException("The adjustment idempotency key was already used with a different actor or payload.");
                     return commitment;
                 }
@@ -3609,7 +3610,7 @@ namespace ApexERP.Application.Services
                 // trigger validates the new event against the current commitment row.
                 await _db.SaveChangesAsync(token);
                 await AppendCommitmentLedgerEntryAsync(commitment, "Adjusted", amountDelta, 0m,
-                    commitment.Amount - commitment.RealisedAmount, reason.Trim(),
+                    commitment.Amount - commitment.RealisedAmount, ledgerReason,
                     sourceReference, actorId, token);
                 _audit.Record(companyId, actorId, "BudgetCommitment.Adjusted", "PublicSector",
                     nameof(Commitment), commitment.Id,
