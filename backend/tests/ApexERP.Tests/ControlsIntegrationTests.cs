@@ -369,6 +369,22 @@ namespace ApexERP.Tests
                 "own.pdf", "application/pdf", bytes, null, Approver);
             Assert.Equal(companyA, attached.CompanyId);
 
+            // A disposed evidence tombstone remains visible to records/audit users, but its
+            // content must never be downloadable through the general evidence endpoint.
+            var disposedBytes = Encoding.UTF8.GetBytes("retention-expired procurement file");
+            var disposed = await evidence.AttachAsync(companyA, nameof(ControlException), ownTarget.Id,
+                "disposed-procurement.pdf", "application/pdf", disposedBytes, "Approved disposal test", Approver);
+            await using (var disposalContext = db.NewContext(null))
+            {
+                var tombstone = await disposalContext.AuditEvidenceReferences.IgnoreQueryFilters()
+                    .SingleAsync(x => x.Id == disposed.Id);
+                tombstone.Content = Array.Empty<byte>();
+                tombstone.Description = "DISPOSED:2026-12-06T12:00:00Z:Approved disposal test";
+                await disposalContext.SaveChangesAsync();
+            }
+            await Assert.ThrowsAsync<EvidenceDisposedException>(() =>
+                evidence.DownloadAsync(companyA, disposed.Id, Approver));
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 evidence.AttachAsync(companyA, nameof(ControlException), foreignTarget.Id,
                     "cross-tenant.pdf", "application/pdf", bytes, null, Approver));
