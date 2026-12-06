@@ -2539,6 +2539,7 @@ public sealed class ProcurementLifecycleService
 
         return _db.InTransactionAsync(async token =>
         {
+            await _db.AcquireTransactionLockAsync($"tender-submission:{companyId:N}:{tenderNoticeId:N}", token);
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == tenderNoticeId, token)
@@ -2593,6 +2594,7 @@ public sealed class ProcurementLifecycleService
 
         return _db.InTransactionAsync(async token =>
         {
+            await _db.AcquireTransactionLockAsync($"tender-submission:{companyId:N}:{tenderNoticeId:N}", token);
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == tenderNoticeId, token)
@@ -2648,6 +2650,7 @@ public sealed class ProcurementLifecycleService
 
         return _db.InTransactionAsync(async token =>
         {
+            await _db.AcquireTransactionLockAsync($"tender-submission:{companyId:N}:{tenderNoticeId:N}", token);
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var noticeEvent = events.SingleOrDefault(x => x.EventType == "PrequalificationNoticeIssued")
@@ -2674,6 +2677,11 @@ public sealed class ProcurementLifecycleService
                     throw new InvalidOperationException("The prequalification decision idempotency key conflicts with an existing event actor or payload.");
                 return prior;
             }
+            var tender = await _db.TenderNotices.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            if (tender.Status != TenderStatus.Open)
+                throw new InvalidOperationException("Prequalification decisions are closed once tender evaluation begins.");
             if (events.Any(x => x.EventType == "PrequalificationApplicationDetermined" &&
                 JsonSerializer.Deserialize<PrequalificationDecisionPayload>(x.PayloadJson, JsonOptions)?.ApplicationEventId == applicationEventId))
                 throw new InvalidOperationException("A prequalification decision already exists; corrections require a separately authorised review event.");
