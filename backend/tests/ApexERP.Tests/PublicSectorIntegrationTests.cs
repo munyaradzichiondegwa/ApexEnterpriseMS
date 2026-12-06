@@ -5403,8 +5403,12 @@ namespace ApexERP.Tests
                     new User { Id = reviewerId, CompanyId = companyId, Email = "prequal-reviewer@test.local",
                         PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
                 seed.Vendors.AddRange(
-                    new Vendor { Id = vendorId, CompanyId = companyId, Code = "PREQUAL-001", Name = "Prequalification Applicant" },
-                    new Vendor { Id = lateVendorId, CompanyId = companyId, Code = "PREQUAL-002", Name = "Late Applicant" });
+                    new Vendor { Id = vendorId, CompanyId = companyId, Code = "PREQUAL-001", Name = "Prequalification Applicant",
+                        IsApproved = true, TaxClearanceValidTo = DateTime.UtcNow.AddDays(30),
+                        RegistrationValidTo = DateTime.UtcNow.AddDays(30) },
+                    new Vendor { Id = lateVendorId, CompanyId = companyId, Code = "PREQUAL-002", Name = "Unqualified Applicant",
+                        IsApproved = true, TaxClearanceValidTo = DateTime.UtcNow.AddDays(30),
+                        RegistrationValidTo = DateTime.UtcNow.AddDays(30) });
                 var tenderId = Guid.NewGuid();
                 seed.TenderNotices.Add(new TenderNotice { Id = tenderId, CompanyId = companyId,
                     TenderNo = "TND-PREQUAL-001", Title = "Prequalification test",
@@ -5457,6 +5461,13 @@ namespace ApexERP.Tests
                 lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
                     lateVendorId, "APPLICATION-LATE", new DateTime(2026, 12, 19, 8, 0, 0, DateTimeKind.Utc),
                     "APPLICATION-EVIDENCE/LATE", applicantRecorderId, "prequal-application-late"));
+            var tenderService = new TenderService(ctx, new ApprovalChainService(ctx),
+                new AuditService(ctx), calendar, lifecycle);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.SubmitBidAsync(companyId, tenderIdValue, lateVendorId, 100m));
+            var eligibleBid = await tenderService.SubmitBidAsync(companyId, tenderIdValue, vendorId, 100m);
+            Assert.False(eligibleBid.IsLateRejected);
+
             var progressedTender = await ctx.TenderNotices.SingleAsync(x => x.Id == tenderIdValue);
             progressedTender.Status = TenderStatus.Evaluation;
             await ctx.SaveChangesAsync();
@@ -5492,7 +5503,7 @@ namespace ApexERP.Tests
             Assert.Equal("Prequalified", entry.Status);
             Assert.Equal(reviewerId, entry.ReviewedBy);
             Assert.Equal(applicantRecorderId, entry.SubmittedBy);
-            Assert.False(await ctx.Vendors.Where(x => x.Id == vendorId).Select(x => x.IsApproved).SingleAsync());
+            Assert.True(await ctx.Vendors.Where(x => x.Id == vendorId).Select(x => x.IsApproved).SingleAsync());
             Assert.All(await lifecycle.GetEventsAsync(companyId, tenderIdValue),
                 x => Assert.Equal(64, x.EventHash.Length));
         }
