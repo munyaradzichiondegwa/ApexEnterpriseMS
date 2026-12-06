@@ -3034,16 +3034,19 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("Tender notice not found.");
             if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
                 throw new InvalidOperationException("The retention-schedule recorder must be an active user of the procuring company.");
-            await _procurementAuthorityVerifiers.VerifyAsync(authorityVerifierProviderCode ?? string.Empty,
-                new ProcurementAuthorityEvidenceVerificationRequest(companyId, tenderNoticeId, actorId,
-                    "RetentionSchedule.Record", authorityEvidenceReference.Trim()), token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
-            if (events.Any(x => x.EventType == "ProcurementRetentionScheduleRecorded" &&
-                JsonSerializer.Deserialize<ProcurementRetentionSchedulePayload>(x.PayloadJson, JsonOptions)?.ScheduleReference == scheduleReference.Trim()))
-                throw new InvalidOperationException("This retention schedule reference is already recorded for the tender; issue a new versioned reference.");
             var payload = new ProcurementRetentionSchedulePayload(1, scheduleReference.Trim(),
                 documentType.Trim(), retentionDays, effectiveFrom, effectiveTo,
                 legalAuthorityReference.Trim(), authorityEvidenceReference.Trim());
+            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementRetentionScheduleRecorded",
+                    payload, actorId, idempotencyKey, token);
+            await _procurementAuthorityVerifiers.VerifyAsync(authorityVerifierProviderCode ?? string.Empty,
+                new ProcurementAuthorityEvidenceVerificationRequest(companyId, tenderNoticeId, actorId,
+                    "RetentionSchedule.Record", authorityEvidenceReference.Trim()), token);
+            if (events.Any(x => x.EventType == "ProcurementRetentionScheduleRecorded" &&
+                JsonSerializer.Deserialize<ProcurementRetentionSchedulePayload>(x.PayloadJson, JsonOptions)?.ScheduleReference == scheduleReference.Trim()))
+                throw new InvalidOperationException("This retention schedule reference is already recorded for the tender; issue a new versioned reference.");
             _audit.Record(companyId, actorId, "Procurement.RetentionScheduleRecorded", "PublicSector",
                 nameof(TenderNotice), tenderNoticeId, null, payload);
             return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementRetentionScheduleRecorded",
