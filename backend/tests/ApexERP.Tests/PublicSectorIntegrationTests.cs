@@ -1316,7 +1316,6 @@ namespace ApexERP.Tests
                 Assert.Equal("AcceptedBySmtpRelay", dispatchJson.RootElement.GetProperty("status").GetString());
                 Assert.False(dispatchJson.RootElement.GetProperty("finalRecipientDeliveryConfirmed").GetBoolean());
             }
-            }
             Assert.Single(await ctx.AuditLogs.Where(x =>
                 x.Action == "Procurement.VendorPortalInvitationEmailDispatchRecorded").ToListAsync());
             var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token!)));
