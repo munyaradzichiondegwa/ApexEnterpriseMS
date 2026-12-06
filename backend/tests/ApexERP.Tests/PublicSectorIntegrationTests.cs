@@ -715,6 +715,23 @@ namespace ApexERP.Tests
                 "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
             Assert.Equal(committeeAppointment.Id, committeeAppointmentAfterEvaluation.Id);
 
+            // Evaluation re-reads the immutable public-opening record rather than trusting
+            // an earlier opening-time check. A changed currency register must stop scoring.
+            var openingSetting = await ctx.CompanySettings.SingleAsync(x =>
+                x.CompanyId == companyId && x.Key == $"procurement.tender.opening:{tenderId:N}");
+            var originalOpeningJson = openingSetting.Value;
+            openingSetting.Value = JsonSerializer.Serialize(openingRecord with
+            {
+                BidEntries = openingRecord.BidEntries.Select((entry, index) =>
+                    index == 1 ? entry with { Currency = "EUR" } : entry).ToArray()
+            });
+            await ctx.SaveChangesAsync();
+            var tamperedCurrencyError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.4m, 0.4m, 0.2m));
+            Assert.Contains("approved tender estimate currency", tamperedCurrencyError.Message);
+            openingSetting.Value = originalOpeningJson;
+            await ctx.SaveChangesAsync();
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.5m, 0.5m, 0.5m));
             var scored = await service.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.4m, 0.4m, 0.2m);
