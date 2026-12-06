@@ -415,6 +415,73 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        private async Task EnsureProcurementMethodDocumentSelectedAsync(
+            Guid companyId, Guid tenderNoticeId, CancellationToken ct)
+        {
+            var catalogueValues = await _db.CompanySettings.AsNoTracking()
+                .Where(x => x.CompanyId == companyId &&
+                    x.Key.StartsWith("procurement.method.catalogue:"))
+                .Select(x => x.Value).ToListAsync(ct);
+            var jsonOptions = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            var approvedCatalogueExists = false;
+            foreach (var value in catalogueValues)
+            {
+                ProcurementMethodDocumentVersion? version;
+                try { version = JsonSerializer.Deserialize<ProcurementMethodDocumentVersion>(value, jsonOptions); }
+                catch (JsonException)
+                {
+                    throw new InvalidOperationException("A procurement method catalogue record is corrupt; bid receipt is blocked pending administrator review.");
+                }
+                if (version?.Status == "Approved") approvedCatalogueExists = true;
+            }
+            if (!approvedCatalogueExists) return;
+
+            var selectedKey = $"procurement.tender.method:{tenderNoticeId:N}";
+            var selectedRow = await _db.CompanySettings.AsNoTracking().SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Key == selectedKey, ct);
+            if (selectedRow == null)
+                throw new InvalidOperationException("This company has an approved procurement-method catalogue. Select an approved, effective method and standard bidding-document version before bid receipt or evaluation.");
+
+            ProcurementMethodDocumentVersion selected;
+            try
+            {
+                selected = JsonSerializer.Deserialize<ProcurementMethodDocumentVersion>(
+                    selectedRow.Value, jsonOptions)
+                    ?? throw new JsonException("Empty procurement method selection.");
+            }
+            catch (JsonException)
+            {
+                throw new InvalidOperationException("The tender's procurement method selection is invalid; bid receipt is blocked pending correction.");
+            }
+
+            var catalogueKey = $"procurement.method.catalogue:{selected.MethodCode}:{selected.Version:D6}";
+            var catalogueRow = await _db.CompanySettings.AsNoTracking().SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Key == catalogueKey, ct);
+            if (catalogueRow == null)
+                throw new InvalidOperationException("The tender's selected procurement method/document version no longer exists in the approved company catalogue.");
+            ProcurementMethodDocumentVersion current;
+            try
+            {
+                current = JsonSerializer.Deserialize<ProcurementMethodDocumentVersion>(
+                    catalogueRow.Value, jsonOptions)
+                    ?? throw new JsonException("Empty procurement method version.");
+            }
+            catch (JsonException)
+            {
+                throw new InvalidOperationException("The selected procurement method/document catalogue record is invalid.");
+            }
+
+            var schedule = await GetProcurementScheduleAsync(companyId, tenderNoticeId, ct)
+                ?? throw new InvalidOperationException("A source-backed procurement schedule is required to validate the selected method/document effective date.");
+            var procurementDate = schedule.GazettePublicationDate;
+            if (current.Status != "Approved" || selected.Status != "Approved" ||
+                current.MethodCode != selected.MethodCode || current.Version != selected.Version ||
+                current.StandardDocumentSha256 != selected.StandardDocumentSha256 ||
+                current.EffectiveFrom > procurementDate ||
+                (current.EffectiveTo.HasValue && current.EffectiveTo.Value < procurementDate))
+                throw new InvalidOperationException("The selected procurement method/document is not the current approved version effective on the Gazette publication date.");
+        }
+
         private static void EnsureVendorEligible(Vendor vendor)
         {
             if (!vendor.IsApproved)
