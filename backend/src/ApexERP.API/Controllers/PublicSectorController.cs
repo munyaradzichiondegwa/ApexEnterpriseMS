@@ -91,6 +91,13 @@ namespace ApexERP.API.Controllers
     public record CreateProcurementCalendarDraftRequest(int Year, int Version, string SourceReference,
         string SourceUrl, bool CompletenessAttested, IReadOnlyList<ZimbabwePublicHoliday> Holidays);
     public record CalculatePrequalificationDeadlineRequest(DateOnly GazettePublicationDate);
+    public record RecordEvaluationCommitteeAppointmentRequest(string AppointmentReference,
+        string AppointmentDocumentSha256, DateOnly AppointmentDate,
+        string AppointingOfficerAuthorityEvidenceReference,
+        IReadOnlyList<ProcurementEvaluationCommitteeMember> Members, string IdempotencyKey);
+    public record RecordPmuEvaluationRouteRequest(string PmuUnitReference,
+        string EvaluationBasisReference, string AccountingOfficerAuthorityEvidenceReference,
+        string IdempotencyKey);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
     public record ScoreBidRequest(decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
     public record AwardTenderRequest(Guid WinningVendorId, string Justification);
@@ -1190,6 +1197,34 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> BeginTenderEvaluation(Guid id)
         {
             try { return Ok(await _tender.BeginEvaluationAsync(CompanyId, id)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-committee/appointment")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordEvaluationCommitteeAppointment(Guid id,
+            RecordEvaluationCommitteeAppointmentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordEvaluationCommitteeAppointmentAsync(CompanyId, id,
+                    req.AppointmentReference, req.AppointmentDocumentSha256, req.AppointmentDate,
+                    req.AppointingOfficerAuthorityEvidenceReference, req.Members, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-pmu-route")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordPmuEvaluationRoute(Guid id,
+            RecordPmuEvaluationRouteRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordPmuEvaluationRouteAsync(CompanyId, id,
+                    req.PmuUnitReference, req.EvaluationBasisReference,
+                    req.AccountingOfficerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
