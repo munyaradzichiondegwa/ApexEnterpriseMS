@@ -1,0 +1,256 @@
+using System.Net.Mail;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using ApexERP.API.Authorization;
+using ApexERP.Application.Security;
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexERP.API.Controllers;
+
+public sealed record CreateVendorPortalInvitationRequest(Guid TenderNoticeId, Guid VendorId, int ValidityHours = 72);
+public sealed record VendorPortalBidSubmissionRequest(decimal PriceAmount, string SubmissionEvidenceReference, string SubmissionDocumentSha256);
+
+/// <summary>
+/// Restricted supplier access for a single company, tender and vendor. Invitation secrets are
+/// high-entropy, stored only as SHA-256 hashes, expire, and cannot be used to submit a second bid.
+/// This portal does not expose internal company data or procurement administration operations.
+/// </summary>
+[Route("api/v1/vendor-portal")]
+public sealed class VendorPortalController : ApiControllerBase
+{
+    private const string InvitationKeyPrefix = "procurement.vendor-portal.invitation:";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private readonly ApexErpDbContext _db;
+    private readonly TenderService _tender;
+
+    public VendorPortalController(ApexErpDbContext db, TenderService tender)
+    {
+        _db = db;
+        _tender = tender;
+    }
+
+    [HttpPost("invitations")]
+    [HasPermission(Permissions.PublicSectorTendersAward)]
+    public async Task<IActionResult> CreateInvitation(
+        CreateVendorPortalInvitationRequest request, CancellationToken ct)
+    {
+        if (request.TenderNoticeId == Guid.Empty || request.VendorId == Guid.Empty ||
+            request.ValidityHours is < 1 or > 168)
+            return BadRequest(new { error = "A tender, vendor and invitation validity between 1 and 168 hours are required." });
+
+        var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
+            x.CompanyId == CompanyId && x.Id == request.TenderNoticeId, ct);
+        if (tender == null) return NotFound(new { error = "Tender not found in this company." });
+        if (tender.Status != TenderStatus.Open || tender.SubmissionDeadline <= DateTime.UtcNow)
+            return Conflict(new { error = "Vendor access can only be issued for an open tender whose deadline has not passed." });
+
+        var vendor = await _db.Vendors.SingleOrDefaultAsync(x =>
+            x.CompanyId == CompanyId && x.Id == request.VendorId, ct);
+        if (vendor == null) return NotFound(new { error = "Vendor not found in this company." });
+        if (string.IsNullOrWhiteSpace(vendor.Email))
+            return Conflict(new { error = "The vendor has no registered email address. Verify the contact details before issuing portal access." });
+        try { _ = new MailAddress(vendor.Email.Trim()); }
+        catch (FormatException) { return Conflict(new { error = "The vendor's registered email address is invalid." }); }
+
+        var company = await _db.Companies.SingleOrDefaultAsync(x => x.Id == CompanyId, ct);
+        if (company?.TenantId == null)
+            return Conflict(new { error = "The procuring company has no resolved tenant; portal access cannot be issued." });
+
+        var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))
+            .Replace("+", "-").Replace("/", "_").TrimEnd('=');
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(secret)));
+        var now = DateTime.UtcNow;
+        var expires = now.AddHours(request.ValidityHours);
+        var key = InvitationKeyPrefix + hash;
+        var document = new VendorPortalInvitationDocument(1, request.TenderNoticeId,
+            request.VendorId, vendor.Email.Trim(), expires, "Issued", UserId, now,
+            null, null, null, null);
+
+        var setting = new CompanySetting
+        {
+            CompanyId = CompanyId,
+            Key = key,
+            Value = JsonSerializer.Serialize(document, JsonOptions),
+            CreatedBy = UserId
+        };
+        _db.CompanySettings.Add(setting);
+        await _db.SaveChangesAsync(ct);
+        _auditPortalInvitation(UserId, request.TenderNoticeId, request.VendorId, expires);
+
+        // The secret is returned once to the authorised procurement officer. It is never stored
+        // in plaintext. Transfer it to the supplier through the organisation's approved channel.
+        return Ok(new
+        {
+            vendorId = vendor.Id,
+            vendorName = vendor.Name,
+            recipient = vendor.Email,
+            tenderId = tender.Id,
+            tenderNo = tender.TenderNo,
+            accessToken = secret,
+            expiresAtUtc = expires,
+            tokenTransport = "One-time display; transmit through an approved secure channel."
+        });
+    }
+
+    [HttpGet("tender")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> GetTender(CancellationToken ct)
+    {
+        var token = Request.Headers["X-Vendor-Portal-Token"].ToString();
+        if (string.IsNullOrWhiteSpace(token)) return Unauthorized(new { error = "Vendor portal token is required in X-Vendor-Portal-Token." });
+        using var systemAccess = _db.SystemAccessScope("vendor portal: validate single-tender supplier invitation");
+        var context = await LoadInvitationAsync(token, ct);
+        if (context == null) return Unauthorized(new { error = "Vendor portal invitation is invalid, expired, revoked or unavailable." });
+
+        var existingBid = await _db.TenderBids.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x =>
+            x.CompanyId == context.CompanyId && x.TenderNoticeId == context.Invitation.TenderNoticeId &&
+            x.VendorId == context.Invitation.VendorId, ct);
+        return Ok(new
+        {
+            tenderId = context.Tender.Id,
+            tenderNo = context.Tender.TenderNo,
+            title = context.Tender.Title,
+            specifications = context.Tender.Specifications,
+            submissionDeadlineUtc = context.Tender.SubmissionDeadline,
+            status = context.Tender.Status.ToString(),
+            vendorId = context.Vendor.Id,
+            vendorName = context.Vendor.Name,
+            bidAlreadySubmitted = existingBid != null,
+            submittedAtUtc = existingBid?.SubmittedAt,
+            lateRejected = existingBid?.IsLateRejected ?? false
+        });
+    }
+
+    [HttpPost("bids")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> SubmitBid(
+        VendorPortalBidSubmissionRequest request, CancellationToken ct)
+    {
+        var token = Request.Headers["X-Vendor-Portal-Token"].ToString();
+        if (string.IsNullOrWhiteSpace(token)) return Unauthorized(new { error = "Vendor portal token is required in X-Vendor-Portal-Token." });
+        if (request.PriceAmount <= 0 || string.IsNullOrWhiteSpace(request.SubmissionEvidenceReference) ||
+            !IsSha256(request.SubmissionDocumentSha256))
+            return BadRequest(new { error = "A positive bid amount, submission evidence reference and 64-character SHA-256 document digest are required." });
+
+        using var systemAccess = _db.SystemAccessScope("vendor portal: submit a tender-bound supplier bid");
+        var context = await LoadInvitationAsync(token, ct);
+        if (context == null) return Unauthorized(new { error = "Vendor portal invitation is invalid, expired, revoked or unavailable." });
+
+        var evidence = new VendorBidSubmissionEvidence(1,
+            request.SubmissionEvidenceReference.Trim(), request.SubmissionDocumentSha256.Trim().ToLowerInvariant());
+        var evidenceJson = JsonSerializer.Serialize(evidence, JsonOptions);
+        var existing = await _db.TenderBids.IgnoreQueryFilters().SingleOrDefaultAsync(x =>
+            x.CompanyId == context.CompanyId && x.TenderNoticeId == context.Invitation.TenderNoticeId &&
+            x.VendorId == context.Invitation.VendorId, ct);
+        if (existing != null)
+        {
+            if (existing.PriceAmount != request.PriceAmount || existing.Notes != evidenceJson)
+                return Conflict(new { error = "This vendor has already submitted a different bid for this tender. The original submission is immutable." });
+            await MarkSubmittedAsync(context, existing, evidenceJson, ct);
+            return Ok(new { bidId = existing.Id, submittedAtUtc = existing.SubmittedAt, lateRejected = existing.IsLateRejected, replayed = true });
+        }
+
+        TenderBid bid;
+        try
+        {
+            bid = await _tender.SubmitBidAsync(context.CompanyId, context.Invitation.TenderNoticeId,
+                context.Invitation.VendorId, request.PriceAmount, ct, evidenceJson);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Recover an exact retry if the bid transaction committed but the invitation status
+            // update was interrupted. A different payload is never replayed.
+            existing = await _db.TenderBids.IgnoreQueryFilters().SingleOrDefaultAsync(x =>
+                x.CompanyId == context.CompanyId && x.TenderNoticeId == context.Invitation.TenderNoticeId &&
+                x.VendorId == context.Invitation.VendorId, ct);
+            if (existing == null || existing.PriceAmount != request.PriceAmount || existing.Notes != evidenceJson)
+                return Conflict(new { error = ex.Message });
+            bid = existing;
+        }
+
+        await MarkSubmittedAsync(context, bid, evidenceJson, ct);
+        return Ok(new { bidId = bid.Id, submittedAtUtc = bid.SubmittedAt, lateRejected = bid.IsLateRejected, replayed = false });
+    }
+
+    private async Task<VendorPortalContext?> LoadInvitationAsync(string token, CancellationToken ct)
+    {
+        if (token.Length > 256) return null;
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+        var setting = await _db.CompanySettings.IgnoreQueryFilters().SingleOrDefaultAsync(
+            x => x.Key == InvitationKeyPrefix + hash, ct);
+        if (setting == null) return null;
+        VendorPortalInvitationDocument? invitation;
+        try { invitation = JsonSerializer.Deserialize<VendorPortalInvitationDocument>(setting.Value, JsonOptions); }
+        catch (JsonException) { return null; }
+        if (invitation == null || invitation.SchemaVersion != 1 ||
+            invitation.Status is not ("Issued" or "Submitted") ||
+            invitation.ExpiresAtUtc <= DateTime.UtcNow) return null;
+
+        var company = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(
+            x => x.Id == setting.CompanyId && x.IsActive && x.TenantId.HasValue, ct);
+        if (company == null) return null;
+        var vendor = await _db.Vendors.IgnoreQueryFilters().SingleOrDefaultAsync(
+            x => x.CompanyId == setting.CompanyId && x.Id == invitation.VendorId, ct);
+        var tender = await _db.TenderNotices.IgnoreQueryFilters().SingleOrDefaultAsync(
+            x => x.CompanyId == setting.CompanyId && x.Id == invitation.TenderNoticeId, ct);
+        if (vendor == null || tender == null ||
+            !string.Equals(vendor.Email?.Trim(), invitation.Email, StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (invitation.Status == "Issued" &&
+            (tender.Status != TenderStatus.Open || tender.SubmissionDeadline <= DateTime.UtcNow))
+            return null;
+        return new VendorPortalContext(setting, invitation, setting.CompanyId, company, vendor, tender);
+    }
+
+    private async Task MarkSubmittedAsync(
+        VendorPortalContext context, TenderBid bid, string evidenceJson, CancellationToken ct)
+    {
+        if (bid.PriceAmount <= 0 || bid.Notes != evidenceJson)
+            throw new InvalidOperationException("The stored bid does not match the vendor portal submission evidence.");
+        context.Setting.Value = JsonSerializer.Serialize(context.Invitation with
+        {
+            Status = "Submitted",
+            SubmittedBidId = bid.Id,
+            SubmittedAtUtc = bid.SubmittedAt,
+            SubmissionEvidenceSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(evidenceJson))).ToLowerInvariant()
+        }, JsonOptions);
+        await _db.SaveChangesAsync(ct);
+    }
+
+    private void _auditPortalInvitation(Guid actorId, Guid tenderId, Guid vendorId, DateTime expiresAt)
+    {
+        // The standard audit log is already tenant/company scoped. Do not write the bearer secret.
+        _db.AuditLogs.Add(new AuditLogEntry
+        {
+            CompanyId = CompanyId,
+            UserId = actorId,
+            Action = "Procurement.VendorPortalInvitationIssued",
+            EntityType = nameof(TenderNotice),
+            EntityId = tenderId,
+            NewValues = JsonSerializer.Serialize(new { VendorId = vendorId, ExpiresAtUtc = expiresAt }, JsonOptions)
+        });
+    }
+
+    private static bool IsSha256(string? value) =>
+        value != null && value.Length == 64 && value.All(Uri.IsHexDigit);
+
+    private sealed record VendorPortalInvitationDocument(int SchemaVersion, Guid TenderNoticeId,
+        Guid VendorId, string Email, DateTime ExpiresAtUtc, string Status, Guid IssuedBy,
+        DateTime IssuedAtUtc, Guid? SubmittedBidId, DateTime? SubmittedAtUtc,
+        string? SubmissionEvidenceSha256, string? RevocationReason);
+    private sealed record VendorBidSubmissionEvidence(int SchemaVersion,
+        string SubmissionEvidenceReference, string SubmissionDocumentSha256);
+    private sealed record VendorPortalContext(CompanySetting Setting,
+        VendorPortalInvitationDocument Invitation, Guid CompanyId, Company Company,
+        Vendor Vendor, TenderNotice Tender);
+}
