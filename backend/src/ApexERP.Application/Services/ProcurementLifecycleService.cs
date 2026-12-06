@@ -1148,7 +1148,7 @@ public sealed class ProcurementLifecycleService
                     .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
                     .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
                     .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId &&
-                        x.Payload.LatestAmendmentExecutionEventId == latestExecuted.Event.Id)
+                        x.Payload.LatestAmendmentExecutionEventId == latestExecuted.Payload?.PreviousAmendmentExecutionEventId)
                     .Select(x => (x.Event, x.Payload, Review: events.FirstOrDefault(r =>
                         r.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
                         JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id)))
@@ -1410,7 +1410,9 @@ public sealed class ProcurementLifecycleService
             var reservedByOtherContract = otherTenderLinkEvents
                 .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
-                .Where(x => x.Payload?.PurchaseOrderId == purchaseOrderId)
+                .Where(x => x.Payload?.PurchaseOrderId == purchaseOrderId &&
+                    (x.Event.TenderNoticeId != tenderNoticeId ||
+                     x.Payload.ContractExecutionEventId != contractExecutionEventId))
                 .Any(x =>
                 {
                     var decision = otherTenderLinkEvents.FirstOrDefault(y =>
