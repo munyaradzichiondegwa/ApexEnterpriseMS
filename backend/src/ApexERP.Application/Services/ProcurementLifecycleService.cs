@@ -451,14 +451,8 @@ public sealed class ProcurementLifecycleService
             var isIdempotentRetry = existingEvents.Any(x => x.IdempotencyKey == idempotencyKey);
             if (tender.Status != TenderStatus.Open && !isIdempotentRetry)
                 throw new InvalidOperationException("An evaluation committee must be appointed before evaluation begins.");
-            var opening = await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId &&
-                x.Key == $"procurement.tender.opening:{tenderNoticeId:N}", token);
-            if (!opening)
-                throw new InvalidOperationException("The complete public-opening record must exist before the evaluation committee appointment is recorded.");
             if (appointmentDate > DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2)))
                 throw new InvalidOperationException("The committee appointment date cannot be in the future.");
-            if (appointmentDate < schedule.GazettePublicationDate)
-                throw new InvalidOperationException("The committee appointment cannot predate publication of the tender notice.");
             if (members.Count < 4 || members.Any(x => x.UserId == Guid.Empty ||
                 string.IsNullOrWhiteSpace(x.FullName) || string.IsNullOrWhiteSpace(x.Role) ||
                 string.IsNullOrWhiteSpace(x.ExpertiseArea) ||
