@@ -376,8 +376,10 @@ namespace ApexERP.Tests
         [Fact]
         public void Internal_tender_bid_submission_requires_the_procurement_award_permission()
         {
-            Assert.Equal("public-sector.tenders.award",
+            Assert.Equal("public-sector.tenders.bids.submit",
                 Permission(Find(typeof(PublicSectorController), nameof(PublicSectorController.SubmitBid))));
+            Assert.True(Permissions.IsKnown("public-sector.tenders.bids.submit"));
+            Assert.NotEqual(Permissions.PublicSectorTendersAward, Permissions.PublicSectorTendersBidsSubmit);
         }
 
         [Fact]
