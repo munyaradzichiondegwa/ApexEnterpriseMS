@@ -285,6 +285,6 @@ PR #52's committee changes are included in PR #53; keep PR #52 draft and do not 
 
 - Implemented company-scoped versioned catalogue records with method/category/scope, declared working-day rule, PRAZ standard-document reference/version/SHA-256, legal-source and evidence references, and effective dates.
 - Added separate method-catalogue draft/manage and independent-approval permissions; self-approval is prohibited.
-- Added tender-level selection of an approved/effective version before any bid is received; the selection cannot be overwritten through the normal endpoint.
+- Added tender-level selection of an approved/effective version before any bid is received; the selection cannot be overwritten through the normal endpoint. Once a company has an approved catalogue entry, bid receipt and evaluation are blocked until the tender selects a current approved/effective version.
 - Added PostgreSQL integration tests for tenant/company isolation, digest validation, effective dates, maker-checker separation, version increments and idempotency.
 - Not yet verified by CI. The catalogue is not legal validation of source documents, and method-specific deadline enforcement beyond existing competitive bidding remains open.
