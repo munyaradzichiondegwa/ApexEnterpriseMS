@@ -495,6 +495,7 @@ namespace ApexERP.Tests
             Assert.Contains(openingMinutesEvents, x => x.Id == minutesRequest.Id);
             Assert.Contains(openingMinutesEvents, x => x.Id == minutesFulfilment.Id);
             var committeeLifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.BeginEvaluationAsync(companyId, tenderId));
             var committeeAppointmentDate = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
             var committeeMembers = new[]
             {
