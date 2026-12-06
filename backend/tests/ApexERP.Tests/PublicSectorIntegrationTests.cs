@@ -741,6 +741,19 @@ namespace ApexERP.Tests
             var secondScored = await service.ScoreBidAsync(companyId, secondBidId, 70m, 80m, 70m, 0.4m, 0.4m, 0.2m);
             Assert.Equal(74m, secondScored.TotalScore);
 
+            // The financial basis is checked again at award submission, not only at opening/scoring.
+            openingSetting.Value = JsonSerializer.Serialize(openingRecord with
+            {
+                BidEntries = openingRecord.BidEntries.Select((entry, index) =>
+                    index == 1 ? entry with { Currency = "EUR" } : entry).ToArray()
+            });
+            await ctx.SaveChangesAsync();
+            var awardCurrencyError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId));
+            Assert.Contains("approved tender estimate currency", awardCurrencyError.Message);
+            openingSetting.Value = originalOpeningJson;
+            await ctx.SaveChangesAsync();
+
             // Scoring alone is not a complete evaluation report. Award approval must fail
             // until a signed, criteria-versioned report is registered and independently accepted.
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
