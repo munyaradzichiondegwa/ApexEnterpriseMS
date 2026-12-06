@@ -374,6 +374,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 if (tender.Status != TenderStatus.Open)
                     throw new InvalidOperationException("Bids can only be submitted while the tender is open.");
+                await EnsureProcurementMethodDocumentSelectedAsync(companyId, tenderNoticeId, token);
 
                 var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == vendorId && v.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Vendor is not registered in this company.");
@@ -642,6 +643,7 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 if (tender.Status != TenderStatus.Open)
                     throw new InvalidOperationException("Only an open tender can enter evaluation.");
+                await EnsureProcurementMethodDocumentSelectedAsync(companyId, tenderNoticeId, token);
                 if (DateTime.UtcNow <= tender.SubmissionDeadline)
                     throw new InvalidOperationException("Tender evaluation cannot begin before the submission deadline.");
                 if (!await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId &&
