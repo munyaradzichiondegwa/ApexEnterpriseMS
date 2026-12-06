@@ -256,3 +256,16 @@ This section supersedes the earlier entries above that describe PO change-order 
 - Backup/restore round-trip and RLS rollback verification passed.
 
 PR #28 remains draft and unmerged. `main` remains unchanged.
+
+
+## Procurement lifecycle consolidation — 6 December 2026
+
+- PR #53 now contains the Section 69 file-governance work, source-backed legacy schedule backfill, prequalification workflow, dedicated staff bid-capture permission, and the committee amendment/recusal controls originally developed on PR #52.
+- Committee appointment amendments are append-only and restricted to before evaluation; they supersede the latest appointment, preserve the statutory roster composition, and cannot reinstate recused or previously conflicted members. Independent post-appointment recusals immediately remove the member from scoring. Effective committee composition and active-user status are rechecked before evaluation and scoring.
+- Bid capture is staff-mediated and protected by public-sector.tenders.bids.submit, distinct from public-sector.tenders.award. No anonymous bidder endpoint is exposed.
+- Award finalisation now allows only the enumerated pre-award evidence events (opening minutes, committee/PMU route, prequalification and Section 69 file-register records); post-award notices, challenges, contract, publication and payment events remain blocked until award finalisation.
+- CI run #2054 identified one test failure caused by the pre-award allowlist omitting prequalification/file-register events (518 passed, 1 failed). The allowlist correction is on the current branch; run #2055 is the verification run. Do not mark this consolidated batch verified until all three jobs pass.
+- Remaining internal implementation: a controlled method catalogue with versioned PRAZ standard-bidding-document references, and a structured evaluation-report workflow that reconciles every eligible bid to locked criteria/score snapshots. The existing Section 69 register verifies stored bytes/digests and independent review but does not parse report content or cryptographically validate signatures.
+- Remaining external/legal gates: public vendor self-service portal, PRAZ/e-GP and notification-provider integrations, external statutory identity/signatory verification, independent performance-security issuer confirmation, qualified e-signature/physical witness verification, and production DMS/object-store/WAL/backup expiry and secure-erasure controls.
+
+PR #52's committee changes are included in PR #53; keep PR #52 draft and do not merge it separately. PR #53 remains draft and unmerged. main is unchanged.
