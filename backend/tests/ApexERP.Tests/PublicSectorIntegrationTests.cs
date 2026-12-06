@@ -3535,6 +3535,18 @@ namespace ApexERP.Tests
                     new[] { new ProposedAwardRecipient(winningVendorId,
                         "supplier@example.invalid", "DELIVERY-AC-001", "Delivered") },
                     cancellationReviewerId, "award-cancel-notice-blocked"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordAwardPublicationAsync(companyId, tenderId,
+                    DateTime.UtcNow, "Official Gazette", "PUB-AC-001", "PUB-EVIDENCE-001",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    null, true, DateTime.UtcNow.AddMinutes(1), "AUTHORITY-AC-001",
+                    "AUTHORITY-EVIDENCE-001", cancellationReviewerId, "award-cancel-publication-blocked"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordContractDraftAsync(companyId, tenderId, winningBidId,
+                    "CONTRACT-AC-001", 1,
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    1000m, "USD", new DateOnly(2027, 1, 1), new DateOnly(2027, 12, 31),
+                    100m, cancellationReviewerId, "award-cancel-contract-blocked"));
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
             Assert.Equal(2, events.Count);
