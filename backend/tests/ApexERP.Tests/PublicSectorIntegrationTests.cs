@@ -4659,6 +4659,13 @@ namespace ApexERP.Tests
                 new DateOnly(2027, 12, 31), "BG-EVIDENCE-001", reviewerId,
                 "performance-security-verified-001");
             Assert.Equal("PerformanceSecurityVerified", security.EventType);
+            using (var securityPayload = System.Text.Json.JsonDocument.Parse(security.PayloadJson))
+            {
+                Assert.Equal("ManualEvidenceAttestation",
+                    securityPayload.RootElement.GetProperty("verificationMode").GetString());
+                Assert.Equal("NotIndependentlyConfirmed",
+                    securityPayload.RootElement.GetProperty("issuerVerificationStatus").GetString());
+            }
             var securityRetry = await lifecycle.VerifyPerformanceSecurityAsync(companyId, tenderId,
                 contractDraft.Id, "Bank Guarantee", "BG-001", "Test Bank", 100m, "USD",
                 new DateOnly(2027, 12, 31), "BG-EVIDENCE-001", reviewerId,
