@@ -4324,6 +4324,8 @@ namespace ApexERP.Tests
             var contractFundCentreId = Guid.NewGuid();
             var contractPurchaseOrderId = Guid.NewGuid();
             var contractCommitmentId = Guid.NewGuid();
+            var secondContractPurchaseOrderId = Guid.NewGuid();
+            var secondContractCommitmentId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(companyId, Guid.NewGuid(), tenantId))
             {
@@ -4362,16 +4364,31 @@ namespace ApexERP.Tests
                 {
                     Id = contractPurchaseOrderId, CompanyId = companyId, VendorId = winningVendorId,
                     PoNo = "ST-LINK-PO-001", IssueDate = new DateTime(2027, 1, 1),
-                    Status = PurchaseOrderStatus.Approved, Total = 1100m, Currency = "USD",
+                    Status = PurchaseOrderStatus.Approved, Total = 700m, Currency = "USD",
                     FundCentreId = contractFundCentreId
                 });
-                seed.Commitments.Add(new Commitment
+                seed.PurchaseOrders.Add(new PurchaseOrder
                 {
-                    Id = contractCommitmentId, CompanyId = companyId,
-                    FundCentreId = contractFundCentreId, PurchaseOrderId = contractPurchaseOrderId,
-                    Amount = 1100m, RealisedAmount = 0m, Status = CommitmentStatus.Active,
-                    CommittedDate = new DateTime(2027, 1, 1)
+                    Id = secondContractPurchaseOrderId, CompanyId = companyId, VendorId = winningVendorId,
+                    PoNo = "ST-LINK-PO-002", IssueDate = new DateTime(2027, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 400m, Currency = "USD",
+                    FundCentreId = contractFundCentreId
                 });
+                seed.Commitments.AddRange(
+                    new Commitment
+                    {
+                        Id = contractCommitmentId, CompanyId = companyId,
+                        FundCentreId = contractFundCentreId, PurchaseOrderId = contractPurchaseOrderId,
+                        Amount = 700m, RealisedAmount = 0m, Status = CommitmentStatus.Active,
+                        CommittedDate = new DateTime(2027, 1, 1)
+                    },
+                    new Commitment
+                    {
+                        Id = secondContractCommitmentId, CompanyId = companyId,
+                        FundCentreId = contractFundCentreId, PurchaseOrderId = secondContractPurchaseOrderId,
+                        Amount = 400m, RealisedAmount = 0m, Status = CommitmentStatus.Active,
+                        CommittedDate = new DateTime(2027, 1, 1)
+                    });
                 await seed.SaveChangesAsync();
             }
 
@@ -4804,6 +4821,29 @@ namespace ApexERP.Tests
                 "PO-LINK-REVIEW-AUTHORITY-001", linkReviewerId, "contract-po-link-review-001");
             Assert.Equal(linkReview.Id, linkReviewRetry.Id);
 
+            // A partial allocation cannot be used for payment scheduling. Both POs must be
+            // independently accepted and reconcile exactly to the amended contract value.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ProposePaymentMilestoneAsync(companyId, tenderId,
+                    amendmentExecution.Id, linkProposal.Id, "MILESTONE-INCOMPLETE-ALLOCATION",
+                    "Must remain blocked until all contract value is allocated", 100m, "USD",
+                    new DateOnly(2027, 6, 1), Guid.NewGuid(), "milestone-incomplete-allocation"));
+
+            var secondLinkProposerId = Guid.NewGuid();
+            var secondLinkReviewerId = Guid.NewGuid();
+            var secondLinkProposal = await publicationService.ProposeContractPurchaseOrderLinkAsync(
+                companyId, tenderId, executedContract.Id, secondContractPurchaseOrderId,
+                "PO-LINK-AUTHORITY-002", secondLinkProposerId, "contract-po-link-002");
+            var secondLinkReview = await publicationService.ReviewContractPurchaseOrderLinkAsync(
+                companyId, tenderId, secondLinkProposal.Id, true,
+                "Second PO allocation independently reconciles to the awarded vendor and active commitment.",
+                "PO-LINK-REVIEW-AUTHORITY-002", secondLinkReviewerId, "contract-po-link-review-002");
+            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", secondLinkReview.EventType);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ProposeContractPurchaseOrderLinkAsync(companyId, tenderId,
+                    executedContract.Id, secondContractPurchaseOrderId,
+                    "PO-LINK-AUTHORITY-003", Guid.NewGuid(), "contract-po-link-duplicate-po"));
+
             // Milestone schedule capacity is reserved by pending/approved claims, but released
             // when a claim is rejected. Preparers/reviewers remain segregated from contract actors.
             var milestonePreparerId = Guid.NewGuid();
@@ -4833,7 +4873,7 @@ namespace ApexERP.Tests
             var acceptedMilestonePreparerId = Guid.NewGuid();
             var acceptedMilestone = await publicationService.ProposePaymentMilestoneAsync(
                 companyId, tenderId, amendmentExecution.Id, linkProposal.Id,
-                "MILESTONE-APPROVED-001", "Verified delivery milestone", 1100m, "USD",
+                "MILESTONE-APPROVED-001", "Verified delivery milestone", 700m, "USD",
                 new DateOnly(2027, 7, 1), acceptedMilestonePreparerId, "milestone-proposal-approved-001");
             var acceptedMilestoneReviewerId = Guid.NewGuid();
             var acceptedMilestoneReview = await publicationService.ReviewPaymentMilestoneAsync(
@@ -4842,24 +4882,39 @@ namespace ApexERP.Tests
                 "MILESTONE-REVIEW-AUTHORITY-002", acceptedMilestoneReviewerId,
                 "milestone-review-approved-001");
             Assert.Equal("ProcurementPaymentMilestoneReviewed", acceptedMilestoneReview.EventType);
+            var secondMilestonePreparerId = Guid.NewGuid();
+            var secondMilestone = await publicationService.ProposePaymentMilestoneAsync(
+                companyId, tenderId, amendmentExecution.Id, secondLinkProposal.Id,
+                "MILESTONE-APPROVED-002", "Second PO allocation delivery milestone", 400m, "USD",
+                new DateOnly(2027, 8, 1), secondMilestonePreparerId, "milestone-proposal-approved-002");
+            var secondMilestoneReviewerId = Guid.NewGuid();
+            var secondMilestoneReview = await publicationService.ReviewPaymentMilestoneAsync(
+                companyId, tenderId, secondMilestone.Id, true,
+                "Second PO milestone independently verified.",
+                "MILESTONE-REVIEW-AUTHORITY-003", secondMilestoneReviewerId,
+                "milestone-review-approved-002");
+            Assert.Equal("ProcurementPaymentMilestoneReviewed", secondMilestoneReview.EventType);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 publicationService.ProposePaymentMilestoneAsync(companyId, tenderId,
                     amendmentExecution.Id, linkProposal.Id, "MILESTONE-OVER-CAP-001",
-                    "Exceeds contract and PO ceiling", 0.01m, "USD",
+                    "Exceeds this PO's remaining allocation ceiling", 0.01m, "USD",
                     new DateOnly(2027, 8, 1), Guid.NewGuid(), "milestone-over-cap-001"));
             var milestoneHistory = await publicationService.GetPaymentMilestonesAsync(companyId, tenderId);
-            Assert.Equal(2, milestoneHistory.Count);
+            Assert.Equal(3, milestoneHistory.Count);
             Assert.Equal("Rejected", milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-REJECTED-001").Status);
             Assert.Equal("Approved", milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").Status);
-            Assert.Equal(1100m, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").Amount);
+            Assert.Equal(700m, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").Amount);
+            Assert.Equal(400m, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-002").Amount);
             Assert.Equal(milestonePreparerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-REJECTED-001").PreparedBy);
             Assert.Equal(milestoneReviewerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-REJECTED-001").ReviewedBy);
             Assert.Equal(acceptedMilestonePreparerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").PreparedBy);
             Assert.Equal(acceptedMilestoneReviewerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").ReviewedBy);
+            Assert.Equal(secondMilestonePreparerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-002").PreparedBy);
+            Assert.Equal(secondMilestoneReviewerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-002").ReviewedBy);
 
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(25, events.Count);
+            Assert.Equal(29, events.Count);
             Assert.Equal(events.Count, events[^1].Sequence);
             for (var eventIndex = 0; eventIndex < events.Count; eventIndex++)
             {
