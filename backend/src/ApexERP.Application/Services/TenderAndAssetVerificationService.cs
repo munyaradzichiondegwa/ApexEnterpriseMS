@@ -19,7 +19,13 @@ namespace ApexERP.Application.Services
         DateTimeOffset ScheduledOpeningDateTime, string ScheduledOpeningLocation,
         string BiddingDocumentsOpeningClauseReference,
         IReadOnlyList<ZimbabweProcurementCalendarVersion> CalendarVersions, string RegulationReference,
-        DateTime RecordedAt, Guid RecordedBy);
+        DateTime RecordedAt, Guid RecordedBy,
+        string? ProcurementCategory = null, decimal? EstimatedPrice = null, string? EstimateCurrency = null,
+        decimal? EstimateToUsdRate = null, decimal? EstimatedPriceUsd = null,
+        bool? EstimateNetOfTaxesAndDuties = null, bool? EstimateIncludesOptionsAndRenewals = null,
+        string? EstimateBasisEvidenceReference = null, string? FxRateSourceReference = null,
+        DateOnly? FxRateEffectiveDate = null, decimal? EvaluationCommitteeThresholdUsd = null,
+        bool? RequiresEvaluationCommittee = null, string? ThresholdSourceReference = null);
 
     public sealed record TenderBidOpeningWitness(string FullName, string AppointmentEvidenceReference);
     public sealed record TenderBidOpeningAttendee(string BidderName, string RepresentativeName,
@@ -90,7 +96,11 @@ namespace ApexERP.Application.Services
         public Task<TenderNotice> CreateRegulatedTenderAsync(Guid companyId, string title, string? specifications,
             DateOnly gazettePublicationDate, string procurementScope, DateTimeOffset proposedClosingDateTime,
             DateTimeOffset scheduledOpeningDateTime, string scheduledOpeningLocation,
-            string biddingDocumentsOpeningClauseReference, Guid actorId, CancellationToken ct = default)
+            string biddingDocumentsOpeningClauseReference, string procurementCategory,
+            decimal estimatedPrice, string estimateCurrency, decimal estimateToUsdRate,
+            bool estimateNetOfTaxesAndDuties, bool estimateIncludesOptionsAndRenewals,
+            string estimateBasisEvidenceReference, string? fxRateSourceReference,
+            DateOnly? fxRateEffectiveDate, Guid actorId, CancellationToken ct = default)
         {
             return _db.InTransactionAsync(async token =>
             {
@@ -114,6 +124,35 @@ namespace ApexERP.Application.Services
                 if (string.IsNullOrWhiteSpace(scheduledOpeningLocation) || string.IsNullOrWhiteSpace(biddingDocumentsOpeningClauseReference))
                     throw new InvalidOperationException("The public opening place and the bidding-document clause specifying the opening arrangements are required.");
 
+                var category = procurementCategory?.Trim();
+                var thresholdUsd = category switch
+                {
+                    "ConstructionWorks" => 20_000m,
+                    "Goods" => 10_000m,
+                    "ConsultancyServices" or "NonConsultancyServices" => 5_000m,
+                    _ => throw new InvalidOperationException("Select a supported procurement category for statutory evaluation routing.")
+                };
+                var currency = estimateCurrency?.Trim().ToUpperInvariant();
+                if (estimatedPrice <= 0 || string.IsNullOrWhiteSpace(currency) ||
+                    currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z') ||
+                    estimateToUsdRate <= 0 || !estimateNetOfTaxesAndDuties ||
+                    !estimateIncludesOptionsAndRenewals ||
+                    string.IsNullOrWhiteSpace(estimateBasisEvidenceReference))
+                    throw new InvalidOperationException("Provide a positive procurement estimate, ISO currency, USD conversion rate, net-of-tax/duty confirmation, full options/renewals confirmation and estimate evidence.");
+                if (currency == "USD")
+                {
+                    if (estimateToUsdRate != 1m || !string.IsNullOrWhiteSpace(fxRateSourceReference) || fxRateEffectiveDate.HasValue)
+                        throw new InvalidOperationException("A USD estimate must use a 1:1 conversion and must not carry foreign-exchange evidence.");
+                }
+                else if (string.IsNullOrWhiteSpace(fxRateSourceReference) || !fxRateEffectiveDate.HasValue ||
+                    fxRateEffectiveDate.Value > todayInZimbabwe)
+                {
+                    throw new InvalidOperationException("A non-USD estimate requires an evidenced USD conversion rate and an effective date that is not in the future.");
+                }
+                var estimatedPriceUsd = decimal.Round(estimatedPrice * estimateToUsdRate, 2, MidpointRounding.AwayFromZero);
+                var requiresEvaluationCommittee = estimatedPriceUsd >= thresholdUsd;
+                const string thresholdSource = "S.I. 5 of 2018 regulation 10(2) and (7); PRAZ Procurement Manual, Module 6 (2024 updated edition)";
+                
                 var prefix = $"TND-{DateTime.UtcNow:yyyy}-";
                 await _db.AcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", token);
                 var count = await _db.TenderNotices.IgnoreQueryFilters()
@@ -129,7 +168,10 @@ namespace ApexERP.Application.Services
                     calculation.MinimumClosingDate, closingDate, proposedClosingDateTime,
                     scheduledOpeningDateTime, scheduledOpeningLocation.Trim(), biddingDocumentsOpeningClauseReference.Trim(),
                     calculation.CalendarVersions, "S.I. 5 of 2018, regulation 19(1); PPDPA Act ss.39 and 46; Interpretation Act s.33",
-                    DateTime.UtcNow, actorId);
+                    DateTime.UtcNow, actorId, category, estimatedPrice, currency, estimateToUsdRate,
+                    estimatedPriceUsd, estimateNetOfTaxesAndDuties, estimateIncludesOptionsAndRenewals,
+                    estimateBasisEvidenceReference.Trim(), fxRateSourceReference?.Trim(), fxRateEffectiveDate,
+                    thresholdUsd, requiresEvaluationCommittee, thresholdSource);
                 _db.TenderNotices.Add(tender);
                 _db.CompanySettings.Add(new CompanySetting
                 {
