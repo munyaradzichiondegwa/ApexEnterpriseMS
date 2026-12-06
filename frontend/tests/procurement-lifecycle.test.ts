@@ -7,13 +7,35 @@ import {
 
 describe("procurement lifecycle action definitions", () => {
   it("exposes every implemented lifecycle command", () => {
-    expect(Object.keys(procurementLifecycleActions)).toEqual([
-      "proposedAward", "evaluationCommitteeAppointment", "pmuEvaluationRoute", "procurementFileRegistration", "reviewProcurementFile", "openingMinutesRequest", "fulfilOpeningMinutesRequest", "informationRequest", "informationDetermination", "informationResponse",
-      "challenge", "challengeDetermination", "liftChallengeHold", "contractDraft",
-      "performanceSecurity", "executeContract", "awardPublication", "publicationReview",
-      "proposeContractAmendment", "reviewContractAmendment", "executeContractAmendment",
-      "proposeContractPurchaseOrderLink", "reviewContractPurchaseOrderLink",
-      "proposePurchaseOrderChangeOrder", "reviewPurchaseOrderChangeOrder", "executePurchaseOrderChangeOrder",
+    expect(Object.keys(procurementLifecycleActions).sort()).toEqual([
+      "awardPublication",
+      "challenge",
+      "challengeDetermination",
+      "contractDraft",
+      "evaluationCommitteeAmendment",
+      "evaluationCommitteeAppointment",
+      "evaluationCommitteeRecusal",
+      "executeContract",
+      "executeContractAmendment",
+      "executePurchaseOrderChangeOrder",
+      "fulfilOpeningMinutesRequest",
+      "informationDetermination",
+      "informationRequest",
+      "informationResponse",
+      "liftChallengeHold",
+      "openingMinutesRequest",
+      "performanceSecurity",
+      "pmuEvaluationRoute",
+      "procurementFileRegistration",
+      "proposeContractAmendment",
+      "proposeContractPurchaseOrderLink",
+      "proposePurchaseOrderChangeOrder",
+      "proposedAward",
+      "publicationReview",
+      "reviewContractAmendment",
+      "reviewContractPurchaseOrderLink",
+      "reviewProcurementFile",
+      "reviewPurchaseOrderChangeOrder",
     ]);
   });
 
