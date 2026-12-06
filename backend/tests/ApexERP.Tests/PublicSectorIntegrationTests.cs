@@ -5082,7 +5082,7 @@ namespace ApexERP.Tests
 
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(29, events.Count);
+            Assert.Equal(30, events.Count);
             Assert.Equal(events.Count, events[^1].Sequence);
             for (var eventIndex = 0; eventIndex < events.Count; eventIndex++)
             {
