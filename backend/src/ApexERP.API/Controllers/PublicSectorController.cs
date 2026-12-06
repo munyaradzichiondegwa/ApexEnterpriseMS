@@ -113,6 +113,13 @@ namespace ApexERP.API.Controllers
     public record RecordPmuEvaluationRouteRequest(string PmuUnitReference,
         string EvaluationBasisReference, string AccountingOfficerAuthorityEvidenceReference,
         IReadOnlyList<Guid> PmuEvaluationMemberUserIds, string IdempotencyKey);
+    public record AmendEvaluationCommitteeAppointmentRequest(Guid SupersedesAppointmentEventId,
+        string AmendmentReason, string AppointmentReference, string AppointmentDocumentSha256,
+        DateOnly AppointmentDate, string AppointingOfficerAuthorityEvidenceReference,
+        IReadOnlyList<ProcurementEvaluationCommitteeMember> Members, string IdempotencyKey);
+    public record RecordEvaluationCommitteeMemberRecusalRequest(Guid MemberUserId, string Reason,
+        string ConflictDeclarationEvidenceReference, string RecusalEvidenceReference,
+        string AccountingOfficerAuthorityEvidenceReference, string IdempotencyKey);
     public record ProposeProcurementFileRequest(string DocumentType, string DocumentReference,
         string Title, int VersionNumber, string Sha256, DateOnly DocumentDate, string Confidentiality,
         string RetentionScheduleReference, string StorageEvidenceReference, string StorageProviderCode, string IdempotencyKey);
@@ -538,6 +545,36 @@ namespace ApexERP.API.Controllers
             {
                 var fc = await _publicSector.CreateFundCentreAsync(CompanyId, req.Code, req.Name, req.Level, req.ParentId, req.FinancialYear, req.AppropriationAmount, req.CarriedForward);
                 return Ok(fc);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-committee/amendment")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> AmendEvaluationCommitteeAppointment(Guid id,
+            AmendEvaluationCommitteeAppointmentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.AmendEvaluationCommitteeAppointmentAsync(CompanyId, id,
+                    req.SupersedesAppointmentEventId, req.AmendmentReason, req.AppointmentReference,
+                    req.AppointmentDocumentSha256, req.AppointmentDate,
+                    req.AppointingOfficerAuthorityEvidenceReference, req.Members, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-committee/recusal")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordEvaluationCommitteeMemberRecusal(Guid id,
+            RecordEvaluationCommitteeMemberRecusalRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(CompanyId, id,
+                    req.MemberUserId, req.Reason, req.ConflictDeclarationEvidenceReference,
+                    req.RecusalEvidenceReference, req.AccountingOfficerAuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
