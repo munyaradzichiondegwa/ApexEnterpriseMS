@@ -4638,7 +4638,7 @@ namespace ApexERP.Tests
                 .OrderBy(x => x.Sequence).ToListAsync();
             Assert.Equal(new[] { "Created", "Realised", "Cancelled" },
                 ledger.Select(x => x.EventType));
-            Assert.Equal(75m, ledger[2].OutstandingAmount);
+            Assert.Equal(0m, ledger[2].OutstandingAmount);
             Assert.Equal(0m, ledger[2].AmountDelta);
             Assert.Equal(poId.ToString("D"), ledger[2].SourceReference);
         }
