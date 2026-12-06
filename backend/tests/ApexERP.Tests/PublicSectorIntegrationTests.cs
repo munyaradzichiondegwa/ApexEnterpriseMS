@@ -742,6 +742,31 @@ namespace ApexERP.Tests
             Assert.True(await committeeLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
                 companyId, tenderId, evaluationReport.ProposalEventId, new string('e', 64)));
 
+            // An accepted file is not sufficient once its approved retention period has expired.
+            var expiredReportDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-400));
+            const string expiredReportSchedule = "RETENTION-SCHEDULE/EVALUATION/EXPIRED";
+            await committeeLifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
+                expiredReportSchedule, "EvaluationReport", 365, expiredReportDate, null,
+                "PUBLIC RECORDS AND ARCHIVES ACT / APPROVED EVALUATION RECORDS SCHEDULE",
+                "AUTH/RECORDS/EVALUATION-SCHEDULE-EXPIRED", submitterId,
+                "evaluation-report-retention-expired", default, "TEST-AUTHORITY");
+            var expiredEvaluationReport = await committeeLifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                "EvaluationReport", "TND-2026-TEST/EXPIRED-EVALUATION-REPORT",
+                "Expired retained evaluation report", 1, new string('a', 64), expiredReportDate,
+                "Confidential", expiredReportSchedule, "DMS/EVALUATION-REPORT/EXPIRED", submitterId,
+                "evaluation-report-proposal-expired", default, "TEST-DMS");
+            await committeeLifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                expiredEvaluationReport.ProposalEventId, true,
+                "File bytes and historical contents verified; retention period has elapsed.",
+                "AUTH/EVALUATION-REPORT/EXPIRED-REVIEW", accountingOfficerId,
+                "evaluation-report-review-expired", default, "TEST-AUTHORITY");
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.SubmitEvaluationReportAttestationAsync(companyId, tenderId,
+                    expiredEvaluationReport.ProposalEventId, "CRITERIA-V1", "CRITERIA/EVIDENCE/V1",
+                    "RESPONSIVENESS/ASSESSMENT/V1", "ARITHMETIC/RECONCILIATION/V1",
+                    "CURRENCY/CONVERSION/V1", "SIGNATURE/EVIDENCE/EXPIRED", vendorId,
+                    submitterId, "evaluation-report-attestation-expired"));
+
             var pendingEvaluationReportRevision = await committeeLifecycle.ProposeProcurementFileAsync(
                 companyId, tenderId, "EvaluationReport", "TND-2026-TEST/EVALUATION-REPORT",
                 "Signed criteria-versioned evaluation report — CRITERIA-V1 revision 2", 2,
