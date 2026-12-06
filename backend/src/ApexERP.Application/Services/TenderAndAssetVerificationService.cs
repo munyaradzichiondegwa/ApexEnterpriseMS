@@ -55,6 +55,14 @@ namespace ApexERP.Application.Services
     public sealed record TenderListItem(Guid Id, string TenderNo, string Title, DateTime SubmissionDeadline,
         TenderStatus Status, int? BidCount, bool OpeningRecorded, DateTimeOffset? ScheduledOpeningDateTime);
 
+    public sealed record TenderAwardApprovalDecision(
+        Guid ApprovalId, int Tier, Guid ApproverId, bool Approved, string? Comments, DateTime DecidedAt);
+
+    public sealed record TenderAwardApprovalWorkflowHistory(
+        Guid WorkflowId, WorkflowStatus Status, Guid SubmittedBy, decimal Amount,
+        DateTime SubmittedAt, string? Notes, IReadOnlyList<TenderAwardApprovalDecision> Decisions);
+
+
     public class TenderService
     {
         private readonly ApexErpDbContext _db;
@@ -642,6 +650,36 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return workflow;
             }, ct);
+        }
+
+        /// <summary>Returns the immutable approval decisions for every award workflow
+        /// associated with bids on this tender. Rejected attempts remain visible after resubmission.</summary>
+        public async Task<IReadOnlyList<TenderAwardApprovalWorkflowHistory>> GetAwardApprovalHistoryAsync(
+            Guid companyId, Guid tenderNoticeId, CancellationToken ct = default)
+        {
+            if (!await _db.TenderNotices.AnyAsync(x => x.CompanyId == companyId && x.Id == tenderNoticeId, ct))
+                throw new InvalidOperationException("Tender notice not found.");
+
+            var bidIds = await _db.TenderBids
+                .Where(x => x.CompanyId == companyId && x.TenderNoticeId == tenderNoticeId)
+                .Select(x => x.Id).ToListAsync(ct);
+            if (bidIds.Count == 0) return Array.Empty<TenderAwardApprovalWorkflowHistory>();
+
+            var workflows = await _db.WorkflowRequests
+                .Include(x => x.Approvals)
+                .Where(x => x.CompanyId == companyId && x.RequestType == "TenderAward" &&
+                    x.ReferenceTable == "TenderBid" && bidIds.Contains(x.ReferenceId))
+                .OrderBy(x => x.CreatedAt).ThenBy(x => x.Id)
+                .ToListAsync(ct);
+
+            return workflows.Select(workflow => new TenderAwardApprovalWorkflowHistory(
+                workflow.Id, workflow.Status, workflow.SubmittedBy, workflow.Amount,
+                workflow.CreatedAt, workflow.Notes,
+                workflow.Approvals.OrderBy(x => x.Tier).ThenBy(x => x.DecidedAt).ThenBy(x => x.Id)
+                    .Select(decision => new TenderAwardApprovalDecision(
+                        decision.Id, decision.Tier, decision.ApproverId, decision.Approved,
+                        decision.Comments, decision.DecidedAt)).ToList()))
+                .ToList();
         }
 
         public async Task<TenderNotice> AwardAsync(Guid companyId, Guid tenderNoticeId, Guid winningVendorId, string justification, CancellationToken ct = default)
