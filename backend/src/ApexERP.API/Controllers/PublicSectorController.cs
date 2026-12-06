@@ -102,6 +102,13 @@ namespace ApexERP.API.Controllers
     public record ProposeProcurementFileRequest(string DocumentType, string DocumentReference,
         string Title, int VersionNumber, string Sha256, DateOnly DocumentDate, string Confidentiality,
         string RetentionScheduleReference, string StorageEvidenceReference, string StorageProviderCode, string IdempotencyKey);
+    public record RecordProcurementRetentionScheduleRequest(string ScheduleReference, string DocumentType,
+        int RetentionDays, DateOnly EffectiveFrom, DateOnly? EffectiveTo,
+        string LegalAuthorityReference, string AuthorityEvidenceReference, string IdempotencyKey);
+    public record PlaceProcurementLegalHoldRequest(string HoldReference, string Reason,
+        string AuthorityEvidenceReference, string? DocumentReference, string IdempotencyKey);
+    public record ReleaseProcurementLegalHoldRequest(string ReleaseReason,
+        string AuthorityEvidenceReference, string IdempotencyKey);
     public record ReviewProcurementFileRequest(Guid ProposalEventId, bool Accepted,
         string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
@@ -1234,6 +1241,64 @@ namespace ApexERP.API.Controllers
                     UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-retention-schedules")]
+        [HasPermission(Permissions.PublicSectorProcurementRetentionManage)]
+        public async Task<IActionResult> RecordProcurementRetentionSchedule(Guid id,
+            RecordProcurementRetentionScheduleRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordProcurementRetentionScheduleAsync(CompanyId, id,
+                    req.ScheduleReference, req.DocumentType, req.RetentionDays, req.EffectiveFrom, req.EffectiveTo,
+                    req.LegalAuthorityReference, req.AuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-legal-holds")]
+        [HasPermission(Permissions.PublicSectorProcurementLegalHoldManage)]
+        public async Task<IActionResult> PlaceProcurementLegalHold(Guid id,
+            PlaceProcurementLegalHoldRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.PlaceProcurementLegalHoldAsync(CompanyId, id,
+                    req.HoldReference, req.Reason, req.AuthorityEvidenceReference, req.DocumentReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-legal-holds/{holdReference}/release")]
+        [HasPermission(Permissions.PublicSectorProcurementLegalHoldManage)]
+        public async Task<IActionResult> ReleaseProcurementLegalHold(Guid id, string holdReference,
+            ReleaseProcurementLegalHoldRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReleaseProcurementLegalHoldAsync(CompanyId, id,
+                    holdReference, req.ReleaseReason, req.AuthorityEvidenceReference, UserId,
+                    req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/procurement-files/{proposalEventId}/disposal-eligibility")]
+        [HasPermission(Permissions.PublicSectorProcurementRetentionManage)]
+        public async Task<IActionResult> GetProcurementFileDisposalEligibility(Guid id, Guid proposalEventId,
+            CancellationToken ct)
+        {
+            try
+            {
+                var permitted = await _procurementLifecycle.IsProcurementFileDisposalPermittedAsync(
+                    CompanyId, id, proposalEventId, ct);
+                return Ok(new { proposalEventId, disposalPermitted = permitted,
+                    reason = permitted ? "Retention period has expired and no active legal hold applies."
+                        : "Retention period has not expired or an active legal hold prevents disposal." });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("tenders/{id}/procurement-file-register")]
