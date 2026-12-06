@@ -1244,7 +1244,7 @@ namespace ApexERP.Tests
             var actorId = Guid.NewGuid();
             var vendorId = Guid.NewGuid();
             var tenderId = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyId, actorId))
+            await using (var seed = db.NewContext(companyId, actorId, tenantId))
             {
                 seed.CustomerOrganisations.Add(new CustomerOrganisation
                 {
@@ -1271,7 +1271,7 @@ namespace ApexERP.Tests
                 await seed.SaveChangesAsync();
             }
 
-            await using var ctx = db.NewContext(companyId, actorId);
+            await using var ctx = db.NewContext(companyId, actorId, tenantId);
             var service = new TenderService(ctx, new ApprovalChainService(ctx));
             var controller = new VendorPortalController(ctx, service);
             controller.ControllerContext = new ControllerContext
