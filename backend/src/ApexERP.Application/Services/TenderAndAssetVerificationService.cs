@@ -493,6 +493,23 @@ namespace ApexERP.Application.Services
                 if (!await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId &&
                     x.Key == $"{BidOpeningKeyPrefix}{tenderNoticeId:N}", token))
                     throw new InvalidOperationException("A complete public bid-opening record under PPDPA Act section 46 and regulation 27 must be recorded before evaluation begins.");
+
+                var schedule = await GetProcurementScheduleAsync(companyId, tenderNoticeId, token)
+                    ?? throw new InvalidOperationException("The tender has no recorded procurement estimate and evaluation-threshold assessment.");
+                if (!schedule.EstimatedPriceUsd.HasValue || !schedule.EvaluationCommitteeThresholdUsd.HasValue ||
+                    schedule.RequiresEvaluationCommittee == null)
+                    throw new InvalidOperationException("Legacy or incomplete procurement estimates must be backfilled and evidenced before evaluation can begin.");
+                var lifecycleEvents = await _procurementLifecycle.GetEventsAsync(companyId, tenderNoticeId, token);
+                if (schedule.RequiresEvaluationCommittee.Value)
+                {
+                    if (!lifecycleEvents.Any(x => x.EventType == "ProcurementEvaluationCommitteeAppointed"))
+                        throw new InvalidOperationException("This procurement exceeds the evaluation-committee threshold; record the section 18 committee appointment and composition before evaluation.");
+                }
+                else if (!lifecycleEvents.Any(x => x.EventType == "ProcurementPmuEvaluationRouteRecorded"))
+                {
+                    throw new InvalidOperationException("This procurement is below the committee threshold; record the authorised PMU evaluation route before evaluation.");
+                }
+
                 var previousStatus = tender.Status;
                 tender.Status = TenderStatus.Evaluation;
                 _audit.Record(companyId, _db.CurrentUserId, "Tender.EvaluationStarted", "PublicSector",
