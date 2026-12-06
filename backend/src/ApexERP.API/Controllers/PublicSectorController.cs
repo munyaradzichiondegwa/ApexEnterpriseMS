@@ -1208,6 +1208,14 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        [HttpGet("tenders/{id}/award/approval-history")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetTenderAwardApprovalHistory(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _tender.GetAwardApprovalHistoryAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         [HttpPost("tenders/{id}/award")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
         public async Task<IActionResult> AwardTender(Guid id, AwardTenderRequest req) =>
