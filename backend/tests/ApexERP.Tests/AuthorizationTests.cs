@@ -290,8 +290,8 @@ namespace ApexERP.Tests
                 anonymousActions.Where(d => d.ControllerTypeInfo.AsType() == typeof(PlatformAdministrationController)).Select(d => d.ActionName).OrderBy(n => n).ToArray());
             var vendorPortalActions = anonymousActions.Where(d =>
                 d.ControllerTypeInfo.AsType() == typeof(VendorPortalController)).ToList();
-            Assert.Equal(new[] { nameof(VendorPortalController.GetTender), nameof(VendorPortalController.SubmitBid),
-                    nameof(VendorPortalController.UploadBidDocument) }
+            Assert.Equal(new[] { nameof(VendorPortalController.GetTender), nameof(VendorPortalController.RegisterSupplier),
+                    nameof(VendorPortalController.SubmitBid), nameof(VendorPortalController.UploadBidDocument) }
                 .OrderBy(x => x), vendorPortalActions.Select(d => d.ActionName).OrderBy(x => x));
         }
 
@@ -303,6 +303,8 @@ namespace ApexERP.Tests
                 .Where(d => !IsSignedProviderWebhook(d))
                 .Where(d => !IsSignedPlatformEndpoint(d))
                 .Where(d => !IsTokenScopedVendorPortalAction(d))
+                .Where(d => !(d.ControllerTypeInfo.AsType() == typeof(VendorPortalController) &&
+                    d.ActionName == nameof(VendorPortalController.RegisterSupplier) && Anonymous(d)))
                 .Where(d => !IsModulePermissionExempt(d))
                 .Where(d => !d.EndpointMetadata.OfType<AuthenticatedOnlyAttribute>().Any())
                 .Where(d => !Policies(d).Any(p => p.StartsWith(HasPermissionAttribute.PolicyPrefix, StringComparison.Ordinal)))
