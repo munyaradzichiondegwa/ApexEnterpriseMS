@@ -1879,7 +1879,7 @@ public sealed class ProcurementLifecycleService
 
             var latestEffectivePublication = events.LastOrDefault(x =>
                 x.EventType == "ProcurementAwardPublicationRecorded" ||
-                (x.EventType == "ProcurementAwardPublicationCorrected" &&
+                (x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
                  events.Any(r => r.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
                      JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.CorrectionEventId == x.Id &&
                      JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(r.PayloadJson, JsonOptions)?.Accepted == true)))
@@ -1947,6 +1947,11 @@ public sealed class ProcurementLifecycleService
                  JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(x.PayloadJson, JsonOptions)?.CorrectionEventId == originalPublication.Id));
             if (previousReview != null && reviewerId == previousReview.ActorId)
                 throw new InvalidOperationException("The reviewer who approved the superseded publication cannot review its correction.");
+            var latestProposalForPublication = events.LastOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationCorrectionProposed" &&
+                JsonSerializer.Deserialize<AwardPublicationCorrectionPayload>(x.PayloadJson, JsonOptions)?.SupersedesPublicationEventId == payload.SupersedesPublicationEventId);
+            if (latestProposalForPublication?.Id != correctionEventId)
+                throw new InvalidOperationException("Only the latest pending correction for the effective publication record may be reviewed.");
             var prior = events.FirstOrDefault(x =>
                 x.EventType == "ProcurementAwardPublicationCorrectionReviewed" &&
                 JsonSerializer.Deserialize<AwardPublicationCorrectionReviewPayload>(x.PayloadJson, JsonOptions)?.CorrectionEventId == correctionEventId);
