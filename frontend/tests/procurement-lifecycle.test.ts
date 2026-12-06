@@ -8,7 +8,7 @@ import {
 describe("procurement lifecycle action definitions", () => {
   it("exposes every implemented lifecycle command", () => {
     expect(Object.keys(procurementLifecycleActions)).toEqual([
-      "proposedAward", "evaluationCommitteeAppointment", "evaluationCommitteeAmendment", "evaluationCommitteeRecusal", "pmuEvaluationRoute", "openingMinutesRequest", "fulfilOpeningMinutesRequest", "informationRequest", "informationDetermination", "informationResponse",
+      "proposedAward", "evaluationCommitteeAmendment", "evaluationCommitteeRecusal", "evaluationCommitteeAppointment", "pmuEvaluationRoute", "openingMinutesRequest", "fulfilOpeningMinutesRequest", "informationRequest", "informationDetermination", "informationResponse",
       "challenge", "challengeDetermination", "liftChallengeHold", "contractDraft",
       "performanceSecurity", "executeContract", "awardPublication", "publicationReview",
       "proposeContractAmendment", "reviewContractAmendment", "executeContractAmendment",
