@@ -390,7 +390,9 @@ namespace ApexERP.Tests
                     scheduledOpening, "Main Conference Room", "Clause 4.3",
                     Array.Empty<ZimbabweProcurementCalendarVersion>(),
                     "S.I. 5 of 2018 regulation 19; PPDPA Act section 46; S.I. 5 of 2018 regulation 27",
-                    DateTime.UtcNow, submitterId);
+                    DateTime.UtcNow, submitterId, "Goods", 15_000m, "USD", 1m, 15_000m,
+                    true, true, "ESTIMATE/GOODS-15000", null, null, 10_000m, true,
+                    "S.I. 5 of 2018 regulation 10(2) and (7); PRAZ Procurement Manual Module 6");
                 seed.CompanySettings.Add(new CompanySetting
                 {
                     CompanyId = companyId, Key = $"procurement.tender.schedule:{tenderId:N}",
@@ -647,7 +649,8 @@ namespace ApexERP.Tests
             var opening = new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2));
             var tender = await tenderService.CreateRegulatedTenderAsync(companyId, "National competitive tender",
                 "Test specifications", new DateOnly(2026, 11, 27), "NationalOnly", closing,
-                opening, "PRAZ Conference Hall", "Bidding document clause 4.2", makerId);
+                opening, "PRAZ Conference Hall", "Bidding document clause 4.2",
+                "Goods", 15_000m, "USD", 1m, true, true, "ESTIMATE/GOODS-15000", null, null, makerId);
             Assert.Equal(closing.UtcDateTime, tender.SubmissionDeadline);
             var schedule = await tenderService.GetProcurementScheduleAsync(companyId, tender.Id);
             Assert.NotNull(schedule);
@@ -660,7 +663,8 @@ namespace ApexERP.Tests
                     new DateOnly(2026, 11, 27), "NationalOnly",
                     new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.FromHours(2)),
                     new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2)),
-                    "PRAZ Conference Hall", "Bidding document clause 4.2", makerId));
+                    "PRAZ Conference Hall", "Bidding document clause 4.2",
+                    "Goods", 15_000m, "USD", 1m, true, true, "ESTIMATE/GOODS-15000", null, null, makerId));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 calendars.CalculateCompetitiveBiddingDeadlineAsync(companyId,
