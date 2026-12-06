@@ -92,6 +92,12 @@ namespace ApexERP.API.Controllers
     public record CreateProcurementCalendarDraftRequest(int Year, int Version, string SourceReference,
         string SourceUrl, bool CompletenessAttested, IReadOnlyList<ZimbabwePublicHoliday> Holidays);
     public record CalculatePrequalificationDeadlineRequest(DateOnly GazettePublicationDate);
+    public record IssuePrequalificationNoticeRequest(DateOnly GazettePublicationDate,
+        string NoticeReference, string CriteriaReference, string NoticeEvidenceReference, string IdempotencyKey);
+    public record SubmitPrequalificationApplicationRequest(Guid VendorId, string ApplicationReference,
+        DateTime SubmittedAtUtc, string EvidenceReference, string IdempotencyKey);
+    public record DeterminePrequalificationApplicationRequest(Guid ApplicationEventId, bool Accepted,
+        string Reason, string AuthorityEvidenceReference, string IdempotencyKey);
     public record BackfillLegacyTenderScheduleRequest(DateOnly GazettePublicationDate, string ProcurementScope,
         DateTimeOffset ProposedClosingDateTime, DateTimeOffset ScheduledOpeningDateTime,
         string ScheduledOpeningLocation, string BiddingDocumentsOpeningClauseReference,
@@ -1117,6 +1123,58 @@ namespace ApexERP.API.Controllers
         }
 
         // ---- E-Tendering ----
+
+        [HttpGet("tenders/{id:guid}/prequalification")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetPrequalificationRegister(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetPrequalificationRegisterAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/prequalification/notice")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> IssuePrequalificationNotice(Guid id,
+            IssuePrequalificationNoticeRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.IssuePrequalificationNoticeAsync(CompanyId, id,
+                    req.GazettePublicationDate, req.NoticeReference, req.CriteriaReference,
+                    req.NoticeEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/prequalification/applications")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> SubmitPrequalificationApplication(Guid id,
+            SubmitPrequalificationApplicationRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.SubmitPrequalificationApplicationAsync(CompanyId, id,
+                    req.VendorId, req.ApplicationReference, req.SubmittedAtUtc,
+                    req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/prequalification/applications/{applicationEventId:guid}/decision")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> DeterminePrequalificationApplication(Guid id, Guid applicationEventId,
+            DeterminePrequalificationApplicationRequest req, CancellationToken ct)
+        {
+            if (req.ApplicationEventId != applicationEventId)
+                return BadRequest(new { error = "The route and application event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.DeterminePrequalificationApplicationAsync(CompanyId, id,
+                    applicationEventId, req.Accepted, req.Reason, req.AuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
         [HttpPost("procurement-calendars/prequalification-deadline")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
