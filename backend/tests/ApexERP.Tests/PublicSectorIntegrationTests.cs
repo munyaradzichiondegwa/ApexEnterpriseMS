@@ -1349,6 +1349,7 @@ namespace ApexERP.Tests
             var tenantId = Guid.NewGuid();
             var actorId = Guid.NewGuid();
             var vendorId = Guid.NewGuid();
+            var pendingVendorId = Guid.NewGuid();
             var tenderId = Guid.NewGuid();
             await using (var seed = db.NewContext(companyId, actorId, tenantId))
             {
@@ -1365,6 +1366,13 @@ namespace ApexERP.Tests
                 {
                     Id = vendorId, CompanyId = companyId, Code = "VP-001", Name = "Portal Supplier",
                     Email = "portal-supplier@example.test", IsApproved = true,
+                    TaxClearanceValidTo = DateTime.UtcNow.AddDays(30),
+                    RegistrationValidTo = DateTime.UtcNow.AddDays(30)
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = pendingVendorId, CompanyId = companyId, Code = "VP-PENDING", Name = "Pending Portal Supplier",
+                    Email = "pending-supplier@example.test", IsApproved = false,
                     TaxClearanceValidTo = DateTime.UtcNow.AddDays(30),
                     RegistrationValidTo = DateTime.UtcNow.AddDays(30)
                 });
@@ -1395,6 +1403,10 @@ namespace ApexERP.Tests
                     }, "integration-test"))
                 }
             };
+
+            var pendingInvitation = await controller.CreateInvitation(
+                new CreateVendorPortalInvitationRequest(tenderId, pendingVendorId, 48), CancellationToken.None);
+            Assert.IsType<ConflictObjectResult>(pendingInvitation);
 
             var issued = Assert.IsType<OkObjectResult>(await controller.CreateInvitation(
                 new CreateVendorPortalInvitationRequest(tenderId, vendorId, 48), CancellationToken.None));
