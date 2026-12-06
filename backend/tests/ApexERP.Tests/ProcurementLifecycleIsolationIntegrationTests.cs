@@ -72,6 +72,14 @@ public sealed class ProcurementLifecycleIsolationIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             tenantAService.GetEventsAsync(companyA.Id, tenderBId));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tenantAService.GetProcurementFileRegisterAsync(companyA.Id, tenderBId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tenantAService.IsProcurementFileDisposalPermittedAsync(companyA.Id, tenderBId, Guid.NewGuid()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tenantAService.PlaceProcurementLegalHoldAsync(companyA.Id, tenderBId,
+                "FOREIGN-HOLD", "Foreign tenant hold attempt", "FOREIGN-AUTHORITY", null,
+                Guid.NewGuid(), "foreign-legal-hold"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
             tenantAService.GetAwardPublicationStatusAsync(companyA.Id, tenderBId));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             tenantAService.ProposeContractPurchaseOrderLinkAsync(companyA.Id, tenderBId,
