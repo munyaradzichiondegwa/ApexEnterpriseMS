@@ -4650,6 +4650,255 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Purchase_order_cancellation_endpoint_atomically_cancels_po_and_releases_commitment()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var actorId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, actorId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "PO Cancellation API MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "API-CANCEL-V",
+                    Name = "API Cancellation Vendor"
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "API-CANCEL-VOTE",
+                    Name = "API Cancellation Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId,
+                    PoNo = "PO-API-CANCEL", IssueDate = new DateTime(2026, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 100m,
+                    Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using (var ctx = db.NewContext(companyId, actorId))
+            {
+                var audit = new AuditService(ctx);
+                var publicSector = new PublicSectorService(ctx, audit);
+                await publicSector.CommitAsync(companyId, fundCentreId, poId,
+                    100m, false, null, actorId);
+
+                var controller = new SupplyChainController(ctx, null!, publicSector, audit);
+                var http = new DefaultHttpContext();
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("sub", actorId.ToString())
+                }, "integration-test"));
+                controller.ControllerContext = new ControllerContext { HttpContext = http };
+
+                var first = Assert.IsType<OkObjectResult>(
+                    await controller.CancelPo(poId, CancellationToken.None));
+                Assert.Equal(PurchaseOrderStatus.Cancelled,
+                    Assert.IsType<PurchaseOrder>(first.Value).Status);
+
+                var retry = Assert.IsType<OkObjectResult>(
+                    await controller.CancelPo(poId, CancellationToken.None));
+                Assert.Equal(PurchaseOrderStatus.Cancelled,
+                    Assert.IsType<PurchaseOrder>(retry.Value).Status);
+            }
+
+            await using var verify = db.NewContext(companyId, actorId);
+            var cancelledPo = await verify.PurchaseOrders.SingleAsync(x => x.Id == poId);
+            var commitment = await verify.Commitments.SingleAsync(x => x.PurchaseOrderId == poId);
+            Assert.Equal(PurchaseOrderStatus.Cancelled, cancelledPo.Status);
+            Assert.Equal(CommitmentStatus.Cancelled, commitment.Status);
+            var ledger = await verify.CommitmentLedgerEntries
+                .Where(x => x.CommitmentId == commitment.Id)
+                .OrderBy(x => x.Sequence).ToListAsync();
+            Assert.Equal(new[] { "Created", "Cancelled" }, ledger.Select(x => x.EventType));
+            Assert.Equal(0m, ledger[1].OutstandingAmount);
+        }
+
+        [PostgresFact]
+        public async Task Purchase_order_cancellation_endpoint_rejects_receipted_or_invoiced_orders_without_releasing_commitments()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var actorId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var supplierId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var receiptedPoId = Guid.NewGuid();
+            var invoicedPoId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, actorId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "PO Cancellation Guard MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "GUARD-V",
+                    Name = "Cancellation Guard Vendor"
+                });
+                seed.Suppliers.Add(new Supplier
+                {
+                    Id = supplierId, CompanyId = companyId, Code = "GUARD-S",
+                    Name = "Cancellation Guard Supplier"
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "GUARD-VOTE",
+                    Name = "Cancellation Guard Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.AddRange(
+                    new PurchaseOrder
+                    {
+                        Id = receiptedPoId, CompanyId = companyId, VendorId = vendorId,
+                        PoNo = "PO-GUARD-GRN", IssueDate = new DateTime(2026, 1, 1),
+                        Status = PurchaseOrderStatus.Approved, Total = 100m,
+                        Currency = "USD", FundCentreId = fundCentreId
+                    },
+                    new PurchaseOrder
+                    {
+                        Id = invoicedPoId, CompanyId = companyId, VendorId = vendorId,
+                        PoNo = "PO-GUARD-AP", IssueDate = new DateTime(2026, 1, 1),
+                        Status = PurchaseOrderStatus.Approved, Total = 100m,
+                        Currency = "USD", FundCentreId = fundCentreId
+                    });
+                seed.GoodsReceipts.Add(new GoodsReceipt
+                {
+                    CompanyId = companyId, GrnNo = "GRN-GUARD-001",
+                    PurchaseOrderId = receiptedPoId, ReceiptDate = new DateTime(2026, 2, 1)
+                });
+                seed.ApInvoices.Add(new ApInvoice
+                {
+                    CompanyId = companyId, InvoiceNo = "AP-GUARD-001",
+                    SupplierId = supplierId, InvoiceDate = new DateTime(2026, 2, 1),
+                    DueDate = new DateTime(2026, 3, 1), Currency = "USD",
+                    Total = 100m, Outstanding = 100m, Status = InvoiceStatus.Posted,
+                    PurchaseOrderId = invoicedPoId, MatchStatus = "Matched"
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using (var ctx = db.NewContext(companyId, actorId))
+            {
+                var audit = new AuditService(ctx);
+                var publicSector = new PublicSectorService(ctx, audit);
+                await publicSector.CommitAsync(companyId, fundCentreId, receiptedPoId,
+                    100m, false, null, actorId);
+                await publicSector.CommitAsync(companyId, fundCentreId, invoicedPoId,
+                    100m, false, null, actorId);
+                var controller = new SupplyChainController(ctx, null!, publicSector, audit);
+                var http = new DefaultHttpContext();
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("sub", actorId.ToString())
+                }, "integration-test"));
+                controller.ControllerContext = new ControllerContext { HttpContext = http };
+
+                var receiptBlocked = Assert.IsType<BadRequestObjectResult>(
+                    await controller.CancelPo(receiptedPoId, CancellationToken.None));
+                Assert.Contains("goods receipt", receiptBlocked.Value!.ToString()!, StringComparison.OrdinalIgnoreCase);
+                var invoiceBlocked = Assert.IsType<BadRequestObjectResult>(
+                    await controller.CancelPo(invoicedPoId, CancellationToken.None));
+                Assert.Contains("AP invoice", invoiceBlocked.Value!.ToString()!, StringComparison.OrdinalIgnoreCase);
+            }
+
+            await using var verify = db.NewContext(companyId, actorId);
+            Assert.Equal(PurchaseOrderStatus.Approved,
+                (await verify.PurchaseOrders.SingleAsync(x => x.Id == receiptedPoId)).Status);
+            Assert.Equal(PurchaseOrderStatus.Approved,
+                (await verify.PurchaseOrders.SingleAsync(x => x.Id == invoicedPoId)).Status);
+            var protectedCommitments = await verify.Commitments.Where(x =>
+                x.PurchaseOrderId == receiptedPoId || x.PurchaseOrderId == invoicedPoId).ToListAsync();
+            Assert.Equal(2, protectedCommitments.Count);
+            Assert.All(protectedCommitments,
+                x => Assert.Equal(CommitmentStatus.Active, x.Status));
+            var protectedCommitmentIds = protectedCommitments.Select(x => x.Id).ToList();
+            Assert.Empty(await verify.CommitmentLedgerEntries.Where(x =>
+                x.EventType == "Cancelled" && protectedCommitmentIds.Contains(x.CommitmentId)).ToListAsync());
+        }
+
+        [PostgresFact]
+        public async Task Purchase_order_approval_rolls_back_when_budget_commitment_cannot_be_created()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var actorId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, actorId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "PO Approval Atomicity MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "APPROVAL-ATOMIC-V",
+                    Name = "Approval Atomicity Vendor", IsApproved = true,
+                    TaxClearanceValidTo = DateTime.UtcNow.Date.AddDays(30),
+                    RegistrationValidTo = DateTime.UtcNow.Date.AddDays(30),
+                    Currency = "USD"
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "APPROVAL-ATOMIC-VOTE",
+                    Name = "Insufficient Appropriation", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 50m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId,
+                    PoNo = "PO-APPROVAL-ATOMIC", IssueDate = new DateTime(2026, 1, 1),
+                    Status = PurchaseOrderStatus.Draft, Total = 100m,
+                    Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using (var ctx = db.NewContext(companyId, actorId))
+            {
+                var audit = new AuditService(ctx);
+                var publicSector = new PublicSectorService(ctx, audit);
+                var supplyChain = new SupplyChainService(ctx, null!);
+                var controller = new SupplyChainController(ctx, supplyChain, publicSector, audit);
+                var http = new DefaultHttpContext();
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("sub", actorId.ToString())
+                }, "integration-test"));
+                controller.ControllerContext = new ControllerContext { HttpContext = http };
+
+                var result = await controller.ApprovePo(poId, false, null, CancellationToken.None);
+                Assert.IsType<BadRequestObjectResult>(result);
+            }
+
+            await using var verify = db.NewContext(companyId, actorId);
+            Assert.Equal(PurchaseOrderStatus.Draft,
+                (await verify.PurchaseOrders.SingleAsync(x => x.Id == poId)).Status);
+            Assert.Empty(await verify.Commitments.Where(x => x.PurchaseOrderId == poId).ToListAsync());
+            Assert.Empty(await verify.CommitmentLedgerEntries.Where(x => x.SourceReference == "PO-APPROVAL-ATOMIC").ToListAsync());
+        }
+
+        [PostgresFact]
         public async Task Commitment_increase_over_available_budget_requires_exact_independent_override_approval()
         {
             await using var db = await TestDb.CreateAsync();
