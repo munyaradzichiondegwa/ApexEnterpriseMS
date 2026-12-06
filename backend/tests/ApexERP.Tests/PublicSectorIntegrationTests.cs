@@ -557,6 +557,8 @@ namespace ApexERP.Tests
                 "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
             Assert.Equal(committeeAppointment.Id, committeeAppointmentReplay.Id);
             Assert.Equal("ProcurementEvaluationCommitteeAppointed", committeeAppointment.EventType);
+            Assert.True(await committeeLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderId));
+            Assert.False(await committeeLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tenderId, conflictedMemberId));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 committeeLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(companyId, tenderId,
