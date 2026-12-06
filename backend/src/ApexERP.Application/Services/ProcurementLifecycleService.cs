@@ -651,9 +651,6 @@ public sealed class ProcurementLifecycleService
             var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == tenderNoticeId, token)
                 ?? throw new InvalidOperationException("Tender notice not found.");
-            if (tender.Status is TenderStatus.Awarded or TenderStatus.Closed or TenderStatus.Cancelled)
-                throw new InvalidOperationException("A committee recusal cannot be recorded after the procurement has been finalised or cancelled.");
-
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
             var appointment = events.LastOrDefault(x =>
                 x.EventType is "ProcurementEvaluationCommitteeAppointed" or "ProcurementEvaluationCommitteeAppointmentAmended")
@@ -666,10 +663,16 @@ public sealed class ProcurementLifecycleService
             var payload = new CommitteeMemberRecusalPayload(1, memberUserId, reason.Trim(),
                 conflictDeclarationEvidenceReference.Trim(), recusalEvidenceReference.Trim(),
                 accountingOfficerAuthorityEvidenceReference.Trim());
-            var retry = events.Any(x => x.IdempotencyKey == idempotencyKey);
-            if (retry)
+            var retryEvent = events.FirstOrDefault(x => x.IdempotencyKey == idempotencyKey);
+            if (retryEvent != null)
+            {
+                if (retryEvent.EventType != "ProcurementEvaluationCommitteeMemberRecused")
+                    throw new InvalidOperationException("The idempotency key was already used for a different procurement event.");
                 return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementEvaluationCommitteeMemberRecused",
                     payload, actorId, idempotencyKey, token);
+            }
+            if (tender.Status is TenderStatus.Awarded or TenderStatus.Closed or TenderStatus.Cancelled)
+                throw new InvalidOperationException("A committee recusal cannot be recorded after the procurement has been finalised or cancelled.");
             if (events.Any(x => x.EventType == "ProcurementEvaluationCommitteeMemberRecused" &&
                 JsonSerializer.Deserialize<CommitteeMemberRecusalPayload>(x.PayloadJson, JsonOptions)?.MemberUserId == memberUserId))
                 throw new InvalidOperationException("This committee member has already been recused; do not silently reinstate or recuse them twice.");
