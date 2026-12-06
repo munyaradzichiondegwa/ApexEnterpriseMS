@@ -1,0 +1,106 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class ProcurementMethodCatalogueIntegrationTests
+{
+    [PostgresFact]
+    public async Task Procurement_method_and_standard_document_versions_require_independent_approval_and_are_company_scoped()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantA = new CustomerOrganisation { Name = "Method catalogue tenant A" };
+        var tenantB = new CustomerOrganisation { Name = "Method catalogue tenant B" };
+        var companyA = new Company { TenantId = tenantA.Id, Name = "Method catalogue company A", BaseCurrency = "USD", FunctionalCurrency = "USD" };
+        var companyB = new Company { TenantId = tenantB.Id, Name = "Method catalogue company B", BaseCurrency = "USD", FunctionalCurrency = "USD" };
+        var drafter = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(tenantA, tenantB);
+            seed.Companies.AddRange(companyA, companyB);
+            await seed.SaveChangesAsync();
+        }
+
+        const string digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+        await using var contextA = db.NewContext(companyA.Id, drafter, tenantA.Id);
+        var serviceA = new ProcurementMethodCatalogueService(contextA,
+            utcNow: () => DateTime.UtcNow);
+        var draft = await serviceA.CreateDraftAsync(companyA.Id, "NATIONAL_COMPETITIVE",
+            "National competitive bidding", "Goods", "NationalOnly", 20,
+            "PRAZ-SBD-GOODS", "2026.1", digest,
+            "S.I. 5 of 2018 regulation 19(1); PRAZ Procurement Manual Table 6",
+            "EVIDENCE/PRAZ-SBD-GOODS-2026", today, null, drafter, "method-catalogue-v1");
+        Assert.Equal(1, draft.Version);
+        Assert.Equal("Draft", draft.Status);
+        Assert.ThrowsAsync<InvalidOperationException>(() => serviceA.ApproveAsync(companyA.Id,
+            draft.MethodCode, draft.Version, "APPROVAL/EVIDENCE/SELF", drafter));
+
+        var approved = await serviceA.ApproveAsync(companyA.Id, draft.MethodCode,
+            draft.Version, "APPROVAL/EVIDENCE/INDEPENDENT", approver);
+        Assert.Equal("Approved", approved.Status);
+        Assert.Equal(approver, approved.ApprovedBy);
+        var replay = await serviceA.ApproveAsync(companyA.Id, draft.MethodCode,
+            draft.Version, "APPROVAL/EVIDENCE/INDEPENDENT", approver);
+        Assert.Equal(approved.ApprovedAtUtc, replay.ApprovedAtUtc);
+
+        var effective = await serviceA.GetApprovedAsync(companyA.Id,
+            draft.MethodCode, draft.Version, today);
+        Assert.Equal("PRAZ-SBD-GOODS", effective.StandardDocumentReference);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => serviceA.GetApprovedAsync(
+            companyA.Id, draft.MethodCode, draft.Version, today.AddDays(-1)));
+
+        var secondDraft = await serviceA.CreateDraftAsync(companyA.Id, "NATIONAL_COMPETITIVE",
+            "National competitive bidding", "Goods", "NationalOnly", 20,
+            "PRAZ-SBD-GOODS", "2026.2", digest,
+            "S.I. 5 of 2018 regulation 19(1); PRAZ Procurement Manual Table 6",
+            "EVIDENCE/PRAZ-SBD-GOODS-2026-REV2", today.AddDays(1), null,
+            drafter, "method-catalogue-v2");
+        Assert.Equal(2, secondDraft.Version);
+
+        await using var contextB = db.NewContext(companyB.Id, Guid.NewGuid(), tenantB.Id);
+        var serviceB = new ProcurementMethodCatalogueService(contextB);
+        Assert.Empty(await serviceB.ListAsync(companyB.Id));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => serviceB.GetApprovedAsync(
+            companyB.Id, draft.MethodCode, draft.Version, today));
+    }
+
+    [PostgresFact]
+    public async Task Procurement_method_catalogue_rejects_unverifiable_document_digests_and_conflicting_idempotency_replays()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenant = new CustomerOrganisation { Name = "Method catalogue validation tenant" };
+        var company = new Company { TenantId = tenant.Id, Name = "Method catalogue validation company", BaseCurrency = "USD", FunctionalCurrency = "USD" };
+        var actor = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(tenant);
+            seed.Companies.Add(company);
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(company.Id, actor, tenant.Id);
+        var service = new ProcurementMethodCatalogueService(context);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateDraftAsync(company.Id,
+            "DIRECT", "Direct procurement", "Goods", "NationalOnly", 1,
+            "PRAZ-DIRECT", "1.0", "not-a-sha256",
+            "PPDPA Act section 33", "EVIDENCE/DIRECT", today, null, actor, "invalid-digest"));
+
+        const string digest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        var created = await service.CreateDraftAsync(company.Id, "DIRECT", "Direct procurement",
+            "Goods", "NationalOnly", 1, "PRAZ-DIRECT", "1.0", digest,
+            "PPDPA Act section 33", "EVIDENCE/DIRECT", today, null, actor, "direct-method-v1");
+        var replay = await service.CreateDraftAsync(company.Id, "DIRECT", "Direct procurement",
+            "Goods", "NationalOnly", 1, "PRAZ-DIRECT", "1.0", digest,
+            "PPDPA Act section 33", "EVIDENCE/DIRECT", today, null, actor, "direct-method-v1");
+        Assert.Equal(created.Version, replay.Version);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateDraftAsync(company.Id,
+            "DIRECT", "Direct procurement", "Goods", "NationalOnly", 1,
+            "PRAZ-DIRECT", "2.0", digest, "PPDPA Act section 33",
+            "EVIDENCE/DIRECT-REV2", today, null, actor, "direct-method-v1"));
+    }
+}
