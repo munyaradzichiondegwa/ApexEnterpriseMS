@@ -4677,6 +4677,31 @@ namespace ApexERP.Tests
                     new DateOnly(2027, 12, 31), "BG-EVIDENCE-002", reviewerId,
                     "performance-security-verified-002"));
 
+            var issuerVerifierId = Guid.NewGuid();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordPerformanceSecurityIssuerVerificationAsync(companyId, tenderId,
+                    contractDraft.Id, "BG-001", "Test Bank", "Telephone", "Bank officer",
+                    "CALL-LOG-001", reviewerId, "issuer-confirmation-self"));
+            var issuerConfirmation = await lifecycle.RecordPerformanceSecurityIssuerVerificationAsync(
+                companyId, tenderId, contractDraft.Id, "BG-001", "Test Bank", "Telephone",
+                "Bank officer", "CALL-LOG-001", issuerVerifierId, "issuer-confirmation-001");
+            Assert.Equal("PerformanceSecurityIssuerVerificationAttested", issuerConfirmation.EventType);
+            using (var issuerPayload = System.Text.Json.JsonDocument.Parse(issuerConfirmation.PayloadJson))
+            {
+                Assert.Equal("ManualIssuerContactAttestation",
+                    issuerPayload.RootElement.GetProperty("verificationMode").GetString());
+                Assert.Equal("ManuallyConfirmedByAuthorisedOfficer",
+                    issuerPayload.RootElement.GetProperty("issuerVerificationStatus").GetString());
+            }
+            var issuerConfirmationRetry = await lifecycle.RecordPerformanceSecurityIssuerVerificationAsync(
+                companyId, tenderId, contractDraft.Id, "BG-001", "Test Bank", "Telephone",
+                "Bank officer", "CALL-LOG-001", issuerVerifierId, "issuer-confirmation-001");
+            Assert.Equal(issuerConfirmation.Id, issuerConfirmationRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordPerformanceSecurityIssuerVerificationAsync(companyId, tenderId,
+                    contractDraft.Id, "BG-002", "Test Bank", "Telephone", "Bank officer",
+                    "CALL-LOG-002", Guid.NewGuid(), "issuer-confirmation-conflict"));
+
             async Task AssertContractExecutionBlockedForVendorAsync(string key, string expectedMessage)
             {
                 await using var validationContext = db.NewContext(companyId, Guid.NewGuid(), tenantId);
@@ -5066,16 +5091,17 @@ namespace ApexERP.Tests
             Assert.Equal("ProcurementChallengeHoldLifted", events[8].EventType);
             Assert.Equal("ProcurementContractDraftRecorded", events[9].EventType);
             Assert.Equal("PerformanceSecurityVerified", events[10].EventType);
-            Assert.Equal("ProcurementContractExecuted", events[11].EventType);
-            Assert.Equal("ProcurementAwardPublicationRecorded", events[12].EventType);
-            Assert.Equal("ProcurementAwardPublicationReviewed", events[13].EventType);
-            Assert.Equal("ProcurementAwardPublicationCorrectionProposed", events[14].EventType);
-            Assert.Equal("ProcurementAwardPublicationCorrectionReviewed", events[15].EventType);
-            Assert.Equal("ProcurementContractAmendmentProposed", events[16].EventType);
-            Assert.Equal("ProcurementContractAmendmentReviewed", events[17].EventType);
-            Assert.Equal("ProcurementContractAmendmentExecuted", events[18].EventType);
-            Assert.Equal("ProcurementContractPurchaseOrderLinkProposed", events[19].EventType);
-            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", events[20].EventType);
+            Assert.Equal("PerformanceSecurityIssuerVerificationAttested", events[11].EventType);
+            Assert.Equal("ProcurementContractExecuted", events[12].EventType);
+            Assert.Equal("ProcurementAwardPublicationRecorded", events[13].EventType);
+            Assert.Equal("ProcurementAwardPublicationReviewed", events[14].EventType);
+            Assert.Equal("ProcurementAwardPublicationCorrectionProposed", events[15].EventType);
+            Assert.Equal("ProcurementAwardPublicationCorrectionReviewed", events[16].EventType);
+            Assert.Equal("ProcurementContractAmendmentProposed", events[17].EventType);
+            Assert.Equal("ProcurementContractAmendmentReviewed", events[18].EventType);
+            Assert.Equal("ProcurementContractAmendmentExecuted", events[19].EventType);
+            Assert.Equal("ProcurementContractPurchaseOrderLinkProposed", events[20].EventType);
+            Assert.Equal("ProcurementContractPurchaseOrderLinkReviewed", events[21].EventType);
             Assert.Equal(1, events[0].Sequence);
             Assert.Equal(2, events[1].Sequence);
             Assert.Equal(string.Empty, events[0].PreviousEventHash);
