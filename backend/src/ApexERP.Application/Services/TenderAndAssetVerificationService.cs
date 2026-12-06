@@ -237,14 +237,26 @@ namespace ApexERP.Application.Services
                 {
                     var prior = JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(existing.Value)
                         ?? throw new InvalidOperationException("The existing procurement schedule is invalid.");
-                    if (prior.IsLegacyBackfill && prior.BackfillIdempotencyKey == idempotencyKey &&
+                    if (prior.IsLegacyBackfill && prior.BackfillIdempotencyKey == idempotencyKey.Trim() &&
                         prior.BackfillSourceEvidenceReference == publishedScheduleEvidenceReference.Trim() &&
                         prior.RecordedBy == actorId &&
+                        prior.GazettePublicationDate == gazettePublicationDate &&
+                        prior.ProcurementScope == procurementScope &&
                         prior.ProposedClosingDateTime == proposedClosingDateTime &&
                         prior.ScheduledOpeningDateTime == scheduledOpeningDateTime &&
+                        prior.ScheduledOpeningLocation == scheduledOpeningLocation.Trim() &&
+                        prior.BiddingDocumentsOpeningClauseReference == biddingDocumentsOpeningClauseReference.Trim() &&
+                        prior.ProcurementCategory == procurementCategory.Trim() &&
                         prior.EstimatedPrice == estimatedPrice &&
-                        string.Equals(prior.ProcurementScope, procurementScope, StringComparison.Ordinal) &&
-                        string.Equals(prior.ProcurementCategory, procurementCategory, StringComparison.Ordinal))
+                        prior.EstimateCurrency == estimateCurrency.Trim().ToUpperInvariant() &&
+                        prior.EstimateToUsdRate == estimateToUsdRate &&
+                        prior.EstimateNetOfTaxesAndDuties == estimateNetOfTaxesAndDuties &&
+                        prior.EstimateIncludesOptionsAndRenewals == estimateIncludesOptionsAndRenewals &&
+                        prior.EstimateIncludesAllLots == estimateIncludesAllLots &&
+                        prior.EstimateNoThresholdAvoidanceAttested == estimateNoThresholdAvoidanceAttested &&
+                        prior.EstimateBasisEvidenceReference == estimateBasisEvidenceReference.Trim() &&
+                        prior.FxRateSourceReference == fxRateSourceReference?.Trim() &&
+                        prior.FxRateEffectiveDate == fxRateEffectiveDate)
                         return prior;
                     throw new InvalidOperationException("A procurement schedule already exists. Existing published arrangements cannot be overwritten or silently backfilled.");
                 }
