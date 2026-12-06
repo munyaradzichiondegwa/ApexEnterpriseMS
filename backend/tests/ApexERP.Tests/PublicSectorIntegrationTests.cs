@@ -534,6 +534,13 @@ namespace ApexERP.Tests
                 committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
                     "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
                     "AO-DELEGATION/001", committeeMembers, approverId, "committee-appointing-member"));
+            var conflictedPmuRoster = committeeMembers.Select(x => x.UserId == submitterId
+                ? x with { ConflictDeclared = true, RecusalEvidenceReference = "RECUSAL/PMU/001" }
+                : x).ToArray();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/001", conflictedPmuRoster, accountingOfficerId, "committee-pmu-conflict"));
             var conflictedVotingRoster = committeeMembers.Select(x => x.UserId == legalMemberId
                 ? x with { ConflictDeclared = true, RecusalEvidenceReference = null }
                 : x).ToArray();
