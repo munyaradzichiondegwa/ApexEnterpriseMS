@@ -1295,7 +1295,7 @@ namespace ApexERP.API.Controllers
         // The service still validates vendor eligibility, tender scope, prequalification,
         // uniqueness and the authoritative server-side submission timestamp.
         [HttpPost("tenders/{id}/bids")]
-        [HasPermission(Permissions.PublicSectorTendersAward)]
+        [HasPermission(Permissions.PublicSectorTendersBidsSubmit)]
         public async Task<IActionResult> SubmitBid(Guid id, SubmitBidRequest req)
         {
             try { return Ok(await _tender.SubmitBidAsync(CompanyId, id, req.VendorId, req.PriceAmount)); }
