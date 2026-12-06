@@ -3061,7 +3061,7 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("Payment milestones require at least one independently accepted PO allocation, and the current allocated PO totals must not exceed the latest executed contract value.");
             var currentAcceptedLink = acceptedAllocationCandidates.SingleOrDefault(x =>
                 x.Payload!.PurchaseOrderId == link.PurchaseOrderId);
-            if (currentAcceptedLink == null || currentAcceptedLink.Event.Id != linkEvent.Id)
+            if (currentAcceptedLink.Event == null || currentAcceptedLink.Event.Id != linkEvent.Id)
                 throw new InvalidOperationException("The payment milestone must reference the latest accepted contract allocation for its purchase order.");
             if (actorId == linkEvent.ActorId || actorId == linkReview.ActorId)
                 throw new InvalidOperationException("The milestone preparer must be independent of the contract-to-PO link preparer and reviewer.");
