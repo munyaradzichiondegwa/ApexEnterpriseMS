@@ -353,6 +353,9 @@ namespace ApexERP.Tests
             var approverRoleId = Guid.NewGuid();
             var submitterId = Guid.NewGuid();
             var approverId = Guid.NewGuid();
+            var financialMemberId = Guid.NewGuid();
+            var legalMemberId = Guid.NewGuid();
+            var accountingOfficerId = Guid.NewGuid();
             await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
@@ -371,7 +374,10 @@ namespace ApexERP.Tests
                 seed.Roles.Add(new Role { Id = approverRoleId, CompanyId = companyId, Name = "Tender Approver", PermissionsJson = "[]" });
                 seed.Users.AddRange(
                     new User { Id = submitterId, CompanyId = companyId, Email = "submitter@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
-                    new User { Id = approverId, CompanyId = companyId, Email = "approver@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true });
+                    new User { Id = approverId, CompanyId = companyId, Email = "approver@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = financialMemberId, CompanyId = companyId, Email = "finance-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = legalMemberId, CompanyId = companyId, Email = "legal-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = accountingOfficerId, CompanyId = companyId, Email = "accounting-officer@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true });
                 seed.ApprovalChains.Add(new ApprovalChain
                 {
                     CompanyId = companyId, Name = "Tender award approval", EntityType = "TenderAward", AmountThreshold = 0m,
@@ -488,6 +494,51 @@ namespace ApexERP.Tests
             var openingMinutesEvents = await lifecycle.GetEventsAsync(companyId, tenderId);
             Assert.Contains(openingMinutesEvents, x => x.Id == minutesRequest.Id);
             Assert.Contains(openingMinutesEvents, x => x.Id == minutesFulfilment.Id);
+            var committeeLifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            var committeeAppointmentDate = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+            var committeeMembers = new[]
+            {
+                new ProcurementEvaluationCommitteeMember(submitterId, "PMU Adviser", "PMU Adviser", "Procurement",
+                    true, false, false, false, false, false, "COI/PMU/001", null, "APPOINT/PMU/001"),
+                new ProcurementEvaluationCommitteeMember(approverId, "Technical Evaluator", "Technical Evaluator", "Technical",
+                    false, true, true, false, false, false, "COI/TECH/001", null, "APPOINT/TECH/001"),
+                new ProcurementEvaluationCommitteeMember(financialMemberId, "Financial Officer", "Financial Officer", "Financial",
+                    false, true, false, true, false, false, "COI/FIN/001", null, "APPOINT/FIN/001"),
+                new ProcurementEvaluationCommitteeMember(legalMemberId, "Legal Specialist", "Legal Specialist", "Legal",
+                    false, true, false, false, true, false, "COI/LEGAL/001", null, "APPOINT/LEGAL/001")
+            };
+            var incompleteCommittee = committeeMembers.Take(3).ToArray();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/001", incompleteCommittee, accountingOfficerId, "committee-incomplete"));
+            var conflictedVotingRoster = committeeMembers.Select(x => x.UserId == legalMemberId
+                ? x with { ConflictDeclared = true, RecusalEvidenceReference = null }
+                : x).ToArray();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/001", conflictedVotingRoster, accountingOfficerId, "committee-conflict"));
+            var committeeAppointment = await committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
+            var committeeAppointmentReplay = await committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
+            Assert.Equal(committeeAppointment.Id, committeeAppointmentReplay.Id);
+            Assert.Equal("ProcurementEvaluationCommitteeAppointed", committeeAppointment.EventType);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-duplicate"));
+            await using (var unauthorisedScorerContext = db.NewContext(companyId, accountingOfficerId))
+            {
+                var unauthorisedScorer = new TenderService(unauthorisedScorerContext,
+                    new ApprovalChainService(unauthorisedScorerContext));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    unauthorisedScorer.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.4m, 0.4m, 0.2m));
+            }
+
             var genericSettings = new SettingsService(ctx);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 genericSettings.GetAsync(companyId, $"procurement.tender.opening:{tenderId:N}"));
