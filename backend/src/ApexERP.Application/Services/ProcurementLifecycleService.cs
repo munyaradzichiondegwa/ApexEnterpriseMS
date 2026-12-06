@@ -63,7 +63,8 @@ public sealed record EvaluationReportBidSnapshot(
 public sealed record ProcurementEvaluationReportAttestationResult(
     Guid AttestationEventId, Guid FileProposalEventId, string ReportSha256,
     string CriteriaVersion, Guid RecommendedVendorId, int EligibleBidCount,
-    Guid SubmittedBy, Guid? ReviewedBy, bool Accepted, bool SnapshotCurrent);
+    Guid SubmittedBy, Guid? ReviewedBy, bool Accepted, bool SnapshotCurrent,
+    string? FailureReason = null);
 
 public sealed record ProcurementPrequalificationRegister(
     Guid NoticeEventId, string NoticeReference, DateOnly GazettePublicationDate,
@@ -3974,34 +3975,70 @@ public sealed class ProcurementLifecycleService
         }, ct);
     }
 
+    /// <summary>Returns the precise award-gate status for the current report attestation.</summary>
+    public async Task<ProcurementEvaluationReportAttestationResult> GetEvaluationReportAttestationStatusAsync(
+        Guid companyId, Guid tenderNoticeId, Guid fileProposalEventId, string reportSha256,
+        CancellationToken ct = default)
+    {
+        ProcurementFileRegisterResult file;
+        try
+        {
+            file = await GetCurrentAcceptedEvaluationReportFileAsync(companyId, tenderNoticeId, fileProposalEventId, ct);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new ProcurementEvaluationReportAttestationResult(Guid.Empty, fileProposalEventId,
+                reportSha256, "", Guid.Empty, 0, Guid.Empty, null, false, false, ex.Message);
+        }
+        if (!string.Equals(file.Sha256, reportSha256, StringComparison.OrdinalIgnoreCase))
+            return new ProcurementEvaluationReportAttestationResult(Guid.Empty, fileProposalEventId,
+                reportSha256, "", Guid.Empty, 0, Guid.Empty, null, false, false,
+                "The accepted file digest differs from the requested report version.");
+
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var attestationEvent = events.LastOrDefault(x => x.EventType == "EvaluationReportAttested" &&
+            JsonSerializer.Deserialize<EvaluationReportAttestationPayload>(x.PayloadJson, JsonOptions)?.FileProposalEventId == fileProposalEventId);
+        if (attestationEvent == null)
+            return new ProcurementEvaluationReportAttestationResult(Guid.Empty, fileProposalEventId,
+                reportSha256, "", Guid.Empty, 0, Guid.Empty, null, false, false,
+                "No structured evaluation-report attestation exists for the current Section 69 file version.");
+        var attestation = JsonSerializer.Deserialize<EvaluationReportAttestationPayload>(attestationEvent.PayloadJson, JsonOptions);
+        if (attestation == null || !string.Equals(attestation.ReportSha256, reportSha256, StringComparison.OrdinalIgnoreCase))
+            return new ProcurementEvaluationReportAttestationResult(attestationEvent.Id, fileProposalEventId,
+                reportSha256, "", Guid.Empty, 0, attestationEvent.ActorId, null, false, false,
+                "The report attestation payload or bound SHA-256 digest is invalid.");
+
+        var reviewEvent = events.LastOrDefault(x => x.EventType == "EvaluationReportAttestationReviewed" &&
+            JsonSerializer.Deserialize<EvaluationReportAttestationReviewPayload>(x.PayloadJson, JsonOptions)?.AttestationEventId == attestationEvent.Id);
+        var review = reviewEvent == null ? null :
+            JsonSerializer.Deserialize<EvaluationReportAttestationReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
+        if (review == null)
+            return new ProcurementEvaluationReportAttestationResult(attestationEvent.Id, fileProposalEventId,
+                reportSha256, attestation.CriteriaVersion, attestation.RecommendedVendorId,
+                attestation.BidSnapshots.Count, attestationEvent.ActorId, null, false, false,
+                "The structured evaluation-report attestation has not received an independent review.");
+        if (!review.Accepted || reviewEvent!.ActorId == attestationEvent.ActorId)
+            return new ProcurementEvaluationReportAttestationResult(attestationEvent.Id, fileProposalEventId,
+                reportSha256, attestation.CriteriaVersion, attestation.RecommendedVendorId,
+                attestation.BidSnapshots.Count, attestationEvent.ActorId, reviewEvent.ActorId, false, false,
+                review.Accepted ? "The report reviewer is not independent of the submitter." : "The independent reviewer rejected the evaluation-report attestation.");
+
+        var snapshotCurrent = await IsEvaluationReportSnapshotCurrentAsync(companyId, tenderNoticeId, attestation, ct);
+        return new ProcurementEvaluationReportAttestationResult(attestationEvent.Id, fileProposalEventId,
+            reportSha256, attestation.CriteriaVersion, attestation.RecommendedVendorId,
+            attestation.BidSnapshots.Count, attestationEvent.ActorId, reviewEvent.ActorId,
+            true, snapshotCurrent, snapshotCurrent ? null :
+                "The eligible-bid population, bid price, submission time, score or locked evaluation weights changed after the report was attested.");
+    }
+
     /// <summary>True only when the accepted report, independent review and server-side bid snapshot remain current.</summary>
     public async Task<bool> HasAcceptedCurrentEvaluationReportAttestationAsync(
         Guid companyId, Guid tenderNoticeId, Guid fileProposalEventId, string reportSha256,
         CancellationToken ct = default)
     {
-        try
-        {
-            var currentFile = await GetCurrentAcceptedEvaluationReportFileAsync(
-                companyId, tenderNoticeId, fileProposalEventId, ct);
-            if (!string.Equals(currentFile.Sha256, reportSha256, StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
-        catch (InvalidOperationException) { return false; }
-
-        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
-        var attestationEvent = events.LastOrDefault(x => x.EventType == "EvaluationReportAttested" &&
-            JsonSerializer.Deserialize<EvaluationReportAttestationPayload>(x.PayloadJson, JsonOptions)?.FileProposalEventId == fileProposalEventId);
-        if (attestationEvent == null) return false;
-        var attestation = JsonSerializer.Deserialize<EvaluationReportAttestationPayload>(attestationEvent.PayloadJson, JsonOptions);
-        if (attestation == null || !string.Equals(attestation.ReportSha256, reportSha256, StringComparison.OrdinalIgnoreCase))
-            return false;
-        var reviewEvent = events.LastOrDefault(x => x.EventType == "EvaluationReportAttestationReviewed" &&
-            JsonSerializer.Deserialize<EvaluationReportAttestationReviewPayload>(x.PayloadJson, JsonOptions)?.AttestationEventId == attestationEvent.Id);
-        var review = reviewEvent == null ? null :
-            JsonSerializer.Deserialize<EvaluationReportAttestationReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
-        if (review == null || !review.Accepted || reviewEvent!.ActorId == attestationEvent.ActorId)
-            return false;
-        return await IsEvaluationReportSnapshotCurrentAsync(companyId, tenderNoticeId, attestation, ct);
+        var status = await GetEvaluationReportAttestationStatusAsync(
+            companyId, tenderNoticeId, fileProposalEventId, reportSha256, ct);
+        return status.Accepted && status.SnapshotCurrent;
     }
 
     private async Task<ProcurementFileRegisterResult> GetCurrentAcceptedEvaluationReportFileAsync(
