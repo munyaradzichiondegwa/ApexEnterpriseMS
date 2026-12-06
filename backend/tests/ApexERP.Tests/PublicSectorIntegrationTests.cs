@@ -1295,6 +1295,14 @@ namespace ApexERP.Tests
             var storedInvitation = await ctx.CompanySettings.SingleAsync(x =>
                 x.CompanyId == companyId && x.Key.StartsWith("procurement.vendor-portal.invitation:"));
             Assert.DoesNotContain(token!, storedInvitation.Value, StringComparison.Ordinal);
+            using (var invitationJson = JsonDocument.Parse(storedInvitation.Value))
+            {
+                Assert.Equal("NotConfigured", invitationJson.RootElement.GetProperty("emailDispatchStatus").GetString());
+                Assert.True(invitationJson.RootElement.GetProperty("emailDispatchAttemptedAtUtc").ValueKind == JsonValueKind.Null);
+                Assert.True(invitationJson.RootElement.GetProperty("emailRelayAcceptedAtUtc").ValueKind == JsonValueKind.Null);
+            }
+            Assert.Single(await ctx.AuditLogs.Where(x =>
+                x.Action == "Procurement.VendorPortalInvitationEmailDispatchRecorded").ToListAsync());
             var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token!)));
             Assert.EndsWith(tokenHash, storedInvitation.Key, StringComparison.Ordinal);
             Assert.IsType<BadRequestObjectResult>(await controller.CreateInvitation(

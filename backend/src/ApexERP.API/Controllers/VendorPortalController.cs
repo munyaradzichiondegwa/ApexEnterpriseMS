@@ -81,7 +81,7 @@ public sealed class VendorPortalController : ApiControllerBase
         var key = InvitationKeyPrefix + hash;
         var document = new VendorPortalInvitationDocument(1, request.TenderNoticeId,
             request.VendorId, vendor.Email.Trim(), expires, "Issued", UserId, now,
-            null, null, null, null);
+            null, null, null, null, null, null, null);
 
         var setting = new CompanySetting
         {
@@ -135,6 +135,40 @@ public sealed class VendorPortalController : ApiControllerBase
                 emailDispatchStatus = "DeliveryAttemptFailed";
             }
         }
+
+        // Persist the dispatch outcome separately from invitation issuance. SMTP acceptance
+        // proves relay hand-off only; it is never represented as delivery to the recipient mailbox.
+        var dispatchAttemptedAt = emailDispatchStatus is "AcceptedBySmtpRelay" or "DeliveryAttemptFailed"
+            ? DateTime.UtcNow : (DateTime?)null;
+        var relayAcceptedAt = emailDispatchStatus == "AcceptedBySmtpRelay" ? dispatchAttemptedAt : null;
+        var persistedInvitation = JsonSerializer.Deserialize<VendorPortalInvitationDocument>(setting.Value, JsonOptions)
+            ?? document;
+        setting.Value = JsonSerializer.Serialize(persistedInvitation with
+        {
+            EmailDispatchStatus = emailDispatchStatus,
+            EmailDispatchAttemptedAtUtc = dispatchAttemptedAt,
+            EmailRelayAcceptedAtUtc = relayAcceptedAt
+        }, JsonOptions);
+        _db.AuditLogs.Add(new AuditLogEntry
+        {
+            CompanyId = CompanyId,
+            UserId = UserId,
+            Action = "Procurement.VendorPortalInvitationEmailDispatchRecorded",
+            Module = "PublicSector",
+            EntityType = nameof(TenderNotice),
+            EntityId = tender.Id,
+            AfterValueJson = JsonSerializer.Serialize(new
+            {
+                VendorId = vendor.Id,
+                Recipient = vendor.Email,
+                Provider = "SMTP",
+                Status = emailDispatchStatus,
+                AttemptedAtUtc = dispatchAttemptedAt,
+                RelayAcceptedAtUtc = relayAcceptedAt,
+                FinalRecipientDeliveryConfirmed = false
+            }, JsonOptions)
+        });
+        await _db.SaveChangesAsync(ct);
 
         // The secret is returned once to the authorised procurement officer. It is never stored
         // in plaintext. SMTP relay acceptance is not represented as final recipient delivery.
@@ -363,7 +397,9 @@ public sealed class VendorPortalController : ApiControllerBase
     private sealed record VendorPortalInvitationDocument(int SchemaVersion, Guid TenderNoticeId,
         Guid VendorId, string Email, DateTime ExpiresAtUtc, string Status, Guid IssuedBy,
         DateTime IssuedAtUtc, Guid? SubmittedBidId, DateTime? SubmittedAtUtc,
-        string? SubmissionEvidenceSha256, string? RevocationReason);
+        string? SubmissionEvidenceSha256, string? RevocationReason,
+        string? EmailDispatchStatus, DateTime? EmailDispatchAttemptedAtUtc,
+        DateTime? EmailRelayAcceptedAtUtc);
     private sealed record VendorBidSubmissionEvidence(int SchemaVersion,
         string SubmissionEvidenceReference, string SubmissionDocumentSha256);
     private sealed record VendorPortalContext(CompanySetting Setting,
