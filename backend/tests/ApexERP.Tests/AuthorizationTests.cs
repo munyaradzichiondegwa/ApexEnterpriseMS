@@ -241,6 +241,14 @@ namespace ApexERP.Tests
             (d.ActionName == nameof(PlatformAdministrationController.AcceptAdministratorInvitation) ||
              d.ActionName == nameof(PlatformAdministrationController.LifecycleJobCallback));
 
+        // The supplier portal has no tenant-user session by design. Its anonymous actions
+        // require a random, expiring, tender/vendor/company-scoped bearer token in a header,
+        // are rate-limited, and execute under explicit company-scoped validation.
+        private static bool IsTokenScopedVendorPortalAction(ControllerActionDescriptor d) =>
+            d.ControllerTypeInfo.AsType() == typeof(VendorPortalController) &&
+            (d.ActionName == nameof(VendorPortalController.GetTender) ||
+             d.ActionName == nameof(VendorPortalController.SubmitBid)) && Anonymous(d);
+
         private static bool IsModulePermissionExempt(ControllerActionDescriptor d) =>
             d.ControllerTypeInfo.AsType().IsDefined(typeof(ModulePermissionExemptAttribute), inherit: true);
 
@@ -258,6 +266,7 @@ namespace ApexERP.Tests
             var open = Descriptors()
                 .Where(d => !Policies(d).Any())                                   // not behind ANY authorize filter
                 .Where(d => !(Anonymous(d) && d.ControllerTypeInfo.AsType() == typeof(AuthController)))
+                .Where(d => !IsTokenScopedVendorPortalAction(d))
                 .Where(d => !IsSignedProviderWebhook(d))
                 .Where(d => !IsSignedPlatformEndpoint(d))
                 .Select(d => $"{d.ControllerName}.{d.ActionName}")
@@ -266,11 +275,11 @@ namespace ApexERP.Tests
         }
 
         [Fact]
-        public void Anonymous_access_exists_only_on_the_auth_controller()
+        public void Anonymous_access_is_limited_to_credential_webhook_platform_and_token_scoped_vendor_flows()
         {
             var anonymousActions = Descriptors().Where(Anonymous).ToList();
             var controllers = anonymousActions.Select(d => d.ControllerTypeInfo.AsType()).Distinct().OrderBy(t => t.Name).ToList();
-            Assert.Equal(new[] { typeof(AuthController), typeof(IntegrationsController), typeof(PlatformAdministrationController) }, controllers);
+            Assert.Equal(new[] { typeof(AuthController), typeof(IntegrationsController), typeof(PlatformAdministrationController), typeof(VendorPortalController) }.OrderBy(t => t.Name), controllers);
             // Public endpoints are limited to credential/onboarding flows and the signature-verified provider webhook.
             Assert.Equal(new[] { nameof(IntegrationsController.Webhook) },
                 anonymousActions.Where(d => d.ControllerTypeInfo.AsType() == typeof(IntegrationsController)).Select(d => d.ActionName).ToArray());
@@ -278,6 +287,10 @@ namespace ApexERP.Tests
                 anonymousActions.Where(d => d.ControllerTypeInfo.AsType() == typeof(PlatformAdministrationController)).Select(d => d.ActionName).OrderBy(x => x).ToArray());
             Assert.Equal(new[] { "AcceptAdministratorInvitation", "LifecycleJobCallback" },
                 anonymousActions.Where(d => d.ControllerTypeInfo.AsType() == typeof(PlatformAdministrationController)).Select(d => d.ActionName).OrderBy(n => n).ToArray());
+            var vendorPortalActions = anonymousActions.Where(d =>
+                d.ControllerTypeInfo.AsType() == typeof(VendorPortalController)).ToList();
+            Assert.Equal(new[] { nameof(VendorPortalController.GetTender), nameof(VendorPortalController.SubmitBid) }
+                .OrderBy(x => x), vendorPortalActions.Select(d => d.ActionName).OrderBy(x => x));
         }
 
         [Fact]
@@ -287,6 +300,7 @@ namespace ApexERP.Tests
                 .Where(d => d.ControllerTypeInfo.AsType() != typeof(AuthController))
                 .Where(d => !IsSignedProviderWebhook(d))
                 .Where(d => !IsSignedPlatformEndpoint(d))
+                .Where(d => !IsTokenScopedVendorPortalAction(d))
                 .Where(d => !IsModulePermissionExempt(d))
                 .Where(d => !d.EndpointMetadata.OfType<AuthenticatedOnlyAttribute>().Any())
                 .Where(d => !Policies(d).Any(p => p.StartsWith(HasPermissionAttribute.PolicyPrefix, StringComparison.Ordinal)))
