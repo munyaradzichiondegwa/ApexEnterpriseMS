@@ -1331,8 +1331,8 @@ namespace ApexERP.Tests
             var bidId = submittedJson.RootElement.GetProperty("bidId").GetGuid();
             var bid = await ctx.TenderBids.SingleAsync(x => x.Id == bidId && x.CompanyId == companyId);
             Assert.Equal(1250m, bid.PriceAmount);
-            Assert.Contains("DMS/VP-001/BID", bid.Notes);
-            Assert.Contains(new string('a', 64), bid.Notes);
+            Assert.Contains(evidenceId, bid.Notes);
+            Assert.Contains(calculatedDigest, bid.Notes);
 
             var replay = Assert.IsType<OkObjectResult>(await controller.SubmitBid(request, CancellationToken.None));
             using var replayJson = JsonDocument.Parse(JsonSerializer.Serialize(replay.Value));
