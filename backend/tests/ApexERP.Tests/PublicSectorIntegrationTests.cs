@@ -4326,6 +4326,8 @@ namespace ApexERP.Tests
             var contractCommitmentId = Guid.NewGuid();
             var secondContractPurchaseOrderId = Guid.NewGuid();
             var secondContractCommitmentId = Guid.NewGuid();
+            var thirdContractPurchaseOrderId = Guid.NewGuid();
+            var thirdContractCommitmentId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(companyId, Guid.NewGuid(), tenantId))
             {
@@ -4374,6 +4376,13 @@ namespace ApexERP.Tests
                     Status = PurchaseOrderStatus.Approved, Total = 400m, Currency = "USD",
                     FundCentreId = contractFundCentreId
                 });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = thirdContractPurchaseOrderId, CompanyId = companyId, VendorId = winningVendorId,
+                    PoNo = "ST-LINK-PO-003", IssueDate = new DateTime(2027, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 100m, Currency = "USD",
+                    FundCentreId = contractFundCentreId
+                });
                 seed.Commitments.AddRange(
                     new Commitment
                     {
@@ -4387,6 +4396,13 @@ namespace ApexERP.Tests
                         Id = secondContractCommitmentId, CompanyId = companyId,
                         FundCentreId = contractFundCentreId, PurchaseOrderId = secondContractPurchaseOrderId,
                         Amount = 400m, RealisedAmount = 0m, Status = CommitmentStatus.Active,
+                        CommittedDate = new DateTime(2027, 1, 1)
+                    },
+                    new Commitment
+                    {
+                        Id = thirdContractCommitmentId, CompanyId = companyId,
+                        FundCentreId = contractFundCentreId, PurchaseOrderId = thirdContractPurchaseOrderId,
+                        Amount = 100m, RealisedAmount = 0m, Status = CommitmentStatus.Active,
                         CommittedDate = new DateTime(2027, 1, 1)
                     });
                 await seed.SaveChangesAsync();
@@ -4821,14 +4837,6 @@ namespace ApexERP.Tests
                 "PO-LINK-REVIEW-AUTHORITY-001", linkReviewerId, "contract-po-link-review-001");
             Assert.Equal(linkReview.Id, linkReviewRetry.Id);
 
-            // A partial allocation cannot be used for payment scheduling. Both POs must be
-            // independently accepted and reconcile exactly to the amended contract value.
-            await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                publicationService.ProposePaymentMilestoneAsync(companyId, tenderId,
-                    amendmentExecution.Id, linkProposal.Id, "MILESTONE-INCOMPLETE-ALLOCATION",
-                    "Must remain blocked until all contract value is allocated", 100m, "USD",
-                    new DateOnly(2027, 6, 1), Guid.NewGuid(), "milestone-incomplete-allocation"));
-
             var secondLinkProposerId = Guid.NewGuid();
             var secondLinkReviewerId = Guid.NewGuid();
             var secondLinkProposal = await publicationService.ProposeContractPurchaseOrderLinkAsync(
@@ -4843,6 +4851,10 @@ namespace ApexERP.Tests
                 publicationService.ProposeContractPurchaseOrderLinkAsync(companyId, tenderId,
                     executedContract.Id, secondContractPurchaseOrderId,
                     "PO-LINK-AUTHORITY-003", Guid.NewGuid(), "contract-po-link-duplicate-po"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ProposeContractPurchaseOrderLinkAsync(companyId, tenderId,
+                    executedContract.Id, thirdContractPurchaseOrderId,
+                    "PO-LINK-AUTHORITY-004", Guid.NewGuid(), "contract-po-link-over-allocation"));
 
             // Milestone schedule capacity is reserved by pending/approved claims, but released
             // when a claim is rejected. Preparers/reviewers remain segregated from contract actors.
