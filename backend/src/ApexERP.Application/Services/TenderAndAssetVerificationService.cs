@@ -656,8 +656,8 @@ namespace ApexERP.Application.Services
                 var lifecycleEvents = await _procurementLifecycle.GetEventsAsync(companyId, tenderNoticeId, token);
                 if (schedule.RequiresEvaluationCommittee.Value)
                 {
-                    if (!lifecycleEvents.Any(x => x.EventType == "ProcurementEvaluationCommitteeAppointed"))
-                        throw new InvalidOperationException("This procurement exceeds the evaluation-committee threshold; record the section 18 committee appointment and composition before evaluation.");
+                    if (!await _procurementLifecycle.IsEvaluationCommitteeValidAsync(companyId, tenderNoticeId, token))
+                        throw new InvalidOperationException("This procurement exceeds the evaluation-committee threshold; a current, non-conflicted section 18 committee appointment with valid composition is required before evaluation.");
                 }
                 else if (!lifecycleEvents.Any(x => x.EventType == "ProcurementPmuEvaluationRouteRecorded"))
                 {
