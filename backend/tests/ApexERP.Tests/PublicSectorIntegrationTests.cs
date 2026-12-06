@@ -1305,11 +1305,14 @@ namespace ApexERP.Tests
             var approved = Assert.IsType<OkObjectResult>(
                 await eligibilityController.UpdateVendorEligibility(vendor.Id, eligibilityRequest));
             Assert.NotNull(approved.Value);
-            Assert.False(vendor.IsApproved);
+            // Email verification proves control of the contact address; it does not itself
+            // confer eligibility. The separate authenticated staff action above performs
+            // approval only after the required current statutory documents are supplied.
+            Assert.True(vendor.IsApproved);
             Assert.False(vendor.IsBlacklisted);
             Assert.Null(vendor.BankDetailsJson);
-            Assert.Null(vendor.TaxClearanceValidTo);
-            Assert.Null(vendor.RegistrationValidTo);
+            Assert.Equal(eligibilityRequest.TaxClearanceValidTo!.Value.Date, vendor.TaxClearanceValidTo);
+            Assert.Equal(eligibilityRequest.RegistrationValidTo!.Value.Date, vendor.RegistrationValidTo);
             Assert.StartsWith("SELF-", vendor.Code);
             Assert.Null(vendor.CreatedBy);
             Assert.Single(await ctx.AuditLogs.Where(x =>
