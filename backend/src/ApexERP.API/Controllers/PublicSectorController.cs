@@ -1503,6 +1503,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("tenders/bids/{bidId}/score")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
         public async Task<IActionResult> ScoreBid(Guid bidId, ScoreBidRequest req)
         {
             try
