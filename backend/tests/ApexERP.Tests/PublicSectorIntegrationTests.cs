@@ -353,6 +353,9 @@ namespace ApexERP.Tests
             var approverRoleId = Guid.NewGuid();
             var submitterId = Guid.NewGuid();
             var approverId = Guid.NewGuid();
+            var financialMemberId = Guid.NewGuid();
+            var legalMemberId = Guid.NewGuid();
+            var accountingOfficerId = Guid.NewGuid();
             await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
             {
                 seed.Companies.Add(new Company
@@ -371,7 +374,10 @@ namespace ApexERP.Tests
                 seed.Roles.Add(new Role { Id = approverRoleId, CompanyId = companyId, Name = "Tender Approver", PermissionsJson = "[]" });
                 seed.Users.AddRange(
                     new User { Id = submitterId, CompanyId = companyId, Email = "submitter@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
-                    new User { Id = approverId, CompanyId = companyId, Email = "approver@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true });
+                    new User { Id = approverId, CompanyId = companyId, Email = "approver@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = financialMemberId, CompanyId = companyId, Email = "finance-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = legalMemberId, CompanyId = companyId, Email = "legal-member@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true },
+                    new User { Id = accountingOfficerId, CompanyId = companyId, Email = "accounting-officer@test.local", PasswordHash = "test-hash", RoleId = approverRoleId, IsActive = true });
                 seed.ApprovalChains.Add(new ApprovalChain
                 {
                     CompanyId = companyId, Name = "Tender award approval", EntityType = "TenderAward", AmountThreshold = 0m,
@@ -390,7 +396,9 @@ namespace ApexERP.Tests
                     scheduledOpening, "Main Conference Room", "Clause 4.3",
                     Array.Empty<ZimbabweProcurementCalendarVersion>(),
                     "S.I. 5 of 2018 regulation 19; PPDPA Act section 46; S.I. 5 of 2018 regulation 27",
-                    DateTime.UtcNow, submitterId);
+                    DateTime.UtcNow, submitterId, "Goods", 15_000m, "USD", 1m, 15_000m,
+                    true, true, true, true, "ESTIMATE/GOODS-15000", null, null, 10_000m, true,
+                    "S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9); PRAZ Procurement Manual Module 6");
                 seed.CompanySettings.Add(new CompanySetting
                 {
                     CompanyId = companyId, Key = $"procurement.tender.schedule:{tenderId:N}",
@@ -486,6 +494,63 @@ namespace ApexERP.Tests
             var openingMinutesEvents = await lifecycle.GetEventsAsync(companyId, tenderId);
             Assert.Contains(openingMinutesEvents, x => x.Id == minutesRequest.Id);
             Assert.Contains(openingMinutesEvents, x => x.Id == minutesFulfilment.Id);
+            var committeeLifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.BeginEvaluationAsync(companyId, tenderId));
+            var committeeAppointmentDate = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+            var committeeMembers = new[]
+            {
+                new ProcurementEvaluationCommitteeMember(submitterId, "PMU Adviser", "PMU Adviser", "Procurement",
+                    true, false, false, false, false, false, "COI/PMU/001", null, "APPOINT/PMU/001"),
+                new ProcurementEvaluationCommitteeMember(approverId, "Technical Evaluator", "Technical Evaluator", "Technical",
+                    false, true, true, false, false, false, "COI/TECH/001", null, "APPOINT/TECH/001"),
+                new ProcurementEvaluationCommitteeMember(financialMemberId, "Financial Officer", "Financial Officer", "Financial",
+                    false, true, false, true, false, false, "COI/FIN/001", null, "APPOINT/FIN/001"),
+                new ProcurementEvaluationCommitteeMember(legalMemberId, "Legal Specialist", "Legal Specialist", "Legal",
+                    false, true, false, false, true, false, "COI/LEGAL/001", null, "APPOINT/LEGAL/001")
+            };
+            var incompleteCommittee = committeeMembers.Take(3).ToArray();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/001", incompleteCommittee, accountingOfficerId, "committee-incomplete"));
+            var votingPmuRoster = committeeMembers.Select(x => x.UserId == submitterId
+                ? x with { HasVotingRights = true }
+                : x).ToArray();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/001", votingPmuRoster, accountingOfficerId, "committee-pmu-vote"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/001", committeeMembers, approverId, "committee-appointing-member"));
+            var conflictedVotingRoster = committeeMembers.Select(x => x.UserId == legalMemberId
+                ? x with { ConflictDeclared = true, RecusalEvidenceReference = null }
+                : x).ToArray();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/001", conflictedVotingRoster, accountingOfficerId, "committee-conflict"));
+            var committeeAppointment = await committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
+            var committeeAppointmentReplay = await committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
+            Assert.Equal(committeeAppointment.Id, committeeAppointmentReplay.Id);
+            Assert.Equal("ProcurementEvaluationCommitteeAppointed", committeeAppointment.EventType);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(companyId, tenderId,
+                    "AO-APPT-002", new string('b', 64), committeeAppointmentDate,
+                    "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-duplicate"));
+            await using (var unauthorisedScorerContext = db.NewContext(companyId, accountingOfficerId))
+            {
+                var unauthorisedScorer = new TenderService(unauthorisedScorerContext,
+                    new ApprovalChainService(unauthorisedScorerContext));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    unauthorisedScorer.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.4m, 0.4m, 0.2m));
+            }
+
             var genericSettings = new SettingsService(ctx);
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 genericSettings.GetAsync(companyId, $"procurement.tender.opening:{tenderId:N}"));
@@ -497,6 +562,10 @@ namespace ApexERP.Tests
             Assert.Equal(2, Assert.Single(openedList).BidCount);
             var evaluation = await service.BeginEvaluationAsync(companyId, tenderId);
             Assert.Equal(TenderStatus.Evaluation, evaluation.Status);
+            var committeeAppointmentAfterEvaluation = await committeeLifecycle.RecordEvaluationCommitteeAppointmentAsync(
+                companyId, tenderId, "AO-APPT-001", new string('a', 64), committeeAppointmentDate,
+                "AO-DELEGATION/001", committeeMembers, accountingOfficerId, "committee-appointment-001");
+            Assert.Equal(committeeAppointment.Id, committeeAppointmentAfterEvaluation.Id);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.5m, 0.5m, 0.5m));
@@ -610,6 +679,134 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Below_threshold_procurement_requires_authorised_pmu_route_and_limits_scoring_to_pmu_officer()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var creatorId = Guid.NewGuid();
+            var pmuOfficerId = Guid.NewGuid();
+            var outsiderId = Guid.NewGuid();
+            var roleId = Guid.NewGuid();
+            var tenderId = Guid.NewGuid();
+            var legacyTenderId = Guid.NewGuid();
+            var bidId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var deadline = DateTime.UtcNow.AddMinutes(-10);
+            await using (var seed = db.NewContext(companyId, creatorId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "PMU Evaluation MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Procurement Officer", PermissionsJson = "[]" });
+                seed.Users.AddRange(
+                    new User { Id = creatorId, CompanyId = companyId, Email = "creator-pmu@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = pmuOfficerId, CompanyId = companyId, Email = "pmu-officer@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
+                    new User { Id = outsiderId, CompanyId = companyId, Email = "outsider-pmu@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
+                seed.TenderNotices.AddRange(
+                    new TenderNotice
+                    {
+                        Id = tenderId, CompanyId = companyId, TenderNo = "TND-2026-PMU",
+                        Title = "Below-threshold goods", SubmissionDeadline = deadline,
+                        Status = TenderStatus.Open, CreatedBy = creatorId
+                    },
+                    new TenderNotice
+                    {
+                        Id = legacyTenderId, CompanyId = companyId, TenderNo = "TND-2026-LEGACY",
+                        Title = "Legacy tender without threshold assessment", SubmissionDeadline = deadline,
+                        Status = TenderStatus.Open, CreatedBy = creatorId
+                    });
+                var legacySchedule = new TenderProcurementScheduleDocument(
+                    "NationalOnly", new DateOnly(2026, 9, 10), 20,
+                    DateOnly.FromDateTime(deadline.AddHours(2)), DateOnly.FromDateTime(deadline.AddHours(2)),
+                    new DateTimeOffset(deadline, TimeSpan.Zero).ToOffset(TimeSpan.FromHours(2)),
+                    DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(2)).AddMinutes(-1),
+                    "PMU Conference Room", "Clause 4.3", Array.Empty<ZimbabweProcurementCalendarVersion>(),
+                    "Legacy schedule without threshold assessment", DateTime.UtcNow, creatorId);
+                var schedule = new TenderProcurementScheduleDocument(
+                    "NationalOnly", new DateOnly(2026, 9, 10), 20,
+                    DateOnly.FromDateTime(deadline.AddHours(2)), DateOnly.FromDateTime(deadline.AddHours(2)),
+                    new DateTimeOffset(deadline, TimeSpan.Zero).ToOffset(TimeSpan.FromHours(2)),
+                    DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(2)).AddMinutes(-1),
+                    "PMU Conference Room", "Clause 4.3", Array.Empty<ZimbabweProcurementCalendarVersion>(),
+                    "S.I. 5 of 2018 regulation 19; PPDPA Act sections 17-18",
+                    DateTime.UtcNow, creatorId, "Goods", 9_000m, "USD", 1m, 9_000m,
+                    true, true, true, true, "ESTIMATE/GOODS-9000", null, null, 10_000m, false,
+                    "S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9); PRAZ Procurement Manual Module 6");
+                seed.CompanySettings.AddRange(
+                    new CompanySetting
+                    {
+                        CompanyId = companyId, Key = $"procurement.tender.schedule:{tenderId:N}",
+                        Value = JsonSerializer.Serialize(schedule), CreatedBy = creatorId
+                    },
+                    new CompanySetting
+                    {
+                        CompanyId = companyId, Key = $"procurement.tender.opening:{tenderId:N}",
+                        Value = "{}", CreatedBy = creatorId
+                    },
+                    new CompanySetting
+                    {
+                        CompanyId = companyId, Key = $"procurement.tender.schedule:{legacyTenderId:N}",
+                        Value = JsonSerializer.Serialize(legacySchedule), CreatedBy = creatorId
+                    },
+                    new CompanySetting
+                    {
+                        CompanyId = companyId, Key = $"procurement.tender.opening:{legacyTenderId:N}",
+                        Value = "{}", CreatedBy = creatorId
+                    });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "V-PMU-001",
+                    Name = "PMU Route Supplier", Currency = "USD", IsApproved = true
+                });
+                seed.TenderBids.Add(new TenderBid
+                {
+                    Id = bidId, CompanyId = companyId, TenderNoticeId = tenderId,
+                    VendorId = vendorId, PriceAmount = 8_500m,
+                    SubmittedAt = DateTime.UtcNow.AddMinutes(-20), IsLateRejected = false
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, pmuOfficerId);
+            var lifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            var tenderService = new TenderService(ctx, new ApprovalChainService(ctx));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.BeginEvaluationAsync(companyId, tenderId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.BeginEvaluationAsync(companyId, legacyTenderId));
+
+            var route = await lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
+                "PMU/MDA/01", "Below-threshold estimate supported by approved procurement plan.",
+                "AO-AUTHORITY/PMU/001", new[] { pmuOfficerId }, pmuOfficerId, "pmu-route-001");
+            var replay = await lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
+                "PMU/MDA/01", "Below-threshold estimate supported by approved procurement plan.",
+                "AO-AUTHORITY/PMU/001", new[] { pmuOfficerId }, pmuOfficerId, "pmu-route-001");
+            Assert.Equal(route.Id, replay.Id);
+            Assert.True(await lifecycle.IsPmuEvaluationOfficerAsync(companyId, tenderId, pmuOfficerId));
+            Assert.False(await lifecycle.IsPmuEvaluationOfficerAsync(companyId, tenderId, outsiderId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
+                    "PMU/MDA/01", "Duplicate route", "AO-AUTHORITY/PMU/001",
+                    new[] { outsiderId }, outsiderId, "pmu-route-duplicate"));
+
+            var evaluation = await tenderService.BeginEvaluationAsync(companyId, tenderId);
+            Assert.Equal(TenderStatus.Evaluation, evaluation.Status);
+            var routeAfterEvaluation = await lifecycle.RecordPmuEvaluationRouteAsync(companyId, tenderId,
+                "PMU/MDA/01", "Below-threshold estimate supported by approved procurement plan.",
+                "AO-AUTHORITY/PMU/001", new[] { pmuOfficerId }, pmuOfficerId, "pmu-route-001");
+            Assert.Equal(route.Id, routeAfterEvaluation.Id);
+            var scored = await tenderService.ScoreBidAsync(companyId, bidId,
+                80m, 90m, 70m, 0.4m, 0.4m, 0.2m);
+            Assert.Equal(82m, scored.TotalScore);
+            await using var outsiderContext = db.NewContext(companyId, outsiderId);
+            var outsiderService = new TenderService(outsiderContext, new ApprovalChainService(outsiderContext));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                outsiderService.ScoreBidAsync(companyId, bidId, 80m, 90m, 70m, 0.4m, 0.4m, 0.2m));
+        }
+
+        [PostgresFact]
         public async Task Regulated_tender_requires_an_independently_approved_calendar_and_enforces_minimum_working_days()
         {
             await using var db = await TestDb.CreateAsync();
@@ -647,20 +844,44 @@ namespace ApexERP.Tests
             var opening = new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2));
             var tender = await tenderService.CreateRegulatedTenderAsync(companyId, "National competitive tender",
                 "Test specifications", new DateOnly(2026, 11, 27), "NationalOnly", closing,
-                opening, "PRAZ Conference Hall", "Bidding document clause 4.2", makerId);
+                opening, "PRAZ Conference Hall", "Bidding document clause 4.2",
+                "Goods", 15_000m, "USD", 1m, true, true, true, true, "ESTIMATE/GOODS-15000", null, null, makerId);
             Assert.Equal(closing.UtcDateTime, tender.SubmissionDeadline);
             var schedule = await tenderService.GetProcurementScheduleAsync(companyId, tender.Id);
             Assert.NotNull(schedule);
             Assert.Equal(20, schedule!.MinimumWorkingDays);
             Assert.Equal(new DateOnly(2026, 12, 29), schedule.MinimumClosingDate);
             Assert.Contains(schedule.CalendarVersions, x => x.Year == 2026 && x.Version == 1);
+            Assert.Equal("Goods", schedule.ProcurementCategory);
+            Assert.Equal(15_000m, schedule.EstimatedPriceUsd);
+            Assert.Equal(10_000m, schedule.EvaluationCommitteeThresholdUsd);
+            Assert.True(schedule.RequiresEvaluationCommittee);
+
+            var foreignCurrencyTender = await tenderService.CreateRegulatedTenderAsync(companyId,
+                "Foreign-currency works tender", null, new DateOnly(2026, 11, 27), "NationalOnly",
+                closing, opening, "PRAZ Conference Hall", "Bidding document clause 4.2",
+                "ConstructionWorks", 10_000_000m, "ZWG", 0.002m, true, true, true, true,
+                "ESTIMATE/WORKS-ZWG-10000000", "RBZ-FX-RATE/2026-12-01", new DateOnly(2026, 12, 1), makerId);
+            var foreignSchedule = await tenderService.GetProcurementScheduleAsync(companyId, foreignCurrencyTender.Id);
+            Assert.NotNull(foreignSchedule);
+            Assert.Equal(20_000m, foreignSchedule!.EstimatedPriceUsd);
+            Assert.Equal(20_000m, foreignSchedule.EvaluationCommitteeThresholdUsd);
+            Assert.True(foreignSchedule.RequiresEvaluationCommittee);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                tenderService.CreateRegulatedTenderAsync(companyId, "Unsubstantiated FX tender", null,
+                    new DateOnly(2026, 11, 27), "NationalOnly", closing, opening,
+                    "PRAZ Conference Hall", "Bidding document clause 4.2", "Goods",
+                    9_000m, "ZWG", 0.002m, true, true, true, true, "ESTIMATE/NO-FX",
+                    null, null, makerId));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 tenderService.CreateRegulatedTenderAsync(companyId, "Too-short tender", null,
                     new DateOnly(2026, 11, 27), "NationalOnly",
                     new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.FromHours(2)),
                     new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2)),
-                    "PRAZ Conference Hall", "Bidding document clause 4.2", makerId));
+                    "PRAZ Conference Hall", "Bidding document clause 4.2",
+                    "Goods", 15_000m, "USD", 1m, true, true, true, true, "ESTIMATE/GOODS-15000", null, null, makerId));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 calendars.CalculateCompetitiveBiddingDeadlineAsync(companyId,

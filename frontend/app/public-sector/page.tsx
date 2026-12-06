@@ -56,7 +56,7 @@ export default function PublicSectorPage() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [newFund, setNewFund] = useState({ code: "", name: "", level: "Vote", financialYear: year, appropriationAmount: 0, carriedForward: 0 });
-  const [newTender, setNewTender] = useState({ title: "", specifications: "", submissionDeadline: "", gazettePublicationDate: "", procurementScope: "NationalOnly", openingDateTime: "", openingLocation: "", biddingDocumentsOpeningClauseReference: "" });
+  const [newTender, setNewTender] = useState({ title: "", specifications: "", submissionDeadline: "", gazettePublicationDate: "", procurementScope: "NationalOnly", openingDateTime: "", openingLocation: "", biddingDocumentsOpeningClauseReference: "", procurementCategory: "Goods", estimatedPrice: "0", estimateCurrency: "USD", estimateToUsdRate: "1", estimateNetOfTaxesAndDuties: true, estimateIncludesOptionsAndRenewals: true, estimateIncludesAllLots: true, estimateNoThresholdAvoidanceAttested: false, estimateBasisEvidenceReference: "", fxRateSourceReference: "", fxRateEffectiveDate: "" });
   const [openingTender, setOpeningTender] = useState<any | null>(null);
   const [openingPreparation, setOpeningPreparation] = useState<any | null>(null);
   const [openingForm, setOpeningForm] = useState({
@@ -722,6 +722,10 @@ export default function PublicSectorPage() {
       await api.post("/public-sector/tenders", {
         ...newTender,
         submissionDeadline: newTender.submissionDeadline,
+        estimatedPrice: Number(newTender.estimatedPrice),
+        estimateToUsdRate: Number(newTender.estimateToUsdRate),
+        fxRateSourceReference: newTender.estimateCurrency.toUpperCase() === "USD" ? null : newTender.fxRateSourceReference,
+        fxRateEffectiveDate: newTender.estimateCurrency.toUpperCase() === "USD" ? null : newTender.fxRateEffectiveDate || null,
       });
       setMsg("Tender notice created.");
       load();
@@ -1140,6 +1144,21 @@ export default function PublicSectorPage() {
               <div><label className="label">Public opening date and time (Zimbabwe time, UTC+02:00)</label><input className="input" type="datetime-local" required value={newTender.openingDateTime} onChange={(e) => setNewTender({ ...newTender, openingDateTime: e.target.value })} /></div>
               <div><label className="label">Public opening venue</label><input className="input" required value={newTender.openingLocation} onChange={(e) => setNewTender({ ...newTender, openingLocation: e.target.value })} /></div>
               <div><label className="label">Bidding-document opening clause reference</label><input className="input" required value={newTender.biddingDocumentsOpeningClauseReference} onChange={(e) => setNewTender({ ...newTender, biddingDocumentsOpeningClauseReference: e.target.value })} /></div>
+              <div><label className="label">Procurement category</label><select className="input" required value={newTender.procurementCategory} onChange={(e) => setNewTender({ ...newTender, procurementCategory: e.target.value })}><option value="Goods">Goods</option><option value="ConstructionWorks">Construction works</option><option value="ConsultancyServices">Consultancy services</option><option value="NonConsultancyServices">Non-consultancy services</option></select></div>
+              <div className="grid grid-cols-2 gap-2">
+                <div><label className="label">Estimated total (net of taxes/duties)</label><input className="input" type="number" min="0.01" step="0.01" required value={newTender.estimatedPrice} onChange={(e) => setNewTender({ ...newTender, estimatedPrice: e.target.value })} /></div>
+                <div><label className="label">Estimate currency</label><input className="input" maxLength={3} required value={newTender.estimateCurrency} onChange={(e) => setNewTender({ ...newTender, estimateCurrency: e.target.value.toUpperCase() })} /></div>
+              </div>
+              <div><label className="label">USD per one estimate-currency unit</label><input className="input" type="number" min="0.00000001" step="0.00000001" required value={newTender.estimateToUsdRate} onChange={(e) => setNewTender({ ...newTender, estimateToUsdRate: e.target.value })} /></div>
+              {newTender.estimateCurrency.toUpperCase() !== "USD" && <div className="grid grid-cols-2 gap-2">
+                <div><label className="label">FX source evidence reference</label><input className="input" required value={newTender.fxRateSourceReference} onChange={(e) => setNewTender({ ...newTender, fxRateSourceReference: e.target.value })} /></div>
+                <div><label className="label">FX rate effective date</label><input className="input" type="date" required value={newTender.fxRateEffectiveDate} onChange={(e) => setNewTender({ ...newTender, fxRateEffectiveDate: e.target.value })} /></div>
+              </div>}
+              <div><label className="label">Estimate basis evidence reference</label><input className="input" required value={newTender.estimateBasisEvidenceReference} onChange={(e) => setNewTender({ ...newTender, estimateBasisEvidenceReference: e.target.value })} /></div>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newTender.estimateNetOfTaxesAndDuties} onChange={(e) => setNewTender({ ...newTender, estimateNetOfTaxesAndDuties: e.target.checked })} /> Estimate excludes taxes and duties</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newTender.estimateIncludesOptionsAndRenewals} onChange={(e) => setNewTender({ ...newTender, estimateIncludesOptionsAndRenewals: e.target.checked })} /> Estimate includes all options and renewals</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newTender.estimateIncludesAllLots} onChange={(e) => setNewTender({ ...newTender, estimateIncludesAllLots: e.target.checked })} /> Estimate includes all lots in this procurement</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newTender.estimateNoThresholdAvoidanceAttested} onChange={(e) => setNewTender({ ...newTender, estimateNoThresholdAvoidanceAttested: e.target.checked })} /> I attest that the estimate is not divided or understated to avoid a statutory threshold</label>
               <button className="btn-primary w-full">Publish Tender</button>
               <p className="text-xs text-slate-500">The server calculates the minimum closing date from the Gazette publication date and approved calendar versions. Weekends and gazetted public holidays are excluded; a missing future-year calendar blocks creation.</p>
             </form>

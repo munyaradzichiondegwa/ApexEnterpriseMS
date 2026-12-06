@@ -27,6 +27,13 @@ public sealed record ProposedAwardNoticeResult(
 public sealed record ProcurementAwardPublicationMonitoringResult(
     int Raised, int AlreadyTracked, int Overdue, int Late);
 
+public sealed record ProcurementEvaluationCommitteeMember(
+    Guid UserId, string FullName, string Role, string ExpertiseArea,
+    bool IsPmuAdviser, bool HasVotingRights, bool IsRequirementsOrTechnicalSpecificationsExpert,
+    bool IsFinancialOfficer, bool IsAdditionalExpertiseMember, bool ConflictDeclared,
+    string ConflictDeclarationEvidenceReference, string? RecusalEvidenceReference,
+    string AppointmentEvidenceReference);
+
 public sealed record ProcurementPaymentMilestone(
     Guid ProposalEventId, Guid TenderNoticeId, string MilestoneReference, string Description,
     decimal Amount, string Currency, DateOnly DueDate, string Status,
@@ -411,6 +418,177 @@ public sealed class ProcurementLifecycleService
             return await AppendEventAsync(companyId, tenderNoticeId, "TenderOpeningMinutesFulfilled",
                 payload, actorId, idempotencyKey, token);
         }, ct);
+    }
+
+    /// <summary>Records the accounting-officer appointment and legally required composition
+    /// of an evaluation committee for a procurement above the prescribed RFQ threshold.</summary>
+    public Task<ProcurementLifecycleEvent> RecordEvaluationCommitteeAppointmentAsync(
+        Guid companyId, Guid tenderNoticeId, string appointmentReference, string appointmentDocumentSha256,
+        DateOnly appointmentDate, string appointingOfficerAuthorityEvidenceReference,
+        IReadOnlyList<ProcurementEvaluationCommitteeMember> members, Guid actorId,
+        string idempotencyKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(appointmentReference) || !IsSha256(appointmentDocumentSha256) ||
+            appointmentDate == default || string.IsNullOrWhiteSpace(appointingOfficerAuthorityEvidenceReference) ||
+            actorId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey) || members == null)
+            throw new InvalidOperationException("The appointment reference, appointment-document SHA-256 digest, date, appointing-officer authority evidence, member roster and idempotency key are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            var scheduleSetting = await _db.CompanySettings.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Key == $"procurement.tender.schedule:{tenderNoticeId:N}", token)
+                ?? throw new InvalidOperationException("The tender has no procurement estimate and threshold assessment.");
+            var schedule = JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(scheduleSetting.Value, JsonOptions)
+                ?? throw new InvalidOperationException("The tender procurement schedule is invalid.");
+            if (schedule.RequiresEvaluationCommittee != true ||
+                !schedule.EvaluationCommitteeThresholdUsd.HasValue || !schedule.EstimatedPriceUsd.HasValue)
+                throw new InvalidOperationException("This procurement is not classified as requiring an evaluation committee under the recorded statutory threshold assessment.");
+            var existingEvents = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var isIdempotentRetry = existingEvents.Any(x => x.IdempotencyKey == idempotencyKey);
+            if (tender.Status != TenderStatus.Open && !isIdempotentRetry)
+                throw new InvalidOperationException("An evaluation committee must be appointed before evaluation begins.");
+            if (appointmentDate > DateOnly.FromDateTime(NormaliseUtc(_utcNow()).AddHours(2)))
+                throw new InvalidOperationException("The committee appointment date cannot be in the future.");
+            if (members.Count < 4 || members.Any(x => x.UserId == Guid.Empty ||
+                string.IsNullOrWhiteSpace(x.FullName) || string.IsNullOrWhiteSpace(x.Role) ||
+                string.IsNullOrWhiteSpace(x.ExpertiseArea) ||
+                string.IsNullOrWhiteSpace(x.ConflictDeclarationEvidenceReference) ||
+                string.IsNullOrWhiteSpace(x.AppointmentEvidenceReference)) ||
+                members.Select(x => x.UserId).Distinct().Count() != members.Count)
+                throw new InvalidOperationException("The roster must contain at least four distinct, identified members with appointment and conflict-declaration evidence.");
+
+            var pmuAdvisers = members.Where(x => x.IsPmuAdviser).ToList();
+            var votingMembers = members.Where(x => x.HasVotingRights && !x.IsPmuAdviser && !x.ConflictDeclared).ToList();
+            if (pmuAdvisers.Count != 1 || pmuAdvisers[0].HasVotingRights ||
+                members.Any(x => x.IsPmuAdviser && x.HasVotingRights))
+                throw new InvalidOperationException("Section 18 requires one procurement-management-unit member to attend as a non-voting adviser.");
+            var technicalMember = votingMembers.FirstOrDefault(x => x.IsRequirementsOrTechnicalSpecificationsExpert);
+            var financialMember = votingMembers.FirstOrDefault(x => x.IsFinancialOfficer &&
+                (technicalMember == null || x.UserId != technicalMember.UserId));
+            var additionalExpert = votingMembers.FirstOrDefault(x => x.IsAdditionalExpertiseMember &&
+                (technicalMember == null || x.UserId != technicalMember.UserId) &&
+                (financialMember == null || x.UserId != financialMember.UserId) &&
+                new[] { "technical", "legal", "financial", "commercial" }.Contains(x.ExpertiseArea.Trim(), StringComparer.OrdinalIgnoreCase));
+            if (votingMembers.Count < 3 || technicalMember == null || financialMember == null || additionalExpert == null)
+                throw new InvalidOperationException("Section 18 requires at least three distinct voting members: a requirements/technical-specifications expert, a financial officer and a further member with technical, legal, financial or commercial expertise.");
+            if (members.Any(x => x.ConflictDeclared &&
+                (x.HasVotingRights || string.IsNullOrWhiteSpace(x.RecusalEvidenceReference))))
+                throw new InvalidOperationException("A member who declares a conflict must be recused from voting and must have recusal evidence recorded.");
+
+            var memberIds = members.Select(x => x.UserId).ToArray();
+            var activeMembers = await _db.Users.Where(x => x.CompanyId == companyId &&
+                memberIds.Contains(x.Id) && x.IsActive).Select(x => x.Id).ToListAsync(token);
+            if (activeMembers.Count != memberIds.Length)
+                throw new InvalidOperationException("Every committee member must be an active user of the procuring company.");
+            if (memberIds.Contains(actorId))
+                throw new InvalidOperationException("The appointing accounting officer must be independent of the appointed committee roster.");
+            if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
+                throw new InvalidOperationException("The appointing accounting officer must be an active user of the procuring company.");
+
+            var payload = new EvaluationCommitteeAppointmentPayload(1, appointmentReference.Trim(),
+                appointmentDocumentSha256.ToLowerInvariant(), appointmentDate,
+                appointingOfficerAuthorityEvidenceReference.Trim(), schedule.EstimatedPriceUsd.Value,
+                schedule.EvaluationCommitteeThresholdUsd.Value, members);
+            if (isIdempotentRetry)
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementEvaluationCommitteeAppointed",
+                    payload, actorId, idempotencyKey, token);
+            if (existingEvents.Any(x => x.EventType == "ProcurementEvaluationCommitteeAppointed"))
+                throw new InvalidOperationException("An evaluation committee appointment already exists and cannot be silently replaced; record a separately authorised appointment amendment.");
+
+            _audit.Record(companyId, actorId, "Procurement.EvaluationCommitteeAppointed", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { payload.AppointmentReference, payload.AppointmentDate, MemberCount = members.Count,
+                    VotingMemberCount = votingMembers.Count, PmuAdviserCount = pmuAdvisers.Count });
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementEvaluationCommitteeAppointed",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    /// <summary>Records the authorised PMU evaluation route for a procurement below the
+    /// statutory committee threshold. The decision and evidence remain in the lifecycle register.</summary>
+    public Task<ProcurementLifecycleEvent> RecordPmuEvaluationRouteAsync(
+        Guid companyId, Guid tenderNoticeId, string pmuUnitReference, string evaluationBasisReference,
+        string accountingOfficerAuthorityEvidenceReference, IReadOnlyList<Guid> pmuEvaluationMemberUserIds,
+        Guid actorId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(pmuUnitReference) || string.IsNullOrWhiteSpace(evaluationBasisReference) ||
+            string.IsNullOrWhiteSpace(accountingOfficerAuthorityEvidenceReference) ||
+            pmuEvaluationMemberUserIds == null || pmuEvaluationMemberUserIds.Count == 0 ||
+            pmuEvaluationMemberUserIds.Contains(Guid.Empty) ||
+            pmuEvaluationMemberUserIds.Distinct().Count() != pmuEvaluationMemberUserIds.Count ||
+            !pmuEvaluationMemberUserIds.Contains(actorId) ||
+            actorId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
+            throw new InvalidOperationException("The PMU reference, evaluation-basis evidence, accounting-officer authority evidence and a unique active PMU member roster containing the authenticated lead are required.");
+
+        return _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
+            var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == tenderNoticeId, token)
+                ?? throw new InvalidOperationException("Tender notice not found.");
+            var scheduleSetting = await _db.CompanySettings.SingleOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Key == $"procurement.tender.schedule:{tenderNoticeId:N}", token)
+                ?? throw new InvalidOperationException("The tender has no procurement estimate and threshold assessment.");
+            var schedule = JsonSerializer.Deserialize<TenderProcurementScheduleDocument>(scheduleSetting.Value, JsonOptions)
+                ?? throw new InvalidOperationException("The tender procurement schedule is invalid.");
+            if (schedule.RequiresEvaluationCommittee != false ||
+                !schedule.EvaluationCommitteeThresholdUsd.HasValue || !schedule.EstimatedPriceUsd.HasValue)
+                throw new InvalidOperationException("The PMU-only evaluation route is available only below the recorded evaluation-committee threshold.");
+            var existingEvents = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var isIdempotentRetry = existingEvents.Any(x => x.IdempotencyKey == idempotencyKey);
+            if (tender.Status != TenderStatus.Open && !isIdempotentRetry)
+                throw new InvalidOperationException("The PMU evaluation route must be recorded before evaluation begins.");
+            if (tender.CreatedBy == actorId)
+                throw new InvalidOperationException("The tender creator cannot independently authorise the PMU evaluation route.");
+            var activePmuMembers = await _db.Users.Where(x => x.CompanyId == companyId &&
+                pmuEvaluationMemberUserIds.Contains(x.Id) && x.IsActive).Select(x => x.Id).ToListAsync(token);
+            if (activePmuMembers.Count != pmuEvaluationMemberUserIds.Count)
+                throw new InvalidOperationException("Every PMU evaluation participant must be an active user of the procuring company.");
+            var payload = new PmuEvaluationRoutePayload(1, pmuUnitReference.Trim(),
+                evaluationBasisReference.Trim(), accountingOfficerAuthorityEvidenceReference.Trim(),
+                schedule.EstimatedPriceUsd.Value, schedule.EvaluationCommitteeThresholdUsd.Value,
+                pmuEvaluationMemberUserIds);
+            if (isIdempotentRetry)
+                return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementPmuEvaluationRouteRecorded",
+                    payload, actorId, idempotencyKey, token);
+            if (existingEvents.Any(x => x.EventType == "ProcurementPmuEvaluationRouteRecorded" ||
+                x.EventType == "ProcurementEvaluationCommitteeAppointed"))
+                throw new InvalidOperationException("An evaluation route has already been recorded for this tender.");
+            _audit.Record(companyId, actorId, "Procurement.PmuEvaluationRouteRecorded", "PublicSector",
+                nameof(TenderNotice), tenderNoticeId, null,
+                new { payload.PmuUnitReference, payload.EstimatedPriceUsd, payload.CommitteeThresholdUsd });
+            return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementPmuEvaluationRouteRecorded",
+                payload, actorId, idempotencyKey, token);
+        }, ct);
+    }
+
+    public async Task<bool> IsEvaluationCommitteeVotingMemberAsync(
+        Guid companyId, Guid tenderNoticeId, Guid userId, CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var appointment = events.LastOrDefault(x => x.EventType == "ProcurementEvaluationCommitteeAppointed");
+        if (appointment == null) return false;
+        var payload = JsonSerializer.Deserialize<EvaluationCommitteeAppointmentPayload>(appointment.PayloadJson, JsonOptions);
+        if (payload?.Members.Any(x => x.UserId == userId && x.HasVotingRights &&
+            !x.IsPmuAdviser && !x.ConflictDeclared) != true) return false;
+        return await _db.Users.AnyAsync(x => x.CompanyId == companyId &&
+            x.Id == userId && x.IsActive, ct);
+    }
+
+    public async Task<bool> IsPmuEvaluationOfficerAsync(
+        Guid companyId, Guid tenderNoticeId, Guid userId, CancellationToken ct = default)
+    {
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var route = events.LastOrDefault(x => x.EventType == "ProcurementPmuEvaluationRouteRecorded");
+        var payload = route == null ? null :
+            JsonSerializer.Deserialize<PmuEvaluationRoutePayload>(route.PayloadJson, JsonOptions);
+        if (payload?.PmuEvaluationMemberUserIds.Contains(userId) != true) return false;
+        return await _db.Users.AnyAsync(x => x.CompanyId == companyId &&
+            x.Id == userId && x.IsActive, ct);
     }
 
     /// <summary>Records a bidder challenge. The filing alone does not automatically
@@ -1723,7 +1901,8 @@ public sealed class ProcurementLifecycleService
             var awardAlreadyRecorded = existingEvents.Any(x =>
                 x.EventType == "TenderAwardFinalised" && x.IdempotencyKey == idempotencyKey);
             var onlyPermittedPreAwardEvents = existingEvents.All(x =>
-                x.EventType is "TenderOpeningMinutesRequested" or "TenderOpeningMinutesFulfilled");
+                x.EventType is "TenderOpeningMinutesRequested" or "TenderOpeningMinutesFulfilled" or
+                    "ProcurementEvaluationCommitteeAppointed" or "ProcurementPmuEvaluationRouteRecorded");
             if (existingEvents.Count > 0 && !awardAlreadyRecorded && !onlyPermittedPreAwardEvents)
                 throw new InvalidOperationException("Tender award finalisation must precede all post-award procurement lifecycle events; only public-opening minutes requests may precede it.");
 
@@ -2912,6 +3091,15 @@ public sealed class ProcurementLifecycleService
             expectedSequence++;
         }
     }
+
+    private sealed record EvaluationCommitteeAppointmentPayload(int SchemaVersion,
+        string AppointmentReference, string AppointmentDocumentSha256, DateOnly AppointmentDate,
+        string AppointingOfficerAuthorityEvidenceReference, decimal EstimatedPriceUsd,
+        decimal CommitteeThresholdUsd, IReadOnlyList<ProcurementEvaluationCommitteeMember> Members);
+    private sealed record PmuEvaluationRoutePayload(int SchemaVersion, string PmuUnitReference,
+        string EvaluationBasisReference, string AccountingOfficerAuthorityEvidenceReference,
+        decimal EstimatedPriceUsd, decimal CommitteeThresholdUsd,
+        IReadOnlyList<Guid> PmuEvaluationMemberUserIds);
 
     private sealed record OpeningMinutesRequestPayload(int SchemaVersion, Guid RequestingVendorId,
         string RequestReference, DateTime ReceivedAtUtc, string EvidenceReference, string OriginalMinutesEvidenceReference);
