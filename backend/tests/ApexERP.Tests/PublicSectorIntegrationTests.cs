@@ -4060,17 +4060,123 @@ namespace ApexERP.Tests
                 "PO-LINK-REVIEW-AUTHORITY-001", linkReviewerId, "contract-po-link-review-001");
             Assert.Equal(linkReview.Id, linkReviewRetry.Id);
 
+            // A subsequent executed contract amendment must be translated into a separately
+            // proposed, independently reviewed and signed PO line-schedule change order.
+            var changeAmendmentProposerId = Guid.NewGuid();
+            var changeAmendmentReviewerId = Guid.NewGuid();
+            var changeAmendmentExecutorId = Guid.NewGuid();
+            var changeAmendmentProposal = await publicationService.ProposeContractAmendmentAsync(
+                companyId, tenderId, executedContract.Id, "AMEND-2027-002",
+                "Approved additional programme delivery scope",
+                "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                1200m, new DateOnly(2029, 12, 31), "AMENDMENT-APPROVAL-AUTHORITY-002",
+                "PERFORMANCE-SECURITY-REVALIDATION-002",
+                changeAmendmentProposerId, "contract-amendment-002");
+            var changeAmendmentReview = await publicationService.ReviewContractAmendmentAsync(
+                companyId, tenderId, changeAmendmentProposal.Id, true,
+                "Revised scope, value and security revalidation independently checked.",
+                "AMENDMENT-REVIEW-AUTHORITY-002", changeAmendmentReviewerId,
+                "contract-amendment-review-002");
+            var changeAmendmentExecution = await publicationService.ExecuteContractAmendmentAsync(
+                companyId, tenderId, changeAmendmentProposal.Id,
+                "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+                "SIGNED-AMENDMENT-002", "Authorised Signatory", "Accounting Officer",
+                "AMENDMENT-SIGNATORY-AUTHORITY-002", changeAmendmentExecutorId,
+                "contract-amendment-execute-002");
+            Assert.Equal("ProcurementContractAmendmentExecuted", changeAmendmentExecution.EventType);
+            Assert.Equal(changeAmendmentReview.EventType, "ProcurementContractAmendmentReviewed");
+
+            var changeOrderProposerId = Guid.NewGuid();
+            var changeOrderReviewerId = Guid.NewGuid();
+            var changeOrderExecutorId = Guid.NewGuid();
+            var revisedPoLines = new[]
+            {
+                new ProcurementPurchaseOrderChangeLine(
+                    contractPoLineId, contractInventoryItemId, 12m, 100m)
+            };
+            var changeOrderProposal = await publicationService.ProposePurchaseOrderChangeOrderAsync(
+                companyId, tenderId, changeAmendmentExecution.Id, linkProposal.Id,
+                contractPurchaseOrderId, revisedPoLines,
+                "Implement the approved additional delivery scope",
+                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "PO-CHANGE-ORDER-AUTHORITY-002", changeOrderProposerId,
+                "po-change-order-002");
+            Assert.Equal("ProcurementPurchaseOrderChangeOrderProposed", changeOrderProposal.EventType);
+            var changeOrderRetry = await publicationService.ProposePurchaseOrderChangeOrderAsync(
+                companyId, tenderId, changeAmendmentExecution.Id, linkProposal.Id,
+                contractPurchaseOrderId, revisedPoLines,
+                "Implement the approved additional delivery scope",
+                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "PO-CHANGE-ORDER-AUTHORITY-002", changeOrderProposerId,
+                "po-change-order-002");
+            Assert.Equal(changeOrderProposal.Id, changeOrderRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ReviewPurchaseOrderChangeOrderAsync(companyId, tenderId,
+                    changeOrderProposal.Id, true, "Approved",
+                    "PO-CHANGE-ORDER-REVIEW-AUTHORITY-002", changeOrderProposerId,
+                    "po-change-order-review-self"));
+            var changeOrderReview = await publicationService.ReviewPurchaseOrderChangeOrderAsync(
+                companyId, tenderId, changeOrderProposal.Id, true,
+                "Line quantities, revised contract value, vendor and budget commitment reconciled.",
+                "PO-CHANGE-ORDER-REVIEW-AUTHORITY-002", changeOrderReviewerId,
+                "po-change-order-review-002");
+            Assert.Equal("ProcurementPurchaseOrderChangeOrderReviewed", changeOrderReview.EventType);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ExecutePurchaseOrderChangeOrderAsync(companyId, tenderId,
+                    changeOrderProposal.Id,
+                    "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                    "SIGNED-PO-CHANGE-ORDER-002", "Authorised Signatory", "Accounting Officer",
+                    "PO-CHANGE-ORDER-SIGNATORY-AUTHORITY-002", null,
+                    changeOrderReviewerId, "po-change-order-execute-self"));
+            var changeOrderExecution = await publicationService.ExecutePurchaseOrderChangeOrderAsync(
+                companyId, tenderId, changeOrderProposal.Id,
+                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "SIGNED-PO-CHANGE-ORDER-002", "Authorised Signatory", "Accounting Officer",
+                "PO-CHANGE-ORDER-SIGNATORY-AUTHORITY-002", null,
+                changeOrderExecutorId, "po-change-order-execute-002");
+            Assert.Equal("ProcurementPurchaseOrderChangeOrderExecuted", changeOrderExecution.EventType);
+            var changeOrderExecutionRetry = await publicationService.ExecutePurchaseOrderChangeOrderAsync(
+                companyId, tenderId, changeOrderProposal.Id,
+                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                "SIGNED-PO-CHANGE-ORDER-002", "Authorised Signatory", "Accounting Officer",
+                "PO-CHANGE-ORDER-SIGNATORY-AUTHORITY-002", null,
+                changeOrderExecutorId, "po-change-order-execute-002");
+            Assert.Equal(changeOrderExecution.Id, changeOrderExecutionRetry.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                publicationService.ExecutePurchaseOrderChangeOrderAsync(companyId, tenderId,
+                    changeOrderProposal.Id,
+                    "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+                    "SIGNED-PO-CHANGE-ORDER-002", "Authorised Signatory", "Accounting Officer",
+                    "PO-CHANGE-ORDER-SIGNATORY-AUTHORITY-002", null,
+                    changeOrderExecutorId, "po-change-order-execute-002"));
+
+            var changedPo = await ctx.PurchaseOrders.Include(x => x.Lines)
+                .SingleAsync(x => x.Id == contractPurchaseOrderId);
+            var changedCommitment = await ctx.Commitments.SingleAsync(x => x.Id == contractCommitmentId);
+            Assert.Equal(1200m, changedPo.Total);
+            Assert.Equal(12m, changedPo.Lines.Single().QuantityOrdered);
+            Assert.Equal(1200m, changedPo.Lines.Sum(x => x.LineTotal));
+            Assert.Equal(1200m, changedCommitment.Amount);
+            Assert.Equal(0m, changedCommitment.RealisedAmount);
+            var changeOrderLedger = await ctx.CommitmentLedgerEntries
+                .Where(x => x.CommitmentId == contractCommitmentId)
+                .OrderBy(x => x.Sequence).ToListAsync();
+            Assert.Equal(new[] { "OpeningBalance", "Adjusted" }, changeOrderLedger.Select(x => x.EventType));
+            Assert.Equal(100m, changeOrderLedger[1].AmountDelta);
+            Assert.Equal(1200m, changeOrderLedger[1].OutstandingAmount);
+            Assert.Contains("PO-CHANGE-ORDER-AUTHORITY-002", changeOrderLedger[1].Reason);
+
             // Milestone schedule capacity is reserved by pending/approved claims, but released
             // when a claim is rejected. Preparers/reviewers remain segregated from contract actors.
             var milestonePreparerId = Guid.NewGuid();
             var milestoneReviewerId = Guid.NewGuid();
             var rejectedMilestone = await publicationService.ProposePaymentMilestoneAsync(
-                companyId, tenderId, amendmentExecution.Id, linkProposal.Id,
+                companyId, tenderId, changeAmendmentExecution.Id, linkProposal.Id,
                 "MILESTONE-REJECTED-001", "Initial mobilisation claim", 700m, "USD",
                 new DateOnly(2027, 6, 1), milestonePreparerId, "milestone-proposal-rejected-001");
             Assert.Equal("ProcurementPaymentMilestoneProposed", rejectedMilestone.EventType);
             var rejectedMilestoneRetry = await publicationService.ProposePaymentMilestoneAsync(
-                companyId, tenderId, amendmentExecution.Id, linkProposal.Id,
+                companyId, tenderId, changeAmendmentExecution.Id, linkProposal.Id,
                 "MILESTONE-REJECTED-001", "Initial mobilisation claim", 700m, "USD",
                 new DateOnly(2027, 6, 1), milestonePreparerId, "milestone-proposal-rejected-001");
             Assert.Equal(rejectedMilestone.Id, rejectedMilestoneRetry.Id);
@@ -4088,7 +4194,7 @@ namespace ApexERP.Tests
 
             var acceptedMilestonePreparerId = Guid.NewGuid();
             var acceptedMilestone = await publicationService.ProposePaymentMilestoneAsync(
-                companyId, tenderId, amendmentExecution.Id, linkProposal.Id,
+                companyId, tenderId, changeAmendmentExecution.Id, linkProposal.Id,
                 "MILESTONE-APPROVED-001", "Verified delivery milestone", 1100m, "USD",
                 new DateOnly(2027, 7, 1), acceptedMilestonePreparerId, "milestone-proposal-approved-001");
             var acceptedMilestoneReviewerId = Guid.NewGuid();
@@ -4115,7 +4221,7 @@ namespace ApexERP.Tests
 
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(23, events.Count);
+            Assert.Equal(29, events.Count);
             Assert.Equal("TenderAwardFinalised", events[0].EventType);
             Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
             Assert.Equal("StandstillStarted", events[2].EventType);
