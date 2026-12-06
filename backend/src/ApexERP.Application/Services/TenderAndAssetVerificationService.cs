@@ -550,6 +550,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Tender notice not found.");
                 var schedule = await GetProcurementScheduleAsync(companyId, tender.Id, token)
                     ?? throw new InvalidOperationException("The tender has no procurement evaluation route.");
+                if (!schedule.EstimatedPriceUsd.HasValue || !schedule.EvaluationCommitteeThresholdUsd.HasValue ||
+                    schedule.RequiresEvaluationCommittee == null)
+                    throw new InvalidOperationException("Legacy or incomplete procurement estimates must be backfilled and evidenced before bid scoring.");
                 if (schedule.RequiresEvaluationCommittee == true &&
                     !await _procurementLifecycle.IsEvaluationCommitteeVotingMemberAsync(companyId, tender.Id, _db.CurrentUserId ?? Guid.Empty, token))
                     throw new InvalidOperationException("Only a non-conflicted voting member of the appointed section 18 evaluation committee may score bids.");
