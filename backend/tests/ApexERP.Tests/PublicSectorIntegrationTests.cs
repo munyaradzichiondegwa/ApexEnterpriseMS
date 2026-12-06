@@ -397,7 +397,7 @@ namespace ApexERP.Tests
                     Array.Empty<ZimbabweProcurementCalendarVersion>(),
                     "S.I. 5 of 2018 regulation 19; PPDPA Act section 46; S.I. 5 of 2018 regulation 27",
                     DateTime.UtcNow, submitterId, "Goods", 15_000m, "USD", 1m, 15_000m,
-                    true, true, "ESTIMATE/GOODS-15000", null, null, 10_000m, true,
+                    true, true, true, true, "ESTIMATE/GOODS-15000", null, null, 10_000m, true,
                     "S.I. 5 of 2018 regulation 10(2) and (7); PRAZ Procurement Manual Module 6");
                 seed.CompanySettings.Add(new CompanySetting
                 {
@@ -730,7 +730,7 @@ namespace ApexERP.Tests
                     "PMU Conference Room", "Clause 4.3", Array.Empty<ZimbabweProcurementCalendarVersion>(),
                     "S.I. 5 of 2018 regulation 19; PPDPA Act sections 17-18",
                     DateTime.UtcNow, creatorId, "Goods", 9_000m, "USD", 1m, 9_000m,
-                    true, true, "ESTIMATE/GOODS-9000", null, null, 10_000m, false,
+                    true, true, true, true, "ESTIMATE/GOODS-9000", null, null, 10_000m, false,
                     "S.I. 5 of 2018 regulation 10(2) and (7); PRAZ Procurement Manual Module 6");
                 seed.CompanySettings.AddRange(
                     new CompanySetting
@@ -838,7 +838,7 @@ namespace ApexERP.Tests
             var tender = await tenderService.CreateRegulatedTenderAsync(companyId, "National competitive tender",
                 "Test specifications", new DateOnly(2026, 11, 27), "NationalOnly", closing,
                 opening, "PRAZ Conference Hall", "Bidding document clause 4.2",
-                "Goods", 15_000m, "USD", 1m, true, true, "ESTIMATE/GOODS-15000", null, null, makerId);
+                "Goods", 15_000m, "USD", 1m, true, true, true, true, "ESTIMATE/GOODS-15000", null, null, makerId);
             Assert.Equal(closing.UtcDateTime, tender.SubmissionDeadline);
             var schedule = await tenderService.GetProcurementScheduleAsync(companyId, tender.Id);
             Assert.NotNull(schedule);
@@ -865,7 +865,7 @@ namespace ApexERP.Tests
                 tenderService.CreateRegulatedTenderAsync(companyId, "Unsubstantiated FX tender", null,
                     new DateOnly(2026, 11, 27), "NationalOnly", closing, opening,
                     "PRAZ Conference Hall", "Bidding document clause 4.2", "Goods",
-                    9_000m, "ZWG", 0.002m, true, true, "ESTIMATE/NO-FX",
+                    9_000m, "ZWG", 0.002m, true, true, true, true, "ESTIMATE/NO-FX",
                     null, null, makerId));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -874,7 +874,7 @@ namespace ApexERP.Tests
                     new DateTimeOffset(2026, 12, 28, 10, 0, 0, TimeSpan.FromHours(2)),
                     new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.FromHours(2)),
                     "PRAZ Conference Hall", "Bidding document clause 4.2",
-                    "Goods", 15_000m, "USD", 1m, true, true, "ESTIMATE/GOODS-15000", null, null, makerId));
+                    "Goods", 15_000m, "USD", 1m, true, true, true, true, "ESTIMATE/GOODS-15000", null, null, makerId));
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 calendars.CalculateCompetitiveBiddingDeadlineAsync(companyId,
