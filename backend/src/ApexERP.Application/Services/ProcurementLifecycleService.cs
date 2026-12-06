@@ -1264,7 +1264,8 @@ public sealed class ProcurementLifecycleService
     public Task<ProcurementLifecycleEvent> ReviewContractPurchaseOrderLinkAsync(
         Guid companyId, Guid tenderNoticeId, Guid proposalEventId, bool accepted,
         string reviewReason, string reviewerAuthorityEvidenceReference, Guid reviewerId,
-        string idempotencyKey, CancellationToken ct = default)
+        string idempotencyKey, CancellationToken ct = default,
+        string? authorityVerifierProviderCode = null)
     {
         if (proposalEventId == Guid.Empty || string.IsNullOrWhiteSpace(reviewReason) ||
             string.IsNullOrWhiteSpace(reviewerAuthorityEvidenceReference) ||
@@ -3053,7 +3054,7 @@ public sealed class ProcurementLifecycleService
     public async Task<ProcurementLifecycleEvent> PlaceProcurementLegalHoldAsync(
         Guid companyId, Guid tenderNoticeId, string holdReference, string reason,
         string authorityEvidenceReference, string? documentReference, Guid actorId,
-        string idempotencyKey, CancellationToken ct = default)
+        string idempotencyKey, CancellationToken ct = default, string? authorityVerifierProviderCode = null)
     {
         if (string.IsNullOrWhiteSpace(holdReference) || string.IsNullOrWhiteSpace(reason) ||
             string.IsNullOrWhiteSpace(authorityEvidenceReference) || actorId == Guid.Empty ||
