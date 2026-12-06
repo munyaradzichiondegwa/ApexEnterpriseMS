@@ -291,3 +291,6 @@ PR #52's committee changes are included in PR #53; keep PR #52 draft and do not 
 
 
 - **Procurement method catalogue verification — 6 December 2026:** workflow [#47661940024](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47661940024) passed: backend/PostgreSQL **524/524**, frontend typecheck/tests/build, migration drift, clean install, hardening, RLS/non-owner runtime boot and backup/restore. The test suite includes maker-checker, effective dates, digest validation, company isolation, idempotency, approval replay and fail-closed bid/evaluation gates when an approved catalogue exists.
+
+
+- **Bid currency integrity:** public opening now rejects a bid currency that differs from the approved procurement estimate currency; evaluation revalidates the opening register's complete bid set and currency before scoring. Regression test added. Multi-currency tenders remain unsupported pending an independently approved date-specific FX conversion workflow; no FX rate is fabricated.
