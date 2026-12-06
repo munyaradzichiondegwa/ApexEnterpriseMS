@@ -250,6 +250,12 @@ namespace ApexERP.Tests
              d.ActionName == nameof(VendorPortalController.SubmitBid) ||
              d.ActionName == nameof(VendorPortalController.UploadBidDocument)) && Anonymous(d);
 
+        private static bool IsAnonymousVendorRegistrationAction(ControllerActionDescriptor d) =>
+            d.ControllerTypeInfo.AsType() == typeof(VendorPortalController) &&
+            (d.ActionName == nameof(VendorPortalController.RegisterSupplier) ||
+             d.ActionName == nameof(VendorPortalController.VerifySupplierRegistrationEmail) ||
+             d.ActionName == nameof(VendorPortalController.ResendSupplierRegistrationVerification)) && Anonymous(d);
+
         private static bool IsModulePermissionExempt(ControllerActionDescriptor d) =>
             d.ControllerTypeInfo.AsType().IsDefined(typeof(ModulePermissionExemptAttribute), inherit: true);
 
@@ -268,6 +274,7 @@ namespace ApexERP.Tests
                 .Where(d => !Policies(d).Any())                                   // not behind ANY authorize filter
                 .Where(d => !(Anonymous(d) && d.ControllerTypeInfo.AsType() == typeof(AuthController)))
                 .Where(d => !IsTokenScopedVendorPortalAction(d))
+                .Where(d => !IsAnonymousVendorRegistrationAction(d))
                 .Where(d => !IsSignedProviderWebhook(d))
                 .Where(d => !IsSignedPlatformEndpoint(d))
                 .Select(d => $"{d.ControllerName}.{d.ActionName}")
@@ -291,7 +298,9 @@ namespace ApexERP.Tests
             var vendorPortalActions = anonymousActions.Where(d =>
                 d.ControllerTypeInfo.AsType() == typeof(VendorPortalController)).ToList();
             Assert.Equal(new[] { nameof(VendorPortalController.GetTender), nameof(VendorPortalController.RegisterSupplier),
-                    nameof(VendorPortalController.SubmitBid), nameof(VendorPortalController.UploadBidDocument) }
+                    nameof(VendorPortalController.ResendSupplierRegistrationVerification),
+                    nameof(VendorPortalController.SubmitBid), nameof(VendorPortalController.UploadBidDocument),
+                    nameof(VendorPortalController.VerifySupplierRegistrationEmail) }
                 .OrderBy(x => x), vendorPortalActions.Select(d => d.ActionName).OrderBy(x => x));
         }
 
@@ -303,8 +312,7 @@ namespace ApexERP.Tests
                 .Where(d => !IsSignedProviderWebhook(d))
                 .Where(d => !IsSignedPlatformEndpoint(d))
                 .Where(d => !IsTokenScopedVendorPortalAction(d))
-                .Where(d => !(d.ControllerTypeInfo.AsType() == typeof(VendorPortalController) &&
-                    d.ActionName == nameof(VendorPortalController.RegisterSupplier) && Anonymous(d)))
+                .Where(d => !IsAnonymousVendorRegistrationAction(d))
                 .Where(d => !IsModulePermissionExempt(d))
                 .Where(d => !d.EndpointMetadata.OfType<AuthenticatedOnlyAttribute>().Any())
                 .Where(d => !Policies(d).Any(p => p.StartsWith(HasPermissionAttribute.PolicyPrefix, StringComparison.Ordinal)))
