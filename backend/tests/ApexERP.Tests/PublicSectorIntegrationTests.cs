@@ -3921,8 +3921,10 @@ namespace ApexERP.Tests
                 "SIGNATORY-AUTHORITY-001", executionActorId, "contract-execute-001");
             Assert.Equal(executedContract.Id, executionRetry.Id);
 
+            var publicSectorService = new PublicSectorService(ctx, new AuditService(ctx));
             var publicationService = new ProcurementLifecycleService(ctx, calendar,
-                utcNow: () => new DateTime(2027, 1, 2, 12, 0, 0, DateTimeKind.Utc));
+                utcNow: () => new DateTime(2027, 1, 2, 12, 0, 0, DateTimeKind.Utc),
+                publicSector: publicSectorService);
             var publicationActorId = Guid.NewGuid();
             var publicationAt = new DateTime(2027, 1, 2, 8, 0, 0, DateTimeKind.Utc);
             var authorityCopyAt = new DateTime(2027, 1, 2, 9, 0, 0, DateTimeKind.Utc);
