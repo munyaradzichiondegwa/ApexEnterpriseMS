@@ -105,3 +105,14 @@ The event-sourced lifecycle now supports appointment amendments before evaluatio
 
 
 - **Bid-currency control verification — 6 December 2026:** workflow [#47663778219](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47663778219) passed all three jobs. Backend/PostgreSQL **524 passed, 0 failed, 0 skipped**; frontend typecheck/tests/production build passed; migration drift, clean install, hardening, RLS/non-owner runtime boot and backup/restore passed. This verifies bid currency validation, opening-register revalidation through award, evaluation-report currency snapshots and the legacy PMU empty-register sentinel.
+
+
+## Restricted vendor self-service portal — 6 December 2026
+
+- Added an invitation-only supplier portal at `/vendor-portal` and API routes under `/api/v1/vendor-portal`.
+- A procurement officer with the tender-award permission can issue a high-entropy, tender/vendor-specific access token. Only its SHA-256 hash is stored; the token expires within 1–168 hours. Reissuing access revokes earlier active invitations for the same vendor and tender.
+- Anonymous portal access requires the token in `X-Vendor-Portal-Token`, never in a URL. The token is resolved under an explicit system-access scope and every query is then constrained by the invitation's company, vendor and tender IDs. The invitation is also checked against the current vendor email and active tenant/company.
+- The supplier can view only the invited tender and submit one bid. Bid amount, evidence reference and a 64-character document digest are captured with the bid. Exact retries replay the original bid; changed payloads are rejected. The same server-side vendor eligibility, prequalification, procurement-method and deadline checks apply as to staff-mediated bid capture.
+- SMTP invitation delivery is attempted only when `VendorPortal:BaseUrl` and SMTP settings are configured. The response distinguishes `AcceptedBySmtpRelay` from final delivery; relay acceptance is not treated as proof of recipient delivery. Without configuration, the one-time token is returned to the authorised procurement officer for secure transfer.
+- PostgreSQL regression test covers invitation scope, token supersession, successful bid capture, exact retry and changed-payload rejection.
+- **Boundary:** this is an invitation-only portal for existing vendor records, not public vendor self-registration. It records a DMS/storage evidence reference and supplied SHA-256 digest; it does not upload or independently hash document bytes. A production DMS upload/verification adapter and final delivery receipts remain required.
