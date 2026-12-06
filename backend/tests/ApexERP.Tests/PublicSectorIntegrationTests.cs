@@ -1258,8 +1258,9 @@ namespace ApexERP.Tests
             }
 
             await using var ctx = db.NewContext(companyId);
+            var registrationEmail = new RecordingEmailDeliveryService();
             var controller = new VendorPortalController(ctx,
-                new TenderService(ctx, new ApprovalChainService(ctx)));
+                new TenderService(ctx, new ApprovalChainService(ctx)), registrationEmail);
             controller.ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext()
@@ -1269,7 +1270,15 @@ namespace ApexERP.Tests
                     "registration@example.test", "Jane Doe", "+263771234567",
                     "Harare, Zimbabwe", "ICT"), CancellationToken.None));
             using var response = JsonDocument.Parse(JsonSerializer.Serialize(result.Value));
-            Assert.Equal("PendingApproval", response.RootElement.GetProperty("status").GetString());
+            Assert.Equal("PendingEmailVerification", response.RootElement.GetProperty("status").GetString());
+            Assert.Equal("AcceptedBySmtpRelay", response.RootElement.GetProperty("emailDispatchStatus").GetString());
+            Assert.NotNull(registrationEmail.Body);
+            var verificationToken = registrationEmail.Body!.Split("token: ")[1].Split('.')[0];
+            var verified = Assert.IsType<OkObjectResult>(await controller.VerifySupplierRegistrationEmail(
+                new VerifyVendorRegistrationEmailRequest(verificationToken), CancellationToken.None));
+            using var verifiedResponse = JsonDocument.Parse(JsonSerializer.Serialize(verified.Value));
+            Assert.Equal("Verified", verifiedResponse.RootElement.GetProperty("status").GetString());
+            var vendor = await ctx.Vendors.SingleAsync(x => x.CompanyId == companyId);
 
             var vendor = await ctx.Vendors.SingleAsync(x => x.CompanyId == companyId);
             Assert.False(vendor.IsApproved);
@@ -6164,6 +6173,16 @@ namespace ApexERP.Tests
                 return Task.FromResult(new ProcurementAuthorityEvidenceVerificationResult(
                     true, ProviderCode, request.ActorId, request.EvidenceReference,
                     "Test adapter authenticated the actor's delegated authority."));
+            }
+        }
+
+        private sealed class RecordingEmailDeliveryService : IEmailDeliveryService
+        {
+            public string? Body { get; private set; }
+            public Task<bool> SendAsync(string recipient, string subject, string body, CancellationToken ct = default)
+            {
+                Body = body;
+                return Task.FromResult(true);
             }
         }
 
