@@ -111,6 +111,7 @@ builder.Services.AddScoped<ZimbabweProcurementCalendarService>();
 builder.Services.AddScoped<IProcurementDocumentStorageVerifier, ApexEvidenceProcurementDocumentStorageVerifier>();
 builder.Services.AddScoped<IProcurementAuthorityEvidenceVerifier, ApexEvidenceProcurementAuthorityVerifier>();
 builder.Services.AddScoped<ProcurementLifecycleService>();
+builder.Services.AddScoped<ProcurementMethodCatalogueService>();
 builder.Services.AddScoped<AssetVerificationService>();
 builder.Services.AddScoped<ApprovalChainService>();
 
