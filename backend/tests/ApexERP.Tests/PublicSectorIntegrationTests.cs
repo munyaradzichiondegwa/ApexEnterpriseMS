@@ -1238,6 +1238,58 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Vendor_self_registration_is_pending_and_cannot_set_eligibility_or_bank_details()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var tenantId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId))
+            {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation
+                {
+                    Id = tenantId, Name = "Supplier Registration Tenant", IsActive = true
+                });
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, TenantId = tenantId, Name = "Registration MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId);
+            var controller = new VendorPortalController(ctx,
+                new TenderService(ctx, new ApprovalChainService(ctx)));
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext()
+            };
+            var result = Assert.IsType<AcceptedResult>(await controller.RegisterSupplier(
+                new VendorSelfRegistrationRequest(companyId, "New Supplier Ltd",
+                    "registration@example.test", "Jane Doe", "+263771234567",
+                    "Harare, Zimbabwe", "ICT"), CancellationToken.None));
+            using var response = JsonDocument.Parse(JsonSerializer.Serialize(result.Value));
+            Assert.Equal("PendingApproval", response.RootElement.GetProperty("status").GetString());
+
+            var vendor = await ctx.Vendors.SingleAsync(x => x.CompanyId == companyId);
+            Assert.False(vendor.IsApproved);
+            Assert.False(vendor.IsBlacklisted);
+            Assert.Null(vendor.BankDetailsJson);
+            Assert.Null(vendor.TaxClearanceValidTo);
+            Assert.Null(vendor.RegistrationValidTo);
+            Assert.StartsWith("SELF-", vendor.Code);
+            Assert.Null(vendor.CreatedBy);
+            Assert.Single(await ctx.AuditLogs.Where(x =>
+                x.Action == "Vendor.SelfRegistrationSubmitted").ToListAsync());
+
+            var duplicate = Assert.IsType<ConflictObjectResult>(await controller.RegisterSupplier(
+                new VendorSelfRegistrationRequest(companyId, "Duplicate Supplier",
+                    "REGISTRATION@example.test"), CancellationToken.None));
+            Assert.NotNull(duplicate.Value);
+            Assert.Equal(1, await ctx.Vendors.CountAsync(x => x.CompanyId == companyId));
+        }
+
+        [PostgresFact]
         public async Task Vendor_portal_invitation_is_tender_scoped_expires_and_allows_only_one_immutable_bid()
         {
             await using var db = await TestDb.CreateAsync();

@@ -1,4 +1,5 @@
 using ApexERP.Application.Services;
+using ApexERP.API.Authorization;
 using ApexERP.Application.Security;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -31,8 +32,11 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetVendors() => Ok(await _db.Vendors.Where(v => v.CompanyId == CompanyId).ToListAsync());
 
         [HttpPost("vendors")]
+        [HasPermission("supply-chain.write")]
         public async Task<IActionResult> CreateVendor([FromBody] Vendor v)
         {
+            if (v.IsApproved)
+                return BadRequest(new { error = "A vendor must be created as pending and approved separately after eligibility verification." });
             var today = DateTime.UtcNow.Date;
             if (v.IsBlacklisted && string.IsNullOrWhiteSpace(v.BlacklistedReason))
                 return BadRequest(new { error = "A documented reason is required when blacklisting a vendor." });
@@ -40,6 +44,8 @@ namespace ApexERP.API.Controllers
                 !v.RegistrationValidTo.HasValue || v.RegistrationValidTo.Value.Date < today))
                 return BadRequest(new { error = "A vendor cannot be approved without current tax-clearance and company-registration documents." });
             v.CompanyId = CompanyId;
+            v.IsApproved = false;
+            v.CreatedBy = UserId;
             _db.Vendors.Add(v);
             _audit.Record(CompanyId, UserId, "Vendor.Created", "Procurement", nameof(Vendor), v.Id,
                 before: null, after: new { v.Code, v.Name, v.IsApproved, v.IsBlacklisted,
@@ -52,6 +58,7 @@ namespace ApexERP.API.Controllers
             DateTime? TaxClearanceValidTo, DateTime? RegistrationValidTo);
 
         [HttpPut("vendors/{id}/eligibility")]
+        [HasPermission("supply-chain.write")]
         public async Task<IActionResult> UpdateVendorEligibility(Guid id, VendorEligibilityUpdateRequest request)
         {
             var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == id && v.CompanyId == CompanyId);
@@ -59,6 +66,8 @@ namespace ApexERP.API.Controllers
             var today = DateTime.UtcNow.Date;
             if (request.IsBlacklisted && string.IsNullOrWhiteSpace(request.BlacklistedReason))
                 return BadRequest(new { error = "A documented reason is required when blacklisting a vendor." });
+            if (request.IsApproved && vendor.CreatedBy.HasValue && vendor.CreatedBy.Value == UserId)
+                return Conflict(new { error = "The vendor creator cannot independently approve the same vendor record." });
             if (request.IsApproved && (!request.TaxClearanceValidTo.HasValue || request.TaxClearanceValidTo.Value.Date < today ||
                 !request.RegistrationValidTo.HasValue || request.RegistrationValidTo.Value.Date < today))
                 return BadRequest(new { error = "A vendor cannot be approved without current tax-clearance and company-registration documents." });

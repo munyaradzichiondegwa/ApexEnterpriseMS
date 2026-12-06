@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexERP.API.Controllers;
 
 public sealed record CreateVendorPortalInvitationRequest(Guid TenderNoticeId, Guid VendorId, int ValidityHours = 72);
+public sealed record VendorSelfRegistrationRequest(Guid CompanyId, string Name, string Email, string? Contact = null, string? Phone = null, string? Address = null, string? Category = null);
 public sealed record VendorPortalBidSubmissionRequest(decimal PriceAmount, string SubmissionEvidenceReference, string SubmissionDocumentSha256);
 
 /// <summary>
@@ -44,6 +45,84 @@ public sealed class VendorPortalController : ApiControllerBase
         _evidence = evidence;
         _email = email;
         _configuration = configuration;
+    }
+
+    /// <summary>
+    /// Public supplier registration. Registration creates an unapproved supplier record only;
+    /// it cannot create invitations, submit bids, set bank details or confer procurement eligibility.
+    /// </summary>
+    [HttpPost("registrations")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> RegisterSupplier(VendorSelfRegistrationRequest request, CancellationToken ct)
+    {
+        if (request.CompanyId == Guid.Empty ||
+            string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 200 ||
+            string.IsNullOrWhiteSpace(request.Email) || request.Email.Trim().Length > 254 ||
+            (request.Contact?.Length ?? 0) > 160 || (request.Phone?.Length ?? 0) > 40 ||
+            (request.Address?.Length ?? 0) > 500 || (request.Category?.Length ?? 0) > 100)
+            return BadRequest(new { error = "A company, supplier name and valid contact email are required; optional fields must be within their length limits." });
+
+        var email = request.Email.Trim();
+        try { _ = new MailAddress(email); }
+        catch (FormatException) { return BadRequest(new { error = "Enter a valid supplier contact email address." }); }
+
+        using var systemAccess = _db.SystemAccessScope("vendor portal: public supplier self-registration");
+        var company = await _db.Companies.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(
+            x => x.Id == request.CompanyId && x.TenantId != null, ct);
+        if (company == null)
+            return NotFound(new { error = "The procuring organisation is not available for supplier registration." });
+
+        var normalizedEmail = email.ToUpperInvariant();
+        var duplicate = await _db.Vendors.IgnoreQueryFilters().AsNoTracking().AnyAsync(x =>
+            x.CompanyId == company.Id && x.Email != null && x.Email.ToUpper() == normalizedEmail, ct);
+        if (duplicate)
+            return Conflict(new { error = "A supplier using this email address is already registered with this organisation." });
+
+        var vendor = new Vendor
+        {
+            CompanyId = company.Id,
+            Code = "SELF-" + Guid.NewGuid().ToString("N")[..16].ToUpperInvariant(),
+            Name = request.Name.Trim(),
+            Email = email,
+            Contact = string.IsNullOrWhiteSpace(request.Contact) ? null : request.Contact.Trim(),
+            Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
+            Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim(),
+            Category = string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim(),
+            Currency = "USD",
+            BankDetailsJson = null,
+            IsApproved = false,
+            IsBlacklisted = false,
+            TaxClearanceValidTo = null,
+            RegistrationValidTo = null,
+            CreatedBy = null
+        };
+        _db.Vendors.Add(vendor);
+        _db.AuditLogs.Add(new AuditLogEntry
+        {
+            CompanyId = company.Id,
+            UserId = null,
+            Action = "Vendor.SelfRegistrationSubmitted",
+            Module = "Procurement",
+            EntityType = nameof(Vendor),
+            EntityId = vendor.Id,
+            AfterValueJson = JsonSerializer.Serialize(new
+            {
+                vendor.Code,
+                vendor.Name,
+                EmailSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(email))),
+                ApprovalStatus = "Pending",
+                BankDetailsProvided = false
+            }, JsonOptions)
+        });
+        await _db.SaveChangesAsync(ct);
+        return Accepted(new
+        {
+            registrationId = vendor.Id,
+            supplierCode = vendor.Code,
+            status = "PendingApproval",
+            message = "Registration received. Procurement eligibility remains disabled until an authorised officer independently verifies the statutory documents and approves the supplier."
+        });
     }
 
     [HttpPost("invitations")]
