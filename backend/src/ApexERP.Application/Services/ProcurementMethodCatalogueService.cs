@@ -89,13 +89,14 @@ public sealed class ProcurementMethodCatalogueService
                 standardDocumentSha256.Trim().ToLowerInvariant(), legalAuthorityReference.Trim(),
                 sourceEvidenceReference.Trim(), effectiveFrom, effectiveTo, "Draft", actorId,
                 _utcNow().ToUniversalTime(), null, null, idempotencyKey.Trim());
-            _db.CompanySettings.Add(new CompanySetting
+            var setting = new CompanySetting
             {
                 CompanyId = companyId, Key = SettingKey(code, version),
                 Value = JsonSerializer.Serialize(document, JsonOptions), CreatedBy = actorId
-            });
+            };
+            _db.CompanySettings.Add(setting);
             _audit.Record(companyId, actorId, "Procurement.MethodDocumentDraftCreated",
-                "PublicSector", nameof(CompanySetting), Guid.Empty, null, document);
+                "PublicSector", nameof(CompanySetting), setting.Id, null, document);
             await _db.SaveChangesAsync(token);
             return document;
         }, ct);
