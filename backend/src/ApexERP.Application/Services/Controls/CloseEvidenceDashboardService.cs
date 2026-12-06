@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.IO.Compression;
+using System.Text;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Controls;
 using ApexERP.Domain.Entities;
@@ -175,6 +177,72 @@ namespace ApexERP.Application.Services
 
         public EvidenceService(ApexErpDbContext db, AuditService audit) { _db = db; _audit = audit; }
 
+        private static void ValidateVendorUpload(string fileName, string contentType, byte[] content)
+        {
+            var extension = Path.GetExtension(fileName).ToLowerInvariant();
+            var expectedType = extension switch
+            {
+                ".pdf" => "application/pdf",
+                ".png" => "image/png",
+                ".jpg" or ".jpeg" => "image/jpeg",
+                ".csv" => "text/csv",
+                ".txt" => "text/plain",
+                ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                _ => throw new InvalidOperationException("Unsupported bid document extension.")
+            };
+            if (!string.Equals(expectedType, contentType, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The file extension and declared content type do not match.");
+
+            static bool StartsWith(byte[] value, params byte[] signature) =>
+                value.Length >= signature.Length && value.AsSpan(0, signature.Length).SequenceEqual(signature);
+
+            switch (extension)
+            {
+                case ".pdf":
+                    if (!StartsWith(content, 0x25, 0x50, 0x44, 0x46, 0x2D))
+                        throw new InvalidOperationException("The uploaded file does not contain a PDF signature.");
+                    break;
+                case ".png":
+                    if (!StartsWith(content, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+                        throw new InvalidOperationException("The uploaded file does not contain a PNG signature.");
+                    break;
+                case ".jpg":
+                case ".jpeg":
+                    if (!StartsWith(content, 0xFF, 0xD8, 0xFF))
+                        throw new InvalidOperationException("The uploaded file does not contain a JPEG signature.");
+                    break;
+                case ".csv":
+                case ".txt":
+                    try
+                    {
+                        var text = new UTF8Encoding(false, true).GetString(content);
+                        if (text.Contains('\0'))
+                            throw new InvalidOperationException("Text bid documents cannot contain binary null bytes.");
+                    }
+                    catch (DecoderFallbackException)
+                    {
+                        throw new InvalidOperationException("Text bid documents must be valid UTF-8.");
+                    }
+                    break;
+                case ".xlsx":
+                case ".docx":
+                    try
+                    {
+                        using var archive = new ZipArchive(new MemoryStream(content), ZipArchiveMode.Read);
+                        var hasContentTypes = archive.GetEntry("[Content_Types].xml") != null;
+                        var requiredPart = extension == ".xlsx" ? "xl/workbook.xml" : "word/document.xml";
+                        if (!hasContentTypes || archive.GetEntry(requiredPart) == null)
+                            throw new InvalidOperationException("The uploaded Office document is missing required Open XML package parts.");
+                    }
+                    catch (InvalidDataException)
+                    {
+                        throw new InvalidOperationException("The uploaded Office document is not a valid ZIP/Open XML package.");
+                    }
+                    break;
+            }
+        }
+
         private void AssertCompanyContext(Guid companyId)
         {
             if (companyId == Guid.Empty || _db.CurrentCompanyId != companyId)
@@ -257,6 +325,7 @@ namespace ApexERP.Application.Services
             var safeName = Path.GetFileName(fileName);
             if (string.IsNullOrWhiteSpace(safeName))
                 throw new InvalidOperationException("A file name is required.");
+            ValidateVendorUpload(safeName, contentType, content);
             var marker = $"VENDOR-PORTAL-BID:{vendorId:N}";
             var evidence = new AuditEvidenceReference
             {

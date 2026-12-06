@@ -1316,13 +1316,23 @@ namespace ApexERP.Tests
             Assert.Equal("VP-TENDER-001", tenderJson.RootElement.GetProperty("tenderNo").GetString());
             Assert.False(tenderJson.RootElement.GetProperty("bidAlreadySubmitted").GetBoolean());
 
-            var documentBytes = Encoding.UTF8.GetBytes("signed supplier bid document");
+            var documentBytes = Encoding.UTF8.GetBytes("%PDF-1.7\nSigned supplier bid document\n%%EOF");
             var uploadFile = new FormFile(new MemoryStream(documentBytes), 0, documentBytes.Length,
                 "file", "supplier-bid.pdf")
             {
                 Headers = new HeaderDictionary(),
                 ContentType = "application/pdf"
             };
+            var forgedFile = new FormFile(new MemoryStream(Encoding.UTF8.GetBytes("not a pdf")), 0,
+                Encoding.UTF8.GetByteCount("not a pdf"), "file", "forged.pdf")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "application/pdf"
+            };
+            Assert.IsType<BadRequestObjectResult>(await controller.UploadBidDocument(forgedFile, CancellationToken.None));
+            Assert.Empty(await ctx.AuditEvidenceReferences.Where(x =>
+                x.Description == $"VENDOR-PORTAL-BID:{vendorId:N}").ToListAsync());
+
             var uploadResult = Assert.IsType<OkObjectResult>(await controller.UploadBidDocument(uploadFile, CancellationToken.None));
             using var uploadJson = JsonDocument.Parse(JsonSerializer.Serialize(uploadResult.Value));
             var evidenceId = uploadJson.RootElement.GetProperty("evidenceReference").GetString()!;
