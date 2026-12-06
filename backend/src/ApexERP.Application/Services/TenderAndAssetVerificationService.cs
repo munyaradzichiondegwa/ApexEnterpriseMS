@@ -23,6 +23,7 @@ namespace ApexERP.Application.Services
         string? ProcurementCategory = null, decimal? EstimatedPrice = null, string? EstimateCurrency = null,
         decimal? EstimateToUsdRate = null, decimal? EstimatedPriceUsd = null,
         bool? EstimateNetOfTaxesAndDuties = null, bool? EstimateIncludesOptionsAndRenewals = null,
+        bool? EstimateIncludesAllLots = null, bool? EstimateNoThresholdAvoidanceAttested = null,
         string? EstimateBasisEvidenceReference = null, string? FxRateSourceReference = null,
         DateOnly? FxRateEffectiveDate = null, decimal? EvaluationCommitteeThresholdUsd = null,
         bool? RequiresEvaluationCommittee = null, string? ThresholdSourceReference = null);
@@ -99,6 +100,7 @@ namespace ApexERP.Application.Services
             string biddingDocumentsOpeningClauseReference, string procurementCategory,
             decimal estimatedPrice, string estimateCurrency, decimal estimateToUsdRate,
             bool estimateNetOfTaxesAndDuties, bool estimateIncludesOptionsAndRenewals,
+            bool estimateIncludesAllLots, bool estimateNoThresholdAvoidanceAttested,
             string estimateBasisEvidenceReference, string? fxRateSourceReference,
             DateOnly? fxRateEffectiveDate, Guid actorId, CancellationToken ct = default)
         {
@@ -136,9 +138,10 @@ namespace ApexERP.Application.Services
                 if (estimatedPrice <= 0 || string.IsNullOrWhiteSpace(currency) ||
                     currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z') ||
                     estimateToUsdRate <= 0 || !estimateNetOfTaxesAndDuties ||
-                    !estimateIncludesOptionsAndRenewals ||
+                    !estimateIncludesOptionsAndRenewals || !estimateIncludesAllLots ||
+                    !estimateNoThresholdAvoidanceAttested ||
                     string.IsNullOrWhiteSpace(estimateBasisEvidenceReference))
-                    throw new InvalidOperationException("Provide a positive procurement estimate, ISO currency, USD conversion rate, net-of-tax/duty confirmation, full options/renewals confirmation and estimate evidence.");
+                    throw new InvalidOperationException("Provide a positive procurement estimate, ISO currency, USD conversion rate, net-of-tax/duty confirmation, full options/renewals and all-lots confirmation, a no-threshold-avoidance attestation and estimate evidence.");
                 if (currency == "USD")
                 {
                     if (estimateToUsdRate != 1m || !string.IsNullOrWhiteSpace(fxRateSourceReference) || fxRateEffectiveDate.HasValue)
@@ -170,6 +173,7 @@ namespace ApexERP.Application.Services
                     calculation.CalendarVersions, "S.I. 5 of 2018, regulation 19(1); PPDPA Act ss.39 and 46; Interpretation Act s.33",
                     DateTime.UtcNow, actorId, category, estimatedPrice, currency, estimateToUsdRate,
                     estimatedPriceUsd, estimateNetOfTaxesAndDuties, estimateIncludesOptionsAndRenewals,
+                    estimateIncludesAllLots, estimateNoThresholdAvoidanceAttested,
                     estimateBasisEvidenceReference.Trim(), fxRateSourceReference?.Trim(), fxRateEffectiveDate,
                     thresholdUsd, requiresEvaluationCommittee, thresholdSource);
                 _db.TenderNotices.Add(tender);
