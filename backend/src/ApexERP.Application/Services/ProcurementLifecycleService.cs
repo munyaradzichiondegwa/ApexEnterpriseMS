@@ -1858,6 +1858,30 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("A cancelled award cannot have its publication evidence corrected.");
             var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
                 ?? throw new InvalidOperationException("The immutable award decision is missing.");
+            var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
+            var dueDate = awardDate.AddMonths(1);
+            var publicationDate = DateOnly.FromDateTime(publishedAt.AddHours(2));
+            var authorityDate = DateOnly.FromDateTime(authoritySentAt.AddHours(2));
+            if (publicationDate < awardDate || authorityDate < awardDate)
+                throw new InvalidOperationException("Corrected publication evidence cannot predate the award decision.");
+            var correctedPublication = new AwardPublicationPayload(1, award.Id, award.EventAtUtc,
+                awardDate, dueDate, publishedAt, publicationChannel.Trim(), publicationReference.Trim(),
+                publicationEvidenceReference.Trim(), publishedContentSha256.Trim().ToLowerInvariant(),
+                publicUrl?.Trim(), sameMannerAsOriginalConfirmed, authoritySentAt,
+                authoritySubmissionReference.Trim(), authoritySubmissionEvidenceReference.Trim());
+            var payload = new AwardPublicationCorrectionPayload(1, supersededPublicationEventId,
+                correctedPublication, correctionReason.Trim(), authorityCorrectionEvidenceReference.Trim(),
+                reviewerId, reviewerAuthorityEvidenceReference.Trim());
+            var priorCorrection = events.FirstOrDefault(x =>
+                x.EventType == "ProcurementAwardPublicationCorrected" && x.IdempotencyKey == idempotencyKey);
+            if (priorCorrection != null)
+            {
+                if (priorCorrection.ActorId != correctingActorId ||
+                    priorCorrection.PayloadJson != JsonSerializer.Serialize(payload, JsonOptions))
+                    throw new InvalidOperationException("The correction idempotency key was reused with a different actor or payload.");
+                return priorCorrection;
+            }
+
             var latestPublication = events.LastOrDefault(x =>
                 x.EventType is "ProcurementAwardPublicationRecorded" or "ProcurementAwardPublicationCorrected")
                 ?? throw new InvalidOperationException("There is no publication record to correct.");
@@ -1876,20 +1900,6 @@ public sealed class ProcurementLifecycleService
                 reviewerId == priorReviewEvent!.ActorId)
                 throw new InvalidOperationException("The correction reviewer must be independent of the award, original publication and prior review actors.");
 
-            var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
-            var dueDate = awardDate.AddMonths(1);
-            var publicationDate = DateOnly.FromDateTime(publishedAt.AddHours(2));
-            var authorityDate = DateOnly.FromDateTime(authoritySentAt.AddHours(2));
-            if (publicationDate < awardDate || authorityDate < awardDate)
-                throw new InvalidOperationException("Corrected publication evidence cannot predate the award decision.");
-            var correctedPublication = new AwardPublicationPayload(1, award.Id, award.EventAtUtc,
-                awardDate, dueDate, publishedAt, publicationChannel.Trim(), publicationReference.Trim(),
-                publicationEvidenceReference.Trim(), publishedContentSha256.Trim().ToLowerInvariant(),
-                publicUrl?.Trim(), sameMannerAsOriginalConfirmed, authoritySentAt,
-                authoritySubmissionReference.Trim(), authoritySubmissionEvidenceReference.Trim());
-            var payload = new AwardPublicationCorrectionPayload(1, latestPublication.Id,
-                correctedPublication, correctionReason.Trim(), authorityCorrectionEvidenceReference.Trim(),
-                reviewerId, reviewerAuthorityEvidenceReference.Trim());
             var row = await AppendEventAsync(companyId, tenderNoticeId,
                 "ProcurementAwardPublicationCorrected", payload, correctingActorId, idempotencyKey, token);
             _audit.Record(companyId, correctingActorId, "Procurement.AwardPublicationCorrected", "PublicSector",
