@@ -38,3 +38,9 @@ Attestation and review events are append-only, hash-chained and idempotency-key 
 This workflow validates the internal database snapshot and binds it to the registered report digest. It does **not** parse or independently interpret the report document bytes, prove that the evidence references contain the stated calculations, or cryptographically validate a handwritten/electronic signature. The signature reference and arithmetic/currency evidence remain human-reviewed evidence references until a trusted PKI/e-signature and calculation-evidence provider is configured. The current score model remains the three locked dimensions (price, technical and local content); a PRAZ-approved configurable evaluation-criteria catalogue and versioned standard bidding-document library remain separate work.
 
 Do not treat an accepted internal attestation as external signature verification, PRAZ approval or e-GP certification.
+
+## Retention gate hardening — 6 December 2026
+
+An accepted Section 69 file-register review is not, by itself, proof that the report remains within its authorised retention period. The award-gating helper now requires an applicable retention schedule and rejects a report whose calculated expiry date is earlier than the current Zimbabwe legal-record date. The date calculation uses UTC time plus the Zimbabwe UTC+2 offset, matching the file-disposal eligibility calculation; the expiry date itself remains within retention, and disposal eligibility begins on that date under the existing disposal rule.
+
+A PostgreSQL regression assertion registers and independently reviews an expired evaluation report, then verifies that the report cannot be attested or used to support award approval. The implementation is not considered verified until the current branch's backend/PostgreSQL workflow completes successfully.
