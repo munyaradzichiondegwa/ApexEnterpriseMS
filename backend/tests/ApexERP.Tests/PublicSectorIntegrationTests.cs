@@ -1273,7 +1273,7 @@ namespace ApexERP.Tests
             Assert.Equal("PendingEmailVerification", response.RootElement.GetProperty("status").GetString());
             Assert.Equal("AcceptedBySmtpRelay", response.RootElement.GetProperty("emailDispatchStatus").GetString());
             Assert.NotNull(registrationEmail.Body);
-            var verificationToken = registrationEmail.Body!.Split("token: ")[1].Split('.')[0];
+            var verificationToken = registrationEmail.Body!.Split("portal: ")[1].Split('.')[0];
             var verified = Assert.IsType<OkObjectResult>(await controller.VerifySupplierRegistrationEmail(
                 new VerifyVendorRegistrationEmailRequest(verificationToken), CancellationToken.None));
             using var verifiedResponse = JsonDocument.Parse(JsonSerializer.Serialize(verified.Value));
