@@ -1711,6 +1711,8 @@ public sealed class ProcurementLifecycleService
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            if (events.Any(x => x.EventType == "TenderAwardCancelled"))
+                throw new InvalidOperationException("The tender award has been cancelled; award publication cannot be recorded.");
             var award = events.SingleOrDefault(x => x.EventType == "TenderAwardFinalised")
                 ?? throw new InvalidOperationException("The immutable tender award decision is missing; publication deadline cannot be calculated safely.");
             var awardDate = DateOnly.FromDateTime(award.EventAtUtc.AddHours(2));
@@ -1755,6 +1757,8 @@ public sealed class ProcurementLifecycleService
         {
             await _db.AcquireTransactionLockAsync($"procurement-lifecycle:{companyId:N}:{tenderNoticeId:N}", token);
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
+            if (events.Any(x => x.EventType == "TenderAwardCancelled"))
+                throw new InvalidOperationException("The tender award has been cancelled; award publication review is prohibited.");
             var publication = events.SingleOrDefault(x =>
                 x.Id == publicationEventId && x.EventType == "ProcurementAwardPublicationRecorded")
                 ?? throw new InvalidOperationException("The award-publication evidence event was not found.");
