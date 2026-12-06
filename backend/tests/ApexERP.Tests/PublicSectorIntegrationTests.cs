@@ -3984,7 +3984,8 @@ namespace ApexERP.Tests
             Assert.True(correctedStatus.ReviewAccepted);
             Assert.Equal(2, await ctx.ProcurementLifecycleEvents.CountAsync(x =>
                 x.CompanyId == companyId && x.TenderNoticeId == tenderId &&
-                x.EventType is "ProcurementAwardPublicationRecorded" or "ProcurementAwardPublicationCorrectionProposed"));
+                (x.EventType == "ProcurementAwardPublicationRecorded" ||
+                 x.EventType == "ProcurementAwardPublicationCorrectionProposed")));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 publicationService.SubmitAwardPublicationCorrectionAsync(companyId, tenderId, publication.Id,
                     new DateTime(2027, 1, 2, 10, 0, 0, DateTimeKind.Utc),
