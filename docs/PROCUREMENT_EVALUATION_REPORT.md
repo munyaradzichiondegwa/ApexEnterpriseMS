@@ -41,6 +41,6 @@ Do not treat an accepted internal attestation as external signature verification
 
 ## Retention gate hardening — 6 December 2026
 
-An accepted Section 69 file-register review is not, by itself, proof that the report remains within its authorised retention period. The award-gating helper now requires an applicable retention schedule and rejects a report whose calculated expiry date is earlier than the current Zimbabwe legal-record date. The date calculation uses UTC time plus the Zimbabwe UTC+2 offset, matching the file-disposal eligibility calculation; the expiry date itself remains within retention, and disposal eligibility begins on that date under the existing disposal rule.
+An accepted Section 69 file-register review is not, by itself, proof that the report remains within its authorised retention period. The award-gating helper now requires an applicable retention schedule and rejects a report whose calculated expiry date is earlier than the current Zimbabwe legal-record date. The date calculation uses UTC time plus the Zimbabwe UTC+2 offset, matching the file-disposal eligibility calculation; the retention window ends at the start of the expiry date, which is also when the existing disposal rule first permits disposal.
 
 A PostgreSQL regression assertion registers and independently reviews an expired evaluation report, then verifies that the report cannot be attested or used to support award approval. The implementation is not considered verified until the current branch's backend/PostgreSQL workflow completes successfully.
