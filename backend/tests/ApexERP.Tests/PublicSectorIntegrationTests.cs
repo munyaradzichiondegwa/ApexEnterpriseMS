@@ -683,6 +683,7 @@ namespace ApexERP.Tests
             var outsiderId = Guid.NewGuid();
             var roleId = Guid.NewGuid();
             var tenderId = Guid.NewGuid();
+            var legacyTenderId = Guid.NewGuid();
             var bidId = Guid.NewGuid();
             var deadline = DateTime.UtcNow.AddMinutes(-10);
             await using (var seed = db.NewContext(companyId, creatorId))
@@ -697,7 +698,6 @@ namespace ApexERP.Tests
                     new User { Id = creatorId, CompanyId = companyId, Email = "creator-pmu@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
                     new User { Id = pmuOfficerId, CompanyId = companyId, Email = "pmu-officer@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true },
                     new User { Id = outsiderId, CompanyId = companyId, Email = "outsider-pmu@test.local", PasswordHash = "test-hash", RoleId = roleId, IsActive = true });
-                var legacyTenderId = Guid.NewGuid();
                 seed.TenderNotices.AddRange(
                     new TenderNotice
                     {
