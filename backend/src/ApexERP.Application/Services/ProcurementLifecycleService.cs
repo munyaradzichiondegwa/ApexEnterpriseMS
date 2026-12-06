@@ -343,7 +343,7 @@ public sealed class ProcurementLifecycleService
                 throw new InvalidOperationException("The opening record does not attest that minutes are available to bidders on request.");
             if (!opening.BidEntries.Any(x => x.VendorId == requestingVendorId))
                 throw new InvalidOperationException("Only a bidder recorded in the public-opening minutes may request those minutes.");
-            if (receivedAt < opening.OpenedAt.UtcDateTime.AddMinutes(-5))
+            if (receivedAt < opening.OpenedAt.UtcDateTime)
                 throw new InvalidOperationException("A request for opening minutes cannot predate the public opening.");
 
             var events = await GetEventsAsync(companyId, tenderNoticeId, token);
