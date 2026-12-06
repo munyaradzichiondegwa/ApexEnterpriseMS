@@ -4571,6 +4571,79 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Purchase_order_cancellation_releases_only_unrealised_commitment_and_is_idempotent()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var actorId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId, actorId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Commitment Cancellation MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "CANCEL-V",
+                    Name = "Cancellation Vendor"
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "CANCEL-VOTE",
+                    Name = "Cancellation Vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId,
+                    PoNo = "PO-CANCEL", IssueDate = new DateTime(2026, 1, 1),
+                    Status = PurchaseOrderStatus.Approved, Total = 100m,
+                    Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid commitmentId;
+            await using (var apply = db.NewContext(companyId, actorId))
+            {
+                var service = new PublicSectorService(apply, new AuditService(apply));
+                var commitment = await service.CommitAsync(companyId, fundCentreId, poId,
+                    100m, false, null, actorId);
+                commitmentId = commitment.Id;
+                await service.RealiseCommitmentAsync(companyId, commitmentId, 25m,
+                    CancellationToken.None, "AP:PO-CANCEL-PARTIAL");
+                await service.CancelCommitmentForPoAsync(companyId, poId);
+                await service.CancelCommitmentForPoAsync(companyId, poId);
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    service.AdjustCommitmentAsync(companyId, commitmentId, -1m,
+                        "Post-cancellation adjustment", "AUTH:PO-CANCEL-01",
+                        actorId, "cancelled-adjustment"));
+            }
+
+            await using var verify = db.NewContext(companyId, actorId);
+            var commitmentAfterCancellation = await verify.Commitments
+                .SingleAsync(x => x.Id == commitmentId);
+            Assert.Equal(CommitmentStatus.Cancelled, commitmentAfterCancellation.Status);
+            Assert.Equal(100m, commitmentAfterCancellation.Amount);
+            Assert.Equal(25m, commitmentAfterCancellation.RealisedAmount);
+            Assert.NotNull(commitmentAfterCancellation.ReleasedDate);
+
+            var ledger = await verify.CommitmentLedgerEntries
+                .Where(x => x.CommitmentId == commitmentId)
+                .OrderBy(x => x.Sequence).ToListAsync();
+            Assert.Equal(new[] { "Created", "Realised", "Cancelled" },
+                ledger.Select(x => x.EventType));
+            Assert.Equal(75m, ledger[2].OutstandingAmount);
+            Assert.Equal(0m, ledger[2].AmountDelta);
+            Assert.Equal(poId.ToString("D"), ledger[2].SourceReference);
+        }
+
+        [PostgresFact]
         public async Task Commitment_increase_over_available_budget_requires_exact_independent_override_approval()
         {
             await using var db = await TestDb.CreateAsync();
