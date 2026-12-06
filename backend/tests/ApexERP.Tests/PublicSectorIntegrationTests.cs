@@ -4833,6 +4833,72 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Purchase_order_approval_rolls_back_when_budget_commitment_cannot_be_created()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var actorId = Guid.NewGuid();
+            var vendorId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var poId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(companyId, actorId))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "PO Approval Atomicity MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+                seed.Vendors.Add(new Vendor
+                {
+                    Id = vendorId, CompanyId = companyId, Code = "APPROVAL-ATOMIC-V",
+                    Name = "Approval Atomicity Vendor", IsApproved = true,
+                    TaxClearanceValidTo = DateTime.UtcNow.Date.AddDays(30),
+                    RegistrationValidTo = DateTime.UtcNow.Date.AddDays(30),
+                    Currency = "USD"
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "APPROVAL-ATOMIC-VOTE",
+                    Name = "Insufficient Appropriation", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 50m
+                });
+                seed.PurchaseOrders.Add(new PurchaseOrder
+                {
+                    Id = poId, CompanyId = companyId, VendorId = vendorId,
+                    PoNo = "PO-APPROVAL-ATOMIC", IssueDate = new DateTime(2026, 1, 1),
+                    Status = PurchaseOrderStatus.Draft, Total = 100m,
+                    Currency = "USD", FundCentreId = fundCentreId
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            await using (var ctx = db.NewContext(companyId, actorId))
+            {
+                var audit = new AuditService(ctx);
+                var publicSector = new PublicSectorService(ctx, audit);
+                var supplyChain = new SupplyChainService(ctx, null!);
+                var controller = new SupplyChainController(ctx, supplyChain, publicSector, audit);
+                var http = new DefaultHttpContext();
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("sub", actorId.ToString())
+                }, "integration-test"));
+                controller.ControllerContext = new ControllerContext { HttpContext = http };
+
+                var result = await controller.ApprovePo(poId, false, null, CancellationToken.None);
+                Assert.IsType<BadRequestObjectResult>(result);
+            }
+
+            await using var verify = db.NewContext(companyId, actorId);
+            Assert.Equal(PurchaseOrderStatus.Draft,
+                (await verify.PurchaseOrders.SingleAsync(x => x.Id == poId)).Status);
+            Assert.Empty(await verify.Commitments.Where(x => x.PurchaseOrderId == poId).ToListAsync());
+            Assert.Empty(await verify.CommitmentLedgerEntries.Where(x => x.SourceReference == "PO-APPROVAL-ATOMIC").ToListAsync());
+        }
+
+        [PostgresFact]
         public async Task Commitment_increase_over_available_budget_requires_exact_independent_override_approval()
         {
             await using var db = await TestDb.CreateAsync();
