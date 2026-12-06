@@ -77,60 +77,69 @@ public sealed class VendorPortalController : ApiControllerBase
             return NotFound(new { error = "The procuring organisation is not available for supplier registration." });
 
         var normalizedEmail = email.ToUpperInvariant();
-        var duplicate = await _db.Vendors.IgnoreQueryFilters().AsNoTracking().AnyAsync(x =>
-            x.CompanyId == company.Id && x.Email != null && x.Email.ToUpper() == normalizedEmail, ct);
-        if (duplicate)
-            return Conflict(new { error = "A supplier using this email address is already registered with this organisation." });
-
-        var vendor = new Vendor
-        {
-            CompanyId = company.Id,
-            Code = "SELF-" + Guid.NewGuid().ToString("N")[..16].ToUpperInvariant(),
-            Name = request.Name.Trim(),
-            Email = email,
-            Contact = string.IsNullOrWhiteSpace(request.Contact) ? null : request.Contact.Trim(),
-            Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
-            Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim(),
-            Category = string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim(),
-            Currency = "USD",
-            BankDetailsJson = null,
-            IsApproved = false,
-            IsBlacklisted = false,
-            TaxClearanceValidTo = null,
-            RegistrationValidTo = null,
-            CreatedBy = null
-        };
-        _db.Vendors.Add(vendor);
-        _db.AuditLogs.Add(new AuditLogEntry
-        {
-            CompanyId = company.Id,
-            UserId = null,
-            Action = "Vendor.SelfRegistrationSubmitted",
-            Module = "Procurement",
-            EntityType = nameof(Vendor),
-            EntityId = vendor.Id,
-            AfterValueJson = JsonSerializer.Serialize(new
-            {
-                vendor.Code,
-                vendor.Name,
-                EmailSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(email))),
-                ApprovalStatus = "Pending",
-                BankDetailsProvided = false
-            }, JsonOptions)
-        });
         var verificationToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))
             .Replace("+", "-").Replace("/", "_").TrimEnd('=');
         var verificationHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(verificationToken)));
-        var verification = new VendorRegistrationEmailVerificationDocument(1, vendor.Id, company.Id,
-            email, verificationHash, DateTime.UtcNow.AddHours(24), "Pending", null);
-        _db.CompanySettings.Add(new CompanySetting
+        Vendor? registeredVendor = null;
+        var created = await _db.InTransactionAsync(async token =>
         {
-            CompanyId = company.Id,
-            Key = RegistrationVerificationKeyPrefix + vendor.Id.ToString("N"),
-            Value = JsonSerializer.Serialize(verification, JsonOptions),
-            CreatedBy = null
-        });
-        await _db.SaveChangesAsync(ct);
+            await _db.AcquireTransactionLockAsync(
+                $"vendor-self-registration:{company.Id:N}:{normalizedEmail}", token);
+            var duplicate = await _db.Vendors.IgnoreQueryFilters().AsNoTracking().AnyAsync(x =>
+                x.CompanyId == company.Id && x.Email != null && x.Email.ToUpper() == normalizedEmail, token);
+            if (duplicate) return false;
+
+            registeredVendor = new Vendor
+            {
+                CompanyId = company.Id,
+                Code = "SELF-" + Guid.NewGuid().ToString("N")[..16].ToUpperInvariant(),
+                Name = request.Name.Trim(),
+                Email = email,
+                Contact = string.IsNullOrWhiteSpace(request.Contact) ? null : request.Contact.Trim(),
+                Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
+                Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim(),
+                Category = string.IsNullOrWhiteSpace(request.Category) ? null : request.Category.Trim(),
+                Currency = "USD",
+                BankDetailsJson = null,
+                IsApproved = false,
+                IsBlacklisted = false,
+                TaxClearanceValidTo = null,
+                RegistrationValidTo = null,
+                CreatedBy = null
+            };
+            _db.Vendors.Add(registeredVendor);
+            _db.AuditLogs.Add(new AuditLogEntry
+            {
+                CompanyId = company.Id,
+                UserId = null,
+                Action = "Vendor.SelfRegistrationSubmitted",
+                Module = "Procurement",
+                EntityType = nameof(Vendor),
+                EntityId = registeredVendor.Id,
+                AfterValueJson = JsonSerializer.Serialize(new
+                {
+                    registeredVendor.Code,
+                    registeredVendor.Name,
+                    EmailSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(email))),
+                    ApprovalStatus = "Pending",
+                    BankDetailsProvided = false
+                }, JsonOptions)
+            });
+            var verification = new VendorRegistrationEmailVerificationDocument(1, registeredVendor.Id,
+                company.Id, email, verificationHash, DateTime.UtcNow.AddHours(24), "Pending", null);
+            _db.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = company.Id,
+                Key = RegistrationVerificationKeyPrefix + registeredVendor.Id.ToString("N"),
+                Value = JsonSerializer.Serialize(verification, JsonOptions),
+                CreatedBy = null
+            });
+            await _db.SaveChangesAsync(token);
+            return true;
+        }, ct);
+        if (!created)
+            return Conflict(new { error = "A supplier using this email address is already registered with this organisation." });
+        var vendor = registeredVendor!;
 
         var emailStatus = "NotConfigured";
         if (_email != null)
