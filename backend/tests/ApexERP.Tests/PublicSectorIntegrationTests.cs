@@ -494,7 +494,9 @@ namespace ApexERP.Tests
             var openingMinutesEvents = await lifecycle.GetEventsAsync(companyId, tenderId);
             Assert.Contains(openingMinutesEvents, x => x.Id == minutesRequest.Id);
             Assert.Contains(openingMinutesEvents, x => x.Id == minutesFulfilment.Id);
-            var committeeLifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx));
+            var committeeLifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx),
+                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() },
+                procurementAuthorityVerifiers: new[] { new TestProcurementAuthorityEvidenceVerifier() });
             await Assert.ThrowsAsync<InvalidOperationException>(() => service.BeginEvaluationAsync(companyId, tenderId));
             var committeeAppointmentDate = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
             var committeeMembers = new[]
@@ -575,6 +577,29 @@ namespace ApexERP.Tests
                 service.ScoreBidAsync(companyId, secondBidId, 70m, 80m, 70m, 0.5m, 0.3m, 0.2m));
             var secondScored = await service.ScoreBidAsync(companyId, secondBidId, 70m, 80m, 70m, 0.4m, 0.4m, 0.2m);
             Assert.Equal(74m, secondScored.TotalScore);
+
+            // Scoring alone is not a complete evaluation report. Award approval must fail
+            // until a signed, criteria-versioned report is registered and independently accepted.
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId));
+            var evaluationReportDate = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
+            const string evaluationReportSchedule = "RETENTION-SCHEDULE/EVALUATION/2026";
+            await committeeLifecycle.RecordProcurementRetentionScheduleAsync(companyId, tenderId,
+                evaluationReportSchedule, "EvaluationReport", 3650, evaluationReportDate, null,
+                "PUBLIC RECORDS AND ARCHIVES ACT / APPROVED EVALUATION RECORDS SCHEDULE",
+                "AUTH/RECORDS/EVALUATION-SCHEDULE-2026", submitterId,
+                "evaluation-report-retention-2026", default, "TEST-AUTHORITY");
+            var evaluationReport = await committeeLifecycle.ProposeProcurementFileAsync(companyId, tenderId,
+                "EvaluationReport", "TND-2026-TEST/EVALUATION-REPORT",
+                "Signed criteria-versioned evaluation report — CRITERIA-V1", 1,
+                new string('e', 64), evaluationReportDate, "Confidential",
+                evaluationReportSchedule, "DMS/EVALUATION-REPORT/001", submitterId,
+                "evaluation-report-proposal-001", default, "TEST-DMS");
+            await committeeLifecycle.ReviewProcurementFileAsync(companyId, tenderId,
+                evaluationReport.ProposalEventId, true,
+                "Verified signed report, approved criteria version, individual scores, moderation and award recommendation.",
+                "AUTH/EVALUATION-REPORT/INDEPENDENT-REVIEW-001", accountingOfficerId,
+                "evaluation-report-review-001", default, "TEST-AUTHORITY");
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 service.AwardAsync(companyId, tenderId, Guid.NewGuid(), "Unsupported supplier"));
