@@ -216,6 +216,8 @@ namespace ApexERP.Application.Services
             if (!await TargetExistsInCompanyAsync(companyId, entityType, entityId, ct))
                 throw new InvalidOperationException("The target record does not exist in the authenticated company.");
             if (content.Length == 0 || content.Length > MaxBytes) throw new InvalidOperationException($"Files must be between 1 byte and {MaxBytes / 1024 / 1024} MB.");
+            if (description?.StartsWith("DISPOSED:", StringComparison.Ordinal) == true)
+                throw new InvalidOperationException("The DISPOSED evidence marker is reserved for the controlled records-disposal workflow.");
             if (!AllowedTypes.Contains(contentType)) throw new InvalidOperationException("Allowed types: PDF, PNG, JPEG, CSV, text, Excel (.xlsx) and Word (.docx).");
             var safeName = Path.GetFileName(fileName);
             if (string.IsNullOrWhiteSpace(safeName)) throw new InvalidOperationException("A file name is required.");
