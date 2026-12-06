@@ -1798,7 +1798,7 @@ public sealed class ProcurementLifecycleService
             // A purchase order can have successive change orders as successive contract
             // amendments are executed. A completed change order for an earlier amendment
             // is not a permanent PO lock; only another proposal for this same amendment
-            // (or a still-pending proposal for the same PO) is a duplicate.
+            // is a duplicate.
             var priorChangeOrders = events.Where(x => x.EventType == "ProcurementPurchaseOrderChangeOrderProposed")
                 .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<PurchaseOrderChangeOrderProposalPayload>(x.PayloadJson, JsonOptions)))
                 .Where(x => x.Payload?.ContractAmendmentExecutionEventId == contractAmendmentExecutionEventId);
