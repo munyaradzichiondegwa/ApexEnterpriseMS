@@ -36,7 +36,7 @@ public sealed class ProcurementMethodCatalogueIntegrationTests
             "EVIDENCE/PRAZ-SBD-GOODS-2026", today, null, drafter, "method-catalogue-v1");
         Assert.Equal(1, draft.Version);
         Assert.Equal("Draft", draft.Status);
-        Assert.ThrowsAsync<InvalidOperationException>(() => serviceA.ApproveAsync(companyA.Id,
+        await Assert.ThrowsAsync<InvalidOperationException>(() => serviceA.ApproveAsync(companyA.Id,
             draft.MethodCode, draft.Version, "APPROVAL/EVIDENCE/SELF", drafter));
 
         var approved = await serviceA.ApproveAsync(companyA.Id, draft.MethodCode,
