@@ -8,7 +8,7 @@ import {
 describe("procurement lifecycle action definitions", () => {
   it("exposes every implemented lifecycle command", () => {
     expect(Object.keys(procurementLifecycleActions)).toEqual([
-      "proposedAward", "evaluationCommitteeAppointment", "pmuEvaluationRoute", "openingMinutesRequest", "fulfilOpeningMinutesRequest", "informationRequest", "informationDetermination", "informationResponse",
+      "proposedAward", "evaluationCommitteeAppointment", "pmuEvaluationRoute", "procurementFileRegistration", "reviewProcurementFile", "openingMinutesRequest", "fulfilOpeningMinutesRequest", "informationRequest", "informationDetermination", "informationResponse",
       "challenge", "challengeDetermination", "liftChallengeHold", "contractDraft",
       "performanceSecurity", "executeContract", "awardPublication", "publicationReview",
       "proposeContractAmendment", "reviewContractAmendment", "executeContractAmendment",
@@ -40,6 +40,7 @@ describe("procurement lifecycle action definitions", () => {
     expect(getLifecycleActionSourceEventType("proposedAward")).toBeNull();
     expect(getLifecycleActionSourceEventType("evaluationCommitteeAppointment")).toBeNull();
     expect(getLifecycleActionSourceEventType("pmuEvaluationRoute")).toBeNull();
+    expect(getLifecycleActionSourceEventType("procurementFileRegistration")).toBeNull();
     expect(getLifecycleActionSourceEventType("openingMinutesRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("informationRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("challenge")).toBeNull();
