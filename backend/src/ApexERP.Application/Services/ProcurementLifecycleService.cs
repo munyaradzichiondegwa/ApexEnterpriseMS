@@ -3093,6 +3093,8 @@ public sealed class ProcurementLifecycleService
                 .OrderBy(x => x.Event.Sequence).LastOrDefault();
             if (held.Event == null || held.Event.EventType != "ProcurementLegalHoldPlaced")
                 throw new InvalidOperationException("No active legal hold with this reference exists for the tender.");
+            if (held.Event.ActorId == actorId)
+                throw new InvalidOperationException("The officer who placed a legal hold cannot independently release it.");
             if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, token))
                 throw new InvalidOperationException("The legal-hold releaser must be an active user of the procuring company.");
             var payload = new ProcurementLegalHoldPayload(1, holdReference.Trim(), releaseReason.Trim(),
@@ -3151,6 +3153,12 @@ public sealed class ProcurementLifecycleService
             string.IsNullOrWhiteSpace(retentionScheduleReference) || string.IsNullOrWhiteSpace(storageEvidenceReference) ||
             actorId == Guid.Empty || string.IsNullOrWhiteSpace(idempotencyKey))
             throw new InvalidOperationException("A supported document type, reference, title, positive version, SHA-256 digest, valid document date, confidentiality classification, retention-schedule reference, storage evidence, actor and idempotency key are required.");
+
+        // Validate the tenant-owned tender and actor before making an external DMS request.
+        if (!await _db.TenderNotices.AnyAsync(x => x.CompanyId == companyId && x.Id == tenderNoticeId, ct))
+            throw new InvalidOperationException("Tender notice not found.");
+        if (!await _db.Users.AnyAsync(x => x.CompanyId == companyId && x.Id == actorId && x.IsActive, ct))
+            throw new InvalidOperationException("The procurement-file submitter must be an active user of the procuring company.");
 
         // Verify the exact bytes by asking the configured server-side DMS adapter to retrieve
         // the retained object. URI/digest metadata supplied by the client is not verification.
