@@ -1144,11 +1144,20 @@ public sealed class ProcurementLifecycleService
             // and the encumbered PO/commitment can silently diverge across amendment versions.
             if (latestExecuted.Event != null)
             {
+                var latestAmendmentProposalEvent = events.SingleOrDefault(x =>
+                    x.Id == latestExecuted.Payload!.ProposalEventId &&
+                    x.EventType == "ProcurementContractAmendmentProposed")
+                    ?? throw new InvalidOperationException("The latest executed amendment's source proposal is missing.");
+                var latestAmendmentProposal = JsonSerializer.Deserialize<ContractAmendmentProposalPayload>(
+                    latestAmendmentProposalEvent.PayloadJson, JsonOptions)
+                    ?? throw new InvalidOperationException("The latest executed amendment's source proposal is invalid.");
+                var priorAllocationVersionId = latestAmendmentProposal.PreviousAmendmentExecutionEventId;
+
                 var acceptedLinks = events
                     .Where(x => x.EventType == "ProcurementContractPurchaseOrderLinkProposed")
                     .Select(x => (Event: x, Payload: JsonSerializer.Deserialize<ContractPurchaseOrderLinkProposalPayload>(x.PayloadJson, JsonOptions)))
                     .Where(x => x.Payload?.ContractExecutionEventId == contractExecutionEventId &&
-                        x.Payload.LatestAmendmentExecutionEventId == latestExecuted.Payload?.PreviousAmendmentExecutionEventId)
+                        x.Payload.LatestAmendmentExecutionEventId == priorAllocationVersionId)
                     .Select(x => (x.Event, x.Payload, Review: events.FirstOrDefault(r =>
                         r.EventType == "ProcurementContractPurchaseOrderLinkReviewed" &&
                         JsonSerializer.Deserialize<ContractPurchaseOrderLinkReviewPayload>(r.PayloadJson, JsonOptions)?.ProposalEventId == x.Event.Id)))
