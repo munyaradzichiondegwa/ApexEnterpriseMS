@@ -157,8 +157,9 @@ namespace ApexERP.API.Controllers
         string PublicationEvidenceReference, string PublishedContentSha256, string? PublicUrl,
         bool SameMannerAsOriginalConfirmed, DateTime AuthorityCopySentAtUtc,
         string AuthoritySubmissionReference, string AuthoritySubmissionEvidenceReference,
-        string CorrectionReason, string AuthorityCorrectionEvidenceReference,
-        string ReviewerAuthorityEvidenceReference, Guid ReviewerId, string IdempotencyKey);
+        string CorrectionReason, string AuthorityCorrectionEvidenceReference, string IdempotencyKey);
+    public record ReviewProcurementAwardPublicationCorrection(Guid CorrectionEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
     public record RecordScanRequest(string ScannedTagValue, string? ConditionNotes);
 
     [Route("api/v1/public-sector")]
@@ -1534,14 +1535,27 @@ namespace ApexERP.API.Controllers
         {
             try
             {
-                return Ok(await _procurementLifecycle.CorrectAwardPublicationAsync(CompanyId, id,
+                return Ok(await _procurementLifecycle.SubmitAwardPublicationCorrectionAsync(CompanyId, id,
                     req.SupersededPublicationEventId, req.PublishedAtUtc, req.PublicationChannel,
                     req.PublicationReference, req.PublicationEvidenceReference, req.PublishedContentSha256,
                     req.PublicUrl, req.SameMannerAsOriginalConfirmed, req.AuthorityCopySentAtUtc,
                     req.AuthoritySubmissionReference, req.AuthoritySubmissionEvidenceReference,
                     req.CorrectionReason, req.AuthorityCorrectionEvidenceReference,
-                    req.ReviewerAuthorityEvidenceReference, UserId, req.ReviewerId,
-                    req.IdempotencyKey, ct));
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/award-publication/correction-review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementAwardPublicationCorrection(Guid id,
+            ReviewProcurementAwardPublicationCorrection req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewAwardPublicationCorrectionAsync(CompanyId, id,
+                    req.CorrectionEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
