@@ -15,6 +15,7 @@ describe("procurement lifecycle action definitions", () => {
       "evaluationCommitteeAmendment",
       "evaluationCommitteeAppointment",
       "evaluationCommitteeRecusal",
+      "evaluationReportAttestation",
       "executeContract",
       "executeContractAmendment",
       "executePurchaseOrderChangeOrder",
@@ -34,6 +35,7 @@ describe("procurement lifecycle action definitions", () => {
       "publicationReview",
       "reviewContractAmendment",
       "reviewContractPurchaseOrderLink",
+      "reviewEvaluationReportAttestation",
       "reviewProcurementFile",
       "reviewPurchaseOrderChangeOrder",
     ]);
@@ -64,6 +66,8 @@ describe("procurement lifecycle action definitions", () => {
     expect(getLifecycleActionSourceEventType("pmuEvaluationRoute")).toBeNull();
     expect(getLifecycleActionSourceEventType("procurementFileRegistration")).toBeNull();
     expect(getLifecycleActionSourceEventType("reviewProcurementFile")).toBe("ProcurementFileProposed");
+    expect(getLifecycleActionSourceEventType("evaluationReportAttestation")).toBeNull();
+    expect(getLifecycleActionSourceEventType("reviewEvaluationReportAttestation")).toBe("EvaluationReportAttested");
     expect(getLifecycleActionSourceEventType("openingMinutesRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("informationRequest")).toBeNull();
     expect(getLifecycleActionSourceEventType("challenge")).toBeNull();
@@ -77,6 +81,17 @@ describe("buildLifecycleActionRequest", () => {
     const result = buildLifecycleActionRequest("proposedAward", '{"noticeReference":"N-1"}', "", "retry-key");
     expect(result.endpoint).toBe("proposed-award-notice");
     expect(result.payload).toMatchObject({ noticeReference: "N-1", idempotencyKey: "retry-key" });
+  });
+
+  it("binds evaluation-report review to the attestation event", () => {
+    const result = buildLifecycleActionRequest(
+      "reviewEvaluationReportAttestation",
+      '{"accepted":true,"reviewReason":"Verified","reviewEvidenceReference":"AUTH/REPORT/1"}',
+      "attestation/123",
+      "review-key",
+    );
+    expect(result.endpoint).toBe("evaluation-report/attestation/attestation%2F123/review");
+    expect(result.payload.attestationEventId).toBe("attestation/123");
   });
 
   it("preserves a caller-supplied idempotency key", () => {
