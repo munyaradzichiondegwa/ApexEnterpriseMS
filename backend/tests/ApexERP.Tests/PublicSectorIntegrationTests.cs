@@ -4060,6 +4060,43 @@ namespace ApexERP.Tests
                 "PO-LINK-REVIEW-AUTHORITY-001", linkReviewerId, "contract-po-link-review-001");
             Assert.Equal(linkReview.Id, linkReviewRetry.Id);
 
+            // Reconcile the first amendment to its already-equal PO value through a
+            // zero-value line-schedule change order before proposing another amendment.
+            var firstChangeOrderProposerId = Guid.NewGuid();
+            var firstChangeOrderReviewerId = Guid.NewGuid();
+            var firstChangeOrderExecutorId = Guid.NewGuid();
+            var firstRevisedPoLines = new[]
+            {
+                new ProcurementPurchaseOrderChangeLine(
+                    contractPoLineId, contractInventoryItemId, 10m, 110m)
+            };
+            var firstChangeOrderProposal = await publicationService.ProposePurchaseOrderChangeOrderAsync(
+                companyId, tenderId, amendmentExecution.Id, linkProposal.Id,
+                contractPurchaseOrderId, firstRevisedPoLines,
+                "Reprofile the approved line schedule without changing contract value",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "PO-CHANGE-ORDER-AUTHORITY-001", firstChangeOrderProposerId,
+                "po-change-order-001");
+            var firstChangeOrderReview = await publicationService.ReviewPurchaseOrderChangeOrderAsync(
+                companyId, tenderId, firstChangeOrderProposal.Id, true,
+                "The revised quantities and unit rates preserve the executed contract value.",
+                "PO-CHANGE-ORDER-REVIEW-AUTHORITY-001", firstChangeOrderReviewerId,
+                "po-change-order-review-001");
+            var firstChangeOrderExecution = await publicationService.ExecutePurchaseOrderChangeOrderAsync(
+                companyId, tenderId, firstChangeOrderProposal.Id,
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "SIGNED-PO-CHANGE-ORDER-001", "Authorised Signatory", "Accounting Officer",
+                "PO-CHANGE-ORDER-SIGNATORY-AUTHORITY-001", null,
+                firstChangeOrderExecutorId, "po-change-order-execute-001");
+            Assert.Equal("ProcurementPurchaseOrderChangeOrderExecuted", firstChangeOrderExecution.EventType);
+            Assert.Equal("ProcurementPurchaseOrderChangeOrderReviewed", firstChangeOrderReview.EventType);
+            var zeroValuePo = await ctx.PurchaseOrders.Include(x => x.Lines)
+                .SingleAsync(x => x.Id == contractPurchaseOrderId);
+            Assert.Equal(1100m, zeroValuePo.Total);
+            Assert.Equal(10m, zeroValuePo.Lines.Single().QuantityOrdered);
+            Assert.Equal(110m, zeroValuePo.Lines.Single().UnitCost);
+            Assert.Equal(1100m, (await ctx.Commitments.SingleAsync(x => x.Id == contractCommitmentId)).Amount);
+
             // A subsequent executed contract amendment must be translated into a separately
             // proposed, independently reviewed and signed PO line-schedule change order.
             var changeAmendmentProposerId = Guid.NewGuid();
@@ -4221,7 +4258,7 @@ namespace ApexERP.Tests
 
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
-            Assert.Equal(29, events.Count);
+            Assert.Equal(32, events.Count);
             Assert.Equal("TenderAwardFinalised", events[0].EventType);
             Assert.Equal("ProposedAwardNoticeIssued", events[1].EventType);
             Assert.Equal("StandstillStarted", events[2].EventType);
