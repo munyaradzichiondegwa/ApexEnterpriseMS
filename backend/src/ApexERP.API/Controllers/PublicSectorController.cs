@@ -1290,9 +1290,17 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        // Until a separately authenticated vendor self-service portal is deployed, bid
+        // submissions are staff-mediated and require the explicit procurement permission.
+        // The service still validates vendor eligibility, tender scope, prequalification,
+        // uniqueness and the authoritative server-side submission timestamp.
         [HttpPost("tenders/{id}/bids")]
-        public async Task<IActionResult> SubmitBid(Guid id, SubmitBidRequest req) =>
-            Ok(await _tender.SubmitBidAsync(CompanyId, id, req.VendorId, req.PriceAmount));
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> SubmitBid(Guid id, SubmitBidRequest req)
+        {
+            try { return Ok(await _tender.SubmitBidAsync(CompanyId, id, req.VendorId, req.PriceAmount)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
         [HttpPost("tenders/{id}/evaluation")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
