@@ -68,3 +68,14 @@
 ## Committee amendment and recusal controls
 
 The event-sourced lifecycle now supports appointment amendments before evaluation begins and post-appointment conflict recusals. Amendments must supersede the latest appointment, carry a reason and new appointment-document digest, preserve section 18 composition, use active same-company members, and cannot reinstate previously recused or previously conflicted members. Recusals require independent accounting-officer action and evidence; they immediately remove the member from scoring eligibility. If the effective roster no longer satisfies the required composition or any member is inactive, evaluation start/scoring fails closed. These controls are internal evidence and workflow controls; external identity/signature verification remains a separate acceptance gate.
+
+
+## Procurement method and standard bidding-document catalogue — 6 December 2026
+
+- Added a company-scoped version register for procurement methods and their standard bidding-document references.
+- Each version captures method code/name, procurement category and scope, declared minimum working-day rule, standard-document authority reference/version/SHA-256, legal source, source-evidence reference and effective dates.
+- Draft creation and approval are separate permissions. The drafter cannot approve their own record. Approved versions are immutable through this workflow; a new document revision receives a new version.
+- Conflicting idempotency-key reuse is rejected; exact retries replay the original draft. Records are tenant/company scoped through the existing CompanySetting isolation.
+- A tender can select an approved, effective method/document version before bid receipt. The selection is locked after bids exist and is not silently overwritten.
+- **Boundary:** this catalogue records a source-backed rule and document fingerprint; it does not itself certify the PRAZ document, verify the source evidence against PRAZ, or yet calculate every method-specific statutory deadline. Only the existing competitive-bidding 20/40 working-day calculation is currently enforced by the regulated tender scheduler. Do not infer statutory periods for restricted bidding, direct procurement, framework agreements or consultancy from a manually entered catalogue row.
+- PostgreSQL integration tests cover independent approval, effective-date enforcement, digest validation, company isolation, version increments and idempotency replay. Current CI is required before this increment is considered verified.
