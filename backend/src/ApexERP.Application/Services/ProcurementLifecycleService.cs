@@ -447,7 +447,9 @@ public sealed class ProcurementLifecycleService
             if (schedule.RequiresEvaluationCommittee != true ||
                 !schedule.EvaluationCommitteeThresholdUsd.HasValue || !schedule.EstimatedPriceUsd.HasValue)
                 throw new InvalidOperationException("This procurement is not classified as requiring an evaluation committee under the recorded statutory threshold assessment.");
-            if (tender.Status != TenderStatus.Open)
+            var existingEvents = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var isIdempotentRetry = existingEvents.Any(x => x.IdempotencyKey == idempotencyKey);
+            if (tender.Status != TenderStatus.Open && !isIdempotentRetry)
                 throw new InvalidOperationException("An evaluation committee must be appointed before evaluation begins.");
             var opening = await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId &&
                 x.Key == $"procurement.tender.opening:{tenderNoticeId:N}", token);
@@ -495,11 +497,10 @@ public sealed class ProcurementLifecycleService
                 appointmentDocumentSha256.ToLowerInvariant(), appointmentDate,
                 appointingOfficerAuthorityEvidenceReference.Trim(), schedule.EstimatedPriceUsd.Value,
                 schedule.EvaluationCommitteeThresholdUsd.Value, members);
-            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
-            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+            if (isIdempotentRetry)
                 return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementEvaluationCommitteeAppointed",
                     payload, actorId, idempotencyKey, token);
-            if (events.Any(x => x.EventType == "ProcurementEvaluationCommitteeAppointed"))
+            if (existingEvents.Any(x => x.EventType == "ProcurementEvaluationCommitteeAppointed"))
                 throw new InvalidOperationException("An evaluation committee appointment already exists and cannot be silently replaced; record a separately authorised appointment amendment.");
 
             _audit.Record(companyId, actorId, "Procurement.EvaluationCommitteeAppointed", "PublicSector",
@@ -541,7 +542,9 @@ public sealed class ProcurementLifecycleService
             if (schedule.RequiresEvaluationCommittee != false ||
                 !schedule.EvaluationCommitteeThresholdUsd.HasValue || !schedule.EstimatedPriceUsd.HasValue)
                 throw new InvalidOperationException("The PMU-only evaluation route is available only below the recorded evaluation-committee threshold.");
-            if (tender.Status != TenderStatus.Open)
+            var existingEvents = await GetEventsAsync(companyId, tenderNoticeId, token);
+            var isIdempotentRetry = existingEvents.Any(x => x.IdempotencyKey == idempotencyKey);
+            if (tender.Status != TenderStatus.Open && !isIdempotentRetry)
                 throw new InvalidOperationException("The PMU evaluation route must be recorded before evaluation begins.");
             if (tender.CreatedBy == actorId)
                 throw new InvalidOperationException("The tender creator cannot independently authorise the PMU evaluation route.");
@@ -553,11 +556,10 @@ public sealed class ProcurementLifecycleService
                 evaluationBasisReference.Trim(), accountingOfficerAuthorityEvidenceReference.Trim(),
                 schedule.EstimatedPriceUsd.Value, schedule.EvaluationCommitteeThresholdUsd.Value,
                 pmuEvaluationMemberUserIds);
-            var events = await GetEventsAsync(companyId, tenderNoticeId, token);
-            if (events.Any(x => x.IdempotencyKey == idempotencyKey))
+            if (isIdempotentRetry)
                 return await AppendEventAsync(companyId, tenderNoticeId, "ProcurementPmuEvaluationRouteRecorded",
                     payload, actorId, idempotencyKey, token);
-            if (events.Any(x => x.EventType == "ProcurementPmuEvaluationRouteRecorded" ||
+            if (existingEvents.Any(x => x.EventType == "ProcurementPmuEvaluationRouteRecorded" ||
                 x.EventType == "ProcurementEvaluationCommitteeAppointed"))
                 throw new InvalidOperationException("An evaluation route has already been recorded for this tender.");
             _audit.Record(companyId, actorId, "Procurement.PmuEvaluationRouteRecorded", "PublicSector",
