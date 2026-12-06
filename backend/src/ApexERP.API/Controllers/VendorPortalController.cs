@@ -31,14 +31,17 @@ public sealed class VendorPortalController : ApiControllerBase
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ApexErpDbContext _db;
     private readonly TenderService _tender;
+    private readonly EvidenceService? _evidence;
     private readonly IEmailDeliveryService? _email;
     private readonly IConfiguration? _configuration;
 
     public VendorPortalController(ApexErpDbContext db, TenderService tender,
-        IEmailDeliveryService? email = null, IConfiguration? configuration = null)
+        IEmailDeliveryService? email = null, IConfiguration? configuration = null,
+        EvidenceService? evidence = null)
     {
         _db = db;
         _tender = tender;
+        _evidence = evidence;
         _email = email;
         _configuration = configuration;
     }
@@ -149,6 +152,53 @@ public sealed class VendorPortalController : ApiControllerBase
         });
     }
 
+    [HttpPost("documents")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth")]
+    [RequestSizeLimit(EvidenceService.MaxBytes + 4096)]
+    public async Task<IActionResult> UploadBidDocument([FromForm] IFormFile file, CancellationToken ct)
+    {
+        var token = Request.Headers["X-Vendor-Portal-Token"].ToString();
+        if (string.IsNullOrWhiteSpace(token))
+            return Unauthorized(new { error = "Vendor portal token is required in X-Vendor-Portal-Token." });
+        if (file == null || file.Length <= 0)
+            return BadRequest(new { error = "Choose a bid document to upload." });
+        if (file.Length > EvidenceService.MaxBytes)
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "Bid documents cannot exceed 5 MB." });
+        if (_evidence == null)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "The evidence repository is not available." });
+
+        using var systemAccess = _db.SystemAccessScope("vendor portal: upload tender-bound bid document");
+        var context = await LoadInvitationAsync(token, ct);
+        if (context == null)
+            return Unauthorized(new { error = "Vendor portal invitation is invalid, expired, revoked or unavailable." });
+        if (context.Invitation.Status != "Issued" || context.Tender.Status != TenderStatus.Open ||
+            context.Tender.SubmissionDeadline <= DateTime.UtcNow)
+            return Conflict(new { error = "The invitation is no longer eligible to upload a bid document." });
+
+        await using var stream = new MemoryStream();
+        await file.CopyToAsync(stream, ct);
+        try
+        {
+            var stored = await _evidence.AttachVendorPortalAsync(context.CompanyId,
+                context.Tender.Id, context.Vendor.Id, file.FileName,
+                string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType,
+                stream.ToArray(), context.Invitation.IssuedBy, ct);
+            return Ok(new
+            {
+                evidenceReference = stored.Id.ToString(),
+                sha256 = stored.Sha256.ToLowerInvariant(),
+                sizeBytes = stored.SizeBytes,
+                fileName = stored.FileName,
+                integrity = "SHA-256 calculated by the server from stored bytes"
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
     [HttpGet("tender")]
     [AllowAnonymous]
     [EnableRateLimiting("auth")]
@@ -187,16 +237,29 @@ public sealed class VendorPortalController : ApiControllerBase
     {
         var token = Request.Headers["X-Vendor-Portal-Token"].ToString();
         if (string.IsNullOrWhiteSpace(token)) return Unauthorized(new { error = "Vendor portal token is required in X-Vendor-Portal-Token." });
-        if (request.PriceAmount <= 0 || string.IsNullOrWhiteSpace(request.SubmissionEvidenceReference) ||
+        if (request.PriceAmount <= 0 || !Guid.TryParse(request.SubmissionEvidenceReference, out var evidenceId) ||
             !IsSha256(request.SubmissionDocumentSha256))
-            return BadRequest(new { error = "A positive bid amount, submission evidence reference and 64-character SHA-256 document digest are required." });
+            return BadRequest(new { error = "A positive bid amount, uploaded evidence ID and server-generated SHA-256 digest are required." });
 
         using var systemAccess = _db.SystemAccessScope("vendor portal: submit a tender-bound supplier bid");
         var context = await LoadInvitationAsync(token, ct);
         if (context == null) return Unauthorized(new { error = "Vendor portal invitation is invalid, expired, revoked or unavailable." });
 
+        var uploadedEvidence = await _db.AuditEvidenceReferences.IgnoreQueryFilters().SingleOrDefaultAsync(x =>
+            x.Id == evidenceId && x.CompanyId == context.CompanyId &&
+            x.EntityType == nameof(TenderNotice) && x.EntityId == context.Tender.Id, ct);
+        if (uploadedEvidence == null ||
+            uploadedEvidence.Description != $"VENDOR-PORTAL-BID:{context.Vendor.Id:N}" ||
+            uploadedEvidence.Content.Length == 0 ||
+            uploadedEvidence.SizeBytes != uploadedEvidence.Content.LongLength)
+            return BadRequest(new { error = "The bid document was not uploaded through this supplier invitation." });
+        var actualDigest = Convert.ToHexString(SHA256.HashData(uploadedEvidence.Content)).ToLowerInvariant();
+        if (!string.Equals(actualDigest, uploadedEvidence.Sha256, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(actualDigest, request.SubmissionDocumentSha256, StringComparison.OrdinalIgnoreCase))
+            return Conflict(new { error = "The uploaded bid document failed its stored-byte SHA-256 integrity check." });
+
         var evidence = new VendorBidSubmissionEvidence(1,
-            request.SubmissionEvidenceReference.Trim(), request.SubmissionDocumentSha256.Trim().ToLowerInvariant());
+            uploadedEvidence.Id.ToString(), actualDigest);
         var evidenceJson = JsonSerializer.Serialize(evidence, JsonOptions);
         var existing = await _db.TenderBids.IgnoreQueryFilters().SingleOrDefaultAsync(x =>
             x.CompanyId == context.CompanyId && x.TenderNoticeId == context.Invitation.TenderNoticeId &&

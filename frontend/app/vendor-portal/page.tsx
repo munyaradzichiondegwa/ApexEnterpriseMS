@@ -21,8 +21,7 @@ export default function VendorPortalPage() {
   const [token, setToken] = useState("");
   const [tender, setTender] = useState<TenderAccess | null>(null);
   const [price, setPrice] = useState("");
-  const [evidenceReference, setEvidenceReference] = useState("");
-  const [documentSha256, setDocumentSha256] = useState("");
+  const [bidFile, setBidFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -55,10 +54,16 @@ export default function VendorPortalPage() {
     setError("");
     setMessage("");
     try {
+      if (!bidFile) throw new Error("Select the signed bid document before submitting.");
+      const upload = new FormData();
+      upload.append("file", bidFile);
+      const uploaded = await vendorPortalApi.post("/vendor-portal/documents", upload, {
+        headers: { ...headers(), "Content-Type": "multipart/form-data" },
+      });
       const response = await vendorPortalApi.post("/vendor-portal/bids", {
         priceAmount: Number(price),
-        submissionEvidenceReference: evidenceReference.trim(),
-        submissionDocumentSha256: documentSha256.trim(),
+        submissionEvidenceReference: uploaded.data.evidenceReference,
+        submissionDocumentSha256: uploaded.data.sha256,
       }, { headers: headers() });
       setTender({ ...tender, bidAlreadySubmitted: true, submittedAtUtc: response.data.submittedAtUtc, lateRejected: response.data.lateRejected });
       setMessage(response.data.replayed
@@ -146,21 +151,15 @@ export default function VendorPortalPage() {
                     <p className="mt-1 text-xs text-slate-500">Enter the total in the currency specified in the published bidding documents.</p>
                   </div>
                   <div>
-                    <label htmlFor="bid-evidence" className="block text-sm font-medium">Bid document storage/evidence reference</label>
-                    <input id="bid-evidence" required value={evidenceReference}
-                      onChange={(event) => setEvidenceReference(event.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3"
-                      placeholder="Reference issued by the approved document repository" />
-                  </div>
-                  <div>
-                    <label htmlFor="bid-digest" className="block text-sm font-medium">Bid document SHA-256 digest</label>
-                    <input id="bid-digest" required pattern="[A-Fa-f0-9]{64}" minLength={64} maxLength={64}
-                      value={documentSha256} onChange={(event) => setDocumentSha256(event.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-3 font-mono text-sm"
-                      placeholder="64 hexadecimal characters" />
+                    <label htmlFor="bid-document" className="block text-sm font-medium">Signed bid document</label>
+                    <input id="bid-document" type="file" required
+                      accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,.xlsx,.docx"
+                      onChange={(event) => setBidFile(event.target.files?.[0] ?? null)}
+                      className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-3 text-sm" />
                     <p className="mt-1 text-xs text-slate-500">
-                      This records the supplied digest and repository reference. The current portal does not upload or independently hash file bytes.
+                      Maximum 5 MB. Accepted formats: PDF, PNG, JPEG, CSV, text, XLSX and DOCX. ApexERP stores the uploaded bytes and calculates SHA-256 on the server; you do not need to supply a digest or external storage reference.
                     </p>
+                    {bidFile && <p className="mt-1 text-xs text-slate-600">Selected: {bidFile.name} ({Math.ceil(bidFile.size / 1024)} KB)</p>}
                   </div>
                   <button disabled={busy} className="rounded-lg bg-[#19385d] px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">
                     {busy ? "Submitting…" : "Submit bid"}

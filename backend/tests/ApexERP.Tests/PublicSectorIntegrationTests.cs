@@ -1273,7 +1273,8 @@ namespace ApexERP.Tests
 
             await using var ctx = db.NewContext(companyId, actorId, tenantId);
             var service = new TenderService(ctx, new ApprovalChainService(ctx));
-            var controller = new VendorPortalController(ctx, service);
+            var evidenceService = new EvidenceService(ctx, new AuditService(ctx));
+            var controller = new VendorPortalController(ctx, service, evidence: evidenceService);
             controller.ControllerContext = new ControllerContext
             {
                 HttpContext = new DefaultHttpContext
@@ -1307,8 +1308,24 @@ namespace ApexERP.Tests
             Assert.Equal("VP-TENDER-001", tenderJson.RootElement.GetProperty("tenderNo").GetString());
             Assert.False(tenderJson.RootElement.GetProperty("bidAlreadySubmitted").GetBoolean());
 
-            var request = new VendorPortalBidSubmissionRequest(1250m, "DMS/VP-001/BID",
-                new string('a', 64));
+            var documentBytes = Encoding.UTF8.GetBytes("signed supplier bid document");
+            var uploadFile = new FormFile(new MemoryStream(documentBytes), 0, documentBytes.Length,
+                "file", "supplier-bid.pdf")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = "application/pdf"
+            };
+            var uploadResult = Assert.IsType<OkObjectResult>(await controller.UploadBidDocument(uploadFile, CancellationToken.None));
+            using var uploadJson = JsonDocument.Parse(JsonSerializer.Serialize(uploadResult.Value));
+            var evidenceId = uploadJson.RootElement.GetProperty("evidenceReference").GetString()!;
+            var calculatedDigest = uploadJson.RootElement.GetProperty("sha256").GetString()!;
+            Assert.Equal(Convert.ToHexString(SHA256.HashData(documentBytes)).ToLowerInvariant(), calculatedDigest);
+            var storedUpload = await ctx.AuditEvidenceReferences.SingleAsync(x => x.Id == Guid.Parse(evidenceId));
+            Assert.Equal(documentBytes, storedUpload.Content);
+            Assert.Null(storedUpload.UploadedBy);
+            Assert.Equal($"VENDOR-PORTAL-BID:{vendorId:N}", storedUpload.Description);
+
+            var request = new VendorPortalBidSubmissionRequest(1250m, evidenceId, calculatedDigest);
             var submitted = Assert.IsType<OkObjectResult>(await controller.SubmitBid(request, CancellationToken.None));
             using var submittedJson = JsonDocument.Parse(JsonSerializer.Serialize(submitted.Value));
             var bidId = submittedJson.RootElement.GetProperty("bidId").GetGuid();
@@ -1320,6 +1337,8 @@ namespace ApexERP.Tests
             var replay = Assert.IsType<OkObjectResult>(await controller.SubmitBid(request, CancellationToken.None));
             using var replayJson = JsonDocument.Parse(JsonSerializer.Serialize(replay.Value));
             Assert.True(replayJson.RootElement.GetProperty("replayed").GetBoolean());
+            var tampered = await controller.SubmitBid(request with { SubmissionDocumentSha256 = new string('b', 64) }, CancellationToken.None);
+            Assert.IsType<ConflictObjectResult>(tampered);
             var changed = await controller.SubmitBid(request with { PriceAmount = 1300m }, CancellationToken.None);
             Assert.IsType<ConflictObjectResult>(changed);
 

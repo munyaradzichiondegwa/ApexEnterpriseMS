@@ -231,6 +231,44 @@ namespace ApexERP.Application.Services
             await _db.SaveChangesAsync(ct); return e;
         }
 
+        /// <summary>
+        /// Stores a supplier-uploaded bid document. The invitation issuer is retained as the
+        /// authorising audit actor; UploadedBy remains null because an external supplier is not
+        /// an internal ApexERP user. The supplier identity is bound in the reserved description.
+        /// </summary>
+        public async Task<AuditEvidenceReference> AttachVendorPortalAsync(
+            Guid companyId, Guid tenderId, Guid vendorId, string fileName, string contentType,
+            byte[] content, Guid invitationIssuerId, CancellationToken ct = default)
+        {
+            AssertCompanyContext(companyId);
+            if (vendorId == Guid.Empty || invitationIssuerId == Guid.Empty)
+                throw new UnauthorizedAccessException("A valid vendor invitation is required.");
+            if (!AllowedEntities.Contains(nameof(TenderNotice)) ||
+                !await TargetExistsInCompanyAsync(companyId, nameof(TenderNotice), tenderId, ct))
+                throw new InvalidOperationException("The tender does not exist in the invited company.");
+            if (content.Length == 0 || content.Length > MaxBytes)
+                throw new InvalidOperationException($"Files must be between 1 byte and {MaxBytes / 1024 / 1024} MB.");
+            if (!AllowedTypes.Contains(contentType))
+                throw new InvalidOperationException("Allowed types: PDF, PNG, JPEG, CSV, text, Excel (.xlsx) and Word (.docx).");
+            var safeName = Path.GetFileName(fileName);
+            if (string.IsNullOrWhiteSpace(safeName))
+                throw new InvalidOperationException("A file name is required.");
+            var marker = $"VENDOR-PORTAL-BID:{vendorId:N}";
+            var evidence = new AuditEvidenceReference
+            {
+                CompanyId = companyId, EntityType = nameof(TenderNotice), EntityId = tenderId,
+                FileName = safeName, ContentType = contentType, SizeBytes = content.LongLength,
+                Sha256 = Convert.ToHexString(SHA256.HashData(content)), Content = content,
+                Description = marker, UploadedBy = null, CreatedBy = invitationIssuerId
+            };
+            _db.AuditEvidenceReferences.Add(evidence);
+            _audit.Record(companyId, invitationIssuerId, "Procurement.VendorPortalBidDocumentUploaded",
+                "PublicSector", nameof(TenderNotice), tenderId, null,
+                new { VendorId = vendorId, EvidenceId = evidence.Id, evidence.FileName, evidence.Sha256, evidence.SizeBytes });
+            await _db.SaveChangesAsync(ct);
+            return evidence;
+        }
+
         public Task<List<object>> ListAsync(Guid companyId, string entityType, Guid entityId, CancellationToken ct = default)
         {
             AssertCompanyContext(companyId);
