@@ -4088,6 +4088,9 @@ public sealed class ProcurementLifecycleService
             x.CompanyId == companyId && x.Key == $"procurement.tender.opening:{tenderNoticeId:N}", ct);
         var opening = openingRow == null ? null :
             JsonSerializer.Deserialize<TenderBidOpeningDocument>(openingRow.Value, JsonOptions);
+        if (opening is { TenderNoticeId: var openingTenderId, BidEntries: null } &&
+            openingTenderId == Guid.Empty)
+            opening = null; // Legacy PMU/direct-evaluation sentinel: no public opening register.
         var estimateCurrency = schedule?.EstimateCurrency?.Trim().ToUpperInvariant();
         var openingEntries = opening?.BidEntries ?? Array.Empty<TenderBidOpeningEntry>();
         var hasDuplicateOpeningBidIds = openingEntries.GroupBy(x => x.BidId).Any(x => x.Count() > 1);
