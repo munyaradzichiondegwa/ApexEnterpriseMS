@@ -4055,10 +4055,11 @@ namespace ApexERP.Tests
                 "milestone-review-rejected-001");
             Assert.Equal("ProcurementPaymentMilestoneReviewed", rejectedMilestoneReview.EventType);
 
+            var acceptedMilestonePreparerId = Guid.NewGuid();
             var acceptedMilestone = await publicationService.ProposePaymentMilestoneAsync(
                 companyId, tenderId, amendmentExecution.Id, linkProposal.Id,
                 "MILESTONE-APPROVED-001", "Verified delivery milestone", 1100m, "USD",
-                new DateOnly(2027, 7, 1), Guid.NewGuid(), "milestone-proposal-approved-001");
+                new DateOnly(2027, 7, 1), acceptedMilestonePreparerId, "milestone-proposal-approved-001");
             var acceptedMilestoneReviewerId = Guid.NewGuid();
             var acceptedMilestoneReview = await publicationService.ReviewPaymentMilestoneAsync(
                 companyId, tenderId, acceptedMilestone.Id, true,
@@ -4076,6 +4077,10 @@ namespace ApexERP.Tests
             Assert.Equal("Rejected", milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-REJECTED-001").Status);
             Assert.Equal("Approved", milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").Status);
             Assert.Equal(1100m, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").Amount);
+            Assert.Equal(milestonePreparerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-REJECTED-001").PreparedBy);
+            Assert.Equal(milestoneReviewerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-REJECTED-001").ReviewedBy);
+            Assert.Equal(acceptedMilestonePreparerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").PreparedBy);
+            Assert.Equal(acceptedMilestoneReviewerId, milestoneHistory.Single(x => x.MilestoneReference == "MILESTONE-APPROVED-001").ReviewedBy);
 
 
             var events = await lifecycle.GetEventsAsync(companyId, tenderId);
