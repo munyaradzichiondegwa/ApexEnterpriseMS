@@ -5,8 +5,11 @@ set -euo pipefail
 for tool in psql pg_ctl pg_isready openssl sha256sum tar jq date su-exec; do
   command -v "$tool" >/dev/null 2>&1 || { echo "[pitr-test] FAIL: missing $tool" >&2; exit 1; }
 done
-: "${PGHOST:?source PGHOST is required}" "${PGUSER:?PGUSER is required}" "${PGPASSWORD:?PGPASSWORD is required}"
+: "${PGUSER:?PGUSER is required}" "${PGPASSWORD:?PGPASSWORD is required}"
 : "${PGDATABASE:?PGDATABASE is required}" "${BACKUP_PASSPHRASE:?BACKUP_PASSPHRASE is required}"
+source_available="${PITR_SOURCE_AVAILABLE:-true}"
+[[ "$source_available" == "true" || "$source_available" == "false" ]] || { echo "[pitr-test] FAIL: PITR_SOURCE_AVAILABLE must be true or false" >&2; exit 1; }
+if [[ "$source_available" == "true" ]]; then : "${PGHOST:?source PGHOST is required}"; fi
 : "${PITR_RESTORE_COMMAND:?PITR_RESTORE_COMMAND must fetch archived WAL using %f and %p}"
 : "${PITR_TARGET_TIME_UTC:?set PITR_TARGET_TIME_UTC to an explicit UTC recovery target}"
 : "${PRODUCTION_RPO_TARGET_SECONDS:?set the approved RPO target}" "${PRODUCTION_RTO_TARGET_SECONDS:?set the approved RTO target}"
@@ -16,17 +19,22 @@ done
 TARGET_EPOCH="$(date -u -d "$PITR_TARGET_TIME_UTC" +%s)"
 NOW_EPOCH="$(date -u +%s)"
 (( TARGET_EPOCH < NOW_EPOCH )) || { echo "[pitr-test] FAIL: recovery target must be in the past" >&2; exit 1; }
-# Force the active source WAL segment to archive before the isolated restore starts.
-wal_to_archive="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "$PGDATABASE" -Atqc 'SELECT pg_walfile_name(pg_switch_wal() - 1)')"
-wait_seconds="${PITR_ARCHIVE_WAIT_SECONDS:-120}"
-[[ "$wait_seconds" =~ ^[1-9][0-9]*$ ]] || { echo "[pitr-test] FAIL: PITR_ARCHIVE_WAIT_SECONDS must be positive" >&2; exit 1; }
-archived=false
-for _ in $(seq 1 "$wait_seconds"); do
-  last_archived="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "$PGDATABASE" -Atqc "SELECT coalesce(last_archived_wal,'') FROM pg_stat_archiver")"
-  if [[ -n "$last_archived" && "$last_archived" == "$wal_to_archive" || "$last_archived" > "$wal_to_archive" ]]; then archived=true; break; fi
-  sleep 1
-done
-[[ "$archived" == true ]] || { echo "[pitr-test] FAIL: source WAL segment $wal_to_archive was not confirmed archived" >&2; exit 1; }
+if [[ "$source_available" == "true" ]]; then
+  # When the source is available, force its active WAL segment into the archive
+  # so the drill also verifies the archive_command and restore_command pair.
+  wal_to_archive="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "$PGDATABASE" -Atqc 'SELECT pg_walfile_name(pg_switch_wal() - 1)')"
+  wait_seconds="${PITR_ARCHIVE_WAIT_SECONDS:-120}"
+  [[ "$wait_seconds" =~ ^[1-9][0-9]*$ ]] || { echo "[pitr-test] FAIL: PITR_ARCHIVE_WAIT_SECONDS must be positive" >&2; exit 1; }
+  archived=false
+  for _ in $(seq 1 "$wait_seconds"); do
+    last_archived="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "$PGDATABASE" -Atqc "SELECT coalesce(last_archived_wal,'') FROM pg_stat_archiver")"
+    if [[ -n "$last_archived" && "$last_archived" == "$wal_to_archive" || "$last_archived" > "$wal_to_archive" ]]; then archived=true; break; fi
+    sleep 1
+  done
+  [[ "$archived" == true ]] || { echo "[pitr-test] FAIL: source WAL segment $wal_to_archive was not confirmed archived" >&2; exit 1; }
+else
+  echo "[pitr-test] source is unavailable; using only retained physical backup and off-host WAL archive"
+fi
 DIR="${PHYSICAL_BACKUP_DIR:-./backups/physical}"
 latest="$(ls -1t "$DIR"/apexerp-physical-*.tar.gz.enc 2>/dev/null | head -n1 || true)"
 [[ -n "$latest" ]] || { echo "[pitr-test] FAIL: no encrypted physical base backup found" >&2; exit 1; }
