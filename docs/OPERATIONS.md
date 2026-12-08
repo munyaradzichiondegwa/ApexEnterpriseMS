@@ -207,3 +207,8 @@ The backup service writes a `[wal-monitor] PASS` line on healthy checks and an `
 
 
 The scheduler persists the last attempted UTC backup date in `BACKUP_LAST_RUN_FILE` (default `/backups/.last-backup-day`, on the persistent backup volume). This prevents a backup-container restart after the scheduled time from launching a second full backup set on the same UTC day. If the marker cannot be persisted, the scheduler logs an alert and does not start the scheduled backup pair.
+
+
+## Operational alert delivery
+
+The backup service sends critical notifications for failed WAL archive checks, logical backup failures, physical base-backup failures and inability to persist the daily schedule marker. Configure `OPS_ALERT_WEBHOOK_URL` as an HTTPS endpoint in the production secret store; optionally set `OPS_ALERT_WEBHOOK_TOKEN` for bearer authentication. The webhook receives JSON containing service, severity, message and UTC occurrence time. The endpoint, token and response body are never written to logs. Delivery failures are logged locally as `[ops-alert] FAIL`; the monitoring platform must also alert on those failures. CI tests the request contract with a mock HTTP client; it does not prove the production receiver accepted a message.
