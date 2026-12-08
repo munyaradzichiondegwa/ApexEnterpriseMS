@@ -427,18 +427,18 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerWorkContact).HasMaxLength(200);
             modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerAuthorityEvidenceReference).HasMaxLength(1000);
             modelBuilder.Entity<PublicSectorExpectedCashSource>().Property(x => x.SourceOwnerAuthorityReviewStatus).HasMaxLength(40).HasDefaultValue("NotRequired");
-            modelBuilder.Entity<PublicSectorExpectedCashSource>().ToTable(t => t.HasCheckConstraint("CK_ExpectedCashSource_ExternalRegistration",
-                "(\"SourceKind\" <> 'ExternalCashbook') OR (\"ExternalSourceSystemCode\" IS NOT NULL AND length(trim(\"ExternalSourceSystemCode\")) > 0 AND \"ExternalLedgerIdentifier\" IS NOT NULL AND length(trim(\"ExternalLedgerIdentifier\")) > 0 AND \"ExternalAccountCode\" IS NOT NULL AND length(trim(\"ExternalAccountCode\")) > 0 AND \"ExternalCurrency\" IS NOT NULL AND char_length(\"ExternalCurrency\") = 3 AND \"ExternalCreditsIncreaseBalance\" IS NOT NULL AND \"SourceOwnerName\" IS NOT NULL AND length(trim(\"SourceOwnerName\")) > 0 AND \"SourceOwnerRole\" IS NOT NULL AND length(trim(\"SourceOwnerRole\")) > 0 AND \"SourceOwnerWorkContact\" IS NOT NULL AND length(trim(\"SourceOwnerWorkContact\")) > 0 AND \"SourceOwnerAuthorityEvidenceReference\" IS NOT NULL AND length(trim(\"SourceOwnerAuthorityEvidenceReference\")) > 0 AND (\"Status\" <> 'Approved' OR (\"SourceOwnerAuthorityReviewStatus\" = 'DocumentaryEvidenceReviewed' AND \"SourceOwnerAuthorityReviewedBy\" IS NOT NULL AND \"SourceOwnerAuthorityReviewedAt\" IS NOT NULL)))"));
+            modelBuilder.Entity<PublicSectorExpectedCashSource>().HasCheckConstraint("CK_ExpectedCashSource_ExternalRegistration",
+                "(\"SourceKind\" <> 'ExternalCashbook') OR (\"ExternalSourceSystemCode\" IS NOT NULL AND length(trim(\"ExternalSourceSystemCode\")) > 0 AND \"ExternalLedgerIdentifier\" IS NOT NULL AND length(trim(\"ExternalLedgerIdentifier\")) > 0 AND \"ExternalAccountCode\" IS NOT NULL AND length(trim(\"ExternalAccountCode\")) > 0 AND \"ExternalCurrency\" IS NOT NULL AND char_length(\"ExternalCurrency\") = 3 AND \"ExternalCreditsIncreaseBalance\" IS NOT NULL AND \"SourceOwnerName\" IS NOT NULL AND length(trim(\"SourceOwnerName\")) > 0 AND \"SourceOwnerRole\" IS NOT NULL AND length(trim(\"SourceOwnerRole\")) > 0 AND \"SourceOwnerWorkContact\" IS NOT NULL AND length(trim(\"SourceOwnerWorkContact\")) > 0 AND \"SourceOwnerAuthorityEvidenceReference\" IS NOT NULL AND length(trim(\"SourceOwnerAuthorityEvidenceReference\")) > 0 AND (\"Status\" <> 'Approved' OR (\"SourceOwnerAuthorityReviewStatus\" = 'DocumentaryEvidenceReviewed' AND \"SourceOwnerAuthorityReviewedBy\" IS NOT NULL AND \"SourceOwnerAuthorityReviewedAt\" IS NOT NULL)))");
             modelBuilder.Entity<ExternalCashbookImportBatch>()
                 .HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.StatementReference }).IsUnique();
             modelBuilder.Entity<ExternalCashbookImportBatch>()
                 .HasIndex(x => new { x.CompanyId, x.SourceSystemCode, x.SourceAccountCode, x.PeriodStart, x.PeriodEnd });
             modelBuilder.Entity<ExternalCashbookImportBatch>()
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookBatch_Period", "\"PeriodEnd\" > \"PeriodStart\""))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\""))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookBatch_Totals", "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0"))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookBatch_Balance", "CASE WHEN \"CreditsIncreaseBalance\" THEN \"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" ELSE \"OpeningBalance\" + \"TotalDebits\" - \"TotalCredits\" END = \"ClosingBalance\""))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookBatch_Review", "(\"Status\" = 0 AND \"IndependentEvidenceReference\" IS NULL AND \"IndependentlyReviewedBy\" IS NULL AND \"IndependentlyReviewedAt\" IS NULL) OR (\"Status\" = 1 AND \"ReviewWorkflowId\" IS NOT NULL AND length(trim(\"IndependentEvidenceReference\")) > 0 AND \"IndependentlyReviewedBy\" IS NOT NULL AND \"IndependentlyReviewedAt\" IS NOT NULL) OR \"Status\" = 2"));
+                .HasCheckConstraint("CK_ExternalCashbookBatch_Period", "\"PeriodEnd\" > \"PeriodStart\"")
+                .HasCheckConstraint("CK_ExternalCashbookBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\"")
+                .HasCheckConstraint("CK_ExternalCashbookBatch_Totals", "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0")
+                .HasCheckConstraint("CK_ExternalCashbookBatch_Balance", "CASE WHEN \"CreditsIncreaseBalance\" THEN \"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" ELSE \"OpeningBalance\" + \"TotalDebits\" - \"TotalCredits\" END = \"ClosingBalance\"")
+                .HasCheckConstraint("CK_ExternalCashbookBatch_Review", "(\"Status\" = 0 AND \"IndependentEvidenceReference\" IS NULL AND \"IndependentlyReviewedBy\" IS NULL AND \"IndependentlyReviewedAt\" IS NULL) OR (\"Status\" = 1 AND \"ReviewWorkflowId\" IS NOT NULL AND length(trim(\"IndependentEvidenceReference\")) > 0 AND \"IndependentlyReviewedBy\" IS NOT NULL AND \"IndependentlyReviewedAt\" IS NOT NULL) OR \"Status\" = 2");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .Property(x => x.ExternalTransactionId).HasMaxLength(160);
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
@@ -472,15 +472,15 @@ namespace ApexERP.Infrastructure.Data
                 .HasFilter("\"MatchedApPaymentId\" IS NOT NULL")
                 .HasDatabaseName("UX_ExternalCashbookTransaction_MatchedApPayment");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review",
-                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR ((( \"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 3 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NOT NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 4 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NOT NULL)) AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)"));
+                .HasCheckConstraint("CK_ExternalCashbookTransaction_Review",
+                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR ((( \"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 3 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NOT NULL AND \"MatchedApPaymentId\" IS NULL) OR (\"Status\" = 4 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NOT NULL)) AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedArReceiptId\" IS NULL AND \"MatchedApPaymentId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.Status })
                 .HasDatabaseName("IX_ExternalCashbookTransaction_BatchStatus");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransaction_Amounts", "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)"))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransaction_SourceLine", "\"SourceLineNumber\" > 1"))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransaction_Identity", "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64"));
+                .HasCheckConstraint("CK_ExternalCashbookTransaction_Amounts", "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)")
+                .HasCheckConstraint("CK_ExternalCashbookTransaction_SourceLine", "\"SourceLineNumber\" > 1")
+                .HasCheckConstraint("CK_ExternalCashbookTransaction_Identity", "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64");
             modelBuilder.Entity<ExternalCashbookImportedTransaction>()
                 .HasOne<ExternalCashbookImportBatch>().WithMany().HasForeignKey(x => x.ImportBatchId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransaction_Batch");
@@ -513,10 +513,10 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => x.WorkflowRequestId)
                 .HasDatabaseName("IX_ExternalCashbookTransferPair_WorkflowRequestId");
             modelBuilder.Entity<ExternalCashbookTransferPair>()
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", @"""FromTransactionId"" <> ""ToTransactionId"""))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Amount", @"""Amount"" > 0"))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Identity", @"length(trim(""TransferReference"")) > 0 AND length(""Currency"") = 3 AND length(trim(""EvidenceReference"")) > 0"))
-                .ToTable(t => t.HasCheckConstraint("CK_ExternalCashbookTransferPair_Decision", @"(""Status"" = 0 AND ""ApprovedBy"" IS NULL AND ""ApprovedAt"" IS NULL AND ""RejectedBy"" IS NULL AND ""RejectedAt"" IS NULL) OR (""Status"" = 1 AND ""ApprovedBy"" IS NOT NULL AND ""ApprovedAt"" IS NOT NULL AND ""RejectedBy"" IS NULL AND ""RejectedAt"" IS NULL) OR (""Status"" = 2 AND ""ApprovedBy"" IS NULL AND ""ApprovedAt"" IS NULL AND ""RejectedBy"" IS NOT NULL AND ""RejectedAt"" IS NOT NULL)"));
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_DistinctRows", @"""FromTransactionId"" <> ""ToTransactionId""")
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Amount", @"""Amount"" > 0")
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Identity", @"length(trim(""TransferReference"")) > 0 AND length(""Currency"") = 3 AND length(trim(""EvidenceReference"")) > 0")
+                .HasCheckConstraint("CK_ExternalCashbookTransferPair_Decision", @"(""Status"" = 0 AND ""ApprovedBy"" IS NULL AND ""ApprovedAt"" IS NULL AND ""RejectedBy"" IS NULL AND ""RejectedAt"" IS NULL) OR (""Status"" = 1 AND ""ApprovedBy"" IS NOT NULL AND ""ApprovedAt"" IS NOT NULL AND ""RejectedBy"" IS NULL AND ""RejectedAt"" IS NULL) OR (""Status"" = 2 AND ""ApprovedBy"" IS NULL AND ""ApprovedAt"" IS NULL AND ""RejectedBy"" IS NOT NULL AND ""RejectedAt"" IS NOT NULL)");
             modelBuilder.Entity<ExternalCashbookTransferPair>()
                 .HasOne<ExternalCashbookImportedTransaction>().WithMany().HasForeignKey(x => x.FromTransactionId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExternalCashbookTransferPair_FromTransaction");
@@ -1026,22 +1026,22 @@ namespace ApexERP.Infrastructure.Data
                 .IsUnique().HasFilter("\"CostCentreId\" IS NULL")
                 .HasDatabaseName("UX_PublicSectorBudgetAllocation_Unassigned");
             modelBuilder.Entity<PublicSectorBudgetAllocation>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetAllocations_Amount", "\"Amount\" > 0"));
+                .HasCheckConstraint("CK_PublicSectorBudgetAllocations_Amount", "\"Amount\" > 0");
             modelBuilder.Entity<PublicSectorBudgetVersion>()
                 .HasIndex(x => new { x.CompanyId, x.FinancialYear, x.Kind, x.VersionNumber }).IsUnique()
                 .HasDatabaseName("UX_PublicSectorBudgetVersion_Sequence");
             modelBuilder.Entity<PublicSectorBudgetVersion>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetVersion_Period", "\"PeriodEnd\" > \"PeriodStart\""));
+                .HasCheckConstraint("CK_PublicSectorBudgetVersion_Period", "\"PeriodEnd\" > \"PeriodStart\"");
             modelBuilder.Entity<PublicSectorBudgetVersion>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetVersion_Sequence", "\"VersionNumber\" > 0"));
+                .HasCheckConstraint("CK_PublicSectorBudgetVersion_Sequence", "\"VersionNumber\" > 0");
             modelBuilder.Entity<PublicSectorBudgetVersion>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetVersion_AmendmentNature",
-                    "\"AmendmentNature\" IS NULL OR \"AmendmentNature\" IN (0, 1, 2)"));
+                .HasCheckConstraint("CK_PublicSectorBudgetVersion_AmendmentNature",
+                    "\"AmendmentNature\" IS NULL OR \"AmendmentNature\" IN (0, 1, 2)");
             modelBuilder.Entity<PublicSectorBudgetVersionLine>()
                 .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.LineNumber }).IsUnique()
                 .HasDatabaseName("UX_PublicSectorBudgetVersionLine_Number");
             modelBuilder.Entity<PublicSectorBudgetVersionLine>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetVersionLine_Amount", "\"Amount\" >= 0"));
+                .HasCheckConstraint("CK_PublicSectorBudgetVersionLine_Amount", "\"Amount\" >= 0");
             modelBuilder.Entity<PublicSectorBudgetVersionLine>()
                 .HasOne<PublicSectorBudgetVersion>().WithMany(x => x.Lines).HasForeignKey(x => x.BudgetVersionId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<PublicSectorBudgetVersionLine>()
@@ -1059,11 +1059,11 @@ namespace ApexERP.Infrastructure.Data
                 .HasDatabaseName("UX_PublicSectorBudgetRecon_SourceScope");
             modelBuilder.Entity<PublicSectorBudgetReconciliation>().Property(x => x.SourceFingerprint).HasMaxLength(128);
             modelBuilder.Entity<PublicSectorBudgetReconciliation>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetRecon_StatementPeriod",
-                    "\"StatementPeriodStart\" IS NULL OR \"StatementPeriodEnd\" IS NULL OR \"StatementPeriodEnd\" > \"StatementPeriodStart\""));
+                .HasCheckConstraint("CK_PublicSectorBudgetRecon_StatementPeriod",
+                    "\"StatementPeriodStart\" IS NULL OR \"StatementPeriodEnd\" IS NULL OR \"StatementPeriodEnd\" > \"StatementPeriodStart\"");
             modelBuilder.Entity<PublicSectorBudgetReconciliation>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetRecon_NonZero",
-                    "(\"IsNoDifferenceAttestation\" = TRUE AND \"RevenueAmount\" = 0 AND \"ExpenseAmount\" = 0 AND \"OperatingAmount\" = 0 AND \"InvestingAmount\" = 0 AND \"FinancingAmount\" = 0) OR (\"IsNoDifferenceAttestation\" = FALSE AND (\"RevenueAmount\" <> 0 OR \"ExpenseAmount\" <> 0 OR \"OperatingAmount\" <> 0 OR \"InvestingAmount\" <> 0 OR \"FinancingAmount\" <> 0))"));
+                .HasCheckConstraint("CK_PublicSectorBudgetRecon_NonZero",
+                    "(\"IsNoDifferenceAttestation\" = TRUE AND \"RevenueAmount\" = 0 AND \"ExpenseAmount\" = 0 AND \"OperatingAmount\" = 0 AND \"InvestingAmount\" = 0 AND \"FinancingAmount\" = 0) OR (\"IsNoDifferenceAttestation\" = FALSE AND (\"RevenueAmount\" <> 0 OR \"ExpenseAmount\" <> 0 OR \"OperatingAmount\" <> 0 OR \"InvestingAmount\" <> 0 OR \"FinancingAmount\" <> 0))");
             modelBuilder.Entity<ModifiedCashRecognitionPolicy>().Property(x => x.PolicyReference).HasMaxLength(160);
             modelBuilder.Entity<ModifiedCashRecognitionMapping>().Property(x => x.SourceEventKind).HasMaxLength(80);
             modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>().Property(x => x.SourceEventKind).HasMaxLength(80);
@@ -1072,12 +1072,12 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.VersionNumber }).IsUnique()
                 .HasDatabaseName("UX_ModifiedCashPolicy_Version");
             modelBuilder.Entity<ModifiedCashRecognitionPolicy>()
-                .ToTable(t => t.HasCheckConstraint("CK_ModifiedCashPolicy_Period",
-                    "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" > \"EffectiveFrom\""))
-                .ToTable(t => t.HasCheckConstraint("CK_ModifiedCashPolicy_ReportingPeriod",
-                    "\"ReportingPeriodEnd\" > \"ReportingPeriodStart\""))
-                .ToTable(t => t.HasCheckConstraint("CK_ModifiedCashPolicy_Window", "\"PostPeriodRecognitionWindowDays\" >= 0"))
-                .ToTable(t => t.HasCheckConstraint("CK_ModifiedCashPolicy_Version", "\"VersionNumber\" > 0"));
+                .HasCheckConstraint("CK_ModifiedCashPolicy_Period",
+                    "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" > \"EffectiveFrom\"")
+                .HasCheckConstraint("CK_ModifiedCashPolicy_ReportingPeriod",
+                    "\"ReportingPeriodEnd\" > \"ReportingPeriodStart\"")
+                .HasCheckConstraint("CK_ModifiedCashPolicy_Window", "\"PostPeriodRecognitionWindowDays\" >= 0")
+                .HasCheckConstraint("CK_ModifiedCashPolicy_Version", "\"VersionNumber\" > 0");
             modelBuilder.Entity<ModifiedCashRecognitionPolicy>()
                 .HasOne<PublicSectorBudgetVersion>().WithMany().HasForeignKey(x => x.BudgetVersionId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ModifiedCashPolicy_BudgetVersion");
@@ -1100,7 +1100,7 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => new { x.CompanyId, x.CommitmentId, x.Status, x.EventDate })
                 .HasDatabaseName("IX_ModifiedCashLedger_CommitmentStatusDate");
             modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
-                .ToTable(t => t.HasCheckConstraint("CK_ModifiedCashLedger_Amount", "\"Amount\" > 0"));
+                .HasCheckConstraint("CK_ModifiedCashLedger_Amount", "\"Amount\" > 0");
             modelBuilder.Entity<ModifiedCashRecognitionLedgerEvent>()
                 .HasOne<ModifiedCashRecognitionPolicy>().WithMany().HasForeignKey(x => x.PolicyId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ModifiedCashLedger_Policy");
@@ -1148,16 +1148,16 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => new { x.CompanyId, x.BankAccountId, x.PeriodStart, x.PeriodEnd })
                 .HasDatabaseName("IX_BankStatementBatch_AccountPeriod");
             modelBuilder.Entity<BankStatementImportBatch>()
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_Period", "\"PeriodEnd\" > \"PeriodStart\""))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\""))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_Totals",
-                    "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0"))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_Balance",
-                    "\"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" = \"ClosingBalance\""))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_Authentication",
-                    "(\"Status\" = 0 AND \"AuthenticationMethod\" = 0 AND \"AuthenticatedBy\" IS NULL AND \"AuthenticatedAt\" IS NULL AND \"AuthenticationEvidenceReference\" IS NULL AND \"AuthenticationProviderCode\" IS NULL AND \"ProviderVerifiedSha256\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" = 1 AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL AND \"AuthenticationProviderCode\" IS NULL AND \"ProviderVerifiedSha256\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" IN (2,3) AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL AND length(trim(\"AuthenticationProviderCode\")) > 0 AND \"ProviderVerifiedSha256\" = \"Sha256\") OR \"Status\" = 3"))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementBatch_Completeness",
-                    "(\"Status\" = 2 AND \"CompletenessCertifiedBy\" IS NOT NULL AND \"CompletenessCertifiedAt\" IS NOT NULL) OR (\"Status\" <> 2 AND \"CompletenessCertifiedBy\" IS NULL AND \"CompletenessCertifiedAt\" IS NULL)"));
+                .HasCheckConstraint("CK_BankStatementBatch_Period", "\"PeriodEnd\" > \"PeriodStart\"")
+                .HasCheckConstraint("CK_BankStatementBatch_ByteLength", "\"ByteLength\" > 0 AND octet_length(\"OriginalBytes\") = \"ByteLength\"")
+                .HasCheckConstraint("CK_BankStatementBatch_Totals",
+                    "\"TotalDebits\" >= 0 AND \"TotalCredits\" >= 0 AND \"TransactionCount\" >= 0")
+                .HasCheckConstraint("CK_BankStatementBatch_Balance",
+                    "\"OpeningBalance\" + \"TotalCredits\" - \"TotalDebits\" = \"ClosingBalance\"")
+                .HasCheckConstraint("CK_BankStatementBatch_Authentication",
+                    "(\"Status\" = 0 AND \"AuthenticationMethod\" = 0 AND \"AuthenticatedBy\" IS NULL AND \"AuthenticatedAt\" IS NULL AND \"AuthenticationEvidenceReference\" IS NULL AND \"AuthenticationProviderCode\" IS NULL AND \"ProviderVerifiedSha256\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" = 1 AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL AND \"AuthenticationProviderCode\" IS NULL AND \"ProviderVerifiedSha256\" IS NULL) OR (\"Status\" IN (1,2) AND \"AuthenticationMethod\" IN (2,3) AND \"AuthenticatedBy\" IS NOT NULL AND \"AuthenticatedAt\" IS NOT NULL AND \"AuthenticationEvidenceReference\" IS NOT NULL AND length(trim(\"AuthenticationProviderCode\")) > 0 AND \"ProviderVerifiedSha256\" = \"Sha256\") OR \"Status\" = 3")
+                .HasCheckConstraint("CK_BankStatementBatch_Completeness",
+                    "(\"Status\" = 2 AND \"CompletenessCertifiedBy\" IS NOT NULL AND \"CompletenessCertifiedAt\" IS NOT NULL) OR (\"Status\" <> 2 AND \"CompletenessCertifiedBy\" IS NULL AND \"CompletenessCertifiedAt\" IS NULL)");
             modelBuilder.Entity<BankStatementImportBatch>()
                 .HasOne<BankAccount>().WithMany().HasForeignKey(x => x.BankAccountId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankStatementBatch_BankAccount");
@@ -1188,13 +1188,13 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => new { x.CompanyId, x.ImportBatchId, x.Status })
                 .HasDatabaseName("IX_BankStatementTransaction_BatchStatus");
             modelBuilder.Entity<BankStatementImportedTransaction>()
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementTransaction_Amounts",
-                    "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)"))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementTransaction_SourceLine", "\"SourceLineNumber\" > 1"))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementTransaction_Identity",
-                    "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64"))
-                .ToTable(t => t.HasCheckConstraint("CK_BankStatementTransaction_Review",
-                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)"));
+                .HasCheckConstraint("CK_BankStatementTransaction_Amounts",
+                    "(\"Debit\" > 0 AND \"Credit\" = 0) OR (\"Credit\" > 0 AND \"Debit\" = 0)")
+                .HasCheckConstraint("CK_BankStatementTransaction_SourceLine", "\"SourceLineNumber\" > 1")
+                .HasCheckConstraint("CK_BankStatementTransaction_Identity",
+                    "length(trim(\"ExternalTransactionId\")) > 0 AND length(\"Currency\") = 3 AND length(\"TransactionFingerprint\") = 64")
+                .HasCheckConstraint("CK_BankStatementTransaction_Review",
+                    "(\"Status\" = 0 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 1 AND \"MatchedBankTransactionId\" IS NOT NULL AND \"MatchedBy\" IS NOT NULL AND \"MatchedAt\" IS NOT NULL AND \"ExclusionReason\" IS NULL AND \"ExcludedBy\" IS NULL AND \"ExcludedAt\" IS NULL) OR (\"Status\" = 2 AND \"MatchedBankTransactionId\" IS NULL AND \"MatchedBy\" IS NULL AND \"MatchedAt\" IS NULL AND length(trim(\"ExclusionReason\")) > 0 AND \"ExcludedBy\" IS NOT NULL AND \"ExcludedAt\" IS NOT NULL)");
             modelBuilder.Entity<BankStatementImportedTransaction>()
                 .HasOne<BankStatementImportBatch>().WithMany().HasForeignKey(x => x.ImportBatchId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_BankStatementTransaction_Batch");
@@ -1225,11 +1225,11 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
                 .HasIndex(x => new { x.BudgetVersionId, x.EffectiveDate });
             modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetExecutionActual_Amount", "\"Amount\" > 0"));
+                .HasCheckConstraint("CK_PublicSectorBudgetExecutionActual_Amount", "\"Amount\" > 0");
             modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetExecutionActual_SourceAmount", "\"SourceAmount\" > 0"));
+                .HasCheckConstraint("CK_PublicSectorBudgetExecutionActual_SourceAmount", "\"SourceAmount\" > 0");
             modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorBudgetExecutionActual_ExchangeRate", "\"ExchangeRateToBudgetCurrency\" > 0"));
+                .HasCheckConstraint("CK_PublicSectorBudgetExecutionActual_ExchangeRate", "\"ExchangeRateToBudgetCurrency\" > 0");
             modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
                 .Property(x => x.SourceAmount).HasColumnType("numeric(20,6)");
             modelBuilder.Entity<PublicSectorBudgetExecutionActual>()
@@ -1255,13 +1255,13 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => new { x.CompanyId, x.ExpectedCashSourceId, x.SubmissionRevision }).IsUnique()
                 .HasDatabaseName("UX_PublicSectorCashSourceSubmission_Revision");
             modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashSourceSubmission_Revision", "\"SubmissionRevision\" >= 1"));
+                .HasCheckConstraint("CK_PublicSectorCashSourceSubmission_Revision", "\"SubmissionRevision\" >= 1");
             modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashSourceSubmission_Period", "\"PeriodEnd\" > \"PeriodStart\""));
+                .HasCheckConstraint("CK_PublicSectorCashSourceSubmission_Period", "\"PeriodEnd\" > \"PeriodStart\"");
             modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashSourceSubmission_RecordCount", "\"RecordCount\" >= 0"));
+                .HasCheckConstraint("CK_PublicSectorCashSourceSubmission_RecordCount", "\"RecordCount\" >= 0");
             modelBuilder.Entity<PublicSectorCashSourceSubmission>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashSourceSubmission_Currency", "char_length(\"Currency\") = 3"));
+                .HasCheckConstraint("CK_PublicSectorCashSourceSubmission_Currency", "char_length(\"Currency\") = 3");
             modelBuilder.Entity<PublicSectorCashSourceSubmission>()
                 .HasOne<PublicSectorExpectedCashSource>().WithMany().HasForeignKey(x => x.ExpectedCashSourceId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_CashSourceSubmission_ExpectedSource");
@@ -1272,7 +1272,7 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.SourceKind, x.SourceCode })
                 .IsUnique().HasDatabaseName("UX_PublicSectorExpectedCashSource_Key");
             modelBuilder.Entity<PublicSectorExpectedCashSource>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorExpectedCashSource_Period", "\"EffectiveTo\" > \"EffectiveFrom\""));
+                .HasCheckConstraint("CK_PublicSectorExpectedCashSource_Period", "\"EffectiveTo\" > \"EffectiveFrom\"");
             modelBuilder.Entity<PublicSectorExpectedCashSource>()
                 .HasOne<PublicSectorBudgetVersion>().WithMany().HasForeignKey(x => x.BudgetVersionId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_ExpectedCashSource_BudgetVersion");
@@ -1280,10 +1280,10 @@ namespace ApexERP.Infrastructure.Data
                 .HasIndex(x => new { x.CompanyId, x.BudgetVersionId, x.PeriodStart, x.PeriodEnd })
                 .IsUnique().HasDatabaseName("UX_PublicSectorCashPeriodAttestation_Period");
             modelBuilder.Entity<PublicSectorCashPeriodAttestation>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashPeriodAttestation_Period", "\"PeriodEnd\" > \"PeriodStart\""));
+                .HasCheckConstraint("CK_PublicSectorCashPeriodAttestation_Period", "\"PeriodEnd\" > \"PeriodStart\"");
             modelBuilder.Entity<PublicSectorCashPeriodAttestation>()
-                .ToTable(t => t.HasCheckConstraint("CK_PublicSectorCashPeriodAttestation_Counts",
-                    "\"ObservedBankTransactionCount\" >= 0 AND \"ObservedArReceiptCount\" >= 0 AND \"ObservedApPaymentCount\" >= 0"));
+                .HasCheckConstraint("CK_PublicSectorCashPeriodAttestation_Counts",
+                    "\"ObservedBankTransactionCount\" >= 0 AND \"ObservedArReceiptCount\" >= 0 AND \"ObservedApPaymentCount\" >= 0");
             modelBuilder.Entity<PublicSectorCashPeriodAttestation>()
                 .HasOne<PublicSectorBudgetVersion>().WithMany().HasForeignKey(x => x.BudgetVersionId)
                 .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_CashPeriodAttestation_BudgetVersion");
