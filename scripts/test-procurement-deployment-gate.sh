@@ -33,7 +33,7 @@ jq -n --arg now "$now" --arg expiry "$expiry" --arg digest "$wal_digest" --arg p
 }' > "$tmp/manifest.json"
 sign_manifest() { openssl dgst -sha256 -sign "$tmp/key.pem" -out "$tmp/manifest.sig" "$tmp/manifest.json"; }
 sign_manifest
-export ASPNETCORE_ENVIRONMENT=Production RLS_ENABLED=true
+export ASPNETCORE_ENVIRONMENT=Production RLS_ENABLED=true PRODUCTION_DATABASE_RECOVERY_MODE=self_hosted_postgres
 export JWT_SECRET="$(openssl rand -hex 32)" POSTGRES_PASSWORD=ci-password APEX_RUNTIME_PASSWORD=ci-runtime-password-0123456789-abcdef BACKUP_PASSPHRASE=ci-pass
 export FRONTEND_ORIGIN=https://erp.example.test NEXT_PUBLIC_API_URL=https://api.example.test
 export BACKUP_COPY_CMD="echo {}" BACKUP_PRUNE_CMD="echo {}" BACKUP_RETENTION_DAYS=30
@@ -97,4 +97,37 @@ export PRODUCTION_ENVIRONMENT_ID=ci-production
 jq '.controls.walRetention.expiresAtUtc = "2000-01-01T00:00:00Z"' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: expired WAL evidence was accepted" >&2; exit 1; fi
+# Managed Neon must pass with managed backup/restore evidence and no self-hosted WAL settings.
+printf '{"control":"neonBackupRestore","fixture":"synthetic-ci-only"}\\n' > "$tmp/evidence/neonBackupRestore.json"
+neon_digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1}')"
+printf '{"control":"neonHistoryWindow","fixture":"synthetic-ci-only"}\\n' > "$tmp/evidence/neonHistoryWindow.json"
+history_digest="$(sha256sum "$tmp/evidence/neonHistoryWindow.json" | awk '{print $1}')"
+jq --arg now "$now" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --arg history_digest "$history_digest" '
+  .controls.neonBackupRestore={status:"accepted",evidenceReference:"ci:neon-backup",evidenceFile:"neonBackupRestore.json",
+    evidenceSha256:$neon_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
+    verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",
+    restoreSucceeded:true,workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
+    artifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    backupCompletedAtUtc:$now,measuredRpoSeconds:3600,measuredRtoSeconds:120},
+  .controls.neonHistoryWindow={status:"accepted",evidenceReference:"ci:neon-history",evidenceFile:"neonHistoryWindow.json",
+    evidenceSha256:$history_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
+    verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",historyWindowHours:6}
+' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
+export PRODUCTION_DATABASE_RECOVERY_MODE=managed_neon
+export NEON_DIRECT_DATABASE_URL='postgresql://ci:ci@ep-example.c-2.us-east-1.aws.neon.tech/apex?sslmode=require'
+export APEXERP_BACKUP_PASSPHRASE=ci-neon-backup-pass NEON_HISTORY_WINDOW_HOURS=6
+export PRODUCTION_RPO_TARGET_SECONDS=86400 PRODUCTION_RTO_TARGET_SECONDS=900
+unset POSTGRES_PASSWORD BACKUP_PASSPHRASE BACKUP_COPY_CMD BACKUP_PRUNE_CMD BACKUP_RETENTION_DAYS
+unset WAL_ARCHIVE_DESTINATION WAL_RETENTION_DAYS POSTGRES_WAL_ARCHIVE_COMMAND POSTGRES_WAL_RESTORE_COMMAND PHYSICAL_BACKUP_FETCH_CMD
+bash "$GATE" >/dev/null
+# The managed-Neon profile must reject a pooled endpoint, zero history, and missing restore evidence.
+export NEON_DIRECT_DATABASE_URL='postgresql://ci:ci@ep-example-pooler.c-2.us-east-1.aws.neon.tech/apex?sslmode=require'
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: pooled Neon endpoint was accepted" >&2; exit 1; fi
+export NEON_DIRECT_DATABASE_URL='postgresql://ci:ci@ep-example.c-2.us-east-1.aws.neon.tech/apex?sslmode=require' NEON_HISTORY_WINDOW_HOURS=0
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: zero-hour Neon history window was accepted" >&2; exit 1; fi
+export NEON_HISTORY_WINDOW_HOURS=6
+jq 'del(.controls.neonBackupRestore)' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: missing Neon backup/restore evidence was accepted" >&2; exit 1; fi
 echo "PASS: deferred integrations do not block core ERP; enabled connectors require provider credentials and signed evidence; RLS/WAL/environment/evidence controls remain fail-closed."
