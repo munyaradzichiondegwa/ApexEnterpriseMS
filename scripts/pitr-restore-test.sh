@@ -11,6 +11,7 @@ source_available="${PITR_SOURCE_AVAILABLE:-true}"
 [[ "$source_available" == "true" || "$source_available" == "false" ]] || { echo "[pitr-test] FAIL: PITR_SOURCE_AVAILABLE must be true or false" >&2; exit 1; }
 if [[ "$source_available" == "true" ]]; then : "${PGHOST:?source PGHOST is required}"; fi
 : "${PITR_RESTORE_COMMAND:?PITR_RESTORE_COMMAND must fetch archived WAL using %f and %p}"
+: "${PHYSICAL_BACKUP_FETCH_CMD:?PHYSICAL_BACKUP_FETCH_CMD must fetch encrypted physical backups from off-host storage}"
 : "${PITR_TARGET_TIME_UTC:?set PITR_TARGET_TIME_UTC to an explicit UTC recovery target}"
 : "${PRODUCTION_RPO_TARGET_SECONDS:?set the approved RPO target}" "${PRODUCTION_RTO_TARGET_SECONDS:?set the approved RTO target}"
 [[ "$PRODUCTION_RPO_TARGET_SECONDS" =~ ^[1-9][0-9]*$ && "$PRODUCTION_RTO_TARGET_SECONDS" =~ ^[1-9][0-9]*$ ]] || { echo "[pitr-test] FAIL: RPO/RTO targets must be positive integers" >&2; exit 1; }
@@ -36,6 +37,9 @@ else
   echo "[pitr-test] source is unavailable; using only retained physical backup and off-host WAL archive"
 fi
 DIR="${PHYSICAL_BACKUP_DIR:-./backups/physical}"
+mkdir -p "$DIR"
+echo "[pitr-test] retrieving encrypted physical base backups from off-host storage"
+eval "$PHYSICAL_BACKUP_FETCH_CMD"
 latest="$(ls -1t "$DIR"/apexerp-physical-*.tar.gz.enc 2>/dev/null | head -n1 || true)"
 [[ -n "$latest" ]] || { echo "[pitr-test] FAIL: no encrypted physical base backup found" >&2; exit 1; }
 checksum="${latest}.sha256"

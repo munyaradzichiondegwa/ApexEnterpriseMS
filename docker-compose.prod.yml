@@ -39,8 +39,6 @@ services:
   runtime-role:
     image: postgres:16-alpine
     restart: "no"
-    depends_on:
-      postgres: { condition: service_healthy }
     environment:
       PGHOST: postgres
       PGPORT: 5432
@@ -97,6 +95,7 @@ services:
       PGDATABASE: apexerp
       BACKUP_DIR: /backups
       PHYSICAL_BACKUP_DIR: /backups/physical
+      PHYSICAL_BACKUP_FETCH_CMD: "${PHYSICAL_BACKUP_FETCH_CMD:?set PHYSICAL_BACKUP_FETCH_CMD to fetch encrypted base backups from off-host storage}"
       BACKUP_PASSPHRASE: "${BACKUP_PASSPHRASE:?set BACKUP_PASSPHRASE}"
       BACKUP_RETENTION_DAYS: "${BACKUP_RETENTION_DAYS:-14}"
       BACKUP_COPY_CMD: "${BACKUP_COPY_CMD:-}"
