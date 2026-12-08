@@ -64,7 +64,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
-      - name: Verify, decrypt and restore
+      - id: restore
+        name: Verify, decrypt and restore
         env:
           BACKUP_PASSPHRASE: ${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
           PGPASSWORD: ci_restore_only_password
