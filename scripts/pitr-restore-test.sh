@@ -8,6 +8,7 @@ done
 : "${PGUSER:?PGUSER is required}" "${PGPASSWORD:?PGPASSWORD is required}"
 : "${PGDATABASE:?PGDATABASE is required}" "${BACKUP_PASSPHRASE:?BACKUP_PASSPHRASE is required}"
 source_available="${PITR_SOURCE_AVAILABLE:-true}"
+recovery_started_epoch="$(date -u +%s)"
 [[ "$source_available" == "true" || "$source_available" == "false" ]] || { echo "[pitr-test] FAIL: PITR_SOURCE_AVAILABLE must be true or false" >&2; exit 1; }
 if [[ "$source_available" == "true" ]]; then : "${PGHOST:?source PGHOST is required}"; fi
 : "${PITR_RESTORE_COMMAND:?PITR_RESTORE_COMMAND must fetch archived WAL using %f and %p}"
@@ -59,7 +60,7 @@ cleanup() {
 }
 trap cleanup EXIT
 # RTO includes checksum verification, decrypt, extraction, WAL replay and promotion.
-start_epoch="$(date -u +%s)"
+start_epoch="$recovery_started_epoch"
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$latest" -out "$work/base.tar.gz"
 tar -xzf "$work/base.tar.gz" -C "$work"
 data="$work/data"
@@ -108,9 +109,9 @@ if [[ -n "${PITR_VERIFY_SQL:-}" ]]; then
 fi
 report="${PITR_REPORT_FILE:-./pitr-recovery-report.json}"
 mkdir -p "$(dirname "$report")"
-jq -n --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg target "$PITR_TARGET_TIME_UTC" --arg replay "$replay_time" \
+jq -n --arg started "$(date -u -d "@$start_epoch" +%Y-%m-%dT%H:%M:%SZ)" --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg target "$PITR_TARGET_TIME_UTC" --arg replay "$replay_time" \
   --arg backup "$(basename "$latest")" --argjson rpo "$measured_rpo" --argjson rto "$measured_rto" --argjson tables "$table_count" '{
-    drillCompletedAtUtc:$completed,targetTimeUtc:$target,lastReplayTimestampUtc:$replay,
+    recoveryStartedAtUtc:$started,drillCompletedAtUtc:$completed,targetTimeUtc:$target,lastReplayTimestampUtc:$replay,
     physicalBaseBackup:$backup,measuredRpoSeconds:$rpo,measuredRtoSeconds:$rto,restoredTableCount:$tables
   }' > "$report"
 echo "[pitr-test] PASS: isolated physical restore reached PITR target; measured RPO=${measured_rpo}s, RTO=${measured_rto}s; report=$report"
