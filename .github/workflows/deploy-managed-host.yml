@@ -1,0 +1,87 @@
+name: Deploy managed Render, Vercel and Neon production
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apexerp-managed-production
+  cancel-in-progress: false
+
+jobs:
+  production:
+    name: Verify acceptance, deploy managed services and smoke-test
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify signed managed-Neon production acceptance
+        env:
+          ASPNETCORE_ENVIRONMENT: Production
+          RLS_ENABLED: "true"
+          PRODUCTION_DATABASE_RECOVERY_MODE: managed_neon
+          JWT_SECRET: \${{ secrets.JWT_SECRET }}
+          FRONTEND_ORIGIN: \${{ secrets.FRONTEND_ORIGIN }}
+          NEXT_PUBLIC_API_URL: \${{ secrets.NEXT_PUBLIC_API_URL }}
+          NEON_DIRECT_DATABASE_URL: \${{ secrets.NEON_DIRECT_DATABASE_URL }}
+          APEXERP_BACKUP_PASSPHRASE: \${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
+          NEON_HISTORY_WINDOW_HOURS: \${{ vars.NEON_HISTORY_WINDOW_HOURS }}
+          PRODUCTION_RPO_TARGET_SECONDS: \${{ vars.PRODUCTION_RPO_TARGET_SECONDS }}
+          PRODUCTION_RTO_TARGET_SECONDS: \${{ vars.PRODUCTION_RTO_TARGET_SECONDS }}
+          PRODUCTION_ENVIRONMENT_ID: \${{ secrets.PRODUCTION_ENVIRONMENT_ID }}
+          PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256: \${{ secrets.PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256 }}
+          PRODUCTION_ACCEPTANCE_BUNDLE_B64: \${{ secrets.PRODUCTION_ACCEPTANCE_BUNDLE_B64 }}
+          PRAZ_EGP_ACCEPTANCE_REQUIRED: \${{ vars.PRAZ_EGP_ACCEPTANCE_REQUIRED }}
+          STATUTORY_IDENTITY_ACCEPTANCE_REQUIRED: \${{ vars.STATUTORY_IDENTITY_ACCEPTANCE_REQUIRED }}
+          QUALIFIED_SIGNATURE_ACCEPTANCE_REQUIRED: \${{ vars.QUALIFIED_SIGNATURE_ACCEPTANCE_REQUIRED }}
+          PERFORMANCE_SECURITY_ACCEPTANCE_REQUIRED: \${{ vars.PERFORMANCE_SECURITY_ACCEPTANCE_REQUIRED }}
+          THIRD_PARTY_DMS_ACCEPTANCE_REQUIRED: \${{ vars.THIRD_PARTY_DMS_ACCEPTANCE_REQUIRED }}
+          NOTIFICATION_DELIVERY_ACCEPTANCE_REQUIRED: \${{ vars.NOTIFICATION_DELIVERY_ACCEPTANCE_REQUIRED }}
+          PAYMENT_DISBURSEMENT_ACCEPTANCE_REQUIRED: \${{ vars.PAYMENT_DISBURSEMENT_ACCEPTANCE_REQUIRED }}
+          AUTHORITATIVE_FX_ACCEPTANCE_REQUIRED: \${{ vars.AUTHORITATIVE_FX_ACCEPTANCE_REQUIRED }}
+          OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED: \${{ vars.OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED }}
+          SECURE_ERASURE_ACCEPTANCE_REQUIRED: \${{ vars.SECURE_ERASURE_ACCEPTANCE_REQUIRED }}
+        run: |
+          set -euo pipefail
+          : "$\{PRODUCTION_ACCEPTANCE_BUNDLE_B64:?Signed production acceptance bundle is required}"
+          work="$RUNNER_TEMP/apexerp-managed-acceptance"
+          install -d -m 700 "$work"
+          printf '%s' "$PRODUCTION_ACCEPTANCE_BUNDLE_B64" | base64 --decode | tar -xz -C "$work"
+          export PROCUREMENT_ACCEPTANCE_MANIFEST="$work/manifest.json"
+          export PROCUREMENT_ACCEPTANCE_SIGNATURE="$work/manifest.sig"
+          export PROCUREMENT_ACCEPTANCE_PUBLIC_KEY="$work/public-key.pem"
+          export PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR="$work/evidence"
+          bash scripts/procurement-deployment-gate.sh
+
+      - name: Trigger Render API deployment
+        env:
+          RENDER_DEPLOY_HOOK_URL: \${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          set -euo pipefail
+          [[ "$RENDER_DEPLOY_HOOK_URL" == https://* ]] || { echo "Render deploy hook is missing or not HTTPS" >&2; exit 1; }
+          curl --fail --silent --show-error --request POST --output /dev/null "$RENDER_DEPLOY_HOOK_URL"
+
+      - name: Trigger Vercel frontend deployment
+        env:
+          VERCEL_DEPLOY_HOOK_URL: \${{ secrets.VERCEL_DEPLOY_HOOK_URL }}
+        run: |
+          set -euo pipefail
+          [[ "$VERCEL_DEPLOY_HOOK_URL" == https://* ]] || { echo "Vercel deploy hook is missing or not HTTPS" >&2; exit 1; }
+          curl --fail --silent --show-error --request POST --output /dev/null "$VERCEL_DEPLOY_HOOK_URL"
+
+      - name: Wait for API and frontend health
+        env:
+          API_HEALTH_URL: \${{ secrets.API_HEALTH_URL }}
+          FRONTEND_HEALTH_URL: \${{ secrets.FRONTEND_HEALTH_URL }}
+        run: |
+          set -euo pipefail
+          for name in API_HEALTH_URL FRONTEND_HEALTH_URL; do
+            value="$\{!name}"
+            [[ "$value" == https://* ]] || { echo "$name must be an HTTPS health endpoint" >&2; exit 1; }
+            curl --fail --silent --show-error --retry 30 --retry-delay 10 --retry-all-errors --retry-max-time 600 --output /dev/null "$value"
+          done
