@@ -154,7 +154,7 @@ namespace ApexERP.Application.Services
                 SupplierId = supplierId,
                 InvoiceDate = invoiceDate,
                 DueDate = invoiceDate.AddDays(supplier.PaymentTermsDays),
-                Currency = normalisedCurrency,
+                Currency = normalisedCurrency ?? throw new InvalidOperationException("A valid AP invoice currency is required."),
                 ExchangeRate = exchangeRate,
                 Subtotal = subtotal,
                 VatAmount = vatTotal,
@@ -498,9 +498,9 @@ namespace ApexERP.Application.Services
 
             foreach (var detail in details)
             {
-                if (detail.InvoiceLineId.HasValue)
+                if (detail.InvoiceLineId is Guid invoiceLineId)
                 {
-                    var sourceLine = invoiceLines.SingleOrDefault(x => x.Id == detail.InvoiceLineId.Value)
+                    var sourceLine = invoiceLines.SingleOrDefault(x => x.Id == invoiceLineId)
                         ?? throw new InvalidOperationException("An AP settlement line must belong to the allocated invoice.");
                     var prior = await _db.SettlementComponentAllocations.Where(x => x.CompanyId == companyId &&
                         x.SettlementKind == "AP" && x.InvoiceLineId == sourceLine.Id).SumAsync(x => (decimal?)x.AmountApplied, ct) ?? 0m;
