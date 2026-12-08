@@ -479,15 +479,15 @@ The procurement work is tracked in [PR #53](https://github.com/munyaradzichionde
 
 The production deployment gate is fail-closed. CI self-tests prove that a complete signed fixture is accepted and that missing provider credentials, disabled RLS and manifest tampering are rejected. This proves gate behaviour only; it is not external acceptance or a production deployment test.
 
-**Latest verification position:** the last complete full-suite run recorded in the PR documentation is [workflow #48015961396](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48015961396): 528 backend/PostgreSQL tests passed; frontend typecheck, tests and production build passed; migration drift, clean install, hardening, least-privilege RLS runtime boot, backup/restore, signed deployment-gate self-tests and RLS rollback passed. That run is historical for the current head and must not be presented as verification of later dependency changes.
+**Latest verification:** GitHub Actions runs [#48032534392](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48032534392) (pull request) and [#48032527229](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48032527229) (push) both completed successfully on head `a78aa3dca21d193494ccbdd1aeb8f583c5e33f86`. Backend/PostgreSQL tests: **528 passed, 0 failed, 0 skipped**. Frontend typecheck, tests, production build, deterministic `npm ci`, lockfile-integrity check and both npm audits passed. Migration drift, clean install, hardening idempotency, least-privilege RLS runtime boot, backup/restore, signed deployment-gate self-tests and RLS rollback also passed.
 
-**Current unresolved engineering item:** frontend dependency remediation is not complete. The CI evidence-artifact path was corrected in workflow commit `1fb4e8c`; the frontend job now captures the resolved dependency tree and separate full-tree/production audit reports. This workflow correction is committed but has not yet been executed on the current head. The manifest was raised to Vitest 4.1.12, Vite 7.3.7, ESLint 9.39.2, PostCSS 8.5.34 and cross-spawn 7.1.2, but the committed lockfile still resolves older versions (including Vitest 2.1.9, Vite 5.4.21, PostCSS 8.4.31 nested under Next.js, and cross-spawn 7.0.6). Lockfile regeneration, audit review and a fresh complete CI run on the resulting exact head are required. Do not treat the temporary CI lockfile-regeneration step as a committed or verified fix.
+**Frontend dependency remediation: completed and verified.** The generated `frontend/package-lock.json` was committed in `d662354b9b26024ea37b70bb0de4fe1b921ce89b`. CI now uses the committed lockfile directly with `npm ci`, verifies that installation leaves it unchanged, and does not mutate dependencies or regenerate the lockfile during verification. The final production and full-tree npm audits both report **zero vulnerabilities**; the resolved dependency tree has no reported problems.
 
 **External acceptance still outstanding:** PRAZ/e-GP, statutory identity/delegation, qualified signatures and revocation, independent performance-security issuer confirmation, third-party DMS, final notification delivery, payment disbursement, authoritative FX, production object-store immutability/version expiry, off-site WAL/PITR and secure-erasure evidence. These require real provider specifications, trust material, credentials and target-environment tests. Internal adapters, manual workarounds and CI fixtures do not close these gates.
 
 The authoritative detailed status is [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md), with the integration placement and acceptance plan in [docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md). The release decision remains **MERGE NOT APPROVED; PRODUCTION DEPLOYMENT BLOCKED**.
 
-The CI workflow now also supports a manual `workflow_dispatch` run, in addition to pull-request and main-branch triggers. This is a trigger capability only: the latest dependency-remediation workflow has not yet run, the lockfile is still unverified, and no new audit or full-suite pass is claimed.
+The CI workflow supports push, pull-request and manual `workflow_dispatch` runs. Dependency verification is now deterministic: it tests the committed lockfile rather than regenerating or silently repairing it. The final CI runs above verify the exact committed lockfile and current stacked implementation.
 
 ---
 
@@ -498,8 +498,8 @@ Not yet done (details and rationale in [docs/AUDIT_REMEDIATION.md](docs/AUDIT_RE
 - Login rate limiting and lockout; production SMS OTP provider integration
 - Month-end close checklist, bank-reconciliation exception workflow with approvals, and three-way-match controls in procurement
 - Production deployment and monitoring of the external tenant lifecycle worker
-- Complete request DTO coverage for remaining endpoints; production RLS activation requires a least-privilege runtime database role
-- React Native mobile apps, predictive analytics and AI-assisted insights, a vendor self-service portal, and an API marketplace
+- Complete request DTO coverage for remaining endpoints; production RLS and least-privilege runtime-role provisioning are implemented and CI-verified, with target-environment activation/acceptance still required
+- React Native mobile apps, predictive analytics and AI-assisted insights, provider-certified supplier/e-GP integrations, and an API marketplace
 
 ---
 
@@ -551,4 +551,4 @@ Munyaradzi holds an MBA and a Bachelor of Accounting (Hons) from Zimbabwe Open U
 
 
 
-**Current PR #53 execution and integration status (8 December 2026):** the head-branch workflow push trigger has been added, but GitHub returned no `push` or `pull_request` workflow run for the latest inspected head. The head is 336 commits ahead and 6 commits behind its stacked base, and GitHub reports it as not mergeable. The frontend lockfile still does not match the dependency manifest. Consequently, historical passing CI is not current-head evidence; merge remains unapproved and production deployment remains blocked. See the readiness tracker for the exact verification boundary and outstanding provider acceptance evidence.
+**Current PR #53 execution and integration status (8 December 2026):** head `a78aa3dca21d193494ccbdd1aeb8f583c5e33f86` is **356 commits ahead and zero behind** stacked base `feature/procurement-file-register-section69-20261206`. GitHub reports the PR as **mergeable and clean**. PR #51 is also caught up and clean against PR #50. The stack has not been retargeted to `main`, and `main` remains unchanged. Internal CI and dependency verification pass; merge approval and production deployment remain blocked by outstanding external-provider acceptance and production-environment DR/retention evidence. See the readiness tracker for the evidence required to close those gates.
