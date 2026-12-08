@@ -25,6 +25,7 @@ need BACKUP_COPY_CMD
 need BACKUP_PRUNE_CMD
 [[ "${BACKUP_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "BACKUP_RETENTION_DAYS must be a positive integer"
 need WAL_ARCHIVE_DESTINATION
+need POSTGRES_WAL_ARCHIVE_COMMAND
 [[ "${WAL_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "WAL_RETENTION_DAYS must be a positive integer"
 need OBJECT_STORE_ENDPOINT
 https OBJECT_STORE_ENDPOINT
