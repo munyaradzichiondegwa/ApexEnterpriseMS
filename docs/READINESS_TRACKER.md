@@ -726,3 +726,12 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - The recovery JSON report now records the target epoch alongside the UTC target and last replay timestamp.
 - Commit: `798c6585a82246b0376c218ed4c6dcc4989c572b`.
 - CI verification for this exact head is pending. Production acceptance still requires an independently witnessed drill using the actual production off-host physical backup and WAL archive.
+
+
+## WAL archive monitoring implementation — 8 December 2026
+
+- Added `scripts/wal-archive-health.sh` to inspect PostgreSQL `pg_stat_archiver` and fail closed unless WAL archiving is enabled, an archive command is configured, the last successful archive is within the configured freshness threshold, no disallowed archive failures exist, and timestamps are not in the future.
+- Added configurable freshness/failure thresholds and an optional machine-readable JSON health report. The probe emits a non-zero exit code for monitoring systems to alert on; it does not expose database credentials in its report.
+- Added shell regression fixtures for healthy status, archive mode disabled, missing archive command, stale archive, failed archive count and future timestamp/clock skew; wired them into GitHub Actions.
+- This verifies monitoring-script behaviour only. It does not prove that production WAL is stored off-host or immutable, nor does it replace the signed production PITR drill and measured RPO/RTO evidence. Production deployment remains blocked until those target-environment controls are accepted. Optional provider integrations remain independently deferred.
+- **Verification:** pending GitHub Actions on the new commit; no pass is claimed until the workflow completes.

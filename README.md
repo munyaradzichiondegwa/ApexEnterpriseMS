@@ -615,3 +615,8 @@ The recovery drill now measures RPO from the declared incident boundary to the l
 ### PITR replay-boundary validation — 8 December 2026
 
 The isolated recovery drill now rejects any replay timestamp later than the requested recovery target or the declared incident boundary. It no longer clamps a negative RPO to zero, which could conceal clock skew or a recovery-target violation. The recovery report records the target epoch. See [docs/OPERATIONS.md](docs/OPERATIONS.md) and [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md). CI for the current implementation head is pending; production acceptance still requires a signed, independently reviewed drill using the actual production backup and WAL archive.
+
+
+### WAL archive monitoring — 8 December 2026
+
+Added a fail-closed PostgreSQL WAL archiver probe for operational monitoring. It checks archive mode/configuration, last successful archive freshness, cumulative archiver failures and clock skew, and can emit a JSON health report. CI regression fixtures cover disabled archiving, missing configuration, stale/future timestamps and archive failures. This is an operational alerting control, not production PITR evidence or proof of off-site/immutable retention.
