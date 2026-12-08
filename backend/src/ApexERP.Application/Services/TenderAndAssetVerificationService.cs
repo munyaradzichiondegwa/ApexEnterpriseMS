@@ -1172,7 +1172,7 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A completed asset-verification batch is immutable; start a new batch for additional scans.");
 
             var tag = scannedTagValue.Trim();
-            await _db.TryAcquireTransactionLockAsync($"asset-verification-scan:{companyId:N}:{batchId:N}:{tag}", ct);
+            await _db.TryAcquireTransactionLockAsync($"asset-verification-batch:{companyId:N}:{batchId:N}", ct);
             if (await _db.AssetVerificationScans.AnyAsync(x =>
                 x.AssetVerificationBatchId == batchId && x.ScannedTagValue == tag, ct))
                 throw new InvalidOperationException("This asset tag has already been recorded in the verification batch.");
@@ -1198,7 +1198,7 @@ namespace ApexERP.Application.Services
         /// <summary>Closes the batch and flags every active, tagged asset that was never scanned as Missing.</summary>
         public async Task<AssetVerificationBatch> CompleteBatchAsync(Guid companyId, Guid batchId, CancellationToken ct = default)
         {
-            await _db.TryAcquireTransactionLockAsync($"asset-verification-complete:{companyId:N}:{batchId:N}", ct);
+            await _db.TryAcquireTransactionLockAsync($"asset-verification-batch:{companyId:N}:{batchId:N}", ct);
             var batch = await _db.AssetVerificationBatches.Include(b => b.Scans)
                 .FirstOrDefaultAsync(b => b.Id == batchId && b.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Verification batch not found.");
