@@ -790,3 +790,19 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - WAL archiver health regressions passed for disabled archiving, missing command, stale archive, archiver failures and clock skew. Backup scheduler regression passed: failed logical/physical backup attempts are retried; the daily marker is persisted only after both succeed; a restarted service does not repeat a completed day's backups. Ops-alert payload, bearer-authentication and HTTPS checks passed.
 - PITR report generation now includes the numeric target epoch required by the signed evidence schema. The previous CI failure caused by the missing report field was corrected and the latest full push and PR workflows pass.
 - **Release boundary unchanged:** PR #53 remains draft/unmerged; main is unchanged. Production deployment remains blocked until the actual production off-host physical backup and WAL archive are used in a source-unavailable PITR drill, measured RPO/RTO meet owner-approved targets, and the resulting evidence is independently signed and accepted. CI fixtures do not satisfy that production requirement. Optional provider integrations remain independently deferred and do not block unrelated core ERP workflows.
+
+
+---
+
+## Managed Neon Free recovery path — 8 December 2026
+
+The user has explicitly selected **Neon Free only**; paid Neon plans and paid backup services are excluded.
+
+- Added `scripts/neon-free-backup.sh`: rejects pooled Neon hostnames, requires SSL, creates a PostgreSQL custom-format logical dump over a direct connection, validates the archive, encrypts it with AES-256-CBC/PBKDF2 and creates a SHA-256 sidecar.
+- Added `scripts/test-neon-free-backup.sh` and wired it into the full build workflow to test direct-host enforcement, encryption, checksum and decryptability.
+- Added `.github/workflows/neon-free-backup.yml`: daily 02:15 UTC and manual execution, encrypted artifact retention for 30 days, and a separate isolated PostGIS/PostgreSQL restore job.
+- Documented the managed Render + Vercel + Neon topology, required GitHub secrets, Free-plan history setting and recovery limitations in README and Operations.
+- This managed-Neon path does not use PostgreSQL server-side WAL archiving or physical `pg_basebackup`; those controls in `docker-compose.prod.yml` are for self-hosted PostgreSQL only. The Free-plan Neon history window is limited to up to 6 hours and must be set above the current 0-hour value. No paid plan is required.
+- **Still required before production recovery acceptance:** configure GitHub Actions secrets `NEON_DIRECT_DATABASE_URL` and `APEXERP_BACKUP_PASSPHRASE`; use a newly rotated database password; execute the real workflow; verify the artifact and isolated restore; record the backup timestamp, actual RPO/RTO and reviewer. GitHub artifact storage is quota-limited and retention is 30 days.
+- The daily independent backup is not continuous PITR. It has a nominal maximum backup age of about 24 hours when the scheduled job succeeds; actual RPO/RTO remain unmeasured until a real restore drill. CI fixtures are not production evidence.
+- **Current release decision:** application CI is green on the current head, but production deployment remains blocked until the real managed-Neon backup/restore evidence and required production approvals are present. Optional external integrations remain deferred and do not block unrelated core ERP operation.
