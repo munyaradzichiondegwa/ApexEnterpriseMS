@@ -624,3 +624,22 @@ The scheduler persists its last attempted UTC backup day on the backup volume to
 
 
 Production backup operations support critical alert delivery through a configured HTTPS webhook. Configure `OPS_ALERT_WEBHOOK_URL` and, where required, `OPS_ALERT_WEBHOOK_TOKEN` in the production secret store. CI verifies the request contract with a mock receiver; a live delivery receipt remains a production acceptance requirement.
+
+
+### Managed Neon Free database recovery — 8 December 2026
+
+ApexERP's current hosted topology uses Vercel for the frontend, Render for the API and Neon for PostgreSQL. The self-hosted Docker Compose WAL-archiving profile is not the database backup mechanism for this managed Neon deployment.
+
+A no-paid-plan backup path is implemented in `.github/workflows/neon-free-backup.yml`:
+
+- Runs daily at 02:15 UTC and can also be started manually.
+- Uses a direct, unpooled Neon connection for `pg_dump`; pooled endpoints are rejected.
+- Encrypts the custom-format PostgreSQL archive with AES-256-CBC/PBKDF2 and uploads the encrypted archive plus SHA-256 sidecar as a GitHub Actions artifact for 30 days.
+- Downloads, checksum-verifies, decrypts and restores the archive into an isolated PostGIS/PostgreSQL service before the workflow passes.
+- CI tests the backup script's direct-host validation, encryption and checksum handling.
+
+Required GitHub Actions secrets are `NEON_DIRECT_DATABASE_URL` and `APEXERP_BACKUP_PASSPHRASE`. Use a newly rotated Neon password; do not reuse any credential previously disclosed in chat. Set the Neon project history window to the Free-plan maximum available (6 hours); the currently reported 0-hour setting disables Neon instant restore/Time Travel.
+
+This is a Free-plan logical-backup and isolated-restore strategy, **not** self-managed WAL archiving or true PITR. The daily backup interval means the independent-backup recovery point can be up to approximately 24 hours old if the scheduled run succeeds; actual RPO must be measured from a real run. GitHub artifact retention is 30 days and subject to the repository's available artifact-storage quota. Do not represent CI fixtures as production recovery evidence.
+
+The deployment gate remains blocked until the two secrets are configured, a real scheduled/manual backup completes, the isolated restore job succeeds against the live backup, and the evidence is reviewed. No paid Neon plan or paid backup service is required by this design.
