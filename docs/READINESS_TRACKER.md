@@ -744,3 +744,6 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - Added a scheduler regression proving two health checks occur over two iterations while logical and physical backups execute once for the UTC day; wired it into CI.
 - Remaining environment action: forward backup-container logs to the production monitoring/alerting platform and configure alert delivery. A successful health probe is not a substitute for off-host WAL-retention evidence or the signed target-production PITR drill.
 - **Verification:** pending GitHub Actions on the updated head.
+
+
+- Follow-up scheduler hardening: the last attempted UTC backup day is persisted on the backup volume, preventing duplicate daily backup launches after a backup-container restart. If the marker cannot be persisted, the scheduler alerts and does not start the backup pair.

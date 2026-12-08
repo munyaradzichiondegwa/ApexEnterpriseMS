@@ -205,3 +205,6 @@ Configure `WAL_ARCHIVE_MAX_AGE_SECONDS` (default 300) and `WAL_ARCHIVE_MAX_FAILU
 
 
 The backup service writes a `[wal-monitor] PASS` line on healthy checks and an `[backup-loop] ALERT` line on a failed check. Forward these container logs to the production alerting system and alert on every `ALERT` or `FAIL` line. The loop continues monitoring after a failed probe; it does not silently mark the production acceptance control as passed.
+
+
+The scheduler persists the last attempted UTC backup date in `BACKUP_LAST_RUN_FILE` (default `/backups/.last-backup-day`, on the persistent backup volume). This prevents a backup-container restart after the scheduled time from launching a second full backup set on the same UTC day. If the marker cannot be persisted, the scheduler logs an alert and does not start the scheduled backup pair.

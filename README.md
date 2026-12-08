@@ -625,3 +625,6 @@ Added a fail-closed PostgreSQL WAL archiver probe for operational monitoring. It
 ### Continuous WAL archiver monitoring — 8 December 2026
 
 The production backup service now runs the WAL archive health probe every 60 seconds independently of the daily logical and physical backup schedule. Non-zero checks are logged as alerts; configurable freshness/failure thresholds are passed through Docker Compose. CI exercises both the health probe's failure conditions and the scheduler's monitoring/once-daily-backup behaviour. Production log forwarding and alert delivery still require environment configuration.
+
+
+The scheduler persists its last attempted UTC backup day on the backup volume to prevent duplicate daily backup runs after a container restart.
