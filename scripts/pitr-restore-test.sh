@@ -121,7 +121,7 @@ measured_rto=$((end_epoch - start_epoch))
 (( measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || { echo "[pitr-test] FAIL: measured RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s" >&2; exit 1; }
 report="${PITR_REPORT_FILE:-./pitr-recovery-report.json}"
 mkdir -p "$(dirname "$report")"
-jq -n --arg started "$recovery_started_utc" --argjson incidentEpoch "$recovery_started_epoch" --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg target "$PITR_TARGET_TIME_UTC" --arg replay "$replay_time" \
+jq -n --arg started "$recovery_started_utc" --argjson incidentEpoch "$recovery_started_epoch" --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg target "$PITR_TARGET_TIME_UTC" --argjson targetEpoch "$TARGET_EPOCH" --arg replay "$replay_time" \
   --arg backup "$(basename "$latest")" --argjson rpo "$measured_rpo" --argjson rto "$measured_rto" --argjson tables "$table_count" '{
     recoveryStartedAtUtc:$started,incidentBoundaryEpoch:$incidentEpoch,drillCompletedAtUtc:$completed,targetTimeUtc:$target,targetEpoch:$targetEpoch,lastReplayTimestampUtc:$replay,
     physicalBaseBackup:$backup,measuredRpoSeconds:$rpo,measuredRtoSeconds:$rto,restoredTableCount:$tables
