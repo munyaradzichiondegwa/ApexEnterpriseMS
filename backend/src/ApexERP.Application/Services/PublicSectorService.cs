@@ -360,13 +360,14 @@ namespace ApexERP.Application.Services
             DateTime statementPeriodStart, DateTime statementPeriodEnd, string statementEntityScope,
             Guid actorId, CancellationToken ct = default)
         {
+            var normalizedSection = statementSection?.Trim();
             if (!Enum.IsDefined(type) ||
-                !new[] { "Revenue", "Expense" }.Contains(statementSection?.Trim(), StringComparer.OrdinalIgnoreCase) ||
+                !new[] { "Revenue", "Expense" }.Contains(normalizedSection, StringComparer.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(description) || string.IsNullOrWhiteSpace(supportingReference))
                 throw new InvalidOperationException("Automatic reconciliation requires a supported reconciliation type, Revenue or Expense section, description and supporting reference.");
 
             var section = new[] { "Revenue", "Expense" }.Single(x =>
-                string.Equals(x, statementSection.Trim(), StringComparison.OrdinalIgnoreCase));
+                string.Equals(x, normalizedSection, StringComparison.OrdinalIgnoreCase));
             return await _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync(
