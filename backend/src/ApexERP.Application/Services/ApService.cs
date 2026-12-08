@@ -154,7 +154,7 @@ namespace ApexERP.Application.Services
                 SupplierId = supplierId,
                 InvoiceDate = invoiceDate,
                 DueDate = invoiceDate.AddDays(supplier.PaymentTermsDays),
-                Currency = currency,
+                Currency = normalisedCurrency,
                 ExchangeRate = exchangeRate,
                 Subtotal = subtotal,
                 VatAmount = vatTotal,
@@ -509,7 +509,9 @@ namespace ApexERP.Application.Services
                 }
                 else
                 {
-                    var tax = taxComponents.SingleOrDefault(x => x.Id == detail.TaxComponentId.Value)
+                    var taxComponentId = detail.TaxComponentId
+                        ?? throw new InvalidOperationException("An AP settlement tax component identifier is required.");
+                    var tax = taxComponents.SingleOrDefault(x => x.Id == taxComponentId)
                         ?? throw new InvalidOperationException("An AP settlement tax component must belong to the allocated invoice.");
                     if (tax.TaxType != TaxType.VAT)
                         throw new InvalidOperationException("WHT is not supplier cash. WHT settlement to the tax authority must be captured from its own bank/payment evidence.");
