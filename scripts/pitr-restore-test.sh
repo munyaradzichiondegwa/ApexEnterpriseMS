@@ -12,12 +12,14 @@ done
 : "${PRODUCTION_RPO_TARGET_SECONDS:?set the approved RPO target}" "${PRODUCTION_RTO_TARGET_SECONDS:?set the approved RTO target}"
 [[ "$PRODUCTION_RPO_TARGET_SECONDS" =~ ^[1-9][0-9]*$ && "$PRODUCTION_RTO_TARGET_SECONDS" =~ ^[1-9][0-9]*$ ]] || { echo "[pitr-test] FAIL: RPO/RTO targets must be positive integers" >&2; exit 1; }
 [[ "$PITR_TARGET_TIME_UTC" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "[pitr-test] FAIL: target must be ISO-8601 UTC ending in Z" >&2; exit 1; }
+[[ "$(date -u -d "$PITR_TARGET_TIME_UTC" +%Y-%m-%dT%H:%M:%SZ)" == "$PITR_TARGET_TIME_UTC" ]] || { echo "[pitr-test] FAIL: target is not a valid UTC calendar timestamp" >&2; exit 1; }
 TARGET_EPOCH="$(date -u -d "$PITR_TARGET_TIME_UTC" +%s)"
 NOW_EPOCH="$(date -u +%s)"
 (( TARGET_EPOCH < NOW_EPOCH )) || { echo "[pitr-test] FAIL: recovery target must be in the past" >&2; exit 1; }
 # Force the active source WAL segment to archive before the isolated restore starts.
 wal_to_archive="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "$PGDATABASE" -Atqc 'SELECT pg_walfile_name(pg_switch_wal() - 1)')"
 wait_seconds="${PITR_ARCHIVE_WAIT_SECONDS:-120}"
+[[ "$wait_seconds" =~ ^[1-9][0-9]*$ ]] || { echo "[pitr-test] FAIL: PITR_ARCHIVE_WAIT_SECONDS must be positive" >&2; exit 1; }
 archived=false
 for _ in $(seq 1 "$wait_seconds"); do
   last_archived="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "$PGDATABASE" -Atqc "SELECT coalesce(last_archived_wal,'') FROM pg_stat_archiver")"
@@ -34,6 +36,8 @@ checksum="${latest}.sha256"
 work="$(mktemp -d)"
 port="${PITR_RESTORE_PORT:-55439}"
 timeout="${PITR_START_TIMEOUT_SECONDS:-900}"
+[[ "$port" =~ ^[1-9][0-9]{3,4}$ && "$port" -le 65535 ]] || { echo "[pitr-test] FAIL: PITR_RESTORE_PORT must be 1000-65535" >&2; exit 1; }
+[[ "$timeout" =~ ^[1-9][0-9]*$ ]] || { echo "[pitr-test] FAIL: PITR_START_TIMEOUT_SECONDS must be positive" >&2; exit 1; }
 started=0
 cleanup() {
   if [[ -d "$work/data" ]] && su-exec postgres pg_ctl -D "$work/data" status >/dev/null 2>&1; then
@@ -42,6 +46,8 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
+# RTO includes checksum verification, decrypt, extraction, WAL replay and promotion.
+start_epoch="$(date -u +%s)"
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$latest" -out "$work/base.tar.gz"
 tar -xzf "$work/base.tar.gz" -C "$work"
 data="$work/data"
@@ -49,6 +55,7 @@ data="$work/data"
 backup_start="$(sed -n 's/^START TIME: //p' "$data/backup_label" | head -n1)"
 backup_epoch="$(date -u -d "$backup_start" +%s)"
 (( TARGET_EPOCH > backup_epoch )) || { echo "[pitr-test] FAIL: recovery target predates the physical base backup" >&2; exit 1; }
+[[ "$PITR_RESTORE_COMMAND" == *"%f"* && "$PITR_RESTORE_COMMAND" == *"%p"* ]] || { echo "[pitr-test] FAIL: PITR_RESTORE_COMMAND must contain PostgreSQL %f and %p placeholders" >&2; exit 1; }
 [[ "$PITR_RESTORE_COMMAND" != *"'"* ]] || { echo "[pitr-test] FAIL: PITR_RESTORE_COMMAND must not contain single quotes" >&2; exit 1; }
 escaped_restore="$PITR_RESTORE_COMMAND"
 {
@@ -60,7 +67,6 @@ escaped_restore="$PITR_RESTORE_COMMAND"
 touch "$data/recovery.signal"
 mkdir -p "$work/socket"
 chown -R postgres:postgres "$work"
-start_epoch="$(date -u +%s)"
 su-exec postgres pg_ctl -D "$data" -o "-p $port -h 127.0.0.1 -c listen_addresses=127.0.0.1 -c unix_socket_directories=$work/socket -c archive_mode=off" -l "$work/postgres.log" start -w -t "$timeout"
 started=1
 for _ in $(seq 1 "$timeout"); do
