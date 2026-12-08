@@ -122,6 +122,18 @@ jobs:
             sleep 3
           done
           cat /tmp/api.log; exit 1
+      - name: Physical PostgreSQL base-backup capture
+        run: |
+          docker run --rm --network host \\
+            -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \\
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=apexerp \\
+            -e PGPASSWORD=ci_only_password -e PHYSICAL_BACKUP_DIR=/tmp/physical-backups \\
+            -e BACKUP_PASSPHRASE=ci-physical-backup-pass -e BACKUP_RETENTION_DAYS=14 \\
+            -e 'BACKUP_COPY_CMD=printf "%s\\\\n" {} >> /tmp/physical-offsite-copies' \\
+            -e 'BACKUP_PRUNE_CMD=printf "%s\\\\n" {} > /tmp/physical-offsite-prune-days' \\
+            postgres:16-alpine sh -c 'apk add --no-cache bash openssl coreutils >/dev/null && bash scripts/physical-backup.sh && [ "$(wc -l < /tmp/physical-offsite-copies)" -eq 2 ] && grep -q ".tar.gz.enc" /tmp/physical-offsite-copies && grep -q ".sha256" /tmp/physical-offsite-copies && [ "$(cat /tmp/physical-offsite-prune-days)" = 14 ]'
+      - name: Validate physical backup and PITR script syntax
+        run: bash -n scripts/physical-backup.sh scripts/pitr-restore-test.sh scripts/backup-loop.sh
       - name: Backup and restore round-trip
         run: |
           docker run --rm --network host \

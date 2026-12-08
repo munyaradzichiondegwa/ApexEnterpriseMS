@@ -8,5 +8,6 @@ while true; do
   [ "$target" -le "$now" ] && target=$(date -d "tomorrow $AT" +%s)
   echo "[backup-loop] next backup at $(date -d "@$target" -u '+%F %T') UTC"
   sleep $((target - now))
-  bash /scripts/backup.sh || echo "[backup-loop] BACKUP FAILED"
+  bash /scripts/backup.sh || echo "[backup-loop] LOGICAL BACKUP FAILED"
+  bash /scripts/physical-backup.sh || echo "[backup-loop] PHYSICAL BASE BACKUP FAILED"
 done

@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Isolated point-in-time restore drill from a physical base backup plus archived WAL.
+# This script never connects to or modifies the source database except to request a WAL switch.
+set -euo pipefail
+for tool in psql pg_ctl pg_isready openssl sha256sum tar jq date su-exec; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "[pitr-test] FAIL: missing $tool" >&2; exit 1; }
+done
+: "${PGHOST:?source PGHOST is required}" "${PGUSER:?PGUSER is required}" "${PGPASSWORD:?PGPASSWORD is required}"
+: "${PGDATABASE:?PGDATABASE is required}" "${BACKUP_PASSPHRASE:?BACKUP_PASSPHRASE is required}"
+: "${PITR_RESTORE_COMMAND:?PITR_RESTORE_COMMAND must fetch archived WAL using %f and %p}"
+: "${PITR_TARGET_TIME_UTC:?set PITR_TARGET_TIME_UTC to an explicit UTC recovery target}"
+: "${PRODUCTION_RPO_TARGET_SECONDS:?set the approved RPO target}" "${PRODUCTION_RTO_TARGET_SECONDS:?set the approved RTO target}"
+[[ "$PRODUCTION_RPO_TARGET_SECONDS" =~ ^[1-9][0-9]*$ && "$PRODUCTION_RTO_TARGET_SECONDS" =~ ^[1-9][0-9]*$ ]] || { echo "[pitr-test] FAIL: RPO/RTO targets must be positive integers" >&2; exit 1; }
+[[ "$PITR_TARGET_TIME_UTC" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "[pitr-test] FAIL: target must be ISO-8601 UTC ending in Z" >&2; exit 1; }
+TARGET_EPOCH="$(date -u -d "$PITR_TARGET_TIME_UTC" +%s)"
+NOW_EPOCH="$(date -u +%s)"
+(( TARGET_EPOCH < NOW_EPOCH )) || { echo "[pitr-test] FAIL: recovery target must be in the past" >&2; exit 1; }
+DIR="${PHYSICAL_BACKUP_DIR:-./backups/physical}"
+latest="$(find "$DIR" -maxdepth 1 -type f -name 'apexerp-physical-*.tar.gz.enc' -printf '%T@ %p\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
+[[ -n "$latest" ]] || { echo "[pitr-test] FAIL: no encrypted physical base backup found" >&2; exit 1; }
+checksum="${latest}.sha256"
+[[ -f "$checksum" ]] || { echo "[pitr-test] FAIL: physical backup checksum sidecar missing" >&2; exit 1; }
+( cd "$(dirname "$latest")" && sha256sum --check --status "$(basename "$checksum")" ) || { echo "[pitr-test] FAIL: physical backup checksum mismatch" >&2; exit 1; }
+work="$(mktemp -d)"
+port="${PITR_RESTORE_PORT:-55439}"
+timeout="${PITR_START_TIMEOUT_SECONDS:-900}"
+started=0
+cleanup() {
+  if [[ "$started" == "1" ]]; then su-exec postgres pg_ctl -D "$work/data" stop -m immediate >/dev/null 2>&1 || true; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$latest" -out "$work/base.tar.gz"
+tar -xzf "$work/base.tar.gz" -C "$work"
+data="$work/data"
+[[ -s "$data/backup_label" ]] || { echo "[pitr-test] FAIL: base backup label is missing" >&2; exit 1; }
+backup_start="$(sed -n 's/^START TIME: //p' "$data/backup_label" | head -n1)"
+backup_epoch="$(date -u -d "$backup_start" +%s)"
+(( TARGET_EPOCH > backup_epoch )) || { echo "[pitr-test] FAIL: recovery target predates the physical base backup" >&2; exit 1; }
+escaped_restore="${PITR_RESTORE_COMMAND//\'/\'\'}"
+{
+  printf "restore_command = '%s'\n" "$escaped_restore"
+  printf "recovery_target_time = '%s'\n" "$PITR_TARGET_TIME_UTC"
+  printf "recovery_target_action = 'promote'\n"
+  printf "recovery_target_inclusive = 'true'\n"
+} >> "$data/postgresql.auto.conf"
+touch "$data/recovery.signal"
+mkdir -p "$work/socket"
+chown -R postgres:postgres "$work"
+start_epoch="$(date -u +%s)"
+su-exec postgres pg_ctl -D "$data" -o "-p $port -h 127.0.0.1 -c listen_addresses=127.0.0.1 -c unix_socket_directories=$work/socket -c archive_mode=off" -l "$work/postgres.log" start -w -t "$timeout"
+started=1
+for _ in $(seq 1 "$timeout"); do
+  recovering="$(PGPASSWORD="$PGPASSWORD" psql -h 127.0.0.1 -p "$port" -U "$PGUSER" -d "$PGDATABASE" -Atqc 'SELECT pg_is_in_recovery()' 2>/dev/null || true)"
+  [[ "$recovering" == "f" ]] && break
+  sleep 1
+done
+[[ "$recovering" == "f" ]] || { cat "$work/postgres.log" >&2; echo "[pitr-test] FAIL: restore did not reach the target and promote" >&2; exit 1; }
+end_epoch="$(date -u +%s)"
+measured_rto=$((end_epoch - start_epoch))
+replay_time="$(PGPASSWORD="$PGPASSWORD" psql -h 127.0.0.1 -p "$port" -U "$PGUSER" -d "$PGDATABASE" -Atqc 'SELECT pg_last_xact_replay_timestamp()' | tr -d '\r')"
+[[ -n "$replay_time" && "$replay_time" != " " ]] || { echo "[pitr-test] FAIL: PostgreSQL did not expose a replay timestamp; RPO cannot be measured" >&2; exit 1; }
+replay_epoch="$(date -u -d "$replay_time" +%s)"
+measured_rpo=$((end_epoch - replay_epoch))
+(( measured_rpo >= 0 && measured_rpo <= PRODUCTION_RPO_TARGET_SECONDS )) || { echo "[pitr-test] FAIL: measured RPO ${measured_rpo}s exceeds target ${PRODUCTION_RPO_TARGET_SECONDS}s" >&2; exit 1; }
+(( measured_rto >= 0 && measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || { echo "[pitr-test] FAIL: measured RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s" >&2; exit 1; }
+table_count="$(PGPASSWORD="$PGPASSWORD" psql -h 127.0.0.1 -p "$port" -U "$PGUSER" -d "$PGDATABASE" -Atqc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'")"
+[[ "$table_count" =~ ^[1-9][0-9]*$ ]] || { echo "[pitr-test] FAIL: restored database has no public tables" >&2; exit 1; }
+report="${PITR_REPORT_FILE:-./pitr-recovery-report.json}"
+mkdir -p "$(dirname "$report")"
+jq -n --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg target "$PITR_TARGET_TIME_UTC" --arg replay "$replay_time" \
+  --arg backup "$(basename "$latest")" --argjson rpo "$measured_rpo" --argjson rto "$measured_rto" --argjson tables "$table_count" '{
+    drillCompletedAtUtc:$completed,targetTimeUtc:$target,lastReplayTimestampUtc:$replay,
+    physicalBaseBackup:$backup,measuredRpoSeconds:$rpo,measuredRtoSeconds:$rto,restoredTableCount:$tables
+  }' > "$report"
+echo "[pitr-test] PASS: isolated physical restore reached PITR target; measured RPO=${measured_rpo}s, RTO=${measured_rto}s; report=$report"

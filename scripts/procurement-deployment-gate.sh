@@ -33,6 +33,7 @@ need BACKUP_PRUNE_CMD
 [[ "${BACKUP_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "BACKUP_RETENTION_DAYS must be a positive integer"
 need WAL_ARCHIVE_DESTINATION
 need POSTGRES_WAL_ARCHIVE_COMMAND
+need POSTGRES_WAL_RESTORE_COMMAND
 [[ "${WAL_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "WAL_RETENTION_DAYS must be a positive integer"
 for n in PRODUCTION_RPO_TARGET_SECONDS PRODUCTION_RTO_TARGET_SECONDS; do
   need "$n"

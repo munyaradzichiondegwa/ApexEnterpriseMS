@@ -15,6 +15,7 @@ services:
     environment:
       WAL_ARCHIVE_DESTINATION: "${WAL_ARCHIVE_DESTINATION:?set WAL_ARCHIVE_DESTINATION}"
       WAL_RETENTION_DAYS: "${WAL_RETENTION_DAYS:?set WAL_RETENTION_DAYS}"
+      POSTGRES_WAL_RESTORE_COMMAND: "${POSTGRES_WAL_RESTORE_COMMAND:?set POSTGRES_WAL_RESTORE_COMMAND to the tested off-host WAL fetch command}"
     command:
       - postgres
       - -c
@@ -25,6 +26,8 @@ services:
       - archive_timeout=300
       - -c
       - archive_command=${POSTGRES_WAL_ARCHIVE_COMMAND:?set POSTGRES_WAL_ARCHIVE_COMMAND to a tested off-host WAL archive command}
+      - -c
+      - restore_command=${POSTGRES_WAL_RESTORE_COMMAND:?set POSTGRES_WAL_RESTORE_COMMAND to a tested off-host WAL restore command}
     logging: *logging
     deploy: { resources: { limits: { memory: 2g } } }
     shm_size: 256mb
