@@ -604,6 +604,10 @@ namespace ApexERP.Tests
             var committeeLifecycle = new ProcurementLifecycleService(ctx, new ZimbabweProcurementCalendarService(ctx),
                 procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() },
                 procurementAuthorityVerifiers: new[] { new TestProcurementAuthorityEvidenceVerifier() });
+            // Use the same configured storage verifier for award-gate reads; the verifier is
+            // required to re-fetch the accepted report bytes after attestation.
+            service = new TenderService(ctx, new ApprovalChainService(ctx),
+                procurementLifecycle: committeeLifecycle);
             await Assert.ThrowsAsync<InvalidOperationException>(() => service.BeginEvaluationAsync(companyId, tenderId));
             var committeeAppointmentDate = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
             var committeeMembers = new[]
@@ -987,10 +991,16 @@ namespace ApexERP.Tests
             // tender lock must make simultaneous submissions converge on one live workflow.
             await using var concurrentContextA = db.NewContext(companyId, submitterId);
             await using var concurrentContextB = db.NewContext(companyId, submitterId);
+            var concurrentLifecycleA = new ProcurementLifecycleService(concurrentContextA,
+                new ZimbabweProcurementCalendarService(concurrentContextA),
+                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() });
+            var concurrentLifecycleB = new ProcurementLifecycleService(concurrentContextB,
+                new ZimbabweProcurementCalendarService(concurrentContextB),
+                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() });
             var concurrentServiceA = new TenderService(concurrentContextA,
-                new ApprovalChainService(concurrentContextA));
+                new ApprovalChainService(concurrentContextA), procurementLifecycle: concurrentLifecycleA);
             var concurrentServiceB = new TenderService(concurrentContextB,
-                new ApprovalChainService(concurrentContextB));
+                new ApprovalChainService(concurrentContextB), procurementLifecycle: concurrentLifecycleB);
             var concurrentRequests = await Task.WhenAll(
                 concurrentServiceA.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId),
                 concurrentServiceB.SubmitAwardForApprovalAsync(companyId, tenderId, vendorId, submitterId));
