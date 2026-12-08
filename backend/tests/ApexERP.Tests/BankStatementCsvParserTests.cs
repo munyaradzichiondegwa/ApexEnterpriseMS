@@ -125,6 +125,30 @@ public sealed class BankStatementCsvParserTests
     }
 
     [Fact]
+    public void Parse_AcceptsIsoTimestampWithFractionalSeconds()
+    {
+        var csv = Header + "\\n" +
+            "txn-001,2026-12-15T10:00:00.125Z,Debit,REF-001,10,0,USD";
+
+        var result = Parse(csv, debits: 10m, credits: 0m, opening: 100m, closing: 90m);
+
+        Assert.Equal(new DateTime(2026, 12, 15, 10, 0, 0, 125, DateTimeKind.Utc),
+            result.Transactions.Single().TransactionDate);
+    }
+
+    [Fact]
+    public void Parse_RejectsLocaleStyleDateEvenWhenItContainsTimezone()
+    {
+        var csv = Header + "\\n" +
+            "txn-001,Dec 15 2026T10:00:00Z,Debit,REF-001,10,0,USD";
+
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            Parse(csv, debits: 10m, credits: 0m, opening: 100m, closing: 90m));
+
+        Assert.Contains("ISO-8601 transaction timestamp", error.Message);
+    }
+
+    [Fact]
     public void Parse_RejectsControlTotalMismatch()
     {
         var csv = Header + "\n" +

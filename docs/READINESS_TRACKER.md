@@ -677,3 +677,10 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - Added regression tests for timezone-less rejection, valid non-UTC offset normalization and invalid +14:30 rejection. No schema migration or third-party bank integration is required.
 - Code head: `7e0143574e01462650639abbd56a475f0b81963e`. The previous exact-head run `#48045980742` passed 528 backend/PostgreSQL tests, frontend build/typecheck/tests, zero npm audit findings, migration drift/clean install, RLS runtime boot and deployment-gate tests. That run predates this timestamp change and does **not** verify the new tests.
 - No Actions run is currently associated with the timestamp-hardening head. The new parser tests remain **pending execution**; do not treat this change as CI-verified until a full run on this exact or later code head passes.
+
+
+## Bank-statement timestamp strictness — 8 December 2026
+
+- The first-party CSV importer now parses transaction timestamps using an explicit ISO-8601 allowlist (seconds with optional fractional seconds and a mandatory UTC designator or numeric offset). Locale-style dates are rejected even if they contain a timezone marker; accepted offsets are normalized to UTC before period validation and fingerprinting.
+- Added regression coverage for fractional-second acceptance and locale-style date rejection, alongside the existing missing-offset, offset-normalization and out-of-range-offset tests.
+- This is an internal import-integrity control; it requires no bank API, provider credentials or schema migration. Verification is recorded against the exact CI head below only after the workflow completes.

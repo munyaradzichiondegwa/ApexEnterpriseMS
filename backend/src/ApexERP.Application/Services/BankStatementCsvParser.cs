@@ -86,10 +86,17 @@ public static class BankStatementCsvParser
             if (!externalIds.Add(externalId))
                 throw new InvalidOperationException($"CSV line {lineNumber} repeats external transaction identifier '{externalId}'.");
             var transactionDateText = row[1].Trim();
-            if ((!transactionDateText.Contains('T') && !transactionDateText.Contains('t')) ||
-                !HasExplicitUtcOffset(transactionDateText) ||
-                !DateTimeOffset.TryParse(transactionDateText, CultureInfo.InvariantCulture,
-                    DateTimeStyles.None, out var transactionDate))
+            var normalizedTimestamp = transactionDateText.EndsWith('Z') || transactionDateText.EndsWith('z')
+                ? transactionDateText[..^1] + "+00:00"
+                : transactionDateText;
+            string[] isoTimestampFormats =
+            [
+                "yyyy-MM-dd'T'HH:mm:sszzz",
+                "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz"
+            ];
+            if (!HasExplicitUtcOffset(transactionDateText) ||
+                !DateTimeOffset.TryParseExact(normalizedTimestamp, isoTimestampFormats,
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var transactionDate))
                 throw new InvalidOperationException($"CSV line {lineNumber} must use an ISO-8601 transaction timestamp with an explicit UTC offset.");
             var date = transactionDate.UtcDateTime;
             if (date < periodStart || date >= periodEnd)
