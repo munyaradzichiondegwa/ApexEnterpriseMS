@@ -565,3 +565,11 @@ The production procurement gate now expects a signed schema-v2 acceptance manife
 ### Signed acceptance evidence v2 — verification
 
 PR #53 head `01e85770952eb805df8cb00abb3c02e71f5cb4ed` passed pull-request workflow [#48039149571](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48039149571): **528 backend/PostgreSQL tests passed, 0 failed, 0 skipped**; frontend deterministic install, lockfile integrity, typecheck, tests, production build and both npm audits passed; migration drift, clean install, RLS runtime-role boot, backup/restore and the expanded signed-evidence v2 gate tests passed. Synthetic fixtures validate verifier behaviour only. External provider acceptance and production DR/retention evidence remain outstanding; PR #53 remains draft and production deployment remains blocked.
+
+
+### Core ERP deployment without third-party integrations
+
+ApexERP is designed to operate as a functional core ERP while external provider integrations are introduced incrementally. PRAZ/e-GP, statutory identity, qualified signatures, performance-security issuer checks, third-party DMS, notification delivery, payment disbursement, authoritative FX, object-store retention and secure-erasure verification are independently configurable capabilities, not universal startup requirements. Their switches default to `false`; enabling one requires its provider configuration and signed acceptance evidence. See [Operations — core ERP production gate](docs/OPERATIONS.md#3b-core-erp-production-gate-and-optional-external-integrations) and the [external integration blueprint](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md).
+
+When a connector is deferred, ApexERP uses its documented first-party/manual interim workflow and does not claim external publication, identity verification, qualified signature, issuer confirmation, notification delivery, payment settlement, provider immutability or physical erasure. A legally/contractually dependent action remains blocked even while unrelated ERP functionality continues. Core production security, encrypted backups, WAL retention and a real recovery drill remain separate operational requirements.
+
