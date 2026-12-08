@@ -52,6 +52,74 @@ namespace ApexERP.Tests
             };
         }
         [PostgresFact]
+        public async Task Asset_verification_scans_are_company_scoped_unique_and_immutable_after_completion()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyA = Guid.NewGuid();
+            var companyB = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyA, Guid.NewGuid()))
+            {
+                seed.Companies.AddRange(
+                    new Company { Id = companyA, Name = "Asset Verification A", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                    new Company { Id = companyB, Name = "Asset Verification B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+                await seed.SaveChangesAsync();
+            }
+
+            Guid batchAId;
+            Guid batchBId;
+            await using (var contextA = db.NewContext(companyA, Guid.NewGuid()))
+            {
+                var serviceA = new AssetVerificationService(contextA);
+                var batchA = await serviceA.StartBatchAsync(companyA, "HQ", Guid.NewGuid());
+                batchAId = batchA.Id;
+            }
+            await using (var contextB = db.NewContext(companyB, Guid.NewGuid()))
+            {
+                var serviceB = new AssetVerificationService(contextB);
+                var batchB = await serviceB.StartBatchAsync(companyB, "Branch", Guid.NewGuid());
+                batchBId = batchB.Id;
+            }
+
+            await using (var contextA = db.NewContext(companyA, Guid.NewGuid()))
+            {
+                var serviceA = new AssetVerificationService(contextA);
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    serviceA.RecordScanAsync(companyA, batchBId, "TAG-CROSS-COMPANY", null));
+
+                var scan = await serviceA.RecordScanAsync(companyA, batchAId, "  UNREGISTERED-TAG-01  ", "Observed at reception");
+                Assert.Equal("UNREGISTERED-TAG-01", scan.ScannedTagValue);
+                Assert.Null(scan.FixedAssetId);
+                Assert.Equal(AssetVerificationResult.Found, scan.Result);
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    serviceA.RecordScanAsync(companyA, batchAId, "UNREGISTERED-TAG-01", null));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    serviceA.RecordScanAsync(companyA, batchAId, new string('X', 257), null));
+
+                var completed = await serviceA.CompleteBatchAsync(companyA, batchAId);
+                Assert.True(completed.IsComplete);
+                Assert.Single(completed.Scans);
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    serviceA.RecordScanAsync(companyA, batchAId, "TAG-AFTER-CLOSE", null));
+
+                var replay = await serviceA.CompleteBatchAsync(companyA, batchAId);
+                Assert.True(replay.IsComplete);
+                Assert.Single(replay.Scans);
+            }
+
+            await using (var verify = db.NewContext(companyA, Guid.NewGuid()))
+            {
+                var persisted = await verify.AssetVerificationBatches
+                    .Include(x => x.Scans).SingleAsync(x => x.Id == batchAId);
+                Assert.True(persisted.IsComplete);
+                Assert.Single(persisted.Scans);
+                Assert.DoesNotContain(await verify.AssetVerificationScans.ToListAsync(),
+                    x => x.AssetVerificationBatchId == batchBId);
+            }
+        }
+
+        [PostgresFact]
         public async Task Fund_hierarchy_enforces_vote_program_subprogram_and_financial_year()
         {
             await using var db = await TestDb.CreateAsync();
