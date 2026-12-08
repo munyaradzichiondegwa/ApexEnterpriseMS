@@ -605,3 +605,17 @@ The README and this tracker were reconciled after the successful runs above. Thi
 - Extended CI negative tests for missing secrets, disabled RLS, altered evidence bytes, missing evidence files, wrong production environment and expired evidence.
 - CI fixtures are synthetic verifier tests only. No external provider acceptance, production object-store/WAL retention, PITR or secure-erasure result is claimed by this change.
 - **Verification pending:** fresh GitHub Actions run on the resulting PR #53 head. Merge remains not approved; production deployment remains blocked until real external and target-environment evidence is independently accepted.
+
+
+## Signed acceptance evidence v2 — CI verification result — 8 December 2026
+
+- Tested PR #53 head: `01e85770952eb805df8cb00abb3c02e71f5cb4ed`.
+- Pull-request workflow [#48039149571](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48039149571) completed successfully; all three jobs passed.
+- Backend build and PostgreSQL integration tests: **528 passed, 0 failed, 0 skipped**.
+- Frontend: deterministic `npm ci`, committed-lockfile immutability, typecheck, Vitest suite, production build, production dependency audit and full-tree dependency audit all passed.
+- Database/deployment: EF model/migration drift check, clean PostgreSQL migration installation, hardening idempotency, least-privilege runtime-role provisioning, API boot under RLS/non-owner role, backup/restore round-trip, restore-input negative tests, acceptance-manifest v2 positive/negative tests and RLS rollback all passed.
+- The new gate self-test confirmed rejection of missing provider credentials, disabled RLS, altered/missing evidence files, wrong production environment and expired evidence. Its successful fixture is synthetic and does not represent external acceptance.
+- The separate push workflow [#48039136548](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48039136548) was still completing its backend job at the time of this tracker update; the PR-required run above is fully green.
+- Compiler warnings remain non-blocking: EF Core obsolete check-constraint configuration and nullable-reference warnings in existing service/controller code. These are not test failures and should be handled in a separate warning-remediation batch.
+
+**Release decision unchanged:** PR remains draft/unmerged; merge is not approved and production deployment remains blocked pending real external provider acceptance and production object-store/WAL/PITR/RPO/RTO/secure-erasure evidence.
