@@ -84,7 +84,7 @@ public sealed class ProcurementMethodCatalogueIntegrationTests
             1, 25, "PRAZ-SBD-GOODS", "2026.1",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "S.I. 5 of 2018 regulation 19(1)", "EVIDENCE/PRAZ-SBD-GOODS",
-            today.AddDays(-1), null, "Approved", actor, DateTime.UtcNow,
+            new DateOnly(2026, 1, 1), null, "Approved", actor, DateTime.UtcNow,
             Guid.NewGuid(), DateTime.UtcNow, "catalogue-gate-seed");
         await using (var seed = db.NewContext(null))
         {
