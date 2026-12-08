@@ -3,6 +3,11 @@ name: build
 permissions:
   contents: read
 
+# Cancel superseded builds so the latest PR head gets runner capacity.
+concurrency:
+  group: apexerp-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 # Avoid a backlog of duplicate push/PR builds; always validate the newest head.
 concurrency:
   group: apexerp-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -166,7 +171,7 @@ jobs:
         run: |
           for script in scripts/deploy.sh scripts/physical-backup.sh scripts/pitr-restore-test.sh scripts/backup-loop.sh scripts/wal-archive-health.sh scripts/test-wal-archive-health.sh scripts/test-backup-loop.sh; do bash -n "$script"; done
       - name: WAL archiver health-monitor regressions
-        run: bash scripts/test-wal-archive-health.sh && bash scripts/test-backup-loop.sh && bash scripts/test-ops-alert.sh
+        run: bash scripts/test-wal-archive-health.sh && bash scripts/test-backup-loop.sh && bash scripts/test-ops-alert.sh && bash scripts/test-ops-alert.sh
       - name: Backup and restore round-trip
         run: |
           docker run --rm --network host \
