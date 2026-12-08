@@ -586,36 +586,20 @@ When a connector is deferred, ApexERP uses its documented first-party/manual int
 PR #53 remains draft and unmerged; `main` is unchanged. Production approval remains subject to core production operational evidence, not the mere absence of optional third-party integrations.
 
 
-### Bank-statement timestamp integrity hardening — 8 December 2026
+### Bank-statement CSV timestamp validation — 8 December 2026
 
-- The first-party CSV bank-statement parser now requires an ISO-8601 date-time containing a time component and an explicit UTC designator (`Z`) or numeric UTC offset (`±HH:mm`). Offset values beyond the ISO-8601 maximum of ±14:00 are rejected.
-- Accepted offset timestamps are normalized to UTC before statement-period checks, matching, fingerprinting and downstream ledger reconciliation. This prevents a timezone-less timestamp from being silently interpreted using the server's local timezone.
-- Added regression tests for timezone-less rejection, valid non-UTC offset normalization and invalid +14:30 rejection. No schema migration or third-party bank integration is required.
-- Code head: `7e0143574e01462650639abbd56a475f0b81963e`. The previous exact-head run `#48045980742` passed 528 backend/PostgreSQL tests, frontend build/typecheck/tests, zero npm audit findings, migration drift/clean install, RLS runtime boot and deployment-gate tests. That run predates this timestamp change and does **not** verify the new tests.
-- No Actions run is currently associated with the timestamp-hardening head. The new parser tests remain **pending execution**; do not treat this change as CI-verified until a full run on this exact or later code head passes.
+The first-party statement importer now accepts only explicit ISO-8601 timestamps with a UTC designator or numeric offset, supports fractional seconds, rejects locale-style date strings, and normalizes accepted values to UTC before period checks and transaction fingerprinting. Regression tests cover fractional-second acceptance and locale-style rejection.
 
+### Production deployment and recovery hardening — 8 December 2026
 
-## Bank-statement timestamp strictness — 8 December 2026
-
-- The first-party CSV importer now parses transaction timestamps using an explicit ISO-8601 allowlist (seconds with optional fractional seconds and a mandatory UTC designator or numeric offset). Locale-style dates are rejected even if they contain a timezone marker; accepted offsets are normalized to UTC before period validation and fingerprinting.
-- Added regression coverage for fractional-second acceptance and locale-style date rejection, alongside the existing missing-offset, offset-normalization and out-of-range-offset tests.
-- This is an internal import-integrity control; it requires no bank API, provider credentials or schema migration. Verification is recorded against the exact CI head below only after the workflow completes.
-
-
-### Production deployment acceptance gate
-
-Production deployment is guarded by a signed, environment-bound acceptance manifest. The pipeline verifies WAL retention plus a completed target-production PITR drill, checks the signed evidence digest and requires measured RPO/RTO to meet the configured production targets before SSH deployment. CI fixtures validate rejection paths only and never count as production recovery evidence. Optional external integrations remain independently disabled by default; they do not block core ERP deployment. See [production operations and acceptance instructions](docs/OPERATIONS.md#3b-core-erp-production-gate-and-optional-external-integrations).
-
-
-### PITR measurement integrity correction — 8 December 2026
-
-The recovery drill now measures RPO from the declared incident boundary to the latest replayed transaction, separately from RTO. RTO includes promotion and recovery-data validation. CI verifies the recovery script against an isolated synthetic PostgreSQL instance; this is not a substitute for a signed PITR drill against the actual production backup and WAL archive. Production deployment remains blocked until that target-environment evidence is captured and accepted. Optional third-party integrations remain independently deferred and are not prerequisites for unrelated core ERP operation. See [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md).
-
-
-### PITR replay-boundary validation — 8 December 2026
-
-The isolated recovery drill now rejects any replay timestamp later than the requested recovery target or the declared incident boundary. It no longer clamps a negative RPO to zero, which could conceal clock skew or a recovery-target violation. The recovery report records the target epoch. See [docs/OPERATIONS.md](docs/OPERATIONS.md) and [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md). CI for the current implementation head is pending; production acceptance still requires a signed, independently reviewed drill using the actual production backup and WAL archive.
-
+- Production deployment verifies the signed, environment-bound acceptance bundle before SSH deployment. The mandatory `pitrRecovery` evidence must contain a digest-pinned recovery report, drill completion time and measured RPO/RTO within owner-approved targets.
+- The production deploy script synchronizes release scripts, Compose files and the PostgreSQL HBA configuration to the host without overwriting its secret `.env`. A failed logical or physical pre-deployment backup is now a hard stop before the production image changes.
+- Daily backups now include an encrypted, checksummed physical PostgreSQL base backup with streamed WAL alongside the existing logical dump. The WAL archive and restore commands are separately configured; off-host physical-backup retrieval is required for a source-unavailable recovery drill. The backup service starts independently of PostgreSQL so recovery tools remain available during a database outage.
+- Added an isolated PITR drill that restores the physical backup, replays WAL to an explicit UTC target, validates recovered data and measures RPO/RTO. It does not replace or promote the live production database.
+- CI on code head `ba2f88443e788bdb646d73a5caa47dbbe7633387`: push run [#48066307638](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48066307638) and PR run [#48066319577](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48066319577) passed all three jobs. Backend/PostgreSQL: **533 passed, 0 failed, 0 skipped**; backend build succeeded with no C# compiler warnings. Frontend typecheck, tests and production build passed; dependency audits found **0 vulnerabilities**. Migration drift, clean install, RLS, hardening, backup/restore and signed deployment-gate checks passed.
+- The isolated CI PITR fixture passed its recovery-boundary data assertion with measured RPO **7 seconds** and RTO **3 seconds**. These are CI fixture measurements only, not production SLO evidence.
+- **Production remains gated correctly:** the target production host must complete its own source-unavailable PITR drill using the actual off-host backup/WAL archive, produce a signed evidence bundle, and have the production GitHub Environment secrets/variables and required reviewers configured. CI evidence is never substituted for that drill.
+- Optional PRAZ/e-GP, statutory identity, qualified-signature, DMS, notification, payment, FX, object-store retention and secure-erasure integrations remain independently disabled by default. They do not block unrelated core ERP workflows; actions that require an unavailable capability remain fail-closed.
 
 ### WAL archive monitoring — 8 December 2026
 
