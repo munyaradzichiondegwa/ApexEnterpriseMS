@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GATE="$ROOT/scripts/procurement-deployment-gate.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$tmp/key.pem" >/dev/null 2>&1
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:1024 -out "$tmp/key.pem" >/dev/null 2>&1
 openssl pkey -in "$tmp/key.pem" -pubout -out "$tmp/pub.pem" >/dev/null 2>&1
 mkdir -p "$tmp/evidence"
 now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -47,6 +47,7 @@ export PRODUCTION_ENVIRONMENT_ID=ci-production PROCUREMENT_ACCEPTANCE_EVIDENCE_D
 fixture_approved_at="$(jq -r '.approvedAtUtc' "$tmp/manifest.json")"
 [[ "$fixture_approved_at" == "$now" ]] || { echo "FAIL: acceptance fixture timestamp mismatch" >&2; exit 1; }
 [[ "$fixture_approved_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "FAIL: acceptance fixture timestamp is not UTC: $fixture_approved_at" >&2; exit 1; }
+echo "TEST: initial self-hosted recovery profile"
 bash "$GATE" >/dev/null
 jq 'del(.controls.pitrRecovery)' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
@@ -58,6 +59,7 @@ jq --arg now "$now" --arg expiry "$expiry" --arg digest "$pitr_digest" '
     drillCompletedAtUtc:$now,measuredRpoSeconds:60,measuredRtoSeconds:300}
 ' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
+echo "TEST: self-hosted profile with restored PITR evidence"
 bash "$GATE" >/dev/null
 jq '.controls.pitrRecovery.measuredRpoSeconds=301' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
@@ -82,6 +84,7 @@ jq --arg now "$now" --arg expiry "$expiry" --arg digest "$praz_digest" '
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test"}
 ' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
+echo "TEST: self-hosted profile with accepted PRAZ evidence"
 bash "$GATE" >/dev/null
 # Production security controls continue to fail closed.
 unset PRAZ_EGP_ACCEPTANCE_REQUIRED
@@ -125,12 +128,14 @@ jq --arg now "$now" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --ar
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",historyWindowHours:6}
 ' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
+echo "TEST: switch fixture to managed Neon recovery profile"
 export PRODUCTION_DATABASE_RECOVERY_MODE=managed_neon
 export NEON_DIRECT_DATABASE_URL='postgresql://ci:ci@ep-example.c-2.us-east-1.aws.neon.tech/apex?sslmode=require'
 export APEXERP_BACKUP_PASSPHRASE=ci-neon-backup-pass NEON_HISTORY_WINDOW_HOURS=6
 export PRODUCTION_RPO_TARGET_SECONDS=86400 PRODUCTION_RTO_TARGET_SECONDS=900
 unset POSTGRES_PASSWORD BACKUP_PASSPHRASE BACKUP_COPY_CMD BACKUP_PRUNE_CMD BACKUP_RETENTION_DAYS
 unset WAL_ARCHIVE_DESTINATION WAL_RETENTION_DAYS POSTGRES_WAL_ARCHIVE_COMMAND POSTGRES_WAL_RESTORE_COMMAND PHYSICAL_BACKUP_FETCH_CMD
+echo "TEST: managed Neon profile without self-hosted WAL configuration"
 bash "$GATE" >/dev/null
 # The managed-Neon profile must reject a pooled endpoint, zero history, and missing restore evidence.
 export NEON_DIRECT_DATABASE_URL='postgresql://ci:ci@ep-example-pooler.c-2.us-east-1.aws.neon.tech/apex?sslmode=require'
