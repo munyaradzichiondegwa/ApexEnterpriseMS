@@ -1024,7 +1024,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         var ledger = await scenario.Context.CommitmentLedgerEntries
             .Where(x => x.CommitmentId == scenario.CommitmentId)
             .OrderBy(x => x.Sequence).ToListAsync();
-        Assert.Equal(new[] { "OpeningBalance", "Adjusted", "Adjusted" },
+        Assert.Equal(new[] { "Created", "Adjusted", "Adjusted" },
             ledger.Select(x => x.EventType));
         Assert.Equal(new[] { 20m, 20m }, ledger.Skip(1).Select(x => x.AmountDelta));
         Assert.Equal(140m, ledger[^1].OutstandingAmount);
