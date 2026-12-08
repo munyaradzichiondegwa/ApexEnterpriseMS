@@ -381,3 +381,11 @@ The remaining acceptance gates are provider/legal/deployment dependent: cryptogr
 - Updated `.env.example` and operations guidance for the runtime password, mandatory production RLS, and WAL archive command.
 - Verification is pending on the current branch head; no pass is claimed until the updated migration/RLS job, including the shared provisioner script, completes successfully.
 
+
+
+## Statutory procurement threshold and committee-routing reconciliation — 8 December 2026
+
+- PR #50 records the statutory evaluation route from the evidenced estimate and FX basis. Above-threshold tenders require an appointment event with one non-voting PMU adviser and at least three distinct voting members covering requirements/technical specifications, finance and additional technical/legal/financial/commercial expertise. Appointment evidence and conflict declarations are mandatory; conflicted members cannot vote.
+- The threshold source is S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9), read with the PRAZ Zimbabwe Procurement Guidelines, Module 6 (issued 29 May 2019). CI evidence for PR #50 is recorded in workflow #47636912313 (515 backend/PostgreSQL tests; frontend and migration/RLS checks passed).
+- Thresholds remain code-versioned pending a dynamic, independently approved schedule and written legal/PRAZ confirmation of the equal-to-or-above boundary. Legacy tenders without an evidenced estimate/threshold assessment remain blocked until source-backed backfill is complete.
+- Committee appointment amendments and post-appointment conflict/recusal changes remain outstanding. Appointment-document integrity is digest-checked; external signatory authority is not independently verified.
