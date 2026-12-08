@@ -86,8 +86,6 @@ services:
     image: postgres:16-alpine
     container_name: apexerp-backup
     restart: unless-stopped
-    depends_on:
-      postgres: { condition: service_healthy }
     environment:
       PGHOST: postgres
       PGUSER: apexerp

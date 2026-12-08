@@ -148,7 +148,7 @@ jobs:
           docker exec \
             -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=apexerp -e PGPASSWORD=ci_only_password -e PGDATABASE=apexerp_ci \
             -e BACKUP_PASSPHRASE=ci-physical-backup-pass -e PHYSICAL_BACKUP_DIR=/tmp/physical-backups \
-            -e PITR_RESTORE_COMMAND='cp /walarchive/%f %p' -e PITR_TARGET_TIME_UTC="$target" \
+            -e PITR_RESTORE_COMMAND='cp /walarchive/%f %p' -e PHYSICAL_BACKUP_FETCH_CMD=true -e PITR_TARGET_TIME_UTC="$target" \
             -e PRODUCTION_RPO_TARGET_SECONDS=60 -e PRODUCTION_RTO_TARGET_SECONDS=300 \
             -e PITR_VERIFY_SQL='SELECT count(*) FROM pitr_ci_marker' -e PITR_VERIFY_EXPECTED=1 \
             -e PITR_REPORT_FILE=/tmp/physical-backups/pitr-recovery-report.json \
