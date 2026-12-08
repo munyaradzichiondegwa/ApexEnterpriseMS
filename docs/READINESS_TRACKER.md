@@ -373,3 +373,11 @@ The remaining acceptance gates are provider/legal/deployment dependent: cryptogr
 
 **Not falsely marked complete:** the live provider adapters and their contract-specific sandbox/live tests still cannot be implemented or accepted without the provider API specifications, credentials, trust roots, callback contracts and sandbox access. In particular, the first-party internal evidence and authority adapters are not PRAZ/e-GP, statutory identity, qualified signature, security issuer, third-party DMS, delivery-receipt, payment-disbursement or authoritative FX integrations. Production object-store version expiry, immutable copies, actual WAL delivery/PITR and secure-erasure receipts also require the selected hosting/provider configuration and external test evidence. The signed manifest must remain unaccepted until those real tests have been executed by authorised operators.
 
+### Production database isolation follow-up — 8 December 2026
+
+- Replaced the production API's use of the database-owner login with a dedicated `apex_app` role. `scripts/provision-runtime-role.sh` idempotently creates/rotates the role, grants only schema usage, DML, sequence and function access, sets migration-owner default privileges, and asserts the role is not superuser, `BYPASSRLS`, database creator or role administrator.
+- Production Compose runs the provisioner as a one-shot dependency and connects the API using `APEX_RUNTIME_PASSWORD`; database-owner credentials remain confined to migration/backup/provisioning operations.
+- CI's PostgreSQL RLS boot job now uses the same provisioner script as production rather than duplicating SQL grants. This gives the runtime-role provisioning path a live PostgreSQL integration check.
+- Updated `.env.example` and operations guidance for the runtime password, mandatory production RLS, and WAL archive command.
+- Verification is pending on the current branch head; no pass is claimed until the updated migration/RLS job, including the shared provisioner script, completes successfully.
+
