@@ -612,3 +612,11 @@ The production backup service now runs the WAL archive health probe every 60 sec
 
 
 The scheduler persists its last attempted UTC backup day on the backup volume to prevent duplicate daily backup runs after a container restart.
+
+
+## PITR report-generation CI defect correction — 8 December 2026
+
+- CI run [#48067215692](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48067215692) exposed a report-generation defect after the isolated PostgreSQL recovery had promoted successfully: the jq report template referenced `targetEpoch` without declaring the corresponding `--argjson` input.
+- Corrected `scripts/pitr-restore-test.sh` to bind the already validated `TARGET_EPOCH` into the report generator. The recovery boundary logic and RPO/RTO calculations were not weakened.
+- This is a genuine CI failure and is not marked passed. The corrected script and the WAL-monitor/scheduler regressions require a fresh full workflow run on the current head.
+- The production gate remains fail-closed pending independently signed target-environment PITR and WAL-retention evidence.
