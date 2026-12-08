@@ -75,7 +75,7 @@ backup_epoch="$(date -u -d "$backup_start" +%s)"
 escaped_restore="$PITR_RESTORE_COMMAND"
 {
   printf "restore_command = '%s'\n" "$escaped_restore"
-  printf "recovery_target_time = '%s'\n" "$PITR_TARGET_TIME_UTC"
+  printf "recovery_target_time = '%s'\\n" "$POSTGRES_RECOVERY_TARGET"
   printf "recovery_target_action = 'promote'\n"
   printf "recovery_target_inclusive = 'true'\n"
 } >> "$data/postgresql.auto.conf"
