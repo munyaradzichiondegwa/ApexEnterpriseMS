@@ -35,6 +35,9 @@ need WAL_ARCHIVE_DESTINATION
 need POSTGRES_WAL_ARCHIVE_COMMAND
 need POSTGRES_WAL_RESTORE_COMMAND
 need PHYSICAL_BACKUP_FETCH_CMD
+[[ "$POSTGRES_WAL_ARCHIVE_COMMAND" == *"%p"* && "$POSTGRES_WAL_ARCHIVE_COMMAND" == *"%f"* ]] || fail "POSTGRES_WAL_ARCHIVE_COMMAND must use PostgreSQL %p and %f placeholders"
+[[ "$POSTGRES_WAL_RESTORE_COMMAND" == *"%f"* && "$POSTGRES_WAL_RESTORE_COMMAND" == *"%p"* ]] || fail "POSTGRES_WAL_RESTORE_COMMAND must use PostgreSQL %f and %p placeholders"
+[[ "$POSTGRES_WAL_RESTORE_COMMAND" != *"'"* ]] || fail "POSTGRES_WAL_RESTORE_COMMAND must not contain single quotes"
 [[ "${WAL_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "WAL_RETENTION_DAYS must be a positive integer"
 for n in PRODUCTION_RPO_TARGET_SECONDS PRODUCTION_RTO_TARGET_SECONDS; do
   need "$n"
