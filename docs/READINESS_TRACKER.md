@@ -635,16 +635,16 @@ The deployment model has been changed from "every listed provider must be live b
 - Ordinary internal approvals and ERP workflows continue; signature/security-dependent contract execution remains blocked where the applicable legal/contract rule requires external verification.
 
 ### Optional integration switches (all default false)
-- `PRAZ_EGP_ENABLED`
-- `STATUTORY_IDENTITY_ENABLED`
-- `QUALIFIED_SIGNATURE_ENABLED`
-- `PERFORMANCE_SECURITY_ENABLED`
-- `THIRD_PARTY_DMS_ENABLED`
-- `NOTIFICATION_DELIVERY_ENABLED`
-- `PAYMENT_DISBURSEMENT_ENABLED`
-- `AUTHORITATIVE_FX_ENABLED`
-- `OBJECT_STORE_RETENTION_ENABLED`
-- `SECURE_ERASURE_ENABLED`
+- `PRAZ_EGP_ACCEPTANCE_REQUIRED`
+- `STATUTORY_IDENTITY_ACCEPTANCE_REQUIRED`
+- `QUALIFIED_SIGNATURE_ACCEPTANCE_REQUIRED`
+- `PERFORMANCE_SECURITY_ACCEPTANCE_REQUIRED`
+- `THIRD_PARTY_DMS_ACCEPTANCE_REQUIRED`
+- `NOTIFICATION_DELIVERY_ACCEPTANCE_REQUIRED`
+- `PAYMENT_DISBURSEMENT_ACCEPTANCE_REQUIRED`
+- `AUTHORITATIVE_FX_ACCEPTANCE_REQUIRED`
+- `OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED`
+- `SECURE_ERASURE_ACCEPTANCE_REQUIRED`
 
 When a switch is false, the signed manifest must mark that control `deferred` or `disabled`. When true, provider configuration/trust material and accepted digest-pinned evidence become mandatory for that capability. The deployment gate rejects unknown switch values and rejects enabled capabilities without credentials or signed evidence. CI regression coverage exercises default-off success, missing-provider-credential rejection, enabled-but-unaccepted rejection, accepted provider fixture, and continued RLS/WAL/environment/evidence fail-closed behaviour.
 
