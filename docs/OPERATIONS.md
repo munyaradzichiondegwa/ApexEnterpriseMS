@@ -89,10 +89,12 @@ bash scripts/procurement-deployment-gate.sh
 
 - Production environment, HTTPS browser/API origins, strong non-placeholder JWT and separate runtime credentials.
 - PostgreSQL RLS enabled and the API running as the least-privilege non-owner role.
-- Encrypted backups, off-host backup copy/prune hooks and positive backup retention.
-- WAL archiving and restore commands, a physical `pg_basebackup` archive, off-host retention, and a successful isolated replay test. The daily logical dump is not a PITR base backup; it cannot be combined with WAL for point-in-time recovery.
+- Encrypted backups and a successful isolated restore, using the recovery mechanism supported by the selected database service.
+- Explicit `PRODUCTION_DATABASE_RECOVERY_MODE`: `managed_neon` for the current Render + Vercel + Neon topology, or `self_hosted_postgres` for a PostgreSQL server operated by the deployment owner.
+- For `managed_neon`: direct/unpooled Neon backup connectivity, encryption key custody, a configured Neon Free history window (1–6 hours), and signed `neonBackupRestore` plus `neonHistoryWindow` evidence. No PostgreSQL server-side WAL or physical base-backup commands are required or supported by this profile.
+- For `self_hosted_postgres`: WAL archiving and restore commands, a physical `pg_basebackup` archive, off-host retention, and a successful isolated replay test.
 - Signed manifest, detached signature, pinned signer fingerprint, immutable production environment binding and current digest-pinned evidence.
-- A completed target-production PITR drill, signed in the acceptance manifest as `controls.pitrRecovery`, with `measuredRpoSeconds`, `measuredRtoSeconds` and `drillCompletedAtUtc`. Both measured values must be within positive integer deployment variables `PRODUCTION_RPO_TARGET_SECONDS` and `PRODUCTION_RTO_TARGET_SECONDS`. CI restore timings and synthetic fixtures are never accepted as production evidence.
+- Measured recovery-point age and restore duration, signed in the profile-specific acceptance controls and within positive integer `PRODUCTION_RPO_TARGET_SECONDS` and `PRODUCTION_RTO_TARGET_SECONDS`. CI fixtures are never accepted as production evidence.
 
 ### Optional integration switches
 
@@ -111,7 +113,7 @@ Every switch defaults to `false`. Leave it false until the provider is contracte
 | `OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED` | Third-party object-lock/version retention | Continue first-party evidence storage and configured backup controls; do not claim external WORM or object-version expiry. |
 | `SECURE_ERASURE_ACCEPTANCE_REQUIRED` | Independent erasure verification | Keep logical disposal/tombstones and deny normal downloads; do not claim physical erasure from backups, WAL or replicas. |
 
-WAL retention remains a mandatory production data-protection control. It is not the same as optional third-party DMS or object-lock integration. The actual production WAL/PITR recovery drill and measured RPO/RTO remain outstanding until performed in the target environment.
+Recovery evidence is mandatory, but the required mechanism is database-profile specific. WAL retention and PITR are mandatory only for `self_hosted_postgres`. For `managed_neon`, the gate instead requires a successful live Neon logical-backup/isolated-restore run and verified history-window evidence. Neither profile may substitute synthetic CI fixtures for production evidence.
 
 ### Provider configuration when enabling a capability
 
@@ -229,8 +231,9 @@ A Free-plan recovery path is provided by `.github/workflows/neon-free-backup.yml
 - Daily scheduled execution at 02:15 UTC, with manual workflow dispatch.
 - Direct/unpooled Neon connection for `pg_dump`. The workflow rejects a hostname containing `-pooler`.
 - Custom-format logical dump, structural archive validation, AES-256-CBC encryption using PBKDF2, SHA-256 sidecar and GitHub Actions artifact storage for 30 days.
-- A separate job downloads the encrypted artifact, verifies the checksum, decrypts it and restores it into an isolated PostGIS/PostgreSQL service. It never connects to or modifies the production database during restore.
-- The CI workflow separately tests the backup script's endpoint validation, encryption and checksum behaviour.
+- A separate job downloads the encrypted artifact, verifies its SHA-256 checksum and keyed HMAC, decrypts it and restores it into an isolated PostGIS/PostgreSQL service. It never connects to or modifies the production database during restore.
+- On successful restore, the workflow emits a JSON evidence report containing the backup timestamp, measured backup age at restore start (RPO estimate), measured restore-and-validation duration (RTO), restored table count, workflow URL and uploaded backup artifact digest. This report is evidence input; it must still be independently reviewed and included in the signed production manifest.
+- The CI workflow separately tests the backup script's endpoint validation, encryption/decryption, checksum and HMAC tamper detection.
 
 ### One-time secret configuration
 
@@ -247,7 +250,7 @@ Never commit either value or paste the replacement database password into a chat
 
 Set the Neon project's history window to the maximum available on the Free plan (up to 6 hours). A history window of 0 hours disables instant restore and Time Travel. Do not select a paid plan.
 
-This approach provides logical backups, not continuous WAL archiving or a physical PITR base backup. The independent backup schedule is daily, so the backup-derived recovery point can be up to approximately 24 hours old when the workflow runs successfully. Neon's configured history window is a separate short-term recovery aid; it does not replace the independent backup.
+This approach provides logical backups, not continuous WAL archiving or a physical PITR base backup. The independent backup schedule is daily, so the measured backup-age RPO can approach 24 hours immediately before the next successful run. Neon's configured history window is a separate short-term managed recovery feature; the gate requires evidence that the window is configured but does not pretend the logical restore test itself proves a Neon point-in-time restore. The owner-approved RPO target must reflect this daily schedule; do not silently set a 24-hour RPO if the business cannot tolerate it.
 
 GitHub Actions artifacts are retained for 30 days and consume the repository's artifact-storage allowance. Monitor artifact upload failures and storage usage. A green script unit test does not prove that the real Neon backup succeeded. Production recovery acceptance requires a completed workflow run using the real production database, a successful isolated restore from that run's artifact, retained run/artifact identifiers, and measured elapsed recovery time. Record the actual backup timestamp and incident boundary to calculate RPO; measure RTO from restore initiation through application-level data validation.
 
@@ -255,4 +258,6 @@ The workflow is intentionally fail-closed when secrets are missing, the URI is p
 
 ### Managed-host deployment gate
 
-For the Render + Vercel + Neon topology, do not claim that the self-hosted Compose WAL archive checks prove production recovery. The signed release evidence must identify the managed-Neon logical-backup/restore method, the actual workflow run, backup artifact digest, Neon history-window setting, measured RPO/RTO and independent reviewer. The self-hosted PostgreSQL WAL/PITR requirements remain applicable only to deployments using the self-hosted Compose database profile.
+For the Render + Vercel + Neon topology, set `PRODUCTION_DATABASE_RECOVERY_MODE=managed_neon`. The signed release evidence must include `neonBackupRestore` (actual workflow URL, backup artifact SHA-256 digest, backup completion time, successful isolated restore, measured RPO/RTO and independent reviewer) and `neonHistoryWindow` (evidence of the actual Free-plan history setting, 1–6 hours). The gate validates both controls and does not require self-hosted WAL commands. The dedicated `.github/workflows/deploy-managed-host.yml` workflow then waits for the GitHub `production` Environment approval, verifies the signed bundle, triggers the Render and Vercel deployment hooks, and checks both HTTPS health endpoints. Configure `RENDER_DEPLOY_HOOK_URL`, `VERCEL_DEPLOY_HOOK_URL`, `API_HEALTH_URL` and `FRONTEND_HEALTH_URL` as production Environment secrets. Render's existing runtime database configuration is not overwritten; the existing Neon credential is reused unchanged.
+
+The separate `.github/workflows/deploy.yml` remains the self-hosted Compose deployment path and explicitly selects `self_hosted_postgres`. Do not use it for the managed Render/Vercel/Neon topology.
