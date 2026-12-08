@@ -119,7 +119,7 @@ jq -n --arg now "$now" --arg backup_ago "$backup_ago" --arg restore_started "$re
 neon_digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1}')"
 printf '{"control":"neonHistoryWindow","fixture":"synthetic-ci-only"}\\n' > "$tmp/evidence/neonHistoryWindow.json"
 history_digest="$(sha256sum "$tmp/evidence/neonHistoryWindow.json" | awk '{print $1}')"
-jq --arg now "$now" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --arg history_digest "$history_digest" '
+jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --arg history_digest "$history_digest" '
   .controls.neonBackupRestore={status:"accepted",evidenceReference:"ci:neon-backup",evidenceFile:"neonBackupRestore.json",
     evidenceSha256:$neon_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",
