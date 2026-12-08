@@ -342,3 +342,21 @@ This section supersedes earlier readiness statements in this tracker that descri
 - Object-store version expiry, immutable-copy/WAL retention and secure-erasure verification must be configured and tested in the target hosting environment.
 
 These are not marked complete by internal mocks, evidence references or successful local database tests. PR #53 remains draft and unmerged; `main` is unchanged.
+
+
+## Procurement control hardening and verification — 8 December 2026
+
+- Corrected the sequential PO change-order regression expectation to match the immutable opening-balance event semantics.
+- Hardened AP settlement at the service boundary: validates positive allocations, active supplier/payment holds, invoice supplier/status/currency/match state and procurement milestone certification; acquires deterministic invoice and sorted PO/commitment locks before settlement.
+- Corrected the vendor self-registration test so email verification does not grant procurement eligibility; staff approval remains separate and requires current statutory evidence.
+- Hardened asset verification batches: batch numbering is transaction-locked; scans and closure share a batch lock; cross-company batch access, blank/oversized and duplicate tags, and scans after closure are rejected; completion is idempotent.
+- Re-verifies the retained evaluation-report object bytes, byte length, SHA-256 and storage-verification evidence at report attestation/review and award-readiness checks. A tampered or unavailable retained object fails closed.
+- Enforces procurement-method-specific working-day minimums at method selection and again at bid receipt/evaluation against the latest approved calendar. The catalogue cannot shorten the statutory schedule.
+- Added PostgreSQL regression coverage for the above controls and corrected test fixtures for effective dates and independent storage-verifier injection.
+
+**Verification:** GitHub Actions run [#48012603007](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48012603007) passed on code head `20868f6d306e71815d3e8ddf5cb6fdfb0cbf3ae8`:
+- Backend build and PostgreSQL/unit tests: **528 passed, 0 failed, 0 skipped**.
+- Frontend typecheck, tests, production build and dependency checks: passed.
+- Migration drift, clean PostgreSQL install, hardening idempotency, least-privilege runtime role, API boot with RLS, backup/restore and RLS rollback: passed.
+
+The remaining acceptance gates are provider/legal/deployment dependent: cryptographic signature and trusted signatory verification; external PRAZ/e-GP and statutory identity; independent performance-security issuer confirmation; third-party DMS/notification/payment-provider receipts; authoritative date-specific FX source and approval workflow; and production object-store version expiry, immutable backup/WAL retention and secure-erasure verification. These are not represented as complete without provider specifications, trust anchors, credentials and deployment configuration. PR #53 remains draft and unmerged; `main` is unchanged.
