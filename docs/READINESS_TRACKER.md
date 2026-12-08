@@ -390,3 +390,14 @@ The remaining acceptance gates are provider/legal/deployment dependent: cryptogr
 - Added [the procurement external-integration readiness and placement blueprint](PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md). It defines safe interim workflows, exact existing extension ports and proposed adapter locations, connector-specific acceptance packs, pre-integration test layers, failure-injection requirements and provider acceptance evidence.
 - This is an integration design and readiness control, not evidence that any external provider has accepted or connected. Mandatory PRAZ/e-GP, statutory identity, qualified signature, security issuer, third-party DMS, notification, payment, FX, object-retention, WAL/PITR and secure-erasure gates remain open until their real provider/target-environment tests pass.
 - Dependency remediation is version-specific against the current frontend lockfile: nested Next.js PostCSS 8.4.31, cross-spawn 7.0.6 and tinypool 1.1.1. The blueprint records safe target versions and compatibility constraints; no dependency is marked fixed until npm regenerates the lockfile and the complete suite passes.
+
+
+---
+
+## Frontend dependency remediation — 8 December 2026
+
+- Replaced the vulnerable Vitest 2 toolchain with Vitest 4.1.12. Vitest 4 removes Tinypool from its worker architecture, eliminating the critical Tinypool dependency rather than overriding it across a major-version boundary.
+- Upgraded the frontend toolchain to Vite 7.3.7 and ESLint 9.39.2; moved CI to Node 22.12.0 to satisfy current Vite/Vitest engine requirements.
+- Added npm overrides for PostCSS 8.5.34 (including Next.js's pinned nested PostCSS) and cross-spawn 7.1.2.
+- Updated frontend CI to regenerate the lockfile from the manifest, apply non-breaking npm audit fixes, run the production and complete dependency audits as blocking checks, and upload the generated lockfile/audit evidence.
+- **Pending verification:** the package manifest and CI changes are committed, but the regenerated lockfile has not yet been persisted to the branch. No new GitHub Actions run has been returned for the current head SHA, so these dependency changes are not yet verified and no vulnerability is marked remediated. The lockfile artifact must be committed after the workflow succeeds, followed by verification of the committed head.
