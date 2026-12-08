@@ -4160,6 +4160,26 @@ public sealed class ProcurementLifecycleService
             .OrderByDescending(x => x.VersionNumber).FirstOrDefault();
         if (latest?.ProposalEventId != fileProposalEventId)
             throw new InvalidOperationException("Only the latest accepted version of an evaluation report can be attested.");
+
+        // Re-fetch and re-hash the retained bytes at every attestation/review/status gate.
+        // The digest captured at proposal time is not proof that a mutable external object
+        // still contains the same report when an award decision is being made.
+        var events = await GetEventsAsync(companyId, tenderNoticeId, ct);
+        var proposalEvent = events.SingleOrDefault(x =>
+            x.Id == fileProposalEventId && x.EventType == "ProcurementFileProposed")
+            ?? throw new InvalidOperationException("The evaluation-report file proposal event is missing.");
+        var proposal = JsonSerializer.Deserialize<ProcurementFileProposalPayload>(
+            proposalEvent.PayloadJson, JsonOptions)
+            ?? throw new InvalidOperationException("The evaluation-report file proposal payload is invalid.");
+        var verification = await _procurementStorageVerifiers.VerifyAsync(
+            proposal.StorageProviderCode ?? string.Empty,
+            new ProcurementDocumentStorageVerificationRequest(companyId, tenderNoticeId,
+                proposal.DocumentReference, proposal.VersionNumber, proposal.StorageEvidenceReference,
+                proposal.Sha256), ct);
+        if (verification.StoredByteLength != proposal.StoredByteLength ||
+            !string.Equals(verification.EvidenceReference, proposal.StorageVerificationEvidenceReference,
+                StringComparison.Ordinal))
+            throw new InvalidOperationException("The retained evaluation-report bytes or storage verification evidence changed after file acceptance.");
         return file;
     }
 
