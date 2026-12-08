@@ -109,7 +109,8 @@ mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
 jq -n --arg now "$now" '{
   databaseService:"neon-managed",backupSucceeded:true,restoreSucceeded:true,
   backupCompletedAtUtc:$now,restoreCompletedAtUtc:$now,
-  measuredRpoSeconds:3600,measuredRtoSeconds:120,restoredTableCount:5,
+  measuredRpoSeconds:3600,measuredRtoSeconds:120,restoredTableCount:162,
+  migrationCount:200,tenantPolicyCount:35,postgisInstalled:true,requiredCoreTableCount:7,
   workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
   backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }' > "$tmp/evidence/neonBackupRestore.json"
