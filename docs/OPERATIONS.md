@@ -295,3 +295,12 @@ The GitHub `production` Environment must have required reviewers enabled. Keep t
 ### Neon isolated-restore compatibility correction — 8 December 2026
 
 The first credential-backed live backup run completed successfully and uploaded the encrypted archive plus checksum/HMAC sidecars. Its isolated restore failed because the archive contains the PostgreSQL 17 `transaction_timeout` setting but the restore service was PostgreSQL 16. The restore service image is being aligned to PostgreSQL 17/PostGIS 3.5. Do not mark recovery readiness complete until a fresh run verifies checksum, HMAC, decryption, full restore, schema/migration/tenant-policy/PostGIS assertions and publishes the measured recovery-evidence artifact. The backup itself is now proven; the restore drill is not yet proven.
+
+
+## Neon restore extension compatibility correction — 8 December 2026
+
+The PostgreSQL 17 restore target resolved the earlier PostgreSQL 16 transaction_timeout incompatibility. The next live restore then reached pg_restore and failed because the Neon source database includes the pg_session_jwt extension, which is not shipped in the standard PostGIS container. This extension supplies JWT session functions used by PostgreSQL RLS and must not be silently omitted or replaced with permissive stubs.
+
+The corrective workflow change uses the Debian-based PostgreSQL 17/PostGIS 3.5 image and installs the upstream-compatible pg_session_jwt 0.5.0 PostgreSQL 17 package from the signed Pigsty APT repository before restoring. The extension is portable to PostgreSQL deployments; the restore must still prove that the actual dump restores its extension objects and tenant policies. The extension install step and a new live run remain unverified until CI and the main-only Neon workflow complete.
+
+Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48111585978). Encrypted backup, checksum/HMAC sidecars and artifact upload passed. Restore failed at CREATE EXTENSION pg_session_jwt; no recovery-evidence artifact was emitted. Production recovery acceptance remains open.
