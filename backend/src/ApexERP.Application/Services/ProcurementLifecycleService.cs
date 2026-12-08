@@ -4113,12 +4113,12 @@ public sealed class ProcurementLifecycleService
             JsonSerializer.Deserialize<EvaluationReportAttestationReviewPayload>(x.PayloadJson, JsonOptions)?.AttestationEventId == attestationEvent.Id);
         var review = reviewEvent == null ? null :
             JsonSerializer.Deserialize<EvaluationReportAttestationReviewPayload>(reviewEvent.PayloadJson, JsonOptions);
-        if (review == null)
+        if (reviewEvent == null || review == null)
             return new ProcurementEvaluationReportAttestationResult(attestationEvent.Id, fileProposalEventId,
                 reportSha256, attestation.CriteriaVersion, attestation.RecommendedVendorId,
                 attestation.BidSnapshots.Count, attestationEvent.ActorId, null, false, false,
                 "The structured evaluation-report attestation has not received an independent review.");
-        if (!review.Accepted || reviewEvent!.ActorId == attestationEvent.ActorId)
+        if (!review.Accepted || reviewEvent.ActorId == attestationEvent.ActorId)
             return new ProcurementEvaluationReportAttestationResult(attestationEvent.Id, fileProposalEventId,
                 reportSha256, attestation.CriteriaVersion, attestation.RecommendedVendorId,
                 attestation.BidSnapshots.Count, attestationEvent.ActorId, reviewEvent.ActorId, false, false,
