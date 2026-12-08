@@ -735,3 +735,12 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - Added shell regression fixtures for healthy status, archive mode disabled, missing archive command, stale archive, failed archive count and future timestamp/clock skew; wired them into GitHub Actions.
 - This verifies monitoring-script behaviour only. It does not prove that production WAL is stored off-host or immutable, nor does it replace the signed production PITR drill and measured RPO/RTO evidence. Production deployment remains blocked until those target-environment controls are accepted. Optional provider integrations remain independently deferred.
 - **Verification:** pending GitHub Actions on the new commit; no pass is claimed until the workflow completes.
+
+
+## Continuous WAL monitoring scheduler — 8 December 2026
+
+- Wired the WAL archiver health probe into the production backup service's long-running loop. It now executes every 60 seconds by default, independently of daily logical and physical backup scheduling.
+- Added Docker Compose configuration for the archive freshness threshold, permitted archiver failures and monitoring interval. Failed checks produce explicit `ALERT` log entries while the loop continues to monitor.
+- Added a scheduler regression proving two health checks occur over two iterations while logical and physical backups execute once for the UTC day; wired it into CI.
+- Remaining environment action: forward backup-container logs to the production monitoring/alerting platform and configure alert delivery. A successful health probe is not a substitute for off-host WAL-retention evidence or the signed target-production PITR drill.
+- **Verification:** pending GitHub Actions on the updated head.

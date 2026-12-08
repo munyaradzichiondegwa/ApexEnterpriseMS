@@ -620,3 +620,8 @@ The isolated recovery drill now rejects any replay timestamp later than the requ
 ### WAL archive monitoring — 8 December 2026
 
 Added a fail-closed PostgreSQL WAL archiver probe for operational monitoring. It checks archive mode/configuration, last successful archive freshness, cumulative archiver failures and clock skew, and can emit a JSON health report. CI regression fixtures cover disabled archiving, missing configuration, stale/future timestamps and archive failures. This is an operational alerting control, not production PITR evidence or proof of off-site/immutable retention.
+
+
+### Continuous WAL archiver monitoring — 8 December 2026
+
+The production backup service now runs the WAL archive health probe every 60 seconds independently of the daily logical and physical backup schedule. Non-zero checks are logged as alerts; configurable freshness/failure thresholds are passed through Docker Compose. CI exercises both the health probe's failure conditions and the scheduler's monitoring/once-daily-backup behaviour. Production log forwarding and alert delivery still require environment configuration.
