@@ -166,7 +166,9 @@ if [[ "$recovery_mode" == "managed_neon" ]]; then
     --argjson rpo "$(jq -r '.controls.neonBackupRestore.measuredRpoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
     --argjson rto "$(jq -r '.controls.neonBackupRestore.measuredRtoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
     '.databaseService == "neon-managed" and .backupSucceeded == true and .restoreSucceeded == true and
-     .restoredTableCount > 0 and .workflowRunUrl == $run and .backupArtifactDigest == $artifact and
+     .restoredTableCount > 0 and .migrationCount > 0 and .tenantPolicyCount > 0 and
+     .postgisInstalled == true and .requiredCoreTableCount == 7 and
+     .workflowRunUrl == $run and .backupArtifactDigest == $artifact and
      .backupCompletedAtUtc == $backup and .measuredRpoSeconds == $rpo and .measuredRtoSeconds == $rto' \
     "$neon_evidence_path" >/dev/null || fail "signed Neon manifest fields do not match the measured recovery-evidence artifact"
   measured_rpo="$(jq -r '.controls.neonBackupRestore.measuredRpoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
