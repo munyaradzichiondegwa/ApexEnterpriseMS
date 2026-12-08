@@ -261,3 +261,30 @@ The workflow is intentionally fail-closed when secrets are missing, the URI is p
 For the Render + Vercel + Neon topology, set `PRODUCTION_DATABASE_RECOVERY_MODE=managed_neon`. The signed release evidence must include `neonBackupRestore` (actual workflow URL, backup artifact SHA-256 digest, backup completion time, successful isolated restore, measured RPO/RTO and independent reviewer) and `neonHistoryWindow` (evidence of the actual Free-plan history setting, 1–6 hours). The gate validates both controls and does not require self-hosted WAL commands. The dedicated `.github/workflows/deploy-managed-host.yml` workflow then waits for the GitHub `production` Environment approval, verifies the signed bundle, triggers the Render and Vercel deployment hooks, and checks both HTTPS health endpoints. Configure `RENDER_DEPLOY_HOOK_URL`, `VERCEL_DEPLOY_HOOK_URL`, `API_HEALTH_URL` and `FRONTEND_HEALTH_URL` as production Environment secrets. Render's existing runtime database configuration is not overwritten; the existing Neon credential is reused unchanged.
 
 The separate `.github/workflows/deploy.yml` remains the self-hosted Compose deployment path and explicitly selects `self_hosted_postgres`. Do not use it for the managed Render/Vercel/Neon topology.
+
+For the managed-host workflow, configure these additional **production Environment** secrets without changing the existing Render database credential:
+
+| Secret | Purpose |
+|---|---|
+| `JWT_SECRET` | Existing production JWT signing secret (at least 48 characters; never printed by the workflow) |
+| `FRONTEND_ORIGIN` | Exact HTTPS Vercel application origin |
+| `NEXT_PUBLIC_API_URL` | HTTPS Render API origin |
+| `PRODUCTION_ENVIRONMENT_ID` | Stable identifier for this production deployment |
+| `PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256` | Pinned SHA-256 fingerprint for the acceptance-signing public key |
+| `PRODUCTION_ACCEPTANCE_BUNDLE_B64` | Signed manifest, public key and digest-pinned evidence archive |
+| `RENDER_DEPLOY_HOOK_URL` | Render service deploy hook for the production API |
+| `VERCEL_DEPLOY_HOOK_URL` | Vercel production deploy hook for the frontend |
+| `API_HEALTH_URL` | HTTPS API readiness/health endpoint |
+| `FRONTEND_HEALTH_URL` | HTTPS frontend health endpoint |
+
+Set these production Environment variables:
+
+| Variable | Requirement |
+|---|---|
+| `NEON_HISTORY_WINDOW_HOURS` | `6`, matching the configured Neon Free history window |
+| `PRODUCTION_RPO_TARGET_SECONDS` | Owner-approved positive integer; must account for the daily independent-backup interval and Neon history limits |
+| `PRODUCTION_RTO_TARGET_SECONDS` | Owner-approved positive integer |
+| Optional integration switches | Explicit `false` unless the corresponding external provider has been independently accepted |
+
+The GitHub `production` Environment must have required reviewers enabled. Keep the Render runtime `DATABASE_URL` in Render's existing secret configuration; this workflow does not read, replace or rotate it. The deploy hooks must be configured to deploy the intended production branch. A successful hook request is not deployment proof; both health checks must pass before the workflow succeeds.
+
