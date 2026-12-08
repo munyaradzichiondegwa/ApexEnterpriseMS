@@ -22,23 +22,31 @@ fi
 for tool in jq openssl sha256sum date realpath; do command -v "$tool" >/dev/null 2>&1 || fail "required utility is unavailable: $tool"; done
 [[ "${ASPNETCORE_ENVIRONMENT:-}" == "Production" ]] || fail "ASPNETCORE_ENVIRONMENT must be Production"
 [[ "${RLS_ENABLED:-}" == "true" ]] || fail "RLS_ENABLED must be true"
-for n in JWT_SECRET POSTGRES_PASSWORD APEX_RUNTIME_PASSWORD BACKUP_PASSPHRASE FRONTEND_ORIGIN NEXT_PUBLIC_API_URL; do need "$n"; done
+recovery_mode="${PRODUCTION_DATABASE_RECOVERY_MODE:-}"
+case "$recovery_mode" in
+  managed_neon|self_hosted_postgres) ;;
+  *) fail "PRODUCTION_DATABASE_RECOVERY_MODE must be managed_neon or self_hosted_postgres" ;;
+esac
+for n in JWT_SECRET APEX_RUNTIME_PASSWORD FRONTEND_ORIGIN NEXT_PUBLIC_API_URL; do need "$n"; done
 [[ "${#JWT_SECRET}" -ge 48 ]] || fail "JWT_SECRET must contain at least 48 characters"
 [[ "${#APEX_RUNTIME_PASSWORD}" -ge 32 ]] || fail "APEX_RUNTIME_PASSWORD must contain at least 32 characters"
 [[ "$JWT_SECRET" != *change* && "$JWT_SECRET" != *example* && "$JWT_SECRET" != *dev-only* ]] || fail "JWT_SECRET is a placeholder"
 [[ "$FRONTEND_ORIGIN" == https://* ]] || fail "FRONTEND_ORIGIN must use HTTPS"
 [[ "$NEXT_PUBLIC_API_URL" == https://* ]] || fail "NEXT_PUBLIC_API_URL must use HTTPS"
-need BACKUP_COPY_CMD
-need BACKUP_PRUNE_CMD
-[[ "${BACKUP_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "BACKUP_RETENTION_DAYS must be a positive integer"
-need WAL_ARCHIVE_DESTINATION
-need POSTGRES_WAL_ARCHIVE_COMMAND
-need POSTGRES_WAL_RESTORE_COMMAND
-need PHYSICAL_BACKUP_FETCH_CMD
-[[ "$POSTGRES_WAL_ARCHIVE_COMMAND" == *"%p"* && "$POSTGRES_WAL_ARCHIVE_COMMAND" == *"%f"* ]] || fail "POSTGRES_WAL_ARCHIVE_COMMAND must use PostgreSQL %p and %f placeholders"
-[[ "$POSTGRES_WAL_RESTORE_COMMAND" == *"%f"* && "$POSTGRES_WAL_RESTORE_COMMAND" == *"%p"* ]] || fail "POSTGRES_WAL_RESTORE_COMMAND must use PostgreSQL %f and %p placeholders"
-[[ "$POSTGRES_WAL_RESTORE_COMMAND" != *"'"* ]] || fail "POSTGRES_WAL_RESTORE_COMMAND must not contain single quotes"
-[[ "${WAL_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "WAL_RETENTION_DAYS must be a positive integer"
+if [[ "$recovery_mode" == "managed_neon" ]]; then
+  need NEON_DIRECT_DATABASE_URL
+  need APEXERP_BACKUP_PASSPHRASE
+  [[ "$NEON_DIRECT_DATABASE_URL" == *neon.tech* && "$NEON_DIRECT_DATABASE_URL" != *-pooler* ]] || fail "NEON_DIRECT_DATABASE_URL must use the direct, unpooled Neon hostname"
+  [[ "$NEON_DIRECT_DATABASE_URL" == *sslmode=require* || "$NEON_DIRECT_DATABASE_URL" == *ssl=true* ]] || fail "NEON_DIRECT_DATABASE_URL must require TLS"
+  [[ "${NEON_HISTORY_WINDOW_HOURS:-}" =~ ^[1-6]$ ]] || fail "NEON_HISTORY_WINDOW_HOURS must be between 1 and 6 on the Neon Free plan"
+else
+  for n in POSTGRES_PASSWORD BACKUP_PASSPHRASE BACKUP_COPY_CMD BACKUP_PRUNE_CMD WAL_ARCHIVE_DESTINATION POSTGRES_WAL_ARCHIVE_COMMAND POSTGRES_WAL_RESTORE_COMMAND PHYSICAL_BACKUP_FETCH_CMD; do need "$n"; done
+  [[ "${BACKUP_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "BACKUP_RETENTION_DAYS must be a positive integer"
+  [[ "$POSTGRES_WAL_ARCHIVE_COMMAND" == *"%p"* && "$POSTGRES_WAL_ARCHIVE_COMMAND" == *"%f"* ]] || fail "POSTGRES_WAL_ARCHIVE_COMMAND must use PostgreSQL %p and %f placeholders"
+  [[ "$POSTGRES_WAL_RESTORE_COMMAND" == *"%f"* && "$POSTGRES_WAL_RESTORE_COMMAND" == *"%p"* ]] || fail "POSTGRES_WAL_RESTORE_COMMAND must use PostgreSQL %f and %p placeholders"
+  [[ "$POSTGRES_WAL_RESTORE_COMMAND" != *"'"* ]] || fail "POSTGRES_WAL_RESTORE_COMMAND must not contain single quotes"
+  [[ "${WAL_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "WAL_RETENTION_DAYS must be a positive integer"
+fi
 for n in PRODUCTION_RPO_TARGET_SECONDS PRODUCTION_RTO_TARGET_SECONDS; do
   need "$n"
   [[ "${!n}" =~ ^[1-9][0-9]*$ ]] || fail "$n must be a positive integer"
@@ -135,19 +143,38 @@ verify_accepted_control() {
   (( verified_epoch <= now_epoch )) || fail "verification time for $c is in the future"
   (( expiry_epoch > now_epoch && expiry_epoch > verified_epoch && expiry_epoch <= manifest_expiry_epoch )) || fail "acceptance evidence for $c is expired or outlives the signed manifest"
 }
-# WAL/PITR is a production data-protection prerequisite. Optional connectors are
-# required only when enabled; otherwise the signed manifest must say deferred/disabled.
-verify_accepted_control walRetention
-verify_accepted_control pitrRecovery
-measured_rpo="$(jq -r '.controls.pitrRecovery.measuredRpoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
-measured_rto="$(jq -r '.controls.pitrRecovery.measuredRtoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
-[[ "$measured_rpo" =~ ^(0|[1-9][0-9]*)$ ]] || fail "pitrRecovery.measuredRpoSeconds must be a non-negative integer"
-[[ "$measured_rto" =~ ^(0|[1-9][0-9]*)$ ]] || fail "pitrRecovery.measuredRtoSeconds must be a non-negative integer"
-(( measured_rpo <= PRODUCTION_RPO_TARGET_SECONDS )) || fail "measured PITR RPO ${measured_rpo}s exceeds target ${PRODUCTION_RPO_TARGET_SECONDS}s"
-(( measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || fail "measured PITR RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s"
-drill_completed="$(jq -r '.controls.pitrRecovery.drillCompletedAtUtc // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
-drill_epoch="$(utc_epoch "$drill_completed" pitrRecovery.drillCompletedAtUtc)"
-(( drill_epoch <= now_epoch && drill_epoch >= approved_epoch )) || fail "PITR drill completion must be within the signed manifest approval window"
+# Select recovery evidence by the actual production database service. Neon is managed:
+# it does not expose PostgreSQL server-side WAL archiving or physical base-backup commands.
+if [[ "$recovery_mode" == "managed_neon" ]]; then
+  verify_accepted_control neonBackupRestore
+  verify_accepted_control neonHistoryWindow
+  history_hours="$(jq -r '.controls.neonHistoryWindow.historyWindowHours // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  [[ "$history_hours" == "$NEON_HISTORY_WINDOW_HOURS" ]] || fail "signed Neon history-window evidence does not match configured hours"
+  jq -e '.controls.neonBackupRestore.restoreSucceeded == true and
+    (.controls.neonBackupRestore.workflowRunUrl|type=="string" and test("^https://github\\.com/.+/actions/runs/[0-9]+$")) and
+    (.controls.neonBackupRestore.artifactDigest|type=="string" and test("^[a-f0-9]{64}$")) and
+    (.controls.neonBackupRestore.backupCompletedAtUtc|type=="string" and length>0)' "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null || fail "Neon backup/restore evidence must include a successful restore, real workflow run, artifact digest and backup timestamp"
+  measured_rpo="$(jq -r '.controls.neonBackupRestore.measuredRpoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  measured_rto="$(jq -r '.controls.neonBackupRestore.measuredRtoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  [[ "$measured_rpo" =~ ^(0|[1-9][0-9]*)$ ]] || fail "neonBackupRestore.measuredRpoSeconds must be a non-negative integer"
+  [[ "$measured_rto" =~ ^(0|[1-9][0-9]*)$ ]] || fail "neonBackupRestore.measuredRtoSeconds must be a non-negative integer"
+  (( measured_rpo <= PRODUCTION_RPO_TARGET_SECONDS )) || fail "measured Neon backup RPO ${measured_rpo}s exceeds target ${PRODUCTION_RPO_TARGET_SECONDS}s"
+  (( measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || fail "measured Neon restore RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s"
+  backup_epoch="$(utc_epoch "$(jq -r '.controls.neonBackupRestore.backupCompletedAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" neonBackupRestore.backupCompletedAtUtc)"
+  (( backup_epoch <= now_epoch && backup_epoch >= approved_epoch )) || fail "Neon backup completion must be within the signed manifest approval window"
+else
+  verify_accepted_control walRetention
+  verify_accepted_control pitrRecovery
+  measured_rpo="$(jq -r '.controls.pitrRecovery.measuredRpoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  measured_rto="$(jq -r '.controls.pitrRecovery.measuredRtoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  [[ "$measured_rpo" =~ ^(0|[1-9][0-9]*)$ ]] || fail "pitrRecovery.measuredRpoSeconds must be a non-negative integer"
+  [[ "$measured_rto" =~ ^(0|[1-9][0-9]*)$ ]] || fail "pitrRecovery.measuredRtoSeconds must be a non-negative integer"
+  (( measured_rpo <= PRODUCTION_RPO_TARGET_SECONDS )) || fail "measured PITR RPO ${measured_rpo}s exceeds target ${PRODUCTION_RPO_TARGET_SECONDS}s"
+  (( measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || fail "measured PITR RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s"
+  drill_completed="$(jq -r '.controls.pitrRecovery.drillCompletedAtUtc // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  drill_epoch="$(utc_epoch "$drill_completed" pitrRecovery.drillCompletedAtUtc)"
+  (( drill_epoch <= now_epoch && drill_epoch >= approved_epoch )) || fail "PITR drill completion must be within the signed manifest approval window"
+fi
 optional_controls=(prazEgp statutoryIdentity qualifiedSignature performanceSecurity thirdPartyDms notificationDelivery paymentDisbursement fxSource objectStoreRetention secureErasure)
 optional_flags=(PRAZ_EGP_ACCEPTANCE_REQUIRED STATUTORY_IDENTITY_ACCEPTANCE_REQUIRED QUALIFIED_SIGNATURE_ACCEPTANCE_REQUIRED PERFORMANCE_SECURITY_ACCEPTANCE_REQUIRED THIRD_PARTY_DMS_ACCEPTANCE_REQUIRED NOTIFICATION_DELIVERY_ACCEPTANCE_REQUIRED PAYMENT_DISBURSEMENT_ACCEPTANCE_REQUIRED AUTHORITATIVE_FX_ACCEPTANCE_REQUIRED OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED SECURE_ERASURE_ACCEPTANCE_REQUIRED)
 for i in "${!optional_controls[@]}"; do
@@ -158,5 +185,5 @@ for i in "${!optional_controls[@]}"; do
   fi
 done
 
-echo "[procurement-gate] PASS: core controls, WAL and target-environment PITR evidence are valid; measured RPO/RTO are within deployment targets; deferred integrations remain disabled."
+echo "[procurement-gate] PASS: core controls and ${recovery_mode} recovery evidence are valid; measured RPO/RTO are within deployment targets; deferred integrations remain disabled."
 echo "[procurement-gate] Deferred integrations are not release blockers for core ERP operation. Their dependent actions remain unavailable until explicitly enabled with provider configuration and accepted evidence."
