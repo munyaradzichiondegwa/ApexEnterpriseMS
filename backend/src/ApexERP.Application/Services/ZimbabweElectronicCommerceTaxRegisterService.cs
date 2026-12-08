@@ -553,6 +553,9 @@ public sealed class ZimbabweElectronicCommerceFilingWorkflowService
         if (request.PaidAt == default || string.IsNullOrWhiteSpace(request.PaymentReference) ||
             string.IsNullOrWhiteSpace(request.EvidenceReference))
             throw new ArgumentException("A payment date, ZIMRA payment reference and evidence reference are required.");
+        var paymentCurrency = request.Currency?.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(paymentCurrency))
+            throw new ArgumentException("A payment currency is required.");
         return TransitionAsync(companyId, filingId, (filing, token) =>
         {
             if (filing.Status == ZimbabweEcotFilingStatus.Rejected || filing.PaymentConfirmedAt.HasValue)
@@ -569,7 +572,7 @@ public sealed class ZimbabweElectronicCommerceFilingWorkflowService
             filing.PaymentConfirmedAt = paidAt;
             filing.PaymentReference = request.PaymentReference.Trim();
             filing.PaymentAmount = request.Amount;
-            filing.PaymentCurrency = request.Currency.Trim().ToUpperInvariant();
+            filing.PaymentCurrency = paymentCurrency;
             filing.PaymentEvidenceReference = request.EvidenceReference.Trim();
             // Section 12A payment dates precede the statutory return due dates. Payment is
             // therefore an independently evidenced event and does not advance filing status.
