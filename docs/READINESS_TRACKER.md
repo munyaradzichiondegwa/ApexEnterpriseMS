@@ -510,3 +510,11 @@ The integration placement, interim operating rules and provider test packs are m
 - Queried Actions for both `push` and `pull_request` events on that exact commit; neither query returned a run. No test result is inferred from the trigger configuration.
 - Compared the current PR refs: the head is 336 commits ahead and 6 commits behind the base, with GitHub reporting the PR as not mergeable. This is a separate integration issue requiring branch reconciliation; the available GitHub actions do not expose a safe merge-base/update-branch operation. No force update or retargeting was attempted.
 - The frontend package lock remains inconsistent with the manifest (notably ESLint 8 vs 9, PostCSS 8.4 vs 8.5, Vitest 2 vs 4, and missing root Vite declaration). The workflow's lockfile-generation step is configured, but there is no generated artifact until CI actually executes.
+
+
+## Statutory procurement threshold and committee-routing reconciliation — 8 December 2026
+
+- PR #50 records the statutory evaluation route from the evidenced estimate and FX basis. Above-threshold tenders require an appointment event with one non-voting PMU adviser and at least three distinct voting members covering requirements/technical specifications, finance and additional technical/legal/financial/commercial expertise. Appointment evidence and conflict declarations are mandatory; conflicted members cannot vote.
+- The threshold source is S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9), read with the PRAZ Zimbabwe Procurement Guidelines, Module 6 (issued 29 May 2019). CI evidence for PR #50 is recorded in workflow #47636912313 (515 backend/PostgreSQL tests; frontend and migration/RLS checks passed).
+- Thresholds remain code-versioned pending a dynamic, independently approved schedule and written legal/PRAZ confirmation of the equal-to-or-above boundary. Legacy tenders without an evidenced estimate/threshold assessment remain blocked until source-backed backfill is complete.
+- Committee appointment amendments and post-appointment conflict/recusal changes are implemented in the current branch, but formal external signatory-authority verification and legal/PRAZ confirmation remain outstanding.
