@@ -146,17 +146,31 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22.12.0
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Regenerate lockfile from patched dependency manifest
+        run: |
+          npm install --package-lock-only --ignore-scripts
+          npm audit fix --package-lock-only
+          npm audit --json > npm-audit.json || true
       - run: npm ci
+      - run: npm ls --all postcss cross-spawn
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8080
-      # Production dependencies: block on critical advisories; high/moderate are reported (see docs/READINESS_TRACKER.md).
-      - name: Dependency audit (production, blocking on critical)
-        run: npm audit --omit=dev --audit-level=critical
-      - name: Dependency audit (all, report only)
-        run: npm audit || true
+      - name: Dependency audit (production, block on every advisory)
+        run: npm audit --omit=dev --audit-level=low
+      - name: Dependency audit (complete tree, block on every advisory)
+        run: npm audit --audit-level=low
+      - name: Upload regenerated lockfile and audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dependency-remediation-evidence
+          path: |
+            frontend/package-lock.json
+            frontend/npm-audit.json
+          if-no-files-found: warn
