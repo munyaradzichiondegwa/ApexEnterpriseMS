@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
 # Production procurement acceptance gate.
-# Verifies a detached-signature-approved acceptance manifest AND live provider/deployment
-# configuration. It never prints secret values. This is a release gate, not a provider emulator.
+# Verifies deployment configuration, a detached-signature-approved manifest and
+# separately digest-pinned evidence files. It does not emulate provider acceptance.
 set -euo pipefail
 
 fail() { echo "[procurement-gate] BLOCKED: $*" >&2; exit 1; }
 need() { local n="$1"; [[ -n "${!n:-}" ]] || fail "required configuration is missing: $n"; }
 https() { local n="$1" v="${!1:-}"; [[ "$v" == https://* ]] || fail "$n must be an HTTPS URL"; }
+utc_epoch() {
+  local value="$1" label="$2" epoch
+  [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "$label must be an ISO-8601 UTC timestamp ending in Z"
+  epoch="$(date -u -d "$value" +%s 2>/dev/null)" || fail "$label is not a valid UTC timestamp"
+  printf '%s' "$epoch"
+}
 
 if [[ "${1:-}" == "--help" ]]; then
-  echo "Usage: PROCUREMENT_ACCEPTANCE_MANIFEST=... PROCUREMENT_ACCEPTANCE_SIGNATURE=... PROCUREMENT_ACCEPTANCE_PUBLIC_KEY=... PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256=... bash scripts/procurement-deployment-gate.sh"
+  echo "Usage: configure production secrets, PRODUCTION_ENVIRONMENT_ID, PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR and signed manifest v2, then run scripts/procurement-deployment-gate.sh"
   exit 0
 fi
 
-for tool in jq openssl sha256sum; do command -v "$tool" >/dev/null 2>&1 || fail "required utility is unavailable: $tool"; done
+for tool in jq openssl sha256sum date realpath; do command -v "$tool" >/dev/null 2>&1 || fail "required utility is unavailable: $tool"; done
 [[ "${ASPNETCORE_ENVIRONMENT:-}" == "Production" ]] || fail "ASPNETCORE_ENVIRONMENT must be Production"
 [[ "${RLS_ENABLED:-}" == "true" ]] || fail "RLS_ENABLED must be true"
 for n in JWT_SECRET POSTGRES_PASSWORD APEX_RUNTIME_PASSWORD BACKUP_PASSPHRASE FRONTEND_ORIGIN NEXT_PUBLIC_API_URL; do need "$n"; done
@@ -54,16 +60,49 @@ need PROCUREMENT_ACCEPTANCE_MANIFEST
 need PROCUREMENT_ACCEPTANCE_SIGNATURE
 need PROCUREMENT_ACCEPTANCE_PUBLIC_KEY
 need PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256
+need PRODUCTION_ENVIRONMENT_ID
+need PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR
 [[ -f "$PROCUREMENT_ACCEPTANCE_MANIFEST" && -f "$PROCUREMENT_ACCEPTANCE_SIGNATURE" && -f "$PROCUREMENT_ACCEPTANCE_PUBLIC_KEY" ]] || fail "acceptance manifest, detached signature, or public key file is missing"
+[[ -d "$PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR" ]] || fail "acceptance evidence directory does not exist"
+evidence_root="$(realpath -e "$PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR")"
 actual_key_hash="$(sha256sum "$PROCUREMENT_ACCEPTANCE_PUBLIC_KEY" | awk '{print $1}')"
 [[ "$actual_key_hash" == "$PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256" ]] || fail "acceptance public-key fingerprint does not match the pinned SHA-256"
 openssl dgst -sha256 -verify "$PROCUREMENT_ACCEPTANCE_PUBLIC_KEY" -signature "$PROCUREMENT_ACCEPTANCE_SIGNATURE" "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null 2>&1 || fail "acceptance manifest signature is invalid"
-jq -e '.schemaVersion == 1 and .environment == "production" and (.approvedBy|type=="string" and length>0) and (.approvedAtUtc|type=="string" and length>0) and (.controls|type=="object")' "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null || fail "acceptance manifest schema or approval metadata is invalid"
+
+jq -e --arg target "$PRODUCTION_ENVIRONMENT_ID" '.schemaVersion == 2 and .environment == "production" and .targetEnvironmentId == $target and (.approvedBy|type=="string" and length>0) and (.approvedAtUtc|type=="string" and length>0) and (.expiresAtUtc|type=="string" and length>0) and (.controls|type=="object")' "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null || fail "manifest schema, target environment or approval metadata is invalid"
+
+now_epoch="$(date -u +%s)"
+approved_epoch="$(utc_epoch "$(jq -r '.approvedAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" approvedAtUtc)"
+manifest_expiry_epoch="$(utc_epoch "$(jq -r '.expiresAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" expiresAtUtc)"
+(( approved_epoch <= now_epoch )) || fail "manifest approval time is in the future"
+(( manifest_expiry_epoch > now_epoch && manifest_expiry_epoch > approved_epoch )) || fail "signed acceptance manifest has expired or has an invalid validity window"
 
 controls=(prazEgp statutoryIdentity qualifiedSignature performanceSecurity thirdPartyDms notificationDelivery paymentDisbursement fxSource objectStoreRetention walRetention secureErasure)
 for c in "${controls[@]}"; do
-  jq -e --arg c "$c" '.controls[$c].status == "accepted" and (.controls[$c].evidenceReference|type=="string" and length>0)' "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null || fail "signed acceptance manifest does not contain accepted evidence for $c"
+  jq -e --arg c "$c" '
+    .controls[$c].status == "accepted" and
+    (.controls[$c].evidenceReference|type=="string" and length>0) and
+    (.controls[$c].evidenceFile|type=="string" and length>0) and
+    (.controls[$c].evidenceSha256|type=="string" and test("^[a-f0-9]{64}$")) and
+    (.controls[$c].verifiedAtUtc|type=="string" and length>0) and
+    (.controls[$c].expiresAtUtc|type=="string" and length>0) and
+    (.controls[$c].verificationMethod|type=="string" and length>0) and
+    (.controls[$c].testRunReference|type=="string" and length>0)
+  ' "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null || fail "signed acceptance manifest lacks complete evidence metadata for $c"
+
+  evidence_file="$(jq -r --arg c "$c" '.controls[$c].evidenceFile' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  [[ "$evidence_file" != /* && "$evidence_file" != *".."* ]] || fail "evidence path for $c must be a safe relative path"
+  evidence_path="$(realpath -e "$evidence_root/$evidence_file" 2>/dev/null)" || fail "evidence file for $c is missing"
+  [[ "$evidence_path" == "$evidence_root/"* && -f "$evidence_path" ]] || fail "evidence file for $c escapes the configured evidence directory"
+  expected_digest="$(jq -r --arg c "$c" '.controls[$c].evidenceSha256' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  actual_digest="$(sha256sum "$evidence_path" | awk '{print $1}')"
+  [[ "$actual_digest" == "$expected_digest" ]] || fail "evidence digest mismatch for $c"
+
+  verified_epoch="$(utc_epoch "$(jq -r --arg c "$c" '.controls[$c].verifiedAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" "$c verifiedAtUtc")"
+  expiry_epoch="$(utc_epoch "$(jq -r --arg c "$c" '.controls[$c].expiresAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" "$c expiresAtUtc")"
+  (( verified_epoch <= now_epoch )) || fail "verification time for $c is in the future"
+  (( expiry_epoch > now_epoch && expiry_epoch > verified_epoch && expiry_epoch <= manifest_expiry_epoch )) || fail "acceptance evidence for $c is expired or outlives the signed manifest"
 done
 
-echo "[procurement-gate] PASS: production configuration, external provider endpoints, trust material, retention controls and signed acceptance evidence are present."
+echo "[procurement-gate] PASS: production configuration, target binding, signer pinning, evidence digests and validity windows are present."
 echo "[procurement-gate] No provider transaction has been executed by this preflight; live connectivity/contract tests remain a separate deployment verification."
