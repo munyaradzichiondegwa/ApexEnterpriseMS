@@ -8,6 +8,7 @@ done
 : "${PGUSER:?PGUSER is required}" "${PGPASSWORD:?PGPASSWORD is required}"
 : "${PGDATABASE:?PGDATABASE is required}" "${BACKUP_PASSPHRASE:?BACKUP_PASSPHRASE is required}"
 source_available="${PITR_SOURCE_AVAILABLE:-true}"
+recovery_started_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 recovery_started_epoch="$(date -u +%s)"
 [[ "$source_available" == "true" || "$source_available" == "false" ]] || { echo "[pitr-test] FAIL: PITR_SOURCE_AVAILABLE must be true or false" >&2; exit 1; }
 if [[ "$source_available" == "true" ]]; then : "${PGHOST:?source PGHOST is required}"; fi
@@ -109,7 +110,7 @@ if [[ -n "${PITR_VERIFY_SQL:-}" ]]; then
 fi
 report="${PITR_REPORT_FILE:-./pitr-recovery-report.json}"
 mkdir -p "$(dirname "$report")"
-jq -n --arg started "$(date -u -d "@$start_epoch" +%Y-%m-%dT%H:%M:%SZ)" --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg target "$PITR_TARGET_TIME_UTC" --arg replay "$replay_time" \
+jq -n --arg started "$recovery_started_utc" --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg target "$PITR_TARGET_TIME_UTC" --arg replay "$replay_time" \
   --arg backup "$(basename "$latest")" --argjson rpo "$measured_rpo" --argjson rto "$measured_rto" --argjson tables "$table_count" '{
     recoveryStartedAtUtc:$started,drillCompletedAtUtc:$completed,targetTimeUtc:$target,lastReplayTimestampUtc:$replay,
     physicalBaseBackup:$backup,measuredRpoSeconds:$rpo,measuredRtoSeconds:$rto,restoredTableCount:$tables
