@@ -600,3 +600,8 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - The first-party CSV importer now parses transaction timestamps using an explicit ISO-8601 allowlist (seconds with optional fractional seconds and a mandatory UTC designator or numeric offset). Locale-style dates are rejected even if they contain a timezone marker; accepted offsets are normalized to UTC before period validation and fingerprinting.
 - Added regression coverage for fractional-second acceptance and locale-style date rejection, alongside the existing missing-offset, offset-normalization and out-of-range-offset tests.
 - This is an internal import-integrity control; it requires no bank API, provider credentials or schema migration. Verification is recorded against the exact CI head below only after the workflow completes.
+
+
+### Production deployment acceptance gate
+
+Production deployment is guarded by a signed, environment-bound acceptance manifest. The pipeline verifies WAL retention plus a completed target-production PITR drill, checks the signed evidence digest and requires measured RPO/RTO to meet the configured production targets before SSH deployment. CI fixtures validate rejection paths only and never count as production recovery evidence. Optional external integrations remain independently disabled by default; they do not block core ERP deployment. See [production operations and acceptance instructions](docs/OPERATIONS.md#3b-core-erp-production-gate-and-optional-external-integrations).

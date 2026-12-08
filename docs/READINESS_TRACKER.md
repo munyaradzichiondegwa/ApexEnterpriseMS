@@ -684,3 +684,13 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - The first-party CSV importer now parses transaction timestamps using an explicit ISO-8601 allowlist (seconds with optional fractional seconds and a mandatory UTC designator or numeric offset). Locale-style dates are rejected even if they contain a timezone marker; accepted offsets are normalized to UTC before period validation and fingerprinting.
 - Added regression coverage for fractional-second acceptance and locale-style date rejection, alongside the existing missing-offset, offset-normalization and out-of-range-offset tests.
 - This is an internal import-integrity control; it requires no bank API, provider credentials or schema migration. Verification is recorded against the exact CI head below only after the workflow completes.
+
+
+## Production release gate correction — 8 December 2026
+
+- The production deploy job now runs the signed acceptance preflight after GitHub Environment approval and before SSH deployment.
+- The gate requires both accepted WAL-retention evidence and a completed target-production PITR drill. The signed `pitrRecovery` control must include a digest-pinned evidence file, verification/test references, UTC drill completion timestamp, measured RPO seconds and measured RTO seconds.
+- Measured RPO/RTO must be within the positive integer `PRODUCTION_RPO_TARGET_SECONDS` and `PRODUCTION_RTO_TARGET_SECONDS` deployment targets. Missing, stale, unsigned, tampered, wrong-environment or out-of-target evidence blocks production deployment.
+- CI regressions cover missing PITR evidence and RPO/RTO target breaches. CI fixtures are synthetic and only test gate logic; they cannot satisfy production acceptance.
+- All ten optional provider switches remain independently controlled through GitHub Environment variables and default to false when unset. Deferred providers do not block core ERP deployment; legally dependent actions remain blocked until their capability is accepted.
+- **Production evidence remains an environment action:** the target-environment recovery drill, evidence signing/key custody, GitHub Environment secrets/variables and reviewer configuration must be supplied/performed by the production operator. No production drill or RPO/RTO result is claimed by this code change.

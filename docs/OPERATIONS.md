@@ -86,7 +86,7 @@ bash scripts/procurement-deployment-gate.sh
 - Encrypted backups, off-host backup copy/prune hooks and positive backup retention.
 - WAL archiving destination, a tested archive command and positive WAL retention. A configured command alone is not a completed PITR drill.
 - Signed manifest, detached signature, pinned signer fingerprint, immutable production environment binding and current digest-pinned evidence.
-- A successful production recovery drill with measured RPO/RTO remains required before the production release is approved.
+- A completed target-production PITR drill, signed in the acceptance manifest as `controls.pitrRecovery`, with `measuredRpoSeconds`, `measuredRtoSeconds` and `drillCompletedAtUtc`. Both measured values must be within positive integer deployment variables `PRODUCTION_RPO_TARGET_SECONDS` and `PRODUCTION_RTO_TARGET_SECONDS`. CI restore timings and synthetic fixtures are never accepted as production evidence.
 
 ### Optional integration switches
 
@@ -121,6 +121,8 @@ Only populate the corresponding credentials in the deployment secret manager whe
 - FX: `FX_RATE_SOURCE_BASE_URL`, `FX_RATE_SOURCE_CLIENT_ID`, `FX_RATE_SOURCE_CLIENT_SECRET`, `FX_RATE_SOURCE_CA_BUNDLE`.
 - Object retention: `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, `OBJECT_STORE_ACCESS_KEY`, `OBJECT_STORE_SECRET_KEY`, `OBJECT_STORE_VERSION_EXPIRY_POLICY_ID`, `OBJECT_STORE_IMMUTABLE_RETENTION_DAYS`.
 - Secure erasure: `SECURE_ERASURE_VERIFIER_BASE_URL`, `SECURE_ERASURE_VERIFIER_CLIENT_ID`, `SECURE_ERASURE_VERIFIER_CLIENT_SECRET`, `SECURE_ERASURE_VERIFIER_CA_BUNDLE`.
+
+The production GitHub Environment must contain `PRODUCTION_ACCEPTANCE_BUNDLE_B64`, a base64-encoded gzip tar archive containing `manifest.json`, `manifest.sig`, `public-key.pem` and the `evidence/` directory. It must also contain the pinned public-key SHA-256, target environment ID, recovery target variables and the normal production runtime/backup/WAL secrets referenced by the deployment workflow. Build the archive only after the target-environment drill; synthetic CI evidence must never be uploaded as production evidence. The deployment job executes the gate after GitHub Environment approval and before creating an SSH key or contacting the production host.
 
 The signed manifest marks each disabled capability as `deferred` or `disabled`. Once enabled, its entry must be `accepted` and reference current, digest-pinned evidence. The gate rejects enabled integrations with missing credentials, trust material or acceptance evidence. The CI fixtures test this conditional logic only; they are not provider acceptance.
 
