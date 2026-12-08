@@ -769,3 +769,13 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - Corrected `scripts/pitr-restore-test.sh` to bind the already validated `TARGET_EPOCH` into the report generator. The recovery boundary logic and RPO/RTO calculations were not weakened.
 - This is a genuine CI failure and is not marked passed. The corrected script and the WAL-monitor/scheduler regressions require a fresh full workflow run on the current head.
 - The production gate remains fail-closed pending independently signed target-environment PITR and WAL-retention evidence.
+
+
+## Production alert delivery and CI queue controls — 8 December 2026
+
+- Added authenticated HTTPS webhook delivery for critical WAL, logical-backup, physical-backup and scheduler-marker failures. Endpoint and bearer token are configurable via production environment secrets; credentials and response bodies are redacted from logs.
+- Added mock-client regression coverage for webhook payload delivery, bearer authentication and rejection of non-HTTPS endpoints. CI runs this test with WAL monitor and scheduler regressions.
+- Added workflow concurrency cancellation so superseded commits do not leave an avoidable queue of duplicate full builds; newest PR head remains the required verification target.
+- Production receiver URL/token still need to be provisioned in the production secret store and a live delivery receipt retained. A mock test is not external delivery evidence.
+- GitHub Environment protection rules and environment secrets cannot be provisioned through the repository connection available to this session. The repository administrator must configure the `production` environment, required reviewers and protected secrets before production approval can be evidenced.
+- Actual production off-host WAL retention and independently witnessed PITR RPO/RTO evidence cannot be generated from CI fixtures. These require access to the production PostgreSQL/WAL/object-store environment and an independent witness.
