@@ -28,13 +28,21 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO apex_app;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO apex_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO apex_app;
-ALTER DEFAULT PRIVILEGES FOR ROLE :"PGUSER" IN SCHEMA public
+ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO apex_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"PGUSER" IN SCHEMA public
   GRANT EXECUTE ON FUNCTIONS TO apex_app;
 
-SELECT rolname, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole
-FROM pg_roles WHERE rolname = 'apex_app';
+DO $
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_roles
+    WHERE rolname = 'apex_app'
+      AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)
+  ) THEN
+    RAISE EXCEPTION 'apex_app must remain non-superuser, NOBYPASSRLS, NOCREATEDB and NOCREATEROLE';
+  END IF;
+END $;
 SQL
 
 echo "[runtime-role] PASS: apex_app provisioned as a non-owner, non-superuser, NOBYPASSRLS runtime role."
