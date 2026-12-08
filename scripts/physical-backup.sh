@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Creates an encrypted physical PostgreSQL base backup suitable for WAL replay/PITR.
 set -euo pipefail
-for tool in pg_basebackup tar openssl sha256sum; do command -v "$tool" >/dev/null 2>&1 || { echo "[physical-backup] FAIL: missing $tool" >&2; exit 1; }; done
+for tool in psql pg_basebackup tar openssl sha256sum; do command -v "$tool" >/dev/null 2>&1 || { echo "[physical-backup] FAIL: missing $tool" >&2; exit 1; }; done
 : "${PGHOST:?PGHOST is required}" "${PGUSER:?PGUSER is required}" "${PGPASSWORD:?PGPASSWORD is required}"
 : "${BACKUP_PASSPHRASE:?BACKUP_PASSPHRASE is required for physical backups}"
 DIR="${PHYSICAL_BACKUP_DIR:-./backups/physical}"
@@ -14,6 +14,8 @@ trap cleanup EXIT
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 plain="$DIR/apexerp-physical-$stamp.tar.gz"
 encrypted="$plain.enc"
+external_tablespaces="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "${PGDATABASE:-postgres}" -Atqc "SELECT count(*) FROM pg_tablespace WHERE spcname NOT IN ('pg_default','pg_global')")"
+[[ "$external_tablespaces" == "0" ]] || { echo "[physical-backup] FAIL: external tablespaces require explicit backup mapping; refusing an incomplete physical archive" >&2; exit 1; }
 echo "[physical-backup] capturing physical base backup from $PGHOST"
 pg_basebackup --no-password --verbose --format=plain --wal-method=stream --checkpoint=fast --pgdata="$work/data"
 tar -C "$work" -czf "$plain" data
