@@ -518,3 +518,65 @@ The integration placement, interim operating rules and provider test packs are m
 - The threshold source is S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9), read with the PRAZ Zimbabwe Procurement Guidelines, Module 6 (issued 29 May 2019). CI evidence for PR #50 is recorded in workflow #47636912313 (515 backend/PostgreSQL tests; frontend and migration/RLS checks passed).
 - Thresholds remain code-versioned pending a dynamic, independently approved schedule and written legal/PRAZ confirmation of the equal-to-or-above boundary. Legacy tenders without an evidenced estimate/threshold assessment remain blocked until source-backed backfill is complete.
 - Committee appointment amendments and post-appointment conflict/recusal changes are implemented in the current branch, but formal external signatory-authority verification and legal/PRAZ confirmation remain outstanding.
+
+
+---
+
+## Final CI, lockfile and stacked-branch reconciliation — 8 December 2026
+
+This entry supersedes the earlier pending-verification and stale-lockfile statements above. Those earlier entries remain as historical records of the state before the final dependency and branch corrections.
+
+### Exact verified implementation head
+
+- PR #53 head: `a78aa3dca21d193494ccbdd1aeb8f583c5e33f86`.
+- PR #53 stacked base: `feature/procurement-file-register-section69-20261206`, at `349159519de15c620875b5873dbc6634cac597e1`.
+- GitHub comparison: **356 commits ahead, 0 behind**; PR #53 reports **mergeable / clean**.
+- PR #51 head: `349159519de15c620875b5873dbc6634cac597e1`; its base is `feature/procurement-evaluation-committee-controls-20261206` at `2304ff0697e9cc38ddb0b04e7411ecd9b3dc9608`. GitHub comparison: **27 commits ahead, 0 behind**; PR #51 reports **mergeable / clean**.
+- The stacked order is preserved. Neither PR was retargeted to `main`; `main` was not modified.
+
+### Dependency lockfile — committed and verified
+
+- The generated `frontend/package-lock.json` is committed in `d662354b9b26024ea37b70bb0de4fe1b921ce89b`; its Git blob is `62dcf5d7763eb23ebfe8e653e968ebd895a22c83`.
+- Lockfile version 3 records the manifest's current root versions: ESLint 9.39.2, PostCSS 8.5.34, Vite 7.3.7 and Vitest 4.1.12.
+- The verification workflow no longer deletes/regenerates the lockfile or applies `npm audit fix`. It runs `npm ci` against the committed lockfile and then `git diff --exit-code -- package-lock.json` to prove the clean install did not modify it.
+- Production and full-tree `npm audit` both report **0 vulnerabilities**. The resolved dependency tree reports no problems.
+
+### Final CI evidence
+
+Both final workflow runs completed successfully on the exact implementation head above:
+
+- Pull-request run [#48032534392](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48032534392): all three jobs passed.
+- Push run [#48032527229](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48032527229): all three jobs passed.
+- Backend/PostgreSQL suite: **528 passed, 0 failed, 0 skipped**.
+- Frontend: committed-lockfile `npm ci`, lockfile immutability check, dependency-tree inspection, typecheck, tests, production build, production audit and full-tree audit all passed.
+- Migration/operations: EF model/migration drift, clean PostgreSQL install, hardening idempotency, least-privilege runtime role, API boot with RLS, backup/restore, production-gate positive/negative self-tests and RLS rollback all passed.
+
+### External procurement acceptance — still outstanding
+
+Internal controls and CI fixtures do not prove provider acceptance. The following still require real provider specifications, credentials/trust material, sandbox or production test access, and independently retained receipts:
+
+- PRAZ/e-GP publication/submission and authenticated Authority receipts.
+- Statutory identity, appointment and delegation registry responses.
+- Qualified signature, timestamp and certificate-revocation validation.
+- Independent performance-security issuer confirmation.
+- Third-party DMS integration and provider-side retention/deletion evidence.
+- Notification delivery/bounce receipts, payment settlement/reversal receipts and authoritative FX-source acceptance.
+
+### Production DR and retention — still outstanding
+
+CI verifies the backup/restore scripts, configured copy/prune hooks and fail-closed deployment gate. It does **not** prove production recovery or retention. Closure requires evidence from the selected production environment:
+
+- Successful encrypted off-site backup delivery and independently verified restore.
+- Continuous WAL archive delivery and an isolated point-in-time recovery drill.
+- Measured and approved RPO/RTO, including restore duration and data-loss window.
+- Object-store versioning/object-lock, immutable retention and expiry evidence.
+- Legal-hold interaction, authorised disposal and secure-erasure evidence covering replicas, snapshots, WAL and backup copies.
+
+### Release decision
+
+- **Engineering verification:** passed on the exact implementation head.
+- **Branch synchronisation:** complete; PR #51 and PR #53 are zero commits behind their respective stacked bases.
+- **PR #53:** remains draft and unmerged.
+- **Merge approval:** **NOT APPROVED** pending the required external acceptance evidence and release governance decision.
+- **Production deployment:** **BLOCKED** pending real provider acceptance and production DR/retention evidence.
+- **Main branch:** unchanged.
