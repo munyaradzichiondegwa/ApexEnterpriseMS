@@ -1211,33 +1211,37 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Closes the batch and flags every active, tagged asset that was never scanned as Missing.</summary>
-        public async Task<AssetVerificationBatch> CompleteBatchAsync(Guid companyId, Guid batchId, CancellationToken ct = default)
+        public Task<AssetVerificationBatch> CompleteBatchAsync(Guid companyId, Guid batchId, CancellationToken ct = default)
         {
-            await _db.TryAcquireTransactionLockAsync($"asset-verification-batch:{companyId:N}:{batchId:N}", ct);
-            var batch = await _db.AssetVerificationBatches.Include(b => b.Scans)
-                .FirstOrDefaultAsync(b => b.Id == batchId && b.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Verification batch not found.");
-            if (batch.IsComplete) return batch;
-
-            var scannedAssetIds = batch.Scans.Where(s => s.FixedAssetId.HasValue).Select(s => s.FixedAssetId!.Value).ToHashSet();
-            var allTaggedAssets = await _db.FixedAssets
-                .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active && a.AssetTagValue != null)
-                .ToListAsync(ct);
-
-            foreach (var asset in allTaggedAssets.Where(a => !scannedAssetIds.Contains(a.Id)))
+            return _db.InTransactionAsync(async token =>
             {
-                batch.Scans.Add(new AssetVerificationScan
-                {
-                    AssetVerificationBatchId = batch.Id,
-                    FixedAssetId = asset.Id,
-                    ScannedTagValue = asset.AssetTagValue!,
-                    Result = AssetVerificationResult.Missing
-                });
-            }
+                await _db.AcquireTransactionLockAsync($"asset-verification-batch:{companyId:N}:{batchId:N}", token);
+                var batch = await _db.AssetVerificationBatches.Include(b => b.Scans)
+                    .FirstOrDefaultAsync(b => b.Id == batchId && b.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Verification batch not found.");
+                if (batch.IsComplete) return batch;
 
-            batch.IsComplete = true;
-            await _db.SaveChangesAsync(ct);
-            return batch;
+                var scannedAssetIds = batch.Scans.Where(s => s.FixedAssetId.HasValue)
+                    .Select(s => s.FixedAssetId!.Value).ToHashSet();
+                var allTaggedAssets = await _db.FixedAssets
+                    .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active && a.AssetTagValue != null)
+                    .ToListAsync(token);
+
+                foreach (var asset in allTaggedAssets.Where(a => !scannedAssetIds.Contains(a.Id)))
+                {
+                    batch.Scans.Add(new AssetVerificationScan
+                    {
+                        AssetVerificationBatchId = batch.Id,
+                        FixedAssetId = asset.Id,
+                        ScannedTagValue = asset.AssetTagValue!,
+                        Result = AssetVerificationResult.Missing
+                    });
+                }
+
+                batch.IsComplete = true;
+                await _db.SaveChangesAsync(token);
+                return batch;
+            }, ct);
         }
     }
 }
