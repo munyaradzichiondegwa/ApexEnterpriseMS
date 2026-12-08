@@ -14,7 +14,9 @@ fi
 iterations=0
 while true; do
   today="$(date -u +%F)"
-  if ! health_output="$(bash "$SCRIPT_DIR/wal-archive-health.sh" 2>&1)"; then
+  if health_output="$(bash "$SCRIPT_DIR/wal-archive-health.sh" 2>&1)"; then
+    echo "$health_output"
+  else
     echo "[backup-loop] ALERT: WAL archive health check failed: $health_output"
     bash "$SCRIPT_DIR/send-ops-alert.sh" "WAL archive health check failed: $health_output" || true
   fi
