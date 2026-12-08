@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/procurement-file-governance-20261206]
   pull_request:
   workflow_dispatch:
 
