@@ -657,3 +657,14 @@ When a switch is false, the signed manifest must mark that control `deferred` or
 Object-store immutability, third-party DMS, independent secure-erasure verification and the other external connectors are no longer unconditional ERP startup/release prerequisites. Deferred capabilities must not be represented as completed, and the specific business action remains blocked whenever law, contract or policy requires that external assurance.
 
 **Implementation status:** deployment gate, signed manifest template, negative/positive regression tests, operating guide, integration blueprint and this tracker updated. CI execution is pending for the resulting source head; no new test pass is claimed yet. Main remains unchanged; PR #53 remains draft/unmerged.
+
+
+### Core ERP and deferred-integration verification — 8 December 2026
+
+- Optional third-party integrations remain independently deferrable; their acceptance switches default to `false`. The core ERP uses documented first-party/manual workflows, while only the transaction that requires an unavailable statutory/provider action is blocked.
+- Replaced 46 obsolete EF Core check-constraint mappings with the supported table-builder API and tightened nullable handling in AP/AR settlements, procurement attestation parsing, public-sector reconciliation, DSWT reconciliation and external cashbook import.
+- Pull-request workflow [#48045212605](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48045212605) passed all three jobs on head `9bb8d3b0fad62eb872e48969732c730a89353733`: **528 backend/PostgreSQL tests passed, 0 failed, 0 skipped**; frontend typecheck/tests/build and both dependency audits passed; migration drift, clean install, hardening idempotency, least-privilege RLS runtime boot, backup/restore and deferred-integration gate tests passed.
+- Backend build output contained **zero C# compiler warnings** after this cleanup. CI restore testing covered 162 tables and completed its isolated restore in 2 seconds; these are CI measurements, not production RPO/RTO evidence.
+- Still required before production approval: target-environment WAL/PITR recovery drill with measured RPO/RTO, encrypted/off-host backup operational proof, monitoring/alert validation and any external connector acceptance needed for the particular business process. No provider acceptance or physical-erasure claim is inferred from CI.
+
+PR #53 remains draft and unmerged; `main` is unchanged. Production approval remains subject to core production operational evidence, not the mere absence of optional third-party integrations.
