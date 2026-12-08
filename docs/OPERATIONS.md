@@ -238,7 +238,7 @@ In the repository's GitHub Actions secrets, configure:
 
 | Secret | Value |
 |---|---|
-| `NEON_DIRECT_DATABASE_URL` | Neon connection URI using the direct hostname (remove `-pooler` from the pooled hostname shown in the Neon connection details), port 5432, database and role, with SSL required. Use the newly rotated password. |
+| `NEON_DIRECT_DATABASE_URL` | Neon connection URI using the direct hostname (remove `-pooler` from the pooled hostname shown in the Neon connection details), port 5432, database and role, with SSL required. Use the existing authorised password; this workflow does not require changing or rotating it. Store the URI only as a GitHub Actions secret and never commit or log it. |
 | `APEXERP_BACKUP_PASSPHRASE` | A unique randomly generated passphrase of at least 24 characters. Keep a separately secured recovery copy; losing it makes encrypted backups unusable. |
 
 Never commit either value or paste the replacement database password into a chat or issue. The direct Neon URI must be tested by the workflow; do not substitute the pooled Render application URI.
