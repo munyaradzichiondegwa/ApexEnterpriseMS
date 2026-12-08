@@ -79,7 +79,7 @@ bash scripts/procurement-deployment-gate.sh
 
 The gate requires all of the following:
 
-- Production-only configuration, HTTPS browser/API origins, a strong non-placeholder JWT secret, PostgreSQL RLS enabled, encrypted backups, off-host backup copy/prune hooks and positive retention periods.
+- Production-only configuration, HTTPS browser/API origins, a strong non-placeholder JWT secret, a separate strong `APEX_RUNTIME_PASSWORD`, PostgreSQL RLS enabled, encrypted backups, off-host backup copy/prune hooks and positive retention periods.
 - A configured PostgreSQL `archive_command`, WAL archive destination and positive WAL retention period. The production Compose profile enables `wal_level=replica`, `archive_mode=on` and `archive_timeout=300`; the operator-supplied archive command must actually deliver and verify WAL files off-host.
 - HTTPS endpoints and credentials/trust material for PRAZ/e-GP, statutory identity, performance-security issuer confirmation, third-party DMS, notification delivery, payment disbursement, authoritative FX rates, qualified-signature trust/revocation and secure-erasure verification.
 - A signed production acceptance manifest, detached signature, and pinned SHA-256 fingerprint of the acceptance public key. The manifest must identify the approver and approval time and record `status: accepted` plus a non-empty evidence reference for every control: `prazEgp`, `statutoryIdentity`, `qualifiedSignature`, `performanceSecurity`, `thirdPartyDms`, `notificationDelivery`, `paymentDisbursement`, `fxSource`, `objectStoreRetention`, `walRetention` and `secureErasure`.
@@ -115,9 +115,9 @@ The production Compose profile now provisions a dedicated `apex_app` API role us
 * **Recovering:** stop the API; `pg_restore --clean --if-exists --no-owner -d apexerp <backup>` (decrypt first with `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE`); start the API (it applies any newer migrations); run Audit > Control self-tests and the Reconciliation workspace.
 * Keep the **backup passphrase and database password in a password manager or secrets vault, not on the server**.
 
-## 5. Row-level security (optional hardening)
+## 5. Row-level security (mandatory in production; optional for development)
 
-The API already filters every query by company. Row-level security makes **PostgreSQL itself** refuse other companies' rows even if code forgot a filter. To enable:
+The production Compose profile forces RLS on and connects the API as the dedicated non-owner `apex_app` role. The API already filters every query by company. Row-level security makes **PostgreSQL itself** refuse other companies' rows even if code forgot a filter. To enable:
 
 1. Take a backup. Deploy this version with `Security__RowLevelSecurity__Enabled=true` (`RLS_ENABLED=true`).
 2. Run `psql -d apexerp -f backend/database/hardening/002_row_level_security.sql` as the table owner. (Undo: `002_row_level_security_disable.sql`.)
