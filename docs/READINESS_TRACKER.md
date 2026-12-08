@@ -747,3 +747,17 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 
 
 - Follow-up scheduler hardening: the last attempted UTC backup day is persisted on the backup volume, preventing duplicate daily backup launches after a backup-container restart. If the marker cannot be persisted, the scheduler alerts and does not start the backup pair.
+
+
+## Production backup, PITR and deployment enforcement — 8 December 2026
+
+- Added daily encrypted/checksummed physical PostgreSQL base backups with streamed WAL, alongside logical dumps; added an explicit off-host physical-backup retrieval command and PostgreSQL WAL restore command.
+- The backup service no longer depends on the primary database being healthy, so its recovery tooling remains available during a database outage.
+- Added an isolated PITR recovery drill with source-unavailable mode, explicit UTC recovery target, checksum verification, off-host base-backup retrieval, WAL replay, recovered-data assertion, and measured RPO/RTO. The script records recovery start/incident boundary and completion in its JSON report.
+- Added a PostgreSQL HBA policy for authenticated physical replication from private Docker bridge networks. The production deploy process synchronizes the release scripts, Compose files and HBA policy to the host while preserving the host's secret `.env`.
+- Production deployment now runs the signed acceptance preflight before SSH and requires WAL-retention and PITR evidence bound to the target environment. It validates that WAL archive/restore commands use PostgreSQL's `%p`/`%f` placeholders. A failed logical or physical pre-deployment backup stops the release before the image is changed.
+- Optional third-party integrations remain independently disabled by default. Their absence does not block unrelated core ERP operation; a transaction that requires an unaccepted external action remains fail-closed.
+- **Exact code verification:** code head `ba2f88443e788bdb646d73a5caa47dbbe7633387`; push workflow [#48066307638](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48066307638) and PR workflow [#48066319577](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48066319577) both passed all three jobs. Backend/PostgreSQL tests: **533 passed, 0 failed, 0 skipped**; frontend typecheck/tests/build passed; npm audits reported zero vulnerabilities; migration drift, clean install, RLS, hardening and restore checks passed.
+- **End-to-end CI PITR fixture:** physical backup capture, encryption/checksum, WAL archive, restore-command replay, target-time boundary assertion and data validation passed. Fixture measurements: RPO **7 seconds**, RTO **3 seconds**. These are synthetic CI measurements and are not represented as production recovery objectives or evidence.
+- **Still an environment acceptance action:** run the same drill against the actual production off-host physical backup and WAL archive, set owner-approved positive RPO/RTO targets, sign the evidence manifest and configure the production GitHub Environment secrets/variables and required reviewers. Until that evidence is independently accepted, production deployment remains blocked. CI does not substitute for it.
+- Documentation commits after the verified code head trigger a fresh full CI cycle; their exact-head result is recorded only after completion.
