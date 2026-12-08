@@ -69,6 +69,42 @@ The Section 69 file register, retention, legal-hold and disposal workflow is doc
 
 The first-party authority provider verifies ApexERP users and active delegations. It is not a connection to an external statutory identity registry. External statutory identity, PRAZ/e-GP and third-party DMS integrations require their published API specifications, endpoint trust configuration and credentials. Procurement content disposal removes online database content and retains an audit tombstone; it does not erase backup/WAL copies ahead of the configured infrastructure retention schedule.
 
+## 3B. Procurement external acceptance and production deployment gate
+
+Do not deploy the public-sector procurement module as externally accepted merely because its internal workflows and PostgreSQL tests pass. Before production deployment, run the fail-closed preflight from the repository root:
+
+```bash
+bash scripts/procurement-deployment-gate.sh
+```
+
+The gate requires all of the following:
+
+- Production-only configuration, HTTPS browser/API origins, a strong non-placeholder JWT secret, PostgreSQL RLS enabled, encrypted backups, off-host backup copy/prune hooks and positive retention periods.
+- A configured PostgreSQL `archive_command`, WAL archive destination and positive WAL retention period. The production Compose profile enables `wal_level=replica`, `archive_mode=on` and `archive_timeout=300`; the operator-supplied archive command must actually deliver and verify WAL files off-host.
+- HTTPS endpoints and credentials/trust material for PRAZ/e-GP, statutory identity, performance-security issuer confirmation, third-party DMS, notification delivery, payment disbursement, authoritative FX rates, qualified-signature trust/revocation and secure-erasure verification.
+- A signed production acceptance manifest, detached signature, and pinned SHA-256 fingerprint of the acceptance public key. The manifest must identify the approver and approval time and record `status: accepted` plus a non-empty evidence reference for every control: `prazEgp`, `statutoryIdentity`, `qualifiedSignature`, `performanceSecurity`, `thirdPartyDms`, `notificationDelivery`, `paymentDisbursement`, `fxSource`, `objectStoreRetention`, `walRetention` and `secureErasure`.
+
+The gate expects these environment-variable groups (secret values must come from the deployment secret manager, not source control):
+
+- `PRAZ_EGP_BASE_URL`, `PRAZ_EGP_CLIENT_ID`, `PRAZ_EGP_CLIENT_SECRET`, `PRAZ_EGP_CA_BUNDLE`
+- `STATUTORY_IDENTITY_BASE_URL`, `STATUTORY_IDENTITY_CLIENT_ID`, `STATUTORY_IDENTITY_CLIENT_SECRET`, `STATUTORY_IDENTITY_CA_BUNDLE`
+- `PERFORMANCE_SECURITY_BASE_URL`, `PERFORMANCE_SECURITY_CLIENT_ID`, `PERFORMANCE_SECURITY_CLIENT_SECRET`, `PERFORMANCE_SECURITY_CA_BUNDLE`
+- `PROCUREMENT_DMS_BASE_URL`, `PROCUREMENT_DMS_CLIENT_ID`, `PROCUREMENT_DMS_CLIENT_SECRET`, `PROCUREMENT_DMS_CA_BUNDLE`
+- `NOTIFICATION_PROVIDER_BASE_URL`, `NOTIFICATION_PROVIDER_CLIENT_ID`, `NOTIFICATION_PROVIDER_CLIENT_SECRET`, `NOTIFICATION_PROVIDER_CALLBACK_SECRET`
+- `PAYMENT_DISBURSEMENT_BASE_URL`, `PAYMENT_DISBURSEMENT_CLIENT_ID`, `PAYMENT_DISBURSEMENT_CLIENT_SECRET`, `PAYMENT_DISBURSEMENT_CALLBACK_SECRET`
+- `FX_RATE_SOURCE_BASE_URL`, `FX_RATE_SOURCE_CLIENT_ID`, `FX_RATE_SOURCE_CLIENT_SECRET`, `FX_RATE_SOURCE_CA_BUNDLE`
+- `QUALIFIED_SIGNATURE_TRUST_BUNDLE`, `QUALIFIED_SIGNATURE_REVOCATION_URL`
+- `SECURE_ERASURE_VERIFIER_BASE_URL`, `SECURE_ERASURE_VERIFIER_CLIENT_ID`, `SECURE_ERASURE_VERIFIER_CLIENT_SECRET`, `SECURE_ERASURE_VERIFIER_CA_BUNDLE`
+- `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, `OBJECT_STORE_ACCESS_KEY`, `OBJECT_STORE_SECRET_KEY`, `OBJECT_STORE_VERSION_EXPIRY_POLICY_ID`, `OBJECT_STORE_IMMUTABLE_RETENTION_DAYS`
+- `WAL_ARCHIVE_DESTINATION`, `WAL_RETENTION_DAYS`, `POSTGRES_WAL_ARCHIVE_COMMAND`
+- `PROCUREMENT_ACCEPTANCE_MANIFEST`, `PROCUREMENT_ACCEPTANCE_SIGNATURE`, `PROCUREMENT_ACCEPTANCE_PUBLIC_KEY`, `PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256`
+
+The detached signature is checked with OpenSSL and the public-key fingerprint is pinned separately to prevent silently replacing the acceptance signer. The manifest is an approval record, not proof that ApexERP itself has executed provider transactions. Each provider adapter must be implemented against its actual published contract and pass sandbox/live connectivity, authentication, callback-signature, idempotency, failure/retry and reconciliation tests before its evidence reference can be accepted. Do not enter placeholder or CI evidence into the production manifest.
+
+CI runs `scripts/test-procurement-deployment-gate.sh`, which proves that a complete signed fixture passes and that missing credentials, disabled RLS and manifest tampering fail closed. This self-test validates the gate logic only; it is not external provider acceptance.
+
+The production Compose profile now forces PostgreSQL RLS on and enables WAL archiving. Apply the RLS hardening SQL using the database owner before starting the API, and configure/test the supplied archive command with the hosting provider. A configured command string or a successful local restore is not proof of immutable off-site retention or point-in-time recovery.
+
 ## 4. Backups and recovery
 
 * **Backups:** `scripts/backup.sh` (daily via the `backup` service in `docker-compose.prod.yml`). Compressed, AES-256 encrypted in production, checksummed, and locally pruned after `BACKUP_RETENTION_DAYS`. **Copy backups off the machine** (`BACKUP_COPY_CMD`, for example `rclone copy {} remote:bucket`). Configure `BACKUP_PRUNE_CMD` to expire off-site copies using the same retention window (for example `rclone delete remote:bucket --min-age {}d`; `{}` is replaced with the configured number of days). These commands are trusted operator configuration. For object stores with versioning, retention lock or legal hold, configure and verify version-expiry separately: deleting a current object does not necessarily erase prior versions or immutable copies. A backup on the same disk as the database is not a backup.
