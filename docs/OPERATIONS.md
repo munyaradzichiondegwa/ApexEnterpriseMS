@@ -212,3 +212,41 @@ The scheduler persists the last attempted UTC backup date in `BACKUP_LAST_RUN_FI
 ## Operational alert delivery
 
 The backup service sends critical notifications for failed WAL archive checks, logical backup failures, physical base-backup failures and inability to persist the daily schedule marker. Configure `OPS_ALERT_WEBHOOK_URL` as an HTTPS endpoint in the production secret store; optionally set `OPS_ALERT_WEBHOOK_TOKEN` for bearer authentication. The webhook receives JSON containing service, severity, message and UTC occurrence time. The endpoint, token and response body are never written to logs. Delivery failures are logged locally as `[ops-alert] FAIL`; the monitoring platform must also alert on those failures. CI tests the request contract with a mock HTTP client; it does not prove the production receiver accepted a message.
+
+
+## 9. Managed Neon Free database backups (Render + Vercel deployment)
+
+The current hosted topology is Vercel frontend + Render API + Neon PostgreSQL. The self-hosted `docker-compose.prod.yml` WAL-archiving and physical-base-backup configuration applies only when PostgreSQL is operated on a host you control. Do not apply those PostgreSQL server settings to Neon: Neon manages the database server and does not expose its WAL archive commands or physical base-backup interface to this application.
+
+A Free-plan recovery path is provided by `.github/workflows/neon-free-backup.yml`:
+
+- Daily scheduled execution at 02:15 UTC, with manual workflow dispatch.
+- Direct/unpooled Neon connection for `pg_dump`. The workflow rejects a hostname containing `-pooler`.
+- Custom-format logical dump, structural archive validation, AES-256-CBC encryption using PBKDF2, SHA-256 sidecar and GitHub Actions artifact storage for 30 days.
+- A separate job downloads the encrypted artifact, verifies the checksum, decrypts it and restores it into an isolated PostGIS/PostgreSQL service. It never connects to or modifies the production database during restore.
+- The CI workflow separately tests the backup script's endpoint validation, encryption and checksum behaviour.
+
+### One-time secret configuration
+
+In the repository's GitHub Actions secrets, configure:
+
+| Secret | Value |
+|---|---|
+| `NEON_DIRECT_DATABASE_URL` | Neon connection URI using the direct hostname (remove `-pooler` from the pooled hostname shown in the Neon connection details), port 5432, database and role, with SSL required. Use the newly rotated password. |
+| `APEXERP_BACKUP_PASSPHRASE` | A unique randomly generated passphrase of at least 24 characters. Keep a separately secured recovery copy; losing it makes encrypted backups unusable. |
+
+Never commit either value or paste the replacement database password into a chat or issue. The direct Neon URI must be tested by the workflow; do not substitute the pooled Render application URI.
+
+### Neon Free history setting and recovery boundaries
+
+Set the Neon project's history window to the maximum available on the Free plan (up to 6 hours). A history window of 0 hours disables instant restore and Time Travel. Do not select a paid plan.
+
+This approach provides logical backups, not continuous WAL archiving or a physical PITR base backup. The independent backup schedule is daily, so the backup-derived recovery point can be up to approximately 24 hours old when the workflow runs successfully. Neon's configured history window is a separate short-term recovery aid; it does not replace the independent backup.
+
+GitHub Actions artifacts are retained for 30 days and consume the repository's artifact-storage allowance. Monitor artifact upload failures and storage usage. A green script unit test does not prove that the real Neon backup succeeded. Production recovery acceptance requires a completed workflow run using the real production database, a successful isolated restore from that run's artifact, retained run/artifact identifiers, and measured elapsed recovery time. Record the actual backup timestamp and incident boundary to calculate RPO; measure RTO from restore initiation through application-level data validation.
+
+The workflow is intentionally fail-closed when secrets are missing, the URI is pooled, encryption fails, the artifact is absent, its checksum fails, or restore fails. It does not trigger a production deployment or alter the production database.
+
+### Managed-host deployment gate
+
+For the Render + Vercel + Neon topology, do not claim that the self-hosted Compose WAL archive checks prove production recovery. The signed release evidence must identify the managed-Neon logical-backup/restore method, the actual workflow run, backup artifact digest, Neon history-window setting, measured RPO/RTO and independent reviewer. The self-hosted PostgreSQL WAL/PITR requirements remain applicable only to deployments using the self-hosted Compose database profile.
