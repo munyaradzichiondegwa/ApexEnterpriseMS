@@ -619,3 +619,41 @@ The README and this tracker were reconciled after the successful runs above. Thi
 - Compiler warnings remain non-blocking: EF Core obsolete check-constraint configuration and nullable-reference warnings in existing service/controller code. These are not test failures and should be handled in a separate warning-remediation batch.
 
 **Release decision unchanged:** PR remains draft/unmerged; merge is not approved and production deployment remains blocked pending real external provider acceptance and production object-store/WAL/PITR/RPO/RTO/secure-erasure evidence.
+
+
+## Core ERP with deferred external integrations — 8 December 2026
+
+The deployment model has been changed from "every listed provider must be live before the ERP can run" to **core ERP first, optional integrations enabled independently**.
+
+### Core operation available without third parties
+- Existing first-party tenant-scoped evidence repository remains the procurement DMS fallback.
+- Internal users, company roles, permissions and controlled delegations remain available without statutory identity registry connectivity.
+- Procurement packets can be prepared, reviewed and exported locally; external publication/receipt is not asserted.
+- Existing AP payment-run authorisation and manual bank execution/reconciliation remain the interim route; an instruction is not treated as settlement.
+- Approved manual FX rates remain possible with provenance, maker-checker and transaction snapshot.
+- Notification intents can remain in the outbox for controlled manual dispatch; queueing is not delivery.
+- Ordinary internal approvals and ERP workflows continue; signature/security-dependent contract execution remains blocked where the applicable legal/contract rule requires external verification.
+
+### Optional integration switches (all default false)
+- `PRAZ_EGP_ENABLED`
+- `STATUTORY_IDENTITY_ENABLED`
+- `QUALIFIED_SIGNATURE_ENABLED`
+- `PERFORMANCE_SECURITY_ENABLED`
+- `THIRD_PARTY_DMS_ENABLED`
+- `NOTIFICATION_DELIVERY_ENABLED`
+- `PAYMENT_DISBURSEMENT_ENABLED`
+- `AUTHORITATIVE_FX_ENABLED`
+- `OBJECT_STORE_RETENTION_ENABLED`
+- `SECURE_ERASURE_ENABLED`
+
+When a switch is false, the signed manifest must mark that control `deferred` or `disabled`. When true, provider configuration/trust material and accepted digest-pinned evidence become mandatory for that capability. The deployment gate rejects unknown switch values and rejects enabled capabilities without credentials or signed evidence. CI regression coverage exercises default-off success, missing-provider-credential rejection, enabled-but-unaccepted rejection, accepted provider fixture, and continued RLS/WAL/environment/evidence fail-closed behaviour.
+
+### Controls that remain production requirements
+- Production identity/configuration, HTTPS, strong secrets, least-privilege runtime role and PostgreSQL RLS.
+- Encrypted off-host backups and retention controls.
+- WAL archive delivery configuration and positive retention; a real isolated PITR drill and measured RPO/RTO remain required before production release approval.
+- Signed, environment-bound acceptance manifest and current evidence for mandatory core controls.
+
+Object-store immutability, third-party DMS, independent secure-erasure verification and the other external connectors are no longer unconditional ERP startup/release prerequisites. Deferred capabilities must not be represented as completed, and the specific business action remains blocked whenever law, contract or policy requires that external assurance.
+
+**Implementation status:** deployment gate, signed manifest template, negative/positive regression tests, operating guide, integration blueprint and this tracker updated. CI execution is pending for the resulting source head; no new test pass is claimed yet. Main remains unchanged; PR #53 remains draft/unmerged.
