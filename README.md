@@ -147,7 +147,9 @@ To explore the API, run the stack locally (see [Getting Started](#getting-starte
 - Vote / Program / Sub-Program fund hierarchy
 - Commitment (encumbrance) accounting as a budgetary-control ledger, separate from the GAAP GL
 - Real-time budget utilisation tracking with over-90%-used alerts and year-end carry-forward
-- PPDPA e-tendering with server-side bid timestamping, late-bid rejection, public-opening minutes request/fulfilment records, statutory estimate/threshold routing, section 18 committee and below-threshold PMU evaluator controls, and weighted evaluation scoring
+- PPDPA e-tendering with server-side bid timestamping, late-bid rejection, public-opening minutes request/fulfilment records, statutory estimate/threshold routing, section 18 committee and below-threshold PMU evaluator controls, approved method/standard-document catalogue and bid-currency reconciliation
+- Invitation-only supplier portal with expiring hashed access tokens, tender-scoped bid submission and immutable retry handling
+- Multi-PO contract allocation with independent commitment checks and per-PO payment-milestone ceilings
 - Barcode/RFID asset verification against the fixed asset register
 
 ### Platform Administration
