@@ -15,6 +15,16 @@ done
 TARGET_EPOCH="$(date -u -d "$PITR_TARGET_TIME_UTC" +%s)"
 NOW_EPOCH="$(date -u +%s)"
 (( TARGET_EPOCH < NOW_EPOCH )) || { echo "[pitr-test] FAIL: recovery target must be in the past" >&2; exit 1; }
+# Force the active source WAL segment to archive before the isolated restore starts.
+wal_to_archive="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "$PGDATABASE" -Atqc 'SELECT pg_walfile_name(pg_switch_wal())')"
+wait_seconds="${PITR_ARCHIVE_WAIT_SECONDS:-120}"
+archived=false
+for _ in $(seq 1 "$wait_seconds"); do
+  last_archived="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "$PGDATABASE" -Atqc "SELECT coalesce(last_archived_wal,'') FROM pg_stat_archiver")"
+  if [[ -n "$last_archived" && "$last_archived" == "$wal_to_archive" || "$last_archived" > "$wal_to_archive" ]]; then archived=true; break; fi
+  sleep 1
+done
+[[ "$archived" == true ]] || { echo "[pitr-test] FAIL: source WAL segment $wal_to_archive was not confirmed archived" >&2; exit 1; }
 DIR="${PHYSICAL_BACKUP_DIR:-./backups/physical}"
 latest="$(find "$DIR" -maxdepth 1 -type f -name 'apexerp-physical-*.tar.gz.enc' -printf '%T@ %p\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
 [[ -n "$latest" ]] || { echo "[pitr-test] FAIL: no encrypted physical base backup found" >&2; exit 1; }
@@ -26,7 +36,9 @@ port="${PITR_RESTORE_PORT:-55439}"
 timeout="${PITR_START_TIMEOUT_SECONDS:-900}"
 started=0
 cleanup() {
-  if [[ "$started" == "1" ]]; then su-exec postgres pg_ctl -D "$work/data" stop -m immediate >/dev/null 2>&1 || true; fi
+  if [[ -d "$work/data" ]] && su-exec postgres pg_ctl -D "$work/data" status >/dev/null 2>&1; then
+    su-exec postgres pg_ctl -D "$work/data" stop -m fast >/dev/null 2>&1 || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
