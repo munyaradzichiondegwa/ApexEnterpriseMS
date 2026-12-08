@@ -96,11 +96,23 @@ jobs:
           pg_restore --list /tmp/apexerp.dump >/dev/null
           pg_restore --exit-on-error --no-owner --no-privileges --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore /tmp/apexerp.dump
           restored_tables="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');")"
+          migration_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command 'SELECT count(*) FROM public."__EFMigrationsHistory";')"
+          tenant_policy_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM pg_policies WHERE schemaname = 'public';")"
+          postgis_installed="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'postgis') THEN 1 ELSE 0 END;")"
+          required_core_table_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('Companies','CustomerOrganisations','Users','JournalEntries','JournalLines','AuditLogs','PurchaseOrders');")"
           test "$restored_tables" -gt 0
+          test "$migration_count" -gt 0
+          test "$tenant_policy_count" -gt 0
+          test "$postgis_installed" -eq 1
+          test "$required_core_table_count" -eq 7
           restore_completed_epoch="$(date -u +%s)"
           export RESTORE_STARTED_EPOCH="$restore_started_epoch"
           export RESTORE_COMPLETED_EPOCH="$restore_completed_epoch"
           export RESTORED_TABLES="$restored_tables"
+          export MIGRATION_COUNT="$migration_count"
+          export TENANT_POLICY_COUNT="$tenant_policy_count"
+          export POSTGIS_INSTALLED="$postgis_installed"
+          export REQUIRED_CORE_TABLE_COUNT="$required_core_table_count"
           python3 - <<'PY'
           import datetime, json, os
           def utc(value):
@@ -120,6 +132,10 @@ jobs:
               "measuredRpoSeconds": rpo,
               "measuredRtoSeconds": rto,
               "restoredTableCount": int(os.environ["RESTORED_TABLES"]),
+              "migrationCount": int(os.environ["MIGRATION_COUNT"]),
+              "tenantPolicyCount": int(os.environ["TENANT_POLICY_COUNT"]),
+              "postgisInstalled": os.environ["POSTGIS_INSTALLED"] == "1",
+              "requiredCoreTableCount": int(os.environ["REQUIRED_CORE_TABLE_COUNT"]),
               "workflowRunUrl": os.environ["WORKFLOW_RUN_URL"],
               "backupArtifactDigest": os.environ["BACKUP_ARTIFACT_DIGEST"],
           }
