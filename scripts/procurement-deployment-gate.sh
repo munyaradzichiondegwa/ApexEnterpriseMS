@@ -169,7 +169,9 @@ if [[ "$recovery_mode" == "managed_neon" ]]; then
      .restoredTableCount > 0 and .migrationCount > 0 and .tenantPolicyCount > 0 and
      .postgisInstalled == true and .requiredCoreTableCount == 7 and
      .workflowRunUrl == $run and .backupArtifactDigest == $artifact and
-     .backupCompletedAtUtc == $backup and .measuredRpoSeconds == $rpo and .measuredRtoSeconds == $rto' \
+     .backupCompletedAtUtc == $backup and .measuredRpoSeconds == $rpo and .measuredRtoSeconds == $rto and
+     (.restoreStartedAtUtc|type=="string" and length>0) and
+     (.restoreCompletedAtUtc|type=="string" and length>0)' \
     "$neon_evidence_path" >/dev/null || fail "signed Neon manifest fields do not match the measured recovery-evidence artifact"
   measured_rpo="$(jq -r '.controls.neonBackupRestore.measuredRpoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   measured_rto="$(jq -r '.controls.neonBackupRestore.measuredRtoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
@@ -178,7 +180,16 @@ if [[ "$recovery_mode" == "managed_neon" ]]; then
   (( measured_rpo <= PRODUCTION_RPO_TARGET_SECONDS )) || fail "measured Neon backup RPO ${measured_rpo}s exceeds target ${PRODUCTION_RPO_TARGET_SECONDS}s"
   (( measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || fail "measured Neon restore RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s"
   backup_epoch="$(utc_epoch "$(jq -r '.controls.neonBackupRestore.backupCompletedAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" neonBackupRestore.backupCompletedAtUtc)"
-  (( backup_epoch <= now_epoch )) || fail "Neon backup completion timestamp cannot be in the future"
+  restore_started_epoch="$(utc_epoch "$(jq -r '.restoreStartedAtUtc' "$neon_evidence_path")" neon restoreStartedAtUtc)"
+  restore_completed_epoch="$(utc_epoch "$(jq -r '.restoreCompletedAtUtc' "$neon_evidence_path")" neon restoreCompletedAtUtc)"
+  (( backup_epoch <= restore_started_epoch )) || fail "Neon restore cannot start before the recorded backup completes"
+  (( restore_started_epoch <= restore_completed_epoch && restore_completed_epoch <= now_epoch )) || fail "Neon restore timestamps are out of order or in the future"
+  calculated_rpo=$((restore_started_epoch - backup_epoch))
+  calculated_rto=$((restore_completed_epoch - restore_started_epoch))
+  (( calculated_rpo == measured_rpo )) || fail "Neon measured RPO does not match backup and restore timestamps"
+  (( calculated_rto == measured_rto )) || fail "Neon measured RTO does not match restore timestamps"
+  current_backup_age=$((now_epoch - backup_epoch))
+  (( current_backup_age <= PRODUCTION_RPO_TARGET_SECONDS )) || fail "latest accepted Neon backup is stale (${current_backup_age}s old; target ${PRODUCTION_RPO_TARGET_SECONDS}s)"
 else
   verify_accepted_control walRetention
   verify_accepted_control pitrRecovery
