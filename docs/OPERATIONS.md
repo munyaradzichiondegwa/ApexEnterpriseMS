@@ -103,7 +103,7 @@ The detached signature is checked with OpenSSL and the public-key fingerprint is
 
 CI runs `scripts/test-procurement-deployment-gate.sh`, which proves that a complete signed fixture passes and that missing credentials, disabled RLS and manifest tampering fail closed. This self-test validates the gate logic only; it is not external provider acceptance.
 
-The production Compose profile now forces PostgreSQL RLS on and enables WAL archiving. Apply the RLS hardening SQL using the database owner before starting the API, and configure/test the supplied archive command with the hosting provider. A configured command string or a successful local restore is not proof of immutable off-site retention or point-in-time recovery.
+The production Compose profile now provisions a dedicated `apex_app` API role using `scripts/provision-runtime-role.sh`, connects the API as that non-owner/non-superuser/`NOBYPASSRLS` role, forces PostgreSQL RLS on and enables WAL archiving. The role provisioner is idempotent, grants only DML/sequence/function access and sets default privileges for objects subsequently created by the migration owner. Apply migrations and the RLS hardening SQL using the database owner before starting the API; then run the role provisioner (Compose runs it as a one-shot dependency). For an existing database volume, the one-shot service provisions the role on the next `docker compose up`. Configure/test the supplied archive command with the hosting provider. A configured command string or a successful local restore is not proof of immutable off-site retention or point-in-time recovery.
 
 ## 4. Backups and recovery
 
