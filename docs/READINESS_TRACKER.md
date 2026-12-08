@@ -849,3 +849,12 @@ The user has explicitly selected **Neon Free only**; paid Neon plans and paid ba
 - **Next external configuration:** add the two repository secrets using the existing authorised direct/unpooled Neon TLS connection credential (no password rotation) and a separate encryption passphrase of at least 24 characters; then rerun the Neon backup workflow and verify the isolated restore artifact.
 - **Still not production-authorised:** the Neon Free history window has not been independently evidenced; business-approved RPO/RTO values are not yet configured; the signed independent acceptance bundle and GitHub `production` Environment reviewer protection are not verified; Render/Vercel deploy hooks and health endpoints are not configured/verified here. Vercel has returned a deployment-rate-limit failure with a 24-hour retry window. No paid plan will be used as a workaround.
 - No passwords were changed and no `.env` contents were disclosed. The gated managed-host deployment workflow was not invoked by the merge; provider-side automatic deployment is not verified. The Vercel GitHub status reported a 24-hour deployment rate limit, so inspect Render/Vercel deployment histories and deployed commit identities before any further release.
+
+
+## Neon backup succeeds; restore compatibility correction — 8 December 2026
+
+- Repository Actions secrets are now populated: the live backup job received both `DATABASE_URL` and `BACKUP_PASSPHRASE` (values remain masked and are not recorded here).
+- Rerun attempt 2 of [workflow #48093499291](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48093499291): encrypted Neon logical backup **passed**, checksum/HMAC sidecars and encrypted artifact upload **passed**.
+- Isolated restore **failed** at `pg_restore` because the archive executes `SET transaction_timeout = 0`, which the PostgreSQL 16 restore service does not recognise. This is a restore-target major-version mismatch, not a missing-secret or encryption failure.
+- Corrective branch `fix/neon-restore-postgres-version` aligns the isolated restore service to PostgreSQL 17/PostGIS 3.5. This change must pass CI and a new live backup/restore run before the recovery evidence control can be marked complete.
+- Production remains gated until a successful full restore artifact, measured RPO/RTO, signed independent acceptance, configured GitHub production-environment reviewers, and verified Render/Vercel hooks and health checks exist. No secret values or `.env` contents are stored in repository documentation.
