@@ -708,3 +708,13 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - Exact head `7951de0916a63721f0896d404bde3accb059a7da`: push workflow [#48059900491](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48059900491) and pull-request workflow [#48059911283](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48059911283) both passed all three jobs.
 - Backend build succeeded; **533/533 backend/PostgreSQL tests passed**, zero failed/skipped. Frontend typecheck, tests, production build and both npm audits passed. Migration drift, clean install, hardening, least-privilege RLS boot, backup/restore and signed production-gate tests passed.
 - **Not claimed:** CI uses synthetic evidence only. No target-production PITR drill or production RPO/RTO measurement has been performed by this change. The production GitHub Environment secrets/variables, signed evidence bundle and required reviewers still need to be configured by the environment owner. Until that real evidence exists, production deployment correctly remains blocked.
+
+
+## PITR measurement correction — 8 December 2026
+
+- Corrected `scripts/pitr-restore-test.sh`: measured RPO is now calculated from the declared incident/recovery-start boundary to the latest replayed transaction timestamp. It is no longer calculated from drill completion, which incorrectly mixed restore duration into data-loss measurement.
+- Measured RTO now ends only after the isolated instance has promoted, the restored schema is present and any configured recovery-data assertion has passed. This makes RTO include recovery validation rather than stopping before it.
+- The recovery report records the UTC recovery-start/incident boundary, completion time, target time, replay timestamp, backup identity, measured RPO/RTO and restored table count.
+- Commit: `4cf784eeff5a6f73e36f6c50ba3deeecbea24079`.
+- **Verification pending:** GitHub Actions must complete on this exact or later head. The synthetic PostgreSQL drill validates script behaviour only. A target-production drill using the actual off-host backup/WAL archive and production configuration is still required; its signed evidence cannot be generated from CI fixtures.
+- Production deployment remains fail-closed until the target-environment WAL retention and PITR evidence is signed, digest-pinned and within the approved RPO/RTO objectives. Optional integrations remain default-off and are not a core ERP deployment prerequisite.
