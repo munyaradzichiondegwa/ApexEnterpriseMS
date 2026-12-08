@@ -94,16 +94,16 @@ Every switch defaults to `false`. Leave it false until the provider is contracte
 
 | Switch | Capability | Safe interim operation while disabled |
 |---|---|---|
-| `PRAZ_EGP_ENABLED` | PRAZ / e-GP exchange | Prepare, review and export procurement packets; capture manual portal references as operator evidence. Do not claim publication or receipt. |
-| `STATUTORY_IDENTITY_ENABLED` | External statutory identity / delegation | Use internal company users, permissions and controlled delegations; do not label statutory identity as externally verified. |
-| `QUALIFIED_SIGNATURE_ENABLED` | Qualified signature and revocation | Keep internal approval workflow and original signature bytes/digests; signature-dependent execution remains blocked where legally required. |
-| `PERFORMANCE_SECURITY_ENABLED` | Independent issuer verification | Record instrument metadata and evidence; do not mark issuer authenticity as verified or execute contracts requiring unverified security. |
-| `THIRD_PARTY_DMS_ENABLED` | External DMS/object storage | Use the first-party tenant-scoped APEX-EVIDENCE repository and digest verification. |
-| `NOTIFICATION_DELIVERY_ENABLED` | External notification delivery | Queue immutable outbox intents and allow controlled manual dispatch; do not infer delivery from queue acceptance. |
-| `PAYMENT_DISBURSEMENT_ENABLED` | Bank/payment-provider disbursement | Use existing AP payment-run approval and export/manual bank execution with independent statement reconciliation; never mark paid from instruction creation alone. |
-| `AUTHORITATIVE_FX_ENABLED` | External authoritative FX feed | Use approved manual rates with source, timestamp, maker-checker and transaction snapshot; no inferred or stale rate. |
-| `OBJECT_STORE_RETENTION_ENABLED` | Third-party object-lock/version retention | Continue first-party evidence storage and configured backup controls; do not claim external WORM or object-version expiry. |
-| `SECURE_ERASURE_ENABLED` | Independent erasure verification | Keep logical disposal/tombstones and deny normal downloads; do not claim physical erasure from backups, WAL or replicas. |
+| `PRAZ_EGP_ACCEPTANCE_REQUIRED` | PRAZ / e-GP exchange | Prepare, review and export procurement packets; capture manual portal references as operator evidence. Do not claim publication or receipt. |
+| `STATUTORY_IDENTITY_ACCEPTANCE_REQUIRED` | External statutory identity / delegation | Use internal company users, permissions and controlled delegations; do not label statutory identity as externally verified. |
+| `QUALIFIED_SIGNATURE_ACCEPTANCE_REQUIRED` | Qualified signature and revocation | Keep internal approval workflow and original signature bytes/digests; signature-dependent execution remains blocked where legally required. |
+| `PERFORMANCE_SECURITY_ACCEPTANCE_REQUIRED` | Independent issuer verification | Record instrument metadata and evidence; do not mark issuer authenticity as verified or execute contracts requiring unverified security. |
+| `THIRD_PARTY_DMS_ACCEPTANCE_REQUIRED` | External DMS/object storage | Use the first-party tenant-scoped APEX-EVIDENCE repository and digest verification. |
+| `NOTIFICATION_DELIVERY_ACCEPTANCE_REQUIRED` | External notification delivery | Queue immutable outbox intents and allow controlled manual dispatch; do not infer delivery from queue acceptance. |
+| `PAYMENT_DISBURSEMENT_ACCEPTANCE_REQUIRED` | Bank/payment-provider disbursement | Use existing AP payment-run approval and export/manual bank execution with independent statement reconciliation; never mark paid from instruction creation alone. |
+| `AUTHORITATIVE_FX_ACCEPTANCE_REQUIRED` | External authoritative FX feed | Use approved manual rates with source, timestamp, maker-checker and transaction snapshot; no inferred or stale rate. |
+| `OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED` | Third-party object-lock/version retention | Continue first-party evidence storage and configured backup controls; do not claim external WORM or object-version expiry. |
+| `SECURE_ERASURE_ACCEPTANCE_REQUIRED` | Independent erasure verification | Keep logical disposal/tombstones and deny normal downloads; do not claim physical erasure from backups, WAL or replicas. |
 
 WAL retention remains a mandatory production data-protection control. It is not the same as optional third-party DMS or object-lock integration. The actual production WAL/PITR recovery drill and measured RPO/RTO remain outstanding until performed in the target environment.
 
