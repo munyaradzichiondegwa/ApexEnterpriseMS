@@ -718,3 +718,11 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - Commit: `4cf784eeff5a6f73e36f6c50ba3deeecbea24079`.
 - **Verification pending:** GitHub Actions must complete on this exact or later head. The synthetic PostgreSQL drill validates script behaviour only. A target-production drill using the actual off-host backup/WAL archive and production configuration is still required; its signed evidence cannot be generated from CI fixtures.
 - Production deployment remains fail-closed until the target-environment WAL retention and PITR evidence is signed, digest-pinned and within the approved RPO/RTO objectives. Optional integrations remain default-off and are not a core ERP deployment prerequisite.
+
+
+## PITR replay-boundary fail-closed hardening — 8 December 2026
+
+- Added explicit assertions that the latest replayed transaction timestamp cannot be later than either the requested PITR target or the declared incident boundary. A future replay timestamp now fails the drill instead of being clamped to zero RPO; this detects target-boundary violations and clock-skew/invalid evidence.
+- The recovery JSON report now records the target epoch alongside the UTC target and last replay timestamp.
+- Commit: `798c6585a82246b0376c218ed4c6dcc4989c572b`.
+- CI verification for this exact head is pending. Production acceptance still requires an independently witnessed drill using the actual production off-host physical backup and WAL archive.
