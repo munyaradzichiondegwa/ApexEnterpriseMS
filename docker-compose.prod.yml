@@ -12,6 +12,9 @@ x-logging: &logging
 services:
   postgres:
     ports: !reset []
+    environment:
+      WAL_ARCHIVE_DESTINATION: "${WAL_ARCHIVE_DESTINATION:?set WAL_ARCHIVE_DESTINATION}"
+      WAL_RETENTION_DAYS: "${WAL_RETENTION_DAYS:?set WAL_RETENTION_DAYS}"
     command:
       - postgres
       - -c
