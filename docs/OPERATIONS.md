@@ -231,7 +231,7 @@ A Free-plan recovery path is provided by `.github/workflows/neon-free-backup.yml
 - Daily scheduled execution at 02:15 UTC, with manual workflow dispatch.
 - Direct/unpooled Neon connection for `pg_dump`. The workflow rejects a hostname containing `-pooler`.
 - Custom-format logical dump, structural archive validation, AES-256-CBC encryption using PBKDF2, SHA-256 sidecar and GitHub Actions artifact storage for 30 days.
-- A separate job downloads the encrypted artifact, verifies its SHA-256 checksum and keyed HMAC, decrypts it and restores it into an isolated PostGIS/PostgreSQL service. It never connects to or modifies the production database during restore.
+- A separate job downloads the encrypted artifact, verifies its SHA-256 checksum and keyed HMAC, decrypts it and restores it into an isolated PostGIS/PostgreSQL service. It never connects to or modifies the production database during restore. Restore acceptance additionally checks that EF Core migration history exists, tenant RLS policies are present, PostGIS is installed, and the seven core organisation, identity, ledger and procurement tables are restored.
 - On successful restore, the workflow emits a JSON evidence report containing the backup timestamp, measured backup age at restore start (RPO estimate), measured restore-and-validation duration (RTO), restored table count, workflow URL and uploaded backup artifact digest. This report is evidence input; it must still be independently reviewed and included in the signed production manifest.
 - The CI workflow separately tests the backup script's endpoint validation, encryption/decryption, checksum and HMAC tamper detection.
 
