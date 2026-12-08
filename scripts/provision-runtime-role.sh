@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Idempotently provisions ApexERP's non-owner, non-superuser API database role.
 # Run after migrations as the database owner on every deployment.
-set -euo pipefail
+set -eu
 : "${PGHOST:?PGHOST is required}"
 : "${PGUSER:?PGUSER must be the schema/database owner}"
 : "${PGPASSWORD:?PGPASSWORD is required}"
 : "${PGDATABASE:?PGDATABASE is required}"
 : "${APEX_RUNTIME_PASSWORD:?APEX_RUNTIME_PASSWORD is required}"
-[[ "${#APEX_RUNTIME_PASSWORD}" -ge 32 ]] || { echo "[runtime-role] FAIL: APEX_RUNTIME_PASSWORD must contain at least 32 characters" >&2; exit 1; }
+[ "${#APEX_RUNTIME_PASSWORD}" -ge 32 ] || { echo "[runtime-role] FAIL: APEX_RUNTIME_PASSWORD must contain at least 32 characters" >&2; exit 1; }
 
 psql -v ON_ERROR_STOP=1 --set=runtime_password="$APEX_RUNTIME_PASSWORD" --set=db_name="$PGDATABASE" --set=owner_name="$PGUSER" <<'SQL'
 SELECT format(
