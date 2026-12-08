@@ -494,3 +494,11 @@ The integration placement, interim operating rules and provider test packs are m
 - PR #53 is stacked on `feature/procurement-file-register-section69-20261206`. GitHub evaluates pull-request workflow triggers from the base branch; the base branch's workflow did not include the current procurement verification workflow or its manual trigger, and its push trigger covered only `main`.
 - Updated the PR base branch workflow in commit `2f3c5b09c2912dda1c1f61bb4ce921bad42a1925` to use the full procurement verification pipeline and explicitly run on pushes to the PR #53 head branch, while preserving pull-request and manual triggers.
 - This addresses workflow activation configuration; it does not itself constitute a test run. The frontend lockfile remains unverified until npm generates and the audit/test pipeline validates it. No test pass is claimed by this entry.
+
+
+### Verification attempt after workflow activation correction — 8 December 2026
+
+- PR head after the workflow-base and tracker updates: `1c1aa81c09db1bdd9c5906cf3f363c92e83371c6`.
+- Queried GitHub Actions for both `push` and `pull_request` runs associated with that exact SHA. GitHub returned no runs for either event.
+- The connected GitHub integration exposes run inspection and rerun operations, but no operation to dispatch a new workflow. There is no existing run to rerun. Therefore no new backend, PostgreSQL, frontend, migration/RLS, dependency-audit or deployment-gate test result can honestly be reported from this session.
+- The lockfile remains stale in the repository. The workflow can generate and audit a candidate lockfile when it runs, but that artifact has not been produced or reviewed. Do not mark the dependency remediation complete or approve merge/deployment on the basis of historical CI runs.
