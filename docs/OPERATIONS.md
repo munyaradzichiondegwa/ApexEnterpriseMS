@@ -69,41 +69,64 @@ The Section 69 file register, retention, legal-hold and disposal workflow is doc
 
 The first-party authority provider verifies ApexERP users and active delegations. It is not a connection to an external statutory identity registry. External statutory identity, PRAZ/e-GP and third-party DMS integrations require their published API specifications, endpoint trust configuration and credentials. Procurement content disposal removes online database content and retains an audit tombstone; it does not erase backup/WAL copies ahead of the configured infrastructure retention schedule.
 
-## 3B. Procurement external acceptance and production deployment gate
+## 3B. Core ERP production gate and optional external integrations
 
-Do not deploy the public-sector procurement module as externally accepted merely because its internal workflows and PostgreSQL tests pass. Before production deployment, run the fail-closed preflight from the repository root:
+ApexERP's core ERP must remain usable without PRAZ/e-GP, statutory identity, qualified-signature, performance-security, third-party DMS, notification, payment-provider, authoritative FX or secure-erasure services. These integrations are optional capabilities, not prerequisites for starting the ERP or using unrelated finance, inventory, HR, sales, purchasing and internal procurement functions.
+
+Run the signed production preflight from the repository root:
 
 ```bash
 bash scripts/procurement-deployment-gate.sh
 ```
 
-The gate requires all of the following:
+### Always-required production controls
 
-- Production-only configuration, HTTPS browser/API origins, a strong non-placeholder JWT secret, a separate strong `APEX_RUNTIME_PASSWORD`, PostgreSQL RLS enabled, encrypted backups, off-host backup copy/prune hooks and positive retention periods.
-- A configured PostgreSQL `archive_command`, WAL archive destination and positive WAL retention period. The production Compose profile enables `wal_level=replica`, `archive_mode=on` and `archive_timeout=300`; the operator-supplied archive command must actually deliver and verify WAL files off-host.
-- HTTPS endpoints and credentials/trust material for PRAZ/e-GP, statutory identity, performance-security issuer confirmation, third-party DMS, notification delivery, payment disbursement, authoritative FX rates, qualified-signature trust/revocation and secure-erasure verification.
-- A signed production acceptance manifest, detached signature, and pinned SHA-256 fingerprint of the acceptance public key. The manifest must identify the approver and approval time and record `status: accepted` plus a non-empty evidence reference for every control: `prazEgp`, `statutoryIdentity`, `qualifiedSignature`, `performanceSecurity`, `thirdPartyDms`, `notificationDelivery`, `paymentDisbursement`, `fxSource`, `objectStoreRetention`, `walRetention` and `secureErasure`.
+- Production environment, HTTPS browser/API origins, strong non-placeholder JWT and separate runtime credentials.
+- PostgreSQL RLS enabled and the API running as the least-privilege non-owner role.
+- Encrypted backups, off-host backup copy/prune hooks and positive backup retention.
+- WAL archiving destination, a tested archive command and positive WAL retention. A configured command alone is not a completed PITR drill.
+- Signed manifest, detached signature, pinned signer fingerprint, immutable production environment binding and current digest-pinned evidence.
+- A successful production recovery drill with measured RPO/RTO remains required before the production release is approved.
 
-The gate expects these environment-variable groups (secret values must come from the deployment secret manager, not source control):
+### Optional integration switches
 
-- `PRAZ_EGP_BASE_URL`, `PRAZ_EGP_CLIENT_ID`, `PRAZ_EGP_CLIENT_SECRET`, `PRAZ_EGP_CA_BUNDLE`
-- `STATUTORY_IDENTITY_BASE_URL`, `STATUTORY_IDENTITY_CLIENT_ID`, `STATUTORY_IDENTITY_CLIENT_SECRET`, `STATUTORY_IDENTITY_CA_BUNDLE`
-- `PERFORMANCE_SECURITY_BASE_URL`, `PERFORMANCE_SECURITY_CLIENT_ID`, `PERFORMANCE_SECURITY_CLIENT_SECRET`, `PERFORMANCE_SECURITY_CA_BUNDLE`
-- `PROCUREMENT_DMS_BASE_URL`, `PROCUREMENT_DMS_CLIENT_ID`, `PROCUREMENT_DMS_CLIENT_SECRET`, `PROCUREMENT_DMS_CA_BUNDLE`
-- `NOTIFICATION_PROVIDER_BASE_URL`, `NOTIFICATION_PROVIDER_CLIENT_ID`, `NOTIFICATION_PROVIDER_CLIENT_SECRET`, `NOTIFICATION_PROVIDER_CALLBACK_SECRET`
-- `PAYMENT_DISBURSEMENT_BASE_URL`, `PAYMENT_DISBURSEMENT_CLIENT_ID`, `PAYMENT_DISBURSEMENT_CLIENT_SECRET`, `PAYMENT_DISBURSEMENT_CALLBACK_SECRET`
-- `FX_RATE_SOURCE_BASE_URL`, `FX_RATE_SOURCE_CLIENT_ID`, `FX_RATE_SOURCE_CLIENT_SECRET`, `FX_RATE_SOURCE_CA_BUNDLE`
-- `QUALIFIED_SIGNATURE_TRUST_BUNDLE`, `QUALIFIED_SIGNATURE_REVOCATION_URL`
-- `SECURE_ERASURE_VERIFIER_BASE_URL`, `SECURE_ERASURE_VERIFIER_CLIENT_ID`, `SECURE_ERASURE_VERIFIER_CLIENT_SECRET`, `SECURE_ERASURE_VERIFIER_CA_BUNDLE`
-- `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, `OBJECT_STORE_ACCESS_KEY`, `OBJECT_STORE_SECRET_KEY`, `OBJECT_STORE_VERSION_EXPIRY_POLICY_ID`, `OBJECT_STORE_IMMUTABLE_RETENTION_DAYS`
-- `WAL_ARCHIVE_DESTINATION`, `WAL_RETENTION_DAYS`, `POSTGRES_WAL_ARCHIVE_COMMAND`
-- `PROCUREMENT_ACCEPTANCE_MANIFEST`, `PROCUREMENT_ACCEPTANCE_SIGNATURE`, `PROCUREMENT_ACCEPTANCE_PUBLIC_KEY`, `PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256`
+Every switch defaults to `false`. Leave it false until the provider is contracted, configured, contract-tested, sandbox-verified and independently accepted. A switch set to true requires its provider configuration and accepted evidence in the signed manifest.
 
-The detached signature is checked with OpenSSL and the public-key fingerprint is pinned separately to prevent silently replacing the acceptance signer. The manifest is an approval record, not proof that ApexERP itself has executed provider transactions. Each provider adapter must be implemented against its actual published contract and pass sandbox/live connectivity, authentication, callback-signature, idempotency, failure/retry and reconciliation tests before its evidence reference can be accepted. Do not enter placeholder or CI evidence into the production manifest.
+| Switch | Capability | Safe interim operation while disabled |
+|---|---|---|
+| `PRAZ_EGP_ENABLED` | PRAZ / e-GP exchange | Prepare, review and export procurement packets; capture manual portal references as operator evidence. Do not claim publication or receipt. |
+| `STATUTORY_IDENTITY_ENABLED` | External statutory identity / delegation | Use internal company users, permissions and controlled delegations; do not label statutory identity as externally verified. |
+| `QUALIFIED_SIGNATURE_ENABLED` | Qualified signature and revocation | Keep internal approval workflow and original signature bytes/digests; signature-dependent execution remains blocked where legally required. |
+| `PERFORMANCE_SECURITY_ENABLED` | Independent issuer verification | Record instrument metadata and evidence; do not mark issuer authenticity as verified or execute contracts requiring unverified security. |
+| `THIRD_PARTY_DMS_ENABLED` | External DMS/object storage | Use the first-party tenant-scoped APEX-EVIDENCE repository and digest verification. |
+| `NOTIFICATION_DELIVERY_ENABLED` | External notification delivery | Queue immutable outbox intents and allow controlled manual dispatch; do not infer delivery from queue acceptance. |
+| `PAYMENT_DISBURSEMENT_ENABLED` | Bank/payment-provider disbursement | Use existing AP payment-run approval and export/manual bank execution with independent statement reconciliation; never mark paid from instruction creation alone. |
+| `AUTHORITATIVE_FX_ENABLED` | External authoritative FX feed | Use approved manual rates with source, timestamp, maker-checker and transaction snapshot; no inferred or stale rate. |
+| `OBJECT_STORE_RETENTION_ENABLED` | Third-party object-lock/version retention | Continue first-party evidence storage and configured backup controls; do not claim external WORM or object-version expiry. |
+| `SECURE_ERASURE_ENABLED` | Independent erasure verification | Keep logical disposal/tombstones and deny normal downloads; do not claim physical erasure from backups, WAL or replicas. |
 
-CI runs `scripts/test-procurement-deployment-gate.sh`, which proves that a complete signed fixture passes and that missing credentials, disabled RLS and manifest tampering fail closed. This self-test validates the gate logic only; it is not external provider acceptance.
+WAL retention remains a mandatory production data-protection control. It is not the same as optional third-party DMS or object-lock integration. The actual production WAL/PITR recovery drill and measured RPO/RTO remain outstanding until performed in the target environment.
 
-The production Compose profile now provisions a dedicated `apex_app` API role using `scripts/provision-runtime-role.sh`, connects the API as that non-owner/non-superuser/`NOBYPASSRLS` role, forces PostgreSQL RLS on and enables WAL archiving. The role provisioner is idempotent, grants only DML/sequence/function access and sets default privileges for objects subsequently created by the migration owner. Apply migrations and the RLS hardening SQL using the database owner before starting the API; then run the role provisioner (Compose runs it as a one-shot dependency). For an existing database volume, the one-shot service provisions the role on the next `docker compose up`. Configure/test the supplied archive command with the hosting provider. A configured command string or a successful local restore is not proof of immutable off-site retention or point-in-time recovery.
+### Provider configuration when enabling a capability
+
+Only populate the corresponding credentials in the deployment secret manager when its switch is enabled:
+
+- PRAZ/e-GP: `PRAZ_EGP_BASE_URL`, `PRAZ_EGP_CLIENT_ID`, `PRAZ_EGP_CLIENT_SECRET`, `PRAZ_EGP_CA_BUNDLE`.
+- Statutory identity: `STATUTORY_IDENTITY_BASE_URL`, `STATUTORY_IDENTITY_CLIENT_ID`, `STATUTORY_IDENTITY_CLIENT_SECRET`, `STATUTORY_IDENTITY_CA_BUNDLE`.
+- Qualified signatures: `QUALIFIED_SIGNATURE_TRUST_BUNDLE`, `QUALIFIED_SIGNATURE_REVOCATION_URL`.
+- Performance security: `PERFORMANCE_SECURITY_BASE_URL`, `PERFORMANCE_SECURITY_CLIENT_ID`, `PERFORMANCE_SECURITY_CLIENT_SECRET`, `PERFORMANCE_SECURITY_CA_BUNDLE`.
+- Third-party DMS: `PROCUREMENT_DMS_BASE_URL`, `PROCUREMENT_DMS_CLIENT_ID`, `PROCUREMENT_DMS_CLIENT_SECRET`, `PROCUREMENT_DMS_CA_BUNDLE`.
+- Notifications: `NOTIFICATION_PROVIDER_BASE_URL`, `NOTIFICATION_PROVIDER_CLIENT_ID`, `NOTIFICATION_PROVIDER_CLIENT_SECRET`, `NOTIFICATION_PROVIDER_CALLBACK_SECRET`.
+- Payments: `PAYMENT_DISBURSEMENT_BASE_URL`, `PAYMENT_DISBURSEMENT_CLIENT_ID`, `PAYMENT_DISBURSEMENT_CLIENT_SECRET`, `PAYMENT_DISBURSEMENT_CALLBACK_SECRET`.
+- FX: `FX_RATE_SOURCE_BASE_URL`, `FX_RATE_SOURCE_CLIENT_ID`, `FX_RATE_SOURCE_CLIENT_SECRET`, `FX_RATE_SOURCE_CA_BUNDLE`.
+- Object retention: `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, `OBJECT_STORE_ACCESS_KEY`, `OBJECT_STORE_SECRET_KEY`, `OBJECT_STORE_VERSION_EXPIRY_POLICY_ID`, `OBJECT_STORE_IMMUTABLE_RETENTION_DAYS`.
+- Secure erasure: `SECURE_ERASURE_VERIFIER_BASE_URL`, `SECURE_ERASURE_VERIFIER_CLIENT_ID`, `SECURE_ERASURE_VERIFIER_CLIENT_SECRET`, `SECURE_ERASURE_VERIFIER_CA_BUNDLE`.
+
+The signed manifest marks each disabled capability as `deferred` or `disabled`. Once enabled, its entry must be `accepted` and reference current, digest-pinned evidence. The gate rejects enabled integrations with missing credentials, trust material or acceptance evidence. The CI fixtures test this conditional logic only; they are not provider acceptance.
+
+A disabled connector must also be disabled at the application capability/business-action boundary. The deployment switch is not permission to silently bypass a statutory requirement. If a particular transaction legally or contractually requires external verification, that transaction remains pending/blocked while the rest of the ERP continues operating.
+
+The production Compose profile provisions the dedicated `apex_app` non-owner, non-superuser, `NOBYPASSRLS` API role and enables WAL archiving. Apply migrations and RLS hardening as database owner, provision the runtime role, then run the API as that role. A local restore or configured archive command is not proof of production PITR, immutable object retention or secure erasure.
 
 ## 4. Backups and recovery
 
