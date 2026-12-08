@@ -479,3 +479,11 @@ The integration placement, interim operating rules and provider test packs are m
 - Workflow commit `1fb4e8cb265bd182b064eab91ed873be43941f4c` now uploads the lockfile and audit evidence using paths relative to the frontend working directory.
 - The job now captures the complete resolved dependency tree, explicitly inspects PostCSS, cross-spawn and Tinypool, and records separate full-tree and production audit JSON files.
 - **Status: workflow correction committed; execution not yet verified.** No claim is made that the lockfile has been regenerated, advisories have been cleared, or frontend tests/build have passed on this change. A fresh Actions run and review of the generated artifacts remain mandatory.
+
+
+### Manual verification trigger — 8 December 2026
+
+- Added the `workflow_dispatch` trigger to `.github/workflows/build.yml`, preserving the existing `push` and `pull_request` triggers. This makes the same full backend, PostgreSQL, migration/RLS, backup/restore, frontend and dependency-audit workflow manually runnable from GitHub Actions when a branch event has not started it.
+- Workflow change commit: `6e526bf7bc319ad9bfcdac16a0b85fe437fe100a`.
+- The connected GitHub integration available in this session has no workflow-dispatch operation. It can inspect runs and rerun existing failed jobs, but cannot start a new manual run. The current head still has no associated pull-request or push run. Therefore this trigger is committed but the run is not executed or verified here.
+- Next verification remains: start the workflow against this PR branch, inspect the generated lockfile/audit artifacts, persist and review the lockfile, then rerun the full suite on the exact final commit. Merge remains NOT APPROVED; production deployment remains BLOCKED.
