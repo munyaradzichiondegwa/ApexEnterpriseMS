@@ -18,13 +18,24 @@ while true; do
   now="$(date -u +%s)"
   target="$(date -u -d "today $AT" +%s)"
   if (( now >= target )) && [[ "$last_backup_day" != "$today" ]]; then
-    if mkdir -p "$(dirname "$LAST_RUN_FILE")" && printf '%s\n' "$today" > "$LAST_RUN_FILE"; then
-      last_backup_day="$today"
-      echo "[backup-loop] starting scheduled logical and physical backups for $today"
-      bash "$SCRIPT_DIR/backup.sh" || echo "[backup-loop] ALERT: LOGICAL BACKUP FAILED"
-      bash "$SCRIPT_DIR/physical-backup.sh" || echo "[backup-loop] ALERT: PHYSICAL BASE BACKUP FAILED"
+    echo "[backup-loop] starting scheduled logical and physical backups for $today"
+    logical_status=0
+    physical_status=0
+    bash "$SCRIPT_DIR/backup.sh" || logical_status=$?
+    bash "$SCRIPT_DIR/physical-backup.sh" || physical_status=$?
+    if (( logical_status == 0 && physical_status == 0 )); then
+      marker_tmp="${LAST_RUN_FILE}.tmp.$$"
+      if mkdir -p "$(dirname "$LAST_RUN_FILE")" &&
+          printf '%s\\n' "$today" > "$marker_tmp" &&
+          mv "$marker_tmp" "$LAST_RUN_FILE"; then
+        last_backup_day="$today"
+        echo "[backup-loop] PASS: logical and physical backups completed and daily marker persisted"
+      else
+        rm -f "$marker_tmp"
+        echo "[backup-loop] ALERT: backups succeeded but daily marker could not be persisted; they may be retried" >&2
+      fi
     else
-      echo "[backup-loop] ALERT: could not persist daily backup marker; scheduled backups were not started" >&2
+      echo "[backup-loop] ALERT: daily backups incomplete (logical=$logical_status physical=$physical_status); the day is not marked complete and the next loop will retry" >&2
     fi
   fi
   iterations=$((iterations + 1))
