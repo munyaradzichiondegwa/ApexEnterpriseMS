@@ -75,6 +75,7 @@ jobs:
       - name: Verify signed production acceptance and measured PITR objectives
         env:
           ASPNETCORE_ENVIRONMENT: Production
+          PRODUCTION_DATABASE_RECOVERY_MODE: self_hosted_postgres
           RLS_ENABLED: "true"
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
