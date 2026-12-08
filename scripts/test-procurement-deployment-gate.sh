@@ -98,6 +98,8 @@ jq '.controls.walRetention.expiresAtUtc = "2000-01-01T00:00:00Z"' "$tmp/manifest
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: expired WAL evidence was accepted" >&2; exit 1; fi
 # Managed Neon must pass with managed backup/restore evidence and no self-hosted WAL settings.
+jq '.controls.prazEgp.status="deferred"' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
 printf '{"control":"neonBackupRestore","fixture":"synthetic-ci-only"}\\n' > "$tmp/evidence/neonBackupRestore.json"
 neon_digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1}')"
 printf '{"control":"neonHistoryWindow","fixture":"synthetic-ci-only"}\\n' > "$tmp/evidence/neonHistoryWindow.json"
