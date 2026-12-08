@@ -487,6 +487,8 @@ The production deployment gate is fail-closed. CI self-tests prove that a comple
 
 The authoritative detailed status is [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md), with the integration placement and acceptance plan in [docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md). The release decision remains **MERGE NOT APPROVED; PRODUCTION DEPLOYMENT BLOCKED**.
 
+The CI workflow now also supports a manual `workflow_dispatch` run, in addition to pull-request and main-branch triggers. This is a trigger capability only: the latest dependency-remediation workflow has not yet run, the lockfile is still unverified, and no new audit or full-suite pass is claimed.
+
 ---
 
 ## Roadmap
