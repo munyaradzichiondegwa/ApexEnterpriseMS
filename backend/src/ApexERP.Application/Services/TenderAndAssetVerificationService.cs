@@ -479,6 +479,15 @@ namespace ApexERP.Application.Services
                 current.EffectiveFrom > procurementDate ||
                 (current.EffectiveTo.HasValue && current.EffectiveTo.Value < procurementDate))
                 throw new InvalidOperationException("The selected procurement method/document is not the current approved version effective on the Gazette publication date.");
+
+            // The method catalogue can impose a longer period than the statutory competitive
+            // minimum, never a shorter one. Recalculate against the latest approved holiday
+            // calendars at bid receipt and evaluation so a stale schedule cannot bypass it.
+            var requiredWorkingDays = Math.Max(schedule.MinimumWorkingDays, current.MinimumWorkingDays);
+            var methodDeadline = await _procurementCalendar.CalculateMethodSpecificDeadlineAsync(
+                companyId, schedule.GazettePublicationDate, requiredWorkingDays, ct);
+            if (schedule.ProposedClosingDate < methodDeadline.MinimumClosingDate)
+                throw new InvalidOperationException($"The tender closing date does not satisfy the selected procurement method's {requiredWorkingDays}-working-day minimum. The earliest permitted date is {methodDeadline.MinimumClosingDate:yyyy-MM-dd}.");
         }
 
         private static void EnsureVendorEligible(Vendor vendor)
