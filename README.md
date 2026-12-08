@@ -560,3 +560,8 @@ Munyaradzi holds an MBA and a Bachelor of Accounting (Hons) from Zimbabwe Open U
 ### Production acceptance evidence integrity
 
 The production procurement gate now expects a signed schema-v2 acceptance manifest bound to an immutable production environment identifier. Every required control references a separately stored evidence file with a pinned SHA-256 digest, verification method, test-run reference and UTC validity window. The gate rejects missing or modified evidence, expired approvals, path traversal/symlink escape and manifests intended for a different production environment. CI tests the verifier using synthetic fixtures only; this does not claim external acceptance or production DR/retention certification.
+
+
+### Signed acceptance evidence v2 — verification
+
+PR #53 head `01e85770952eb805df8cb00abb3c02e71f5cb4ed` passed pull-request workflow [#48039149571](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48039149571): **528 backend/PostgreSQL tests passed, 0 failed, 0 skipped**; frontend deterministic install, lockfile integrity, typecheck, tests, production build and both npm audits passed; migration drift, clean install, RLS runtime-role boot, backup/restore and the expanded signed-evidence v2 gate tests passed. Synthetic fixtures validate verifier behaviour only. External provider acceptance and production DR/retention evidence remain outstanding; PR #53 remains draft and production deployment remains blocked.
