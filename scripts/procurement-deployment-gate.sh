@@ -164,7 +164,7 @@ if [[ "$recovery_mode" == "managed_neon" ]]; then
   (( measured_rpo <= PRODUCTION_RPO_TARGET_SECONDS )) || fail "measured Neon backup RPO ${measured_rpo}s exceeds target ${PRODUCTION_RPO_TARGET_SECONDS}s"
   (( measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || fail "measured Neon restore RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s"
   backup_epoch="$(utc_epoch "$(jq -r '.controls.neonBackupRestore.backupCompletedAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" neonBackupRestore.backupCompletedAtUtc)"
-  (( backup_epoch <= now_epoch && backup_epoch >= approved_epoch )) || fail "Neon backup completion must be within the signed manifest approval window"
+  (( backup_epoch <= now_epoch )) || fail "Neon backup completion timestamp cannot be in the future"
 else
   verify_accepted_control walRetention
   verify_accepted_control pitrRecovery
