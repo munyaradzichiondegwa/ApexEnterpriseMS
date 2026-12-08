@@ -12,6 +12,16 @@ x-logging: &logging
 services:
   postgres:
     ports: !reset []
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=300
+      - -c
+      - archive_command=${POSTGRES_WAL_ARCHIVE_COMMAND:?set POSTGRES_WAL_ARCHIVE_COMMAND to a tested off-host WAL archive command}
     logging: *logging
     deploy: { resources: { limits: { memory: 2g } } }
     shm_size: 256mb
@@ -25,7 +35,7 @@ services:
       # The API is only reachable through the web container's proxy
       Jobs__Enabled: "${JOBS_ENABLED:-true}"
       # Turn on only after running backend/database/hardening/002_row_level_security.sql (see docs/OPERATIONS.md):
-      Security__RowLevelSecurity__Enabled: "${RLS_ENABLED:-false}"
+      Security__RowLevelSecurity__Enabled: "true"
       # Set to the PEM of the ZIMRA-issued fiscal device key to enable fiscal signing (leave unset to record invoices as NOT fiscalised):
       FDMS_DEVICE_KEY_PEM: "${FDMS_DEVICE_KEY_PEM:-}"
     ports: !reset [] # reachable only from the web container, not from the network
