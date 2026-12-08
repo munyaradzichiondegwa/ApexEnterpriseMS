@@ -34,11 +34,10 @@ need BACKUP_PRUNE_CMD
 need WAL_ARCHIVE_DESTINATION
 need POSTGRES_WAL_ARCHIVE_COMMAND
 [[ "${WAL_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "WAL_RETENTION_DAYS must be a positive integer"
-# Core production recovery remains mandatory. Provider integrations and optional
-# storage capabilities are independently enabled per deployment; all default OFF.
-need WAL_ARCHIVE_DESTINATION
-need POSTGRES_WAL_ARCHIVE_COMMAND
-[[ "${WAL_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "WAL_RETENTION_DAYS must be a positive integer"
+for n in PRODUCTION_RPO_TARGET_SECONDS PRODUCTION_RTO_TARGET_SECONDS; do
+  need "$n"
+  [[ "${!n}" =~ ^[1-9][0-9]*$ ]] || fail "$n must be a positive integer"
+done
 
 integration_enabled() {
   local name="$1" value="${!1:-false}"
@@ -134,6 +133,16 @@ verify_accepted_control() {
 # WAL/PITR is a production data-protection prerequisite. Optional connectors are
 # required only when enabled; otherwise the signed manifest must say deferred/disabled.
 verify_accepted_control walRetention
+verify_accepted_control pitrRecovery
+measured_rpo="$(jq -r '.controls.pitrRecovery.measuredRpoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+measured_rto="$(jq -r '.controls.pitrRecovery.measuredRtoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+[[ "$measured_rpo" =~ ^(0|[1-9][0-9]*)$ ]] || fail "pitrRecovery.measuredRpoSeconds must be a non-negative integer"
+[[ "$measured_rto" =~ ^(0|[1-9][0-9]*)$ ]] || fail "pitrRecovery.measuredRtoSeconds must be a non-negative integer"
+(( measured_rpo <= PRODUCTION_RPO_TARGET_SECONDS )) || fail "measured PITR RPO ${measured_rpo}s exceeds target ${PRODUCTION_RPO_TARGET_SECONDS}s"
+(( measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || fail "measured PITR RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s"
+drill_completed="$(jq -r '.controls.pitrRecovery.drillCompletedAtUtc // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+drill_epoch="$(utc_epoch "$drill_completed" pitrRecovery.drillCompletedAtUtc)"
+(( drill_epoch <= now_epoch && drill_epoch >= approved_epoch )) || fail "PITR drill completion must be within the signed manifest approval window"
 optional_controls=(prazEgp statutoryIdentity qualifiedSignature performanceSecurity thirdPartyDms notificationDelivery paymentDisbursement fxSource objectStoreRetention secureErasure)
 optional_flags=(PRAZ_EGP_ACCEPTANCE_REQUIRED STATUTORY_IDENTITY_ACCEPTANCE_REQUIRED QUALIFIED_SIGNATURE_ACCEPTANCE_REQUIRED PERFORMANCE_SECURITY_ACCEPTANCE_REQUIRED THIRD_PARTY_DMS_ACCEPTANCE_REQUIRED NOTIFICATION_DELIVERY_ACCEPTANCE_REQUIRED PAYMENT_DISBURSEMENT_ACCEPTANCE_REQUIRED AUTHORITATIVE_FX_ACCEPTANCE_REQUIRED OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED SECURE_ERASURE_ACCEPTANCE_REQUIRED)
 for i in "${!optional_controls[@]}"; do
@@ -144,5 +153,5 @@ for i in "${!optional_controls[@]}"; do
   fi
 done
 
-echo "[procurement-gate] PASS: core production controls and WAL evidence are valid; enabled integrations have signed evidence; deferred integrations remain disabled."
+echo "[procurement-gate] PASS: core controls, WAL and target-environment PITR evidence are valid; measured RPO/RTO are within deployment targets; deferred integrations remain disabled."
 echo "[procurement-gate] Deferred integrations are not release blockers for core ERP operation. Their dependent actions remain unavailable until explicitly enabled with provider configuration and accepted evidence."
