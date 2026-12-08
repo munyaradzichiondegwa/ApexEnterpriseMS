@@ -27,9 +27,12 @@ case "$recovery_mode" in
   managed_neon|self_hosted_postgres) ;;
   *) fail "PRODUCTION_DATABASE_RECOVERY_MODE must be managed_neon or self_hosted_postgres" ;;
 esac
-for n in JWT_SECRET APEX_RUNTIME_PASSWORD FRONTEND_ORIGIN NEXT_PUBLIC_API_URL; do need "$n"; done
+for n in JWT_SECRET FRONTEND_ORIGIN NEXT_PUBLIC_API_URL; do need "$n"; done
 [[ "${#JWT_SECRET}" -ge 48 ]] || fail "JWT_SECRET must contain at least 48 characters"
-[[ "${#APEX_RUNTIME_PASSWORD}" -ge 32 ]] || fail "APEX_RUNTIME_PASSWORD must contain at least 32 characters"
+if [[ "$recovery_mode" == "self_hosted_postgres" ]]; then
+  need APEX_RUNTIME_PASSWORD
+  [[ "${#APEX_RUNTIME_PASSWORD}" -ge 32 ]] || fail "APEX_RUNTIME_PASSWORD must contain at least 32 characters"
+fi
 [[ "$JWT_SECRET" != *change* && "$JWT_SECRET" != *example* && "$JWT_SECRET" != *dev-only* ]] || fail "JWT_SECRET is a placeholder"
 [[ "$FRONTEND_ORIGIN" == https://* ]] || fail "FRONTEND_ORIGIN must use HTTPS"
 [[ "$NEXT_PUBLIC_API_URL" == https://* ]] || fail "NEXT_PUBLIC_API_URL must use HTTPS"
