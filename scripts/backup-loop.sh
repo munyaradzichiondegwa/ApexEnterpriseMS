@@ -14,7 +14,10 @@ fi
 iterations=0
 while true; do
   today="$(date -u +%F)"
-  bash "$SCRIPT_DIR/wal-archive-health.sh" || echo "[backup-loop] ALERT: WAL archive health check failed"
+  if ! health_output="$(bash "$SCRIPT_DIR/wal-archive-health.sh" 2>&1)"; then
+    echo "[backup-loop] ALERT: WAL archive health check failed: $health_output"
+    bash "$SCRIPT_DIR/send-ops-alert.sh" "WAL archive health check failed: $health_output" || true
+  fi
   now="$(date -u +%s)"
   target="$(date -u -d "today $AT" +%s)"
   if (( now >= target )) && [[ "$last_backup_day" != "$today" ]]; then
