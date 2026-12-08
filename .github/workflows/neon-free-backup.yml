@@ -16,6 +16,9 @@ jobs:
   backup:
     name: Encrypted daily Neon logical backup
     runs-on: ubuntu-latest
+    outputs:
+      artifact_digest: \${{ steps.upload.outputs.artifact-digest }}
+      backup_completed_at_utc: \${{ steps.timestamp.outputs.backup_completed_at_utc }}
     steps:
       - uses: actions/checkout@v4
       - name: Install PostgreSQL client
@@ -24,21 +27,28 @@ jobs:
           sudo apt-get install -y postgresql-client
       - name: Create encrypted backup
         env:
-          DATABASE_URL: ${{ secrets.NEON_DIRECT_DATABASE_URL }}
-          BACKUP_PASSPHRASE: ${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
+          DATABASE_URL: \${{ secrets.NEON_DIRECT_DATABASE_URL }}
+          BACKUP_PASSPHRASE: \${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
           BACKUP_DIR: ./neon-backups
         run: bash scripts/neon-free-backup.sh
-      - name: Upload encrypted backup and checksum
+      - id: timestamp
+        name: Record backup completion time
+        run: |
+          completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          printf '%s\n' "$completed_at" > neon-backups/backup-completed-at-utc.txt
+          echo "backup_completed_at_utc=$completed_at" >> "$GITHUB_OUTPUT"
+      - id: upload
+        name: Upload encrypted backup and integrity sidecars
         uses: actions/upload-artifact@v4
         with:
-          name: apexerp-neon-backup-${{ github.run_id }}
+          name: apexerp-neon-backup-\${{ github.run_id }}
           path: neon-backups/*
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
 
   restore-test:
-    name: Restore the encrypted backup into an isolated PostgreSQL instance
+    name: Restore encrypted backup and emit measured recovery evidence
     needs: backup
     runs-on: ubuntu-latest
     services:
@@ -58,19 +68,22 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: apexerp-neon-backup-${{ github.run_id }}
+          name: apexerp-neon-backup-\${{ github.run_id }}
           path: ./neon-backups
       - name: Install PostgreSQL client
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
-      - id: restore
-        name: Verify, decrypt and restore
+      - name: Verify, decrypt and restore
         env:
-          BACKUP_PASSPHRASE: ${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
+          BACKUP_PASSPHRASE: \${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
           PGPASSWORD: ci_restore_only_password
+          BACKUP_COMPLETED_AT_UTC: \${{ needs.backup.outputs.backup_completed_at_utc }}
+          BACKUP_ARTIFACT_DIGEST: \${{ needs.backup.outputs.artifact_digest }}
+          WORKFLOW_RUN_URL: \${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}
         run: |
           set -euo pipefail
+          restore_started_epoch="$(date -u +%s)"
           cd neon-backups
           archive="$(find . -maxdepth 1 -name '*.dump.enc' -print -quit)"
           test -n "$archive"
@@ -82,5 +95,42 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$archive" -out /tmp/apexerp.dump
           pg_restore --list /tmp/apexerp.dump >/dev/null
           pg_restore --exit-on-error --no-owner --no-privileges --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore /tmp/apexerp.dump
-          psql --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT current_database(), count(*) AS restored_tables FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');"
+          restored_tables="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');")"
+          test "$restored_tables" -gt 0
+          restore_completed_epoch="$(date -u +%s)"
+          export RESTORE_STARTED_EPOCH="$restore_started_epoch"
+          export RESTORE_COMPLETED_EPOCH="$restore_completed_epoch"
+          export RESTORED_TABLES="$restored_tables"
+          python3 - <<'PY'
+          import datetime, json, os
+          def utc(value):
+              return datetime.datetime.fromtimestamp(int(value), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          backup = datetime.datetime.strptime(os.environ["BACKUP_COMPLETED_AT_UTC"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+          restore_completed = datetime.datetime.fromtimestamp(int(os.environ["RESTORE_COMPLETED_EPOCH"]), datetime.timezone.utc)
+          rpo = max(0, int((restore_completed - backup).total_seconds()))
+          rto = max(0, int(os.environ["RESTORE_COMPLETED_EPOCH"]) - int(os.environ["RESTORE_STARTED_EPOCH"]))
+          evidence = {
+              "schemaVersion": 1,
+              "databaseService": "neon-managed",
+              "backupSucceeded": True,
+              "restoreSucceeded": True,
+              "backupCompletedAtUtc": os.environ["BACKUP_COMPLETED_AT_UTC"],
+              "restoreCompletedAtUtc": utc(os.environ["RESTORE_COMPLETED_EPOCH"]),
+              "measuredRpoSeconds": rpo,
+              "measuredRtoSeconds": rto,
+              "restoredTableCount": int(os.environ["RESTORED_TABLES"]),
+              "workflowRunUrl": os.environ["WORKFLOW_RUN_URL"],
+              "backupArtifactDigest": os.environ["BACKUP_ARTIFACT_DIGEST"],
+          }
+          with open("neon-production-recovery-evidence.json", "w", encoding="utf-8") as f:
+              json.dump(evidence, f, indent=2)
+              f.write("\n")
+          PY
           rm -f /tmp/apexerp.dump
+      - name: Upload measured recovery evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: apexerp-neon-recovery-evidence-\${{ github.run_id }}
+          path: neon-backups/neon-production-recovery-evidence.json
+          if-no-files-found: error
+          retention-days: 30
