@@ -6,32 +6,32 @@
   "approvedAtUtc": "",
   "expiresAtUtc": "",
   "controls": {
-    "prazEgp": {
-      "status": "deferred"
+    "neonBackupRestore": {
+      "status": "pending",
+      "evidenceReference": "",
+      "evidenceFile": "",
+      "evidenceSha256": "",
+      "verifiedAtUtc": "",
+      "expiresAtUtc": "",
+      "verificationMethod": "",
+      "testRunReference": "",
+      "restoreSucceeded": false,
+      "workflowRunUrl": "",
+      "artifactDigest": "",
+      "backupCompletedAtUtc": "",
+      "measuredRpoSeconds": null,
+      "measuredRtoSeconds": null
     },
-    "statutoryIdentity": {
-      "status": "deferred"
-    },
-    "qualifiedSignature": {
-      "status": "deferred"
-    },
-    "performanceSecurity": {
-      "status": "deferred"
-    },
-    "thirdPartyDms": {
-      "status": "deferred"
-    },
-    "notificationDelivery": {
-      "status": "deferred"
-    },
-    "paymentDisbursement": {
-      "status": "deferred"
-    },
-    "fxSource": {
-      "status": "deferred"
-    },
-    "objectStoreRetention": {
-      "status": "deferred"
+    "neonHistoryWindow": {
+      "status": "pending",
+      "evidenceReference": "",
+      "evidenceFile": "",
+      "evidenceSha256": "",
+      "verifiedAtUtc": "",
+      "expiresAtUtc": "",
+      "verificationMethod": "",
+      "testRunReference": "",
+      "historyWindowHours": 6
     },
     "walRetention": {
       "status": "pending",
@@ -43,8 +43,28 @@
       "verificationMethod": "",
       "testRunReference": ""
     },
-    "secureErasure": {
-      "status": "deferred"
-    }
+    "pitrRecovery": {
+      "status": "pending",
+      "evidenceReference": "",
+      "evidenceFile": "",
+      "evidenceSha256": "",
+      "verifiedAtUtc": "",
+      "expiresAtUtc": "",
+      "verificationMethod": "",
+      "testRunReference": "",
+      "drillCompletedAtUtc": "",
+      "measuredRpoSeconds": null,
+      "measuredRtoSeconds": null
+    },
+    "prazEgp": { "status": "deferred" },
+    "statutoryIdentity": { "status": "deferred" },
+    "qualifiedSignature": { "status": "deferred" },
+    "performanceSecurity": { "status": "deferred" },
+    "thirdPartyDms": { "status": "deferred" },
+    "notificationDelivery": { "status": "deferred" },
+    "paymentDisbursement": { "status": "deferred" },
+    "fxSource": { "status": "deferred" },
+    "objectStoreRetention": { "status": "deferred" },
+    "secureErasure": { "status": "deferred" }
   }
 }
