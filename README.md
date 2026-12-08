@@ -447,7 +447,7 @@ Each integration is isolated behind a service boundary, so a production credenti
 | SMS OTP / TOTP two-factor auth | TOTP login challenge, authenticator setup, and single-use recovery codes are implemented. SMS delivery/OTP provider integration remains pending. |
 | Redis-backed refresh tokens | Currently issued as signed JWTs. Redis-backed rotation planned. |
 | Background scheduling | Hosted scheduler runs accrual reversal, prepayment amortisation, revenue recognition, control tests, nightly reconciliation and integration retries. Tenant lifecycle jobs are dispatched to a separately configured worker; production worker deployment remains an operational acceptance item. |
-| PPDPA public e-tendering portal | Bid timestamping, late-bid rejection, and weighted scoring implemented. Public vendor self-registration site not built. |
+| PPDPA public e-tendering portal | Tender lifecycle, invitation-only and self-registration vendor portal, token-bound bid submission, immutable evaluation evidence, procurement method/document catalogue, Section 69 file register, retention/legal holds and controlled disposal are implemented internally. Live PRAZ/e-GP publication/receipt and external statutory acceptance remain outstanding. See the procurement readiness documents. |
 | Barcode / RFID hardware | Matching logic implemented. Physical scanner/reader integration pending. |
 | S3, Meilisearch, SignalR | Not yet implemented. |
 
@@ -471,6 +471,21 @@ The GitHub Actions workflow (`.github/workflows/build.yml`) builds and tests the
 
 The authoritative schema is always the committed EF Core migrations. `scripts/export-schema.sh` writes them out as one idempotent SQL script (`backend/database/schema.generated.sql`) for DBAs and audits. The older hand-written `schema.sql` was removed because it drifted.
 
+
+
+### Procurement implementation and release status — PR #53
+
+The procurement work is tracked in [PR #53](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/53), which remains **draft, unmerged and not approved for deployment**. The current branch includes the Section 69 file-governance workflow (confidentiality permissions, authority-referenced retention schedules, legal holds, integrity-checked evidence storage and controlled disposal), procurement method/document catalogue and tender gates, vendor portal and bid controls, structured evaluation-report attestation, committee amendment/recusal controls, and procurement-to-AP settlement safeguards.
+
+The production deployment gate is fail-closed. CI self-tests prove that a complete signed fixture is accepted and that missing provider credentials, disabled RLS and manifest tampering are rejected. This proves gate behaviour only; it is not external acceptance or a production deployment test.
+
+**Latest verification position:** the last complete full-suite run recorded in the PR documentation is [workflow #48015961396](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48015961396): 528 backend/PostgreSQL tests passed; frontend typecheck, tests and production build passed; migration drift, clean install, hardening, least-privilege RLS runtime boot, backup/restore, signed deployment-gate self-tests and RLS rollback passed. That run is historical for the current head and must not be presented as verification of later dependency changes.
+
+**Current unresolved engineering item:** frontend dependency remediation is not complete. The manifest was raised to Vitest 4.1.12, Vite 7.3.7, ESLint 9.39.2, PostCSS 8.5.34 and cross-spawn 7.1.2, but the committed lockfile still resolves older versions (including Vitest 2.1.9, Vite 5.4.21, PostCSS 8.4.31 nested under Next.js, and cross-spawn 7.0.6). Lockfile regeneration, audit review and a fresh complete CI run on the resulting exact head are required. Do not treat the temporary CI lockfile-regeneration step as a committed or verified fix.
+
+**External acceptance still outstanding:** PRAZ/e-GP, statutory identity/delegation, qualified signatures and revocation, independent performance-security issuer confirmation, third-party DMS, final notification delivery, payment disbursement, authoritative FX, production object-store immutability/version expiry, off-site WAL/PITR and secure-erasure evidence. These require real provider specifications, trust material, credentials and target-environment tests. Internal adapters, manual workarounds and CI fixtures do not close these gates.
+
+The authoritative detailed status is [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md), with the integration placement and acceptance plan in [docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md). The release decision remains **MERGE NOT APPROVED; PRODUCTION DEPLOYMENT BLOCKED**.
 
 ---
 
