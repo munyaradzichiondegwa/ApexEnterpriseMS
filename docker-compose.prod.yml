@@ -26,11 +26,31 @@ services:
     deploy: { resources: { limits: { memory: 2g } } }
     shm_size: 256mb
 
+  runtime-role:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: apexerp
+      PGPASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+      PGDATABASE: apexerp
+      APEX_RUNTIME_PASSWORD: "${APEX_RUNTIME_PASSWORD:?set APEX_RUNTIME_PASSWORD}"
+    volumes:
+      - ./scripts:/scripts:ro
+    entrypoint: ["/bin/sh", "-c", "apk add --no-cache bash >/dev/null && exec bash /scripts/provision-runtime-role.sh"]
+    logging: *logging
+
   api:
+    depends_on:
+      postgres: { condition: service_healthy }
+      runtime-role: { condition: service_completed_successfully }
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       Jwt__Secret: "${JWT_SECRET:?set JWT_SECRET}"
-      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=apexerp;Username=apexerp;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=apexerp;Username=apex_app;Password=${APEX_RUNTIME_PASSWORD:?set APEX_RUNTIME_PASSWORD}"
       Security__TrustForwardedHeaders: "true"
       # The API is only reachable through the web container's proxy
       Jobs__Enabled: "${JOBS_ENABLED:-true}"
