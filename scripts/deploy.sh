@@ -9,7 +9,10 @@ set -euo pipefail
 ssh_cmd=(ssh -i "$SSH_KEY_FILE" -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST")
 scp_cmd=(scp -i "$SSH_KEY_FILE" -o StrictHostKeyChecking=yes)
 remote="$DEPLOY_USER@$DEPLOY_HOST"
-[[ "$DEPLOY_PATH" == /* ]] || { echo "[deploy] BLOCKED: DEPLOY_PATH must be an absolute path" >&2; exit 1; }
+[[ "$DEPLOY_PATH" =~ ^/[A-Za-z0-9._/-]+$ && "$DEPLOY_PATH" != *"/../"* && "$DEPLOY_PATH" != */.. ]] || {
+  echo "[deploy] BLOCKED: DEPLOY_PATH must be a safe absolute path without shell metacharacters or parent traversal" >&2
+  exit 1
+}
 
 # Synchronize the exact release-side operational files without touching the host's secret .env.
 "${ssh_cmd[@]}" "test -f '$DEPLOY_PATH/.env' && mkdir -p '$DEPLOY_PATH/scripts' '$DEPLOY_PATH/backend/database/production'" || {
