@@ -44,6 +44,9 @@ export PROCUREMENT_ACCEPTANCE_MANIFEST="$tmp/manifest.json" PROCUREMENT_ACCEPTAN
 export PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256="$(sha256sum "$tmp/pub.pem" | awk '{print $1}')"
 export PRODUCTION_ENVIRONMENT_ID=ci-production PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR="$tmp/evidence"
 # Core ERP passes with optional integrations deferred and synthetic CI-only recovery evidence.
+fixture_approved_at="$(jq -r '.approvedAtUtc' "$tmp/manifest.json")"
+[[ "$fixture_approved_at" == "$now" ]] || { echo "FAIL: acceptance fixture timestamp mismatch" >&2; exit 1; }
+[[ "$fixture_approved_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "FAIL: acceptance fixture timestamp is not UTC: $fixture_approved_at" >&2; exit 1; }
 bash "$GATE" >/dev/null
 jq 'del(.controls.pitrRecovery)' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
