@@ -73,6 +73,7 @@ ApexERP runs real, working business logic across all 16 core ERP modules, not UI
 - [Testing](#testing)
 - [Regulatory Compliance](#regulatory-compliance)
 - [External Integrations](#external-integrations)
+- [Procurement external-integration readiness and placement blueprint](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md)
 - [Operations and Documentation](#operations-and-documentation)
 - [Development Status](#development-status)
 - [Roadmap](#roadmap)
