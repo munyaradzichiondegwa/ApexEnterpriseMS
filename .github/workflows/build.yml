@@ -158,7 +158,8 @@ jobs:
         if: always()
         run: docker rm -f apexerp-pitr-ci 2>/dev/null || true
       - name: Validate production deployment and recovery script syntax
-        run: bash -n scripts/deploy.sh scripts/physical-backup.sh scripts/pitr-restore-test.sh scripts/backup-loop.sh scripts/wal-archive-health.sh scripts/test-wal-archive-health.sh scripts/test-backup-loop.sh
+        run: |
+          for script in scripts/deploy.sh scripts/physical-backup.sh scripts/pitr-restore-test.sh scripts/backup-loop.sh scripts/wal-archive-health.sh scripts/test-wal-archive-health.sh scripts/test-backup-loop.sh; do bash -n "$script"; done
       - name: WAL archiver health-monitor regressions
         run: bash scripts/test-wal-archive-health.sh && bash scripts/test-backup-loop.sh
       - name: Backup and restore round-trip
