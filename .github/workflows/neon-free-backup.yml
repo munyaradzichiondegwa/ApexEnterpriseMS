@@ -74,6 +74,10 @@ jobs:
           archive="$(find . -maxdepth 1 -name '*.dump.enc' -print -quit)"
           test -n "$archive"
           sha256sum -c "$archive.sha256"
+          expected_hmac="$(openssl dgst -sha256 -hmac "$BACKUP_PASSPHRASE" "$archive" | awk '{print $2}')"
+          actual_hmac="$(awk '{print $2}' "$archive.hmac")"
+          test -n "$actual_hmac"
+          test "$expected_hmac" = "$actual_hmac"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$archive" -out /tmp/apexerp.dump
           pg_restore --list /tmp/apexerp.dump >/dev/null
           pg_restore --exit-on-error --no-owner --no-privileges --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore /tmp/apexerp.dump
