@@ -49,9 +49,5 @@
     "typescript": "^5.5.4",
     "vitest": "^4.1.12",
     "vite": "^7.3.7"
-  },
-  "overrides": {
-    "postcss": "$postcss",
-    "cross-spawn": "7.1.2"
   }
 }
