@@ -106,11 +106,12 @@ if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: expired WAL evidence was accep
 # Managed Neon must pass with managed backup/restore evidence and no self-hosted WAL settings.
 jq '.controls.prazEgp.status="deferred"' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
-backup_ago="$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)"
-jq -n --arg now "$now" --arg backup_ago "$backup_ago" '{
+backup_ago="$(date -u -d '-62 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+restore_started="$(date -u -d '-2 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+jq -n --arg now "$now" --arg backup_ago "$backup_ago" --arg restore_started "$restore_started" '{
   databaseService:"neon-managed",backupSucceeded:true,restoreSucceeded:true,
-  backupCompletedAtUtc:$backup_ago,restoreStartedAtUtc:$now,restoreCompletedAtUtc:$now,
-  measuredRpoSeconds:3600,measuredRtoSeconds:0,restoredTableCount:162,
+  backupCompletedAtUtc:$backup_ago,restoreStartedAtUtc:$restore_started,restoreCompletedAtUtc:$now,
+  measuredRpoSeconds:3600,measuredRtoSeconds:120,restoredTableCount:162,
   migrationCount:200,tenantPolicyCount:35,postgisInstalled:true,requiredCoreTableCount:7,
   workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
   backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
