@@ -7,94 +7,31 @@
   "expiresAtUtc": "",
   "controls": {
     "prazEgp": {
-      "status": "pending",
-      "evidenceReference": "",
-      "evidenceFile": "",
-      "evidenceSha256": "",
-      "verifiedAtUtc": "",
-      "expiresAtUtc": "",
-      "verificationMethod": "",
-      "testRunReference": ""
+      "status": "deferred"
     },
     "statutoryIdentity": {
-      "status": "pending",
-      "evidenceReference": "",
-      "evidenceFile": "",
-      "evidenceSha256": "",
-      "verifiedAtUtc": "",
-      "expiresAtUtc": "",
-      "verificationMethod": "",
-      "testRunReference": ""
+      "status": "deferred"
     },
     "qualifiedSignature": {
-      "status": "pending",
-      "evidenceReference": "",
-      "evidenceFile": "",
-      "evidenceSha256": "",
-      "verifiedAtUtc": "",
-      "expiresAtUtc": "",
-      "verificationMethod": "",
-      "testRunReference": ""
+      "status": "deferred"
     },
     "performanceSecurity": {
-      "status": "pending",
-      "evidenceReference": "",
-      "evidenceFile": "",
-      "evidenceSha256": "",
-      "verifiedAtUtc": "",
-      "expiresAtUtc": "",
-      "verificationMethod": "",
-      "testRunReference": ""
+      "status": "deferred"
     },
     "thirdPartyDms": {
-      "status": "pending",
-      "evidenceReference": "",
-      "evidenceFile": "",
-      "evidenceSha256": "",
-      "verifiedAtUtc": "",
-      "expiresAtUtc": "",
-      "verificationMethod": "",
-      "testRunReference": ""
+      "status": "deferred"
     },
     "notificationDelivery": {
-      "status": "pending",
-      "evidenceReference": "",
-      "evidenceFile": "",
-      "evidenceSha256": "",
-      "verifiedAtUtc": "",
-      "expiresAtUtc": "",
-      "verificationMethod": "",
-      "testRunReference": ""
+      "status": "deferred"
     },
     "paymentDisbursement": {
-      "status": "pending",
-      "evidenceReference": "",
-      "evidenceFile": "",
-      "evidenceSha256": "",
-      "verifiedAtUtc": "",
-      "expiresAtUtc": "",
-      "verificationMethod": "",
-      "testRunReference": ""
+      "status": "deferred"
     },
     "fxSource": {
-      "status": "pending",
-      "evidenceReference": "",
-      "evidenceFile": "",
-      "evidenceSha256": "",
-      "verifiedAtUtc": "",
-      "expiresAtUtc": "",
-      "verificationMethod": "",
-      "testRunReference": ""
+      "status": "deferred"
     },
     "objectStoreRetention": {
-      "status": "pending",
-      "evidenceReference": "",
-      "evidenceFile": "",
-      "evidenceSha256": "",
-      "verifiedAtUtc": "",
-      "expiresAtUtc": "",
-      "verificationMethod": "",
-      "testRunReference": ""
+      "status": "deferred"
     },
     "walRetention": {
       "status": "pending",
@@ -107,14 +44,7 @@
       "testRunReference": ""
     },
     "secureErasure": {
-      "status": "pending",
-      "evidenceReference": "",
-      "evidenceFile": "",
-      "evidenceSha256": "",
-      "verifiedAtUtc": "",
-      "expiresAtUtc": "",
-      "verificationMethod": "",
-      "testRunReference": ""
+      "status": "deferred"
     }
   }
 }
