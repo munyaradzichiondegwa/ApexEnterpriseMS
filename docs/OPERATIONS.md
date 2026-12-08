@@ -157,3 +157,15 @@ Logs go to the container's standard output (rotated by `docker-compose.prod.yml`
 * **Provider-specific payment formats.** The webhook pipeline (signature check, idempotency, receipt posting, retry, dead letters, reconciliation) is built around a signed-JSON envelope. If EcoCash, OneMoney, PayNow, ZimSwitch or a bank sends a different format or signature scheme, add one `IPaymentProviderAdapter` class for it once you have their specification and sandbox credentials. Initiating payments (outbound) needs the providers' APIs as well.
 * **Statutory rates and loss rates.** The product does not decide these for you. Enter NSSA/AIDS-levy rates (with the notice they come from) under Governance > Statutory rates, and the credit-loss matrix from your own history under Receivables controls. The figures shown on screen are examples only.
 * **Hosting.** `docker-compose.prod.yml` and `.github/workflows/deploy.yml` assume a Docker host reachable by SSH and GitHub Environments named `staging` and `production` (add required reviewers to `production`). Offsite backup storage, TLS and DNS are yours to provide.
+
+
+### Signed acceptance manifest v2 — evidence bundle requirements
+
+The production preflight now requires manifest schema version 2. In addition to the detached signature and pinned signer fingerprint, set:
+
+- `PRODUCTION_ENVIRONMENT_ID`: immutable identifier for the exact production target (for example, the hosting account/project/environment ID, not a display label).
+- `PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR`: read-only directory containing the evidence files referenced by the signed manifest.
+
+Every one of the eleven mandatory controls must include `status`, `evidenceReference`, `evidenceFile` (relative path inside the evidence directory), `evidenceSha256` (SHA-256 of the exact file bytes), `verifiedAtUtc`, `expiresAtUtc`, `verificationMethod` and `testRunReference`. The gate rejects missing or path-escaping files, digest mismatches, malformed/future timestamps, expired evidence, evidence that outlives the manifest, and a manifest bound to a different production environment. The manifest approval and each evidence validity window must be current at gate execution.
+
+Generate the manifest and detached signature only after the independent acceptance reviewer has checked the evidence bundle. Keep the evidence directory read-only for the release operator; any evidence-byte change requires a new digest, manifest signature and approval. CI uses synthetic fixtures solely to test the verifier. A passing CI fixture is not production acceptance, provider connectivity, a PITR drill or secure-erasure certification.
