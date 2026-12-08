@@ -9,7 +9,7 @@ need() { local n="$1"; [[ -n "${!n:-}" ]] || fail "required configuration is mis
 https() { local n="$1" v="${!1:-}"; [[ "$v" == https://* ]] || fail "$n must be an HTTPS URL"; }
 utc_epoch() {
   local value="$1" label="$2" epoch
-  [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "$label must be an ISO-8601 UTC timestamp ending in Z"
+  [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || fail "$label must be an ISO-8601 UTC timestamp ending in Z (received <$value>)"
   epoch="$(date -u -d "$value" +%s 2>/dev/null)" || fail "$label is not a valid UTC timestamp"
   printf '%s' "$epoch"
 }
