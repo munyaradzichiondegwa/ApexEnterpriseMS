@@ -585,3 +585,11 @@ CI verifies the backup/restore scripts, configured copy/prune hooks and fail-clo
 ### Documentation-only status reconciliation
 
 The README and this tracker were reconciled after the successful runs above. This commit changes documentation only; it does not modify application source, tests, dependency manifests or the committed lockfile. External provider acceptance and production-environment DR/retention evidence remain open and fail-closed.
+
+
+### Restore verification hardening — 8 December 2026
+
+- `scripts/restore-test.sh` now rejects unsafe scratch-database identifiers and malformed/negative backup-age limits before SQL or arithmetic; requires the checksum sidecar; fails if a restored database is empty, the ledger is unbalanced, or an existing audit log has lost its append-only trigger; and cleans up the scratch database and temporary decrypted dump on failure as well as success.
+- Added `scripts/test-restore-test.sh` negative regression tests and wired them into the migrations/operations CI job.
+- This is repository-side recovery-script hardening only. It does not constitute a production restore, WAL/PITR drill, measured production RPO/RTO, object-store retention proof or secure-erasure acceptance.
+- Verification of this batch is pending the CI run on the resulting branch head; no pass is claimed until all jobs complete.
