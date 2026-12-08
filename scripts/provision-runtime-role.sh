@@ -33,7 +33,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
   GRANT EXECUTE ON FUNCTIONS TO apex_app;
 
-DO $
+DO $runtime_guard$
 BEGIN
   IF EXISTS (
     SELECT 1 FROM pg_roles
@@ -42,7 +42,7 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'apex_app must remain non-superuser, NOBYPASSRLS, NOCREATEDB and NOCREATEROLE';
   END IF;
-END $;
+END $runtime_guard$;
 SQL
 
 echo "[runtime-role] PASS: apex_app provisioned as a non-owner, non-superuser, NOBYPASSRLS runtime role."
