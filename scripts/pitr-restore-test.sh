@@ -75,7 +75,11 @@ escaped_restore="$PITR_RESTORE_COMMAND"
 touch "$data/recovery.signal"
 mkdir -p "$work/socket"
 chown -R postgres:postgres "$work"
-su-exec postgres pg_ctl -D "$data" -o "-p $port -h 127.0.0.1 -c listen_addresses=127.0.0.1 -c unix_socket_directories=$work/socket -c archive_mode=off" -l "$work/postgres.log" start -w -t "$timeout"
+if ! su-exec postgres pg_ctl -D "$data" -o "-p $port -h 127.0.0.1 -c listen_addresses=127.0.0.1 -c unix_socket_directories=$work/socket -c archive_mode=off" -l "$work/postgres.log" start -w -t "$timeout"; then
+  cat "$work/postgres.log" >&2 || true
+  echo "[pitr-test] FAIL: isolated PostgreSQL could not start from the physical base backup" >&2
+  exit 1
+fi
 started=1
 for _ in $(seq 1 "$timeout"); do
   recovering="$(PGPASSWORD="$PGPASSWORD" psql -h 127.0.0.1 -p "$port" -U "$PGUSER" -d "$PGDATABASE" -Atqc 'SELECT pg_is_in_recovery()' 2>/dev/null || true)"
