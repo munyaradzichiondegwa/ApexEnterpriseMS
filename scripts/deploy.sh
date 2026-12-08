@@ -7,6 +7,18 @@
 set -euo pipefail
 : "${DEPLOY_HOST:?}" "${DEPLOY_USER:?}" "${DEPLOY_PATH:?}" "${IMAGE_TAG:?}" "${SSH_KEY_FILE:?}" "${HEALTH_URL:?}"
 ssh_cmd=(ssh -i "$SSH_KEY_FILE" -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST")
+scp_cmd=(scp -i "$SSH_KEY_FILE" -o StrictHostKeyChecking=yes)
+remote="$DEPLOY_USER@$DEPLOY_HOST"
+[[ "$DEPLOY_PATH" == /* ]] || { echo "[deploy] BLOCKED: DEPLOY_PATH must be an absolute path" >&2; exit 1; }
+
+# Synchronize the exact release-side operational files without touching the host's secret .env.
+"${ssh_cmd[@]}" "test -f '$DEPLOY_PATH/.env' && mkdir -p '$DEPLOY_PATH/scripts' '$DEPLOY_PATH/backend/database/production'" || {
+  echo "[deploy] BLOCKED: remote DEPLOY_PATH or its protected .env is missing" >&2
+  exit 1
+}
+"${scp_cmd[@]}" -r scripts/. "$remote:$DEPLOY_PATH/scripts/"
+"${scp_cmd[@]}" docker-compose.yml docker-compose.prod.yml "$remote:$DEPLOY_PATH/"
+"${scp_cmd[@]}" backend/database/production/pg_hba.conf "$remote:$DEPLOY_PATH/backend/database/production/pg_hba.conf"
 
 previous="$("${ssh_cmd[@]}" "cd '$DEPLOY_PATH' && grep -E '^IMAGE_TAG=' .env | cut -d= -f2 || true")"
 echo "[deploy] current: ${previous:-none}  ->  new: $IMAGE_TAG"
