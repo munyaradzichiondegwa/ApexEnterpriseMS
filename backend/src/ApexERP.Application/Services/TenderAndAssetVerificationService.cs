@@ -1147,23 +1147,27 @@ namespace ApexERP.Application.Services
             _db = db;
         }
 
-        public async Task<AssetVerificationBatch> StartBatchAsync(Guid companyId, string? location, Guid performedBy, CancellationToken ct = default)
+        public Task<AssetVerificationBatch> StartBatchAsync(Guid companyId, string? location,
+            Guid performedBy, CancellationToken ct = default)
         {
-            var prefix = $"AVB-{DateTime.UtcNow:yyyy}-";
-            // Serialise concurrent number generation (the lock lasts until the request's transaction ends).
-            await _db.TryAcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", ct);
-            var count = await _db.AssetVerificationBatches.IgnoreQueryFilters().CountAsync(b => b.CompanyId == companyId && b.BatchNo.StartsWith(prefix), ct);
-            var batch = new AssetVerificationBatch
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyId,
-                BatchNo = $"{prefix}{(count + 1):D5}",
-                VerificationDate = DateTime.UtcNow,
-                Location = location,
-                PerformedBy = performedBy
-            };
-            _db.AssetVerificationBatches.Add(batch);
-            await _db.SaveChangesAsync(ct);
-            return batch;
+                var prefix = $"AVB-{DateTime.UtcNow:yyyy}-";
+                await _db.AcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", token);
+                var count = await _db.AssetVerificationBatches.IgnoreQueryFilters()
+                    .CountAsync(batch => batch.CompanyId == companyId && batch.BatchNo.StartsWith(prefix), token);
+                var batch = new AssetVerificationBatch
+                {
+                    CompanyId = companyId,
+                    BatchNo = $"{prefix}{(count + 1):D5}",
+                    VerificationDate = DateTime.UtcNow,
+                    Location = location,
+                    PerformedBy = performedBy
+                };
+                _db.AssetVerificationBatches.Add(batch);
+                await _db.SaveChangesAsync(token);
+                return batch;
+            }, ct);
         }
 
         /// <summary>Records one scan and immediately determines Found/Missing/ConditionChanged by
