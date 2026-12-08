@@ -86,7 +86,8 @@ public static class BankStatementCsvParser
             if (!externalIds.Add(externalId))
                 throw new InvalidOperationException($"CSV line {lineNumber} repeats external transaction identifier '{externalId}'.");
             var transactionDateText = row[1].Trim();
-            if (!HasExplicitUtcOffset(transactionDateText) ||
+            if ((!transactionDateText.Contains('T') && !transactionDateText.Contains('t')) ||
+                !HasExplicitUtcOffset(transactionDateText) ||
                 !DateTimeOffset.TryParse(transactionDateText, CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var transactionDate))
                 throw new InvalidOperationException($"CSV line {lineNumber} must use an ISO-8601 transaction timestamp with an explicit UTC offset.");
