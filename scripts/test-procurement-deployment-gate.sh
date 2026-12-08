@@ -140,6 +140,10 @@ unset POSTGRES_PASSWORD BACKUP_PASSPHRASE BACKUP_COPY_CMD BACKUP_PRUNE_CMD BACKU
 unset WAL_ARCHIVE_DESTINATION WAL_RETENTION_DAYS POSTGRES_WAL_ARCHIVE_COMMAND POSTGRES_WAL_RESTORE_COMMAND PHYSICAL_BACKUP_FETCH_CMD
 echo "TEST: managed Neon profile without self-hosted WAL configuration"
 bash "$GATE" >/dev/null
+# A backup can become stale between its restore drill and a later deployment.
+export PRODUCTION_RPO_TARGET_SECONDS=3600
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: stale Neon backup was accepted at deployment time" >&2; exit 1; fi
+export PRODUCTION_RPO_TARGET_SECONDS=86400
 # The managed-Neon profile must reject a pooled endpoint, zero history, and missing restore evidence.
 export NEON_DIRECT_DATABASE_URL='postgresql://ci:ci@ep-example-pooler.c-2.us-east-1.aws.neon.tech/apex?sslmode=require'
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: pooled Neon endpoint was accepted" >&2; exit 1; fi
