@@ -16,8 +16,9 @@ fi
 for tool in jq openssl sha256sum; do command -v "$tool" >/dev/null 2>&1 || fail "required utility is unavailable: $tool"; done
 [[ "${ASPNETCORE_ENVIRONMENT:-}" == "Production" ]] || fail "ASPNETCORE_ENVIRONMENT must be Production"
 [[ "${RLS_ENABLED:-}" == "true" ]] || fail "RLS_ENABLED must be true"
-for n in JWT_SECRET POSTGRES_PASSWORD BACKUP_PASSPHRASE FRONTEND_ORIGIN NEXT_PUBLIC_API_URL; do need "$n"; done
+for n in JWT_SECRET POSTGRES_PASSWORD APEX_RUNTIME_PASSWORD BACKUP_PASSPHRASE FRONTEND_ORIGIN NEXT_PUBLIC_API_URL; do need "$n"; done
 [[ "${#JWT_SECRET}" -ge 48 ]] || fail "JWT_SECRET must contain at least 48 characters"
+[[ "${#APEX_RUNTIME_PASSWORD}" -ge 32 ]] || fail "APEX_RUNTIME_PASSWORD must contain at least 32 characters"
 [[ "$JWT_SECRET" != *change* && "$JWT_SECRET" != *example* && "$JWT_SECRET" != *dev-only* ]] || fail "JWT_SECRET is a placeholder"
 [[ "$FRONTEND_ORIGIN" == https://* ]] || fail "FRONTEND_ORIGIN must use HTTPS"
 [[ "$NEXT_PUBLIC_API_URL" == https://* ]] || fail "NEXT_PUBLIC_API_URL must use HTTPS"
