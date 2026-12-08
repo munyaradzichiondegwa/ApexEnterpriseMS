@@ -69,6 +69,12 @@ The Section 69 file register, retention, legal-hold and disposal workflow is doc
 
 The first-party authority provider verifies ApexERP users and active delegations. It is not a connection to an external statutory identity registry. External statutory identity, PRAZ/e-GP and third-party DMS integrations require their published API specifications, endpoint trust configuration and credentials. Procurement content disposal removes online database content and retains an audit tombstone; it does not erase backup/WAL copies ahead of the configured infrastructure retention schedule.
 
+## 3C. Neon Free backup and recovery boundary
+
+The Neon Free backup workflow creates a daily encrypted PostgreSQL logical dump from the direct (unpooled) Neon endpoint, uploads the encrypted archive with its SHA-256 checksum and keyed HMAC sidecar as a GitHub Actions artifact, then verifies, decrypts and restores it into an isolated PostgreSQL/PostGIS service. The HMAC check detects ciphertext modification before decryption; the checksum detects transfer/storage corruption. The archive is encrypted with OpenSSL AES-256-CBC/PBKDF2 and the passphrase is supplied only through the GitHub Actions secret `APEXERP_BACKUP_PASSPHRASE`. The direct database URI is supplied through `NEON_DIRECT_DATABASE_URL`. Neither secret is written to the repository or emitted by the backup script.
+
+This is a logical backup and restore test, not Neon WAL/PITR, and GitHub Actions artifact storage is not an independent off-site disaster-recovery vault. Artifact retention is limited by the workflow setting and GitHub account storage policy. The workflow is not considered operational until a real run against the configured database completes both backup and isolated restore. Do not treat the synthetic script test or normal application CI as proof of a production recovery drill.
+
 ## 3B. Core ERP production gate and optional external integrations
 
 ApexERP's core ERP must remain usable without PRAZ/e-GP, statutory identity, qualified-signature, performance-security, third-party DMS, notification, payment-provider, authoritative FX or secure-erasure services. These integrations are optional capabilities, not prerequisites for starting the ERP or using unrelated finance, inventory, HR, sales, purchasing and internal procurement functions.
