@@ -620,3 +620,6 @@ The scheduler persists its last attempted UTC backup day on the backup volume to
 - Corrected `scripts/pitr-restore-test.sh` to bind the already validated `TARGET_EPOCH` into the report generator. The recovery boundary logic and RPO/RTO calculations were not weakened.
 - This is a genuine CI failure and is not marked passed. The corrected script and the WAL-monitor/scheduler regressions require a fresh full workflow run on the current head.
 - The production gate remains fail-closed pending independently signed target-environment PITR and WAL-retention evidence.
+
+
+Production backup operations support critical alert delivery through a configured HTTPS webhook. Configure `OPS_ALERT_WEBHOOK_URL` and, where required, `OPS_ALERT_WEBHOOK_TOKEN` in the production secret store. CI verifies the request contract with a mock receiver; a live delivery receipt remains a production acceptance requirement.
