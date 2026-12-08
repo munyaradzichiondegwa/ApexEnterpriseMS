@@ -761,3 +761,11 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - **End-to-end CI PITR fixture:** physical backup capture, encryption/checksum, WAL archive, restore-command replay, target-time boundary assertion and data validation passed. Fixture measurements: RPO **7 seconds**, RTO **3 seconds**. These are synthetic CI measurements and are not represented as production recovery objectives or evidence.
 - **Still an environment acceptance action:** run the same drill against the actual production off-host physical backup and WAL archive, set owner-approved positive RPO/RTO targets, sign the evidence manifest and configure the production GitHub Environment secrets/variables and required reviewers. Until that evidence is independently accepted, production deployment remains blocked. CI does not substitute for it.
 - Documentation commits after the verified code head trigger a fresh full CI cycle; their exact-head result is recorded only after completion.
+
+
+## PITR report-generation CI defect correction — 8 December 2026
+
+- CI run [#48067215692](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48067215692) exposed a report-generation defect after the isolated PostgreSQL recovery had promoted successfully: the jq report template referenced `targetEpoch` without declaring the corresponding `--argjson` input.
+- Corrected `scripts/pitr-restore-test.sh` to bind the already validated `TARGET_EPOCH` into the report generator. The recovery boundary logic and RPO/RTO calculations were not weakened.
+- This is a genuine CI failure and is not marked passed. The corrected script and the WAL-monitor/scheduler regressions require a fresh full workflow run on the current head.
+- The production gate remains fail-closed pending independently signed target-environment PITR and WAL-retention evidence.
