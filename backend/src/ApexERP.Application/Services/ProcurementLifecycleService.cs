@@ -4104,7 +4104,7 @@ public sealed class ProcurementLifecycleService
                 reportSha256, "", Guid.Empty, 0, Guid.Empty, null, false, false,
                 "No structured evaluation-report attestation exists for the current Section 69 file version.");
         var attestation = JsonSerializer.Deserialize<EvaluationReportAttestationPayload>(attestationEvent.PayloadJson, JsonOptions);
-        if (attestation == null || !string.Equals(attestation.ReportSha256, reportSha256, StringComparison.OrdinalIgnoreCase))
+        if (attestation == null || attestation.BidSnapshots == null || !string.Equals(attestation.ReportSha256, reportSha256, StringComparison.OrdinalIgnoreCase))
             return new ProcurementEvaluationReportAttestationResult(attestationEvent.Id, fileProposalEventId,
                 reportSha256, "", Guid.Empty, 0, attestationEvent.ActorId, null, false, false,
                 "The report attestation payload or bound SHA-256 digest is invalid.");
