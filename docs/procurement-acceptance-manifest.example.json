@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "environment": "production",
+  "approvedBy": "",
+  "approvedAtUtc": "",
+  "controls": {
+    "prazEgp": {
+      "status": "pending",
+      "evidenceReference": ""
+    },
+    "statutoryIdentity": {
+      "status": "pending",
+      "evidenceReference": ""
+    },
+    "qualifiedSignature": {
+      "status": "pending",
+      "evidenceReference": ""
+    },
+    "performanceSecurity": {
+      "status": "pending",
+      "evidenceReference": ""
+    },
+    "thirdPartyDms": {
+      "status": "pending",
+      "evidenceReference": ""
+    },
+    "notificationDelivery": {
+      "status": "pending",
+      "evidenceReference": ""
+    },
+    "paymentDisbursement": {
+      "status": "pending",
+      "evidenceReference": ""
+    },
+    "fxSource": {
+      "status": "pending",
+      "evidenceReference": ""
+    },
+    "objectStoreRetention": {
+      "status": "pending",
+      "evidenceReference": ""
+    },
+    "walRetention": {
+      "status": "pending",
+      "evidenceReference": ""
+    },
+    "secureErasure": {
+      "status": "pending",
+      "evidenceReference": ""
+    }
+  }
+}
