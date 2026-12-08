@@ -49,7 +49,8 @@ data="$work/data"
 backup_start="$(sed -n 's/^START TIME: //p' "$data/backup_label" | head -n1)"
 backup_epoch="$(date -u -d "$backup_start" +%s)"
 (( TARGET_EPOCH > backup_epoch )) || { echo "[pitr-test] FAIL: recovery target predates the physical base backup" >&2; exit 1; }
-escaped_restore="${PITR_RESTORE_COMMAND//\'/\'\'}"
+[[ "$PITR_RESTORE_COMMAND" != *"'"* ]] || { echo "[pitr-test] FAIL: PITR_RESTORE_COMMAND must not contain single quotes" >&2; exit 1; }
+escaped_restore="$PITR_RESTORE_COMMAND"
 {
   printf "restore_command = '%s'\n" "$escaped_restore"
   printf "recovery_target_time = '%s'\n" "$PITR_TARGET_TIME_UTC"
