@@ -26,5 +26,6 @@ openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE 
 rm -f "$tmp"
 chmod 600 "$encrypted"
 ( cd "$out" && sha256sum "$(basename "$encrypted")" > "$(basename "$encrypted").sha256" )
-chmod 600 "$encrypted.sha256"
-echo "[neon-backup] PASS: encrypted logical backup and SHA-256 sidecar created: $encrypted"
+openssl dgst -sha256 -hmac "$BACKUP_PASSPHRASE" -out "$encrypted.hmac" "$encrypted" >/dev/null
+chmod 600 "$encrypted.sha256" "$encrypted.hmac"
+echo "[neon-backup] PASS: encrypted logical backup, checksum and keyed authentication sidecars created: $encrypted"
