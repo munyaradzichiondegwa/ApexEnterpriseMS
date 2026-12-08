@@ -153,10 +153,22 @@ if [[ "$recovery_mode" == "managed_neon" ]]; then
   verify_accepted_control neonHistoryWindow
   history_hours="$(jq -r '.controls.neonHistoryWindow.historyWindowHours // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   [[ "$history_hours" == "$NEON_HISTORY_WINDOW_HOURS" ]] || fail "signed Neon history-window evidence does not match configured hours"
-  jq -e '.controls.neonBackupRestore.restoreSucceeded == true and
+  jq -e '.controls.neonBackupRestore.backupSucceeded == true and
+    .controls.neonBackupRestore.restoreSucceeded == true and
     (.controls.neonBackupRestore.workflowRunUrl|type=="string" and test("^https://github\\.com/.+/actions/runs/[0-9]+$")) and
     (.controls.neonBackupRestore.artifactDigest|type=="string" and test("^[a-f0-9]{64}$")) and
-    (.controls.neonBackupRestore.backupCompletedAtUtc|type=="string" and length>0)' "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null || fail "Neon backup/restore evidence must include a successful restore, real workflow run, artifact digest and backup timestamp"
+    (.controls.neonBackupRestore.backupCompletedAtUtc|type=="string" and length>0)' "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null || fail "Neon backup/restore evidence must include successful backup and restore, real workflow run, artifact digest and backup timestamp"
+  neon_evidence_file="$(jq -r '.controls.neonBackupRestore.evidenceFile' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  neon_evidence_path="$(realpath -e "$evidence_root/$neon_evidence_file")"
+  jq -e --arg run "$(jq -r '.controls.neonBackupRestore.workflowRunUrl' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
+    --arg artifact "$(jq -r '.controls.neonBackupRestore.artifactDigest' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
+    --arg backup "$(jq -r '.controls.neonBackupRestore.backupCompletedAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
+    --argjson rpo "$(jq -r '.controls.neonBackupRestore.measuredRpoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
+    --argjson rto "$(jq -r '.controls.neonBackupRestore.measuredRtoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
+    '.databaseService == "neon-managed" and .backupSucceeded == true and .restoreSucceeded == true and
+     .restoredTableCount > 0 and .workflowRunUrl == $run and .backupArtifactDigest == $artifact and
+     .backupCompletedAtUtc == $backup and .measuredRpoSeconds == $rpo and .measuredRtoSeconds == $rto' \
+    "$neon_evidence_path" >/dev/null || fail "signed Neon manifest fields do not match the measured recovery-evidence artifact"
   measured_rpo="$(jq -r '.controls.neonBackupRestore.measuredRpoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   measured_rto="$(jq -r '.controls.neonBackupRestore.measuredRtoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   [[ "$measured_rpo" =~ ^(0|[1-9][0-9]*)$ ]] || fail "neonBackupRestore.measuredRpoSeconds must be a non-negative integer"
