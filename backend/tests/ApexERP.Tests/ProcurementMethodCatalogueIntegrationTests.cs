@@ -81,7 +81,7 @@ public sealed class ProcurementMethodCatalogueIntegrationTests
         var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2));
         var approved = new ProcurementMethodDocumentVersion(
             "NATIONAL_COMPETITIVE", "National competitive bidding", "Goods", "NationalOnly",
-            1, 20, "PRAZ-SBD-GOODS", "2026.1",
+            1, 25, "PRAZ-SBD-GOODS", "2026.1",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "S.I. 5 of 2018 regulation 19(1)", "EVIDENCE/PRAZ-SBD-GOODS",
             today.AddDays(-1), null, "Approved", actor, DateTime.UtcNow,
@@ -114,6 +114,48 @@ public sealed class ProcurementMethodCatalogueIntegrationTests
         var evaluationError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             tenderService.BeginEvaluationAsync(company.Id, tenderId));
         Assert.Contains("Select an approved", evaluationError.Message);
+
+        // After selection, the catalogue's method-specific minimum must be enforced,
+        // not merely recorded. The statutory schedule has 20 working days; this
+        // approved method requires 25 and therefore cannot inherit the shorter close.
+        var calendarService = new ZimbabweProcurementCalendarService(context);
+        var calendarCreator = Guid.NewGuid();
+        var calendarApprover = Guid.NewGuid();
+        await calendarService.CreateDraftAsync(company.Id, 2026, 1,
+            "TEST-GAZETTE-2026", "https://example.org/gazette/2026", true,
+            new[] { new ZimbabwePublicHoliday(new DateOnly(2026, 1, 1), "New Year's Day", "TEST-GAZETTE-2026") },
+            calendarCreator);
+        await calendarService.ApproveAsync(company.Id, 2026, 1, calendarApprover);
+        var gazetteDate = new DateOnly(2026, 1, 5);
+        var statutoryMinimum = await calendarService.CalculateMethodSpecificDeadlineAsync(
+            company.Id, gazetteDate, 20);
+        var methodMinimum = await calendarService.CalculateMethodSpecificDeadlineAsync(
+            company.Id, gazetteDate, 25);
+        Assert.True(methodMinimum.MinimumClosingDate > statutoryMinimum.MinimumClosingDate);
+
+        var schedule = new TenderProcurementScheduleDocument(
+            "NationalOnly", gazetteDate, 20, statutoryMinimum.MinimumClosingDate,
+            statutoryMinimum.MinimumClosingDate,
+            new DateTimeOffset(statutoryMinimum.MinimumClosingDate.ToDateTime(new TimeOnly(16, 0)), TimeSpan.FromHours(2)),
+            new DateTimeOffset(statutoryMinimum.MinimumClosingDate.AddDays(1).ToDateTime(new TimeOnly(10, 0)), TimeSpan.FromHours(2)),
+            "Harare", "SBD opening clause 1", statutoryMinimum.CalendarVersions,
+            "S.I. 5 of 2018 regulation 19(1)", DateTime.UtcNow, actor);
+        context.CompanySettings.AddRange(
+            new CompanySetting
+            {
+                CompanyId = company.Id, Key = $"procurement.tender.schedule:{tenderId:N}",
+                Value = System.Text.Json.JsonSerializer.Serialize(schedule), CreatedBy = actor
+            },
+            new CompanySetting
+            {
+                CompanyId = company.Id, Key = $"procurement.tender.method:{tenderId:N}",
+                Value = System.Text.Json.JsonSerializer.Serialize(approved), CreatedBy = actor
+            });
+        await context.SaveChangesAsync();
+        var deadlineError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tenderService.SubmitBidAsync(company.Id, tenderId, Guid.NewGuid(), 100m));
+        Assert.Contains("25-working-day minimum", deadlineError.Message);
+        Assert.Contains(methodMinimum.MinimumClosingDate.ToString("yyyy-MM-dd"), deadlineError.Message);
     }
 
     [PostgresFact]
