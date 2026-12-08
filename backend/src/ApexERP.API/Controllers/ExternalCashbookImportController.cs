@@ -205,7 +205,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     ExpectedCashSourceId = registration.Id,
                     SourceLedgerIdentifier = sourceLedgerIdentifier,
                     SourceSystemCode = sourceCode,
-                    SourceSystemName = req.SourceSystemName.Trim(),
+                    SourceSystemName = req.SourceSystemName?.Trim() ?? throw new InvalidOperationException("An external cashbook source-system name is required."),
                     SourceAccountCode = accountCode,
                     StatementReference = req.StatementReference.Trim(),
                     Currency = currency,
