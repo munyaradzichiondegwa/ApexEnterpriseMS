@@ -36,3 +36,46 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+  restore-test:
+    name: Restore the encrypted backup into an isolated PostgreSQL instance
+    needs: backup
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4-alpine
+        env:
+          POSTGRES_USER: apex_restore
+          POSTGRES_PASSWORD: ci_restore_only_password
+          POSTGRES_DB: apexerp_restore
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U apex_restore -d apexerp_restore"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: apexerp-neon-backup-${{ github.run_id }}
+          path: ./neon-backups
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+      - name: Verify, decrypt and restore
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
+          PGPASSWORD: ci_restore_only_password
+        run: |
+          set -euo pipefail
+          cd neon-backups
+          archive="$(find . -maxdepth 1 -name '*.dump.enc' -print -quit)"
+          test -n "$archive"
+          sha256sum -c "$archive.sha256"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$archive" -out /tmp/apexerp.dump
+          pg_restore --list /tmp/apexerp.dump >/dev/null
+          pg_restore --exit-on-error --no-owner --no-privileges --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore /tmp/apexerp.dump
+          psql --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT current_database(), count(*) AS restored_tables FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');"
+          rm -f /tmp/apexerp.dump
