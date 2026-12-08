@@ -1172,40 +1172,42 @@ namespace ApexERP.Application.Services
 
         /// <summary>Records one scan and immediately determines Found/Missing/ConditionChanged by
         /// matching against the fixed asset register's AssetTagValue.</summary>
-        public async Task<AssetVerificationScan> RecordScanAsync(Guid companyId, Guid batchId, string scannedTagValue,
-            string? observedConditionNotes, CancellationToken ct = default)
+        public Task<AssetVerificationScan> RecordScanAsync(Guid companyId, Guid batchId,
+            string scannedTagValue, string? observedConditionNotes, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(scannedTagValue) || scannedTagValue.Trim().Length > 256)
                 throw new InvalidOperationException("A scanned asset tag is required and must not exceed 256 characters.");
 
-            var batch = await _db.AssetVerificationBatches
-                .SingleOrDefaultAsync(x => x.Id == batchId && x.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Verification batch not found.");
-            if (batch.IsComplete)
-                throw new InvalidOperationException("A completed asset-verification batch is immutable; start a new batch for additional scans.");
-
-            var tag = scannedTagValue.Trim();
-            await _db.TryAcquireTransactionLockAsync($"asset-verification-batch:{companyId:N}:{batchId:N}", ct);
-            if (await _db.AssetVerificationScans.AnyAsync(x =>
-                x.AssetVerificationBatchId == batchId && x.ScannedTagValue == tag, ct))
-                throw new InvalidOperationException("This asset tag has already been recorded in the verification batch.");
-
-            var asset = await _db.FixedAssets.FirstOrDefaultAsync(a =>
-                a.CompanyId == companyId && a.AssetTagValue == tag, ct);
-
-            var scan = new AssetVerificationScan
+            return _db.InTransactionAsync(async token =>
             {
-                AssetVerificationBatchId = batchId,
-                FixedAssetId = asset?.Id,
-                ScannedTagValue = tag,
-                ConditionNotes = string.IsNullOrWhiteSpace(observedConditionNotes) ? null : observedConditionNotes.Trim(),
-                Result = asset == null
-                    ? AssetVerificationResult.Found // unregistered tag: physically observed, flagged for register reconciliation
-                    : (!string.IsNullOrWhiteSpace(observedConditionNotes) ? AssetVerificationResult.ConditionChanged : AssetVerificationResult.Found)
-            };
-            _db.AssetVerificationScans.Add(scan);
-            await _db.SaveChangesAsync(ct);
-            return scan;
+                await _db.AcquireTransactionLockAsync($"asset-verification-batch:{companyId:N}:{batchId:N}", token);
+                var batch = await _db.AssetVerificationBatches
+                    .SingleOrDefaultAsync(x => x.Id == batchId && x.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Verification batch not found.");
+                if (batch.IsComplete)
+                    throw new InvalidOperationException("A completed asset-verification batch is immutable; start a new batch for additional scans.");
+
+                var tag = scannedTagValue.Trim();
+                if (await _db.AssetVerificationScans.AnyAsync(x =>
+                    x.AssetVerificationBatchId == batchId && x.ScannedTagValue == tag, token))
+                    throw new InvalidOperationException("This asset tag has already been recorded in the verification batch.");
+
+                var asset = await _db.FixedAssets.FirstOrDefaultAsync(a =>
+                    a.CompanyId == companyId && a.AssetTagValue == tag, token);
+                var scan = new AssetVerificationScan
+                {
+                    AssetVerificationBatchId = batchId,
+                    FixedAssetId = asset?.Id,
+                    ScannedTagValue = tag,
+                    ConditionNotes = string.IsNullOrWhiteSpace(observedConditionNotes) ? null : observedConditionNotes.Trim(),
+                    Result = asset == null
+                        ? AssetVerificationResult.Found
+                        : (!string.IsNullOrWhiteSpace(observedConditionNotes) ? AssetVerificationResult.ConditionChanged : AssetVerificationResult.Found)
+                };
+                _db.AssetVerificationScans.Add(scan);
+                await _db.SaveChangesAsync(token);
+                return scan;
+            }, ct);
         }
 
         /// <summary>Closes the batch and flags every active, tagged asset that was never scanned as Missing.</summary>
