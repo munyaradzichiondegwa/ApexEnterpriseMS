@@ -610,3 +610,8 @@ Production deployment is guarded by a signed, environment-bound acceptance manif
 ### PITR measurement integrity correction — 8 December 2026
 
 The recovery drill now measures RPO from the declared incident boundary to the latest replayed transaction, separately from RTO. RTO includes promotion and recovery-data validation. CI verifies the recovery script against an isolated synthetic PostgreSQL instance; this is not a substitute for a signed PITR drill against the actual production backup and WAL archive. Production deployment remains blocked until that target-environment evidence is captured and accepted. Optional third-party integrations remain independently deferred and are not prerequisites for unrelated core ERP operation. See [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md).
+
+
+### PITR replay-boundary validation — 8 December 2026
+
+The isolated recovery drill now rejects any replay timestamp later than the requested recovery target or the declared incident boundary. It no longer clamps a negative RPO to zero, which could conceal clock skew or a recovery-target violation. The recovery report records the target epoch. See [docs/OPERATIONS.md](docs/OPERATIONS.md) and [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md). CI for the current implementation head is pending; production acceptance still requires a signed, independently reviewed drill using the actual production backup and WAL archive.
