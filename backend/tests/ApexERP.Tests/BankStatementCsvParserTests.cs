@@ -127,7 +127,7 @@ public sealed class BankStatementCsvParserTests
     [Fact]
     public void Parse_AcceptsIsoTimestampWithFractionalSeconds()
     {
-        var csv = Header + "\\n" +
+        var csv = Header + "\n" +
             "txn-001,2026-12-15T10:00:00.125Z,Debit,REF-001,10,0,USD";
 
         var result = Parse(csv, debits: 10m, credits: 0m, opening: 100m, closing: 90m);
@@ -139,7 +139,7 @@ public sealed class BankStatementCsvParserTests
     [Fact]
     public void Parse_RejectsLocaleStyleDateEvenWhenItContainsTimezone()
     {
-        var csv = Header + "\\n" +
+        var csv = Header + "\n" +
             "txn-001,Dec 15 2026T10:00:00Z,Debit,REF-001,10,0,USD";
 
         var error = Assert.Throws<InvalidOperationException>(() =>
