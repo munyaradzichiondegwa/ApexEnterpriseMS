@@ -605,3 +605,8 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 ### Production deployment acceptance gate
 
 Production deployment is guarded by a signed, environment-bound acceptance manifest. The pipeline verifies WAL retention plus a completed target-production PITR drill, checks the signed evidence digest and requires measured RPO/RTO to meet the configured production targets before SSH deployment. CI fixtures validate rejection paths only and never count as production recovery evidence. Optional external integrations remain independently disabled by default; they do not block core ERP deployment. See [production operations and acceptance instructions](docs/OPERATIONS.md#3b-core-erp-production-gate-and-optional-external-integrations).
+
+
+### PITR measurement integrity correction — 8 December 2026
+
+The recovery drill now measures RPO from the declared incident boundary to the latest replayed transaction, separately from RTO. RTO includes promotion and recovery-data validation. CI verifies the recovery script against an isolated synthetic PostgreSQL instance; this is not a substitute for a signed PITR drill against the actual production backup and WAL archive. Production deployment remains blocked until that target-environment evidence is captured and accepted. Optional third-party integrations remain independently deferred and are not prerequisites for unrelated core ERP operation. See [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md).
