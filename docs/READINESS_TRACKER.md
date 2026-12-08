@@ -381,3 +381,12 @@ The remaining acceptance gates are provider/legal/deployment dependent: cryptogr
 - Updated `.env.example` and operations guidance for the runtime password, mandatory production RLS, and WAL archive command.
 - Verification is pending on the current branch head; no pass is claimed until the updated migration/RLS job, including the shared provisioner script, completes successfully.
 
+
+
+---
+
+## Procurement external integration readiness — 8 December 2026
+
+- Added [the procurement external-integration readiness and placement blueprint](PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md). It defines safe interim workflows, exact existing extension ports and proposed adapter locations, connector-specific acceptance packs, pre-integration test layers, failure-injection requirements and provider acceptance evidence.
+- This is an integration design and readiness control, not evidence that any external provider has accepted or connected. Mandatory PRAZ/e-GP, statutory identity, qualified signature, security issuer, third-party DMS, notification, payment, FX, object-retention, WAL/PITR and secure-erasure gates remain open until their real provider/target-environment tests pass.
+- Dependency remediation is version-specific against the current frontend lockfile: nested Next.js PostCSS 8.4.31, cross-spawn 7.0.6 and tinypool 1.1.1. The blueprint records safe target versions and compatibility constraints; no dependency is marked fixed until npm regenerates the lockfile and the complete suite passes.
