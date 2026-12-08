@@ -820,3 +820,11 @@ The user has explicitly selected **Neon Free only**; paid Neon plans and paid ba
 - Added regression coverage for both recovery modes, including rejection of pooled Neon endpoints, zero-hour history settings, missing Neon restore evidence, missing self-hosted PITR evidence, RPO/RTO overruns and existing signature/evidence tampering controls.
 - **Not yet production accepted:** CI must pass on the current head; Neon GitHub secrets and 6-hour history must be configured; a real backup/restore must run and produce its evidence artifact; owner-approved RPO/RTO and independent signature must be supplied; Render/Vercel deploy hooks and health endpoints must be configured and exercised. No credential rotation is required or authorised.
 - **PR integration caution:** PR #53 is stacked on PR #51, which is stacked on PR #50 and earlier procurement branches. Retargeting #53 to `main` includes the full stack, not only the final file-governance commit. The stack must be integrated and verified as a whole before merge; do not bypass the earlier changes.
+
+
+## Managed-Neon evidence freshness hardening — 8 December 2026
+
+- The managed-Neon acceptance gate now binds measured RPO to the backup-completion and restore-start timestamps, and measured RTO to restore-start and restore-completion timestamps in the actual recovery evidence artifact.
+- At deployment time, it recalculates the age of the accepted backup and blocks if that backup has become older than the owner-approved RPO target. A signed restore drill cannot remain valid indefinitely while its source backup becomes stale.
+- The recovery workflow emits `restoreStartedAtUtc` alongside `restoreCompletedAtUtc`; CI includes regressions for inconsistent metrics and a backup that is stale at deployment time.
+- These checks are implementation-level controls. A real Neon backup/restore, Free history-window evidence, approved RPO/RTO, and independent signature are still required before production deployment.
