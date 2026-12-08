@@ -30,6 +30,7 @@ sign_manifest
 export ASPNETCORE_ENVIRONMENT=Production RLS_ENABLED=true
 export JWT_SECRET="$(openssl rand -hex 32)" POSTGRES_PASSWORD=ci-password APEX_RUNTIME_PASSWORD=ci-runtime-password-0123456789-abcdef BACKUP_PASSPHRASE=ci-pass
 export FRONTEND_ORIGIN=https://erp.example.test NEXT_PUBLIC_API_URL=https://api.example.test
+export BACKUP_COPY_CMD="echo {}" BACKUP_PRUNE_CMD="echo {}" BACKUP_RETENTION_DAYS=30
 export BACKUP_COPY_CMD='echo {}' BACKUP_PRUNE_CMD='echo {}' BACKUP_RETENTION_DAYS=30
 export WAL_ARCHIVE_DESTINATION=s3://ci/wal WAL_RETENTION_DAYS=35 POSTGRES_WAL_ARCHIVE_COMMAND='test -f "$1"'
 export PROCUREMENT_ACCEPTANCE_MANIFEST="$tmp/manifest.json" PROCUREMENT_ACCEPTANCE_SIGNATURE="$tmp/manifest.sig" PROCUREMENT_ACCEPTANCE_PUBLIC_KEY="$tmp/pub.pem"
@@ -38,11 +39,11 @@ export PRODUCTION_ENVIRONMENT_ID=ci-production PROCUREMENT_ACCEPTANCE_EVIDENCE_D
 # Core ERP production gate must pass with all third-party connectors deferred and no provider secrets.
 bash "$GATE" >/dev/null
 # Enabling a connector requires its credentials and accepted, digest-pinned evidence.
-export PRAZ_EGP_ENABLED=true
+export PRAZ_EGP_ACCEPTANCE_REQUIRED=true
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: enabled PRAZ without credentials was accepted" >&2; exit 1; fi
-export PRAZ_EGP_ENABLED=false PRAZ_EGP_BASE_URL=https://praz.example.test PRAZ_EGP_CLIENT_ID=ci PRAZ_EGP_CLIENT_SECRET=ci PRAZ_EGP_CA_BUNDLE="$tmp/ca.pem"
+export PRAZ_EGP_ACCEPTANCE_REQUIRED=false PRAZ_EGP_BASE_URL=https://praz.example.test PRAZ_EGP_CLIENT_ID=ci PRAZ_EGP_CLIENT_SECRET=ci PRAZ_EGP_CA_BUNDLE="$tmp/ca.pem"
 touch "$tmp/ca.pem"
-export PRAZ_EGP_ENABLED=true
+export PRAZ_EGP_ACCEPTANCE_REQUIRED=true
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: enabled PRAZ with deferred acceptance was accepted" >&2; exit 1; fi
 printf '{"control":"prazEgp","fixture":"synthetic-ci-only"}\n' > "$tmp/evidence/prazEgp.json"
 praz_digest="$(sha256sum "$tmp/evidence/prazEgp.json" | awk '{print $1}')"
@@ -54,7 +55,7 @@ jq --arg now "$now" --arg expiry "$expiry" --arg digest "$praz_digest" '
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
 bash "$GATE" >/dev/null
 # Production security controls continue to fail closed.
-unset PRAZ_EGP_ENABLED
+unset PRAZ_EGP_ACCEPTANCE_REQUIRED
 export RLS_ENABLED=false
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: disabled RLS was accepted" >&2; exit 1; fi
 export RLS_ENABLED=true
