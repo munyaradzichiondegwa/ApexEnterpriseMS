@@ -156,8 +156,8 @@ jobs:
             -e PITR_REPORT_FILE=/tmp/physical-backups/pitr-recovery-report.json \
             "$pg_container" bash /tmp/pitr-restore-test.sh
           docker exec "$pg_container" sh -c 'test -s /tmp/physical-backups/pitr-recovery-report.json'
-      - name: Validate physical backup and PITR script syntax
-        run: bash -n scripts/physical-backup.sh scripts/pitr-restore-test.sh scripts/backup-loop.sh
+      - name: Validate production deployment and recovery script syntax
+        run: bash -n scripts/deploy.sh scripts/physical-backup.sh scripts/pitr-restore-test.sh scripts/backup-loop.sh
       - name: Backup and restore round-trip
         run: |
           docker run --rm --network host \

@@ -20,8 +20,12 @@ ready() {
   for i in $(seq 1 40); do curl -fsS --max-time 5 "$HEALTH_URL" >/dev/null 2>&1 && return 0; sleep 5; done; return 1
 }
 
-# A backup is taken first so a bad migration can be recovered from.
-"${ssh_cmd[@]}" "docker exec apexerp-backup bash /scripts/backup.sh" || echo "[deploy] WARNING: pre-deploy backup did not run"
+# Both logical and physical backups are mandatory before any production image change.
+# A failed backup is a hard stop; do not deploy on a warning.
+"${ssh_cmd[@]}" "docker exec apexerp-backup bash /scripts/backup.sh && docker exec apexerp-backup bash /scripts/physical-backup.sh" || {
+  echo "[deploy] BLOCKED: pre-deployment logical or physical backup failed; production image was not changed" >&2
+  exit 1
+}
 switch "$IMAGE_TAG"
 if ready; then echo "[deploy] new version is ready"; exit 0; fi
 
