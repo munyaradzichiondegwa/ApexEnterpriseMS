@@ -555,3 +555,8 @@ Munyaradzi holds an MBA and a Bachelor of Accounting (Hons) from Zimbabwe Open U
 
 
 **Recovery verification hardening:** `scripts/restore-test.sh` now validates operator inputs before database access, requires a checksum sidecar, verifies restored ledger/audit controls and cleans up scratch databases and temporary decrypted dumps on failure. CI runs dedicated negative-input regression tests. This improves the recovery tooling but does not replace a production WAL/PITR drill or measured RPO/RTO evidence; see [docs/OPERATIONS.md](docs/OPERATIONS.md) and [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md).
+
+
+### Production acceptance evidence integrity
+
+The production procurement gate now expects a signed schema-v2 acceptance manifest bound to an immutable production environment identifier. Every required control references a separately stored evidence file with a pinned SHA-256 digest, verification method, test-run reference and UTC validity window. The gate rejects missing or modified evidence, expired approvals, path traversal/symlink escape and manifests intended for a different production environment. CI tests the verifier using synthetic fixtures only; this does not claim external acceptance or production DR/retention certification.
