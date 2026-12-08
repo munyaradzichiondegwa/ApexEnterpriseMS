@@ -44,6 +44,17 @@ namespace ApexERP.Application.Security
         public const string PublicSectorBudgetOverride = "public-sector.budget.override";
         public const string PublicSectorYearEndClose = "public-sector.yearend.close";
         public const string PublicSectorTendersAward = "public-sector.tenders.award";
+        public const string PublicSectorTendersBidsSubmit = "public-sector.tenders.bids.submit";
+        public const string PublicSectorEvaluationReportSubmit = "public-sector.evaluation-report.submit";
+        public const string PublicSectorEvaluationReportReview = "public-sector.evaluation-report.review";
+        public const string PublicSectorProcurementFilesCommercialRead = "public-sector.procurement-files.commercial.read";
+        public const string PublicSectorProcurementFilesConfidentialRead = "public-sector.procurement-files.confidential.read";
+        public const string PublicSectorProcurementFilesHighlyConfidentialRead = "public-sector.procurement-files.highly-confidential.read";
+        public const string PublicSectorProcurementRetentionManage = "public-sector.procurement-retention.manage";
+        public const string PublicSectorProcurementLegalHoldManage = "public-sector.procurement-legal-hold.manage";
+        public const string PublicSectorProcurementEvidenceVerify = "public-sector.procurement-evidence.verify";
+        public const string PublicSectorProcurementMethodManage = "public-sector.procurement-method.manage";
+        public const string PublicSectorProcurementMethodApprove = "public-sector.procurement-method.approve";
         public const string FixedAssetsDepreciate = "fixed-assets.depreciate";
         public const string FixedAssetsDispose = "fixed-assets.dispose";
         public const string FixedAssetsRevalue = "fixed-assets.revalue";
@@ -84,6 +95,11 @@ namespace ApexERP.Application.Security
             GlJournalsApprove, GlJournalsPost, GlJournalsReverse, AccountingPeriodClose, AccountingPeriodReopen,
             ReportsFinancialRead, ArInvoicesPost, ApInvoicesPost, ApPaymentsCreate, PayrollRunsPost, PayrollConfigManage,
             EquityDividendsManage, PublicSectorBudgetOverride, PublicSectorYearEndClose, PublicSectorTendersAward,
+            PublicSectorTendersBidsSubmit, PublicSectorEvaluationReportSubmit, PublicSectorEvaluationReportReview,
+            PublicSectorProcurementFilesCommercialRead, PublicSectorProcurementFilesConfidentialRead,
+            PublicSectorProcurementFilesHighlyConfidentialRead, PublicSectorProcurementRetentionManage,
+            PublicSectorProcurementLegalHoldManage, PublicSectorProcurementEvidenceVerify,
+            PublicSectorProcurementMethodManage, PublicSectorProcurementMethodApprove,
             FixedAssetsDepreciate, FixedAssetsDispose, FixedAssetsRevalue,
             GroupStructureManage, GroupConsolidationRead, GroupNettingExecute,
             ExceptionsRead, ExceptionsManage, WorkflowDecide,

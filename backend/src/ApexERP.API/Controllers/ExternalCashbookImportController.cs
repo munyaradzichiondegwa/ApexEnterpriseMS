@@ -73,6 +73,9 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             string.IsNullOrWhiteSpace(req.SourceAccountCode) || req.SourceAccountCode.Trim().Length > 100 ||
             string.IsNullOrWhiteSpace(req.StatementReference) || req.StatementReference.Trim().Length > 160)
             return BadRequest(new { error = "Source system code/name, account code and statement reference are required and must fit their documented limits." });
+        var sourceLedgerIdentifier = req.SourceLedgerIdentifier?.Trim();
+        if (string.IsNullOrWhiteSpace(sourceLedgerIdentifier))
+            return BadRequest(new { error = "A source ledger identifier is required." });
 
         try
         {
@@ -107,7 +110,7 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     throw new InvalidOperationException("The source-owner authority evidence has not completed independent documentary review.");
                 if (!string.Equals(registration.ExternalSourceSystemCode, sourceCode, StringComparison.Ordinal) ||
                     !string.Equals(registration.ExternalAccountCode, accountCode, StringComparison.Ordinal) ||
-                    !string.Equals(registration.ExternalLedgerIdentifier, req.SourceLedgerIdentifier?.Trim(), StringComparison.Ordinal))
+                    !string.Equals(registration.ExternalLedgerIdentifier, sourceLedgerIdentifier, StringComparison.Ordinal))
                     throw new InvalidOperationException("The import source-system, ledger or account identity does not match the approved expected-source registration.");
                 if (!string.Equals(registration.ExternalCurrency, currency, StringComparison.Ordinal) ||
                     registration.ExternalCreditsIncreaseBalance != req.CreditsIncreaseBalance ||
@@ -200,9 +203,9 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                 {
                     CompanyId = CompanyId,
                     ExpectedCashSourceId = registration.Id,
-                    SourceLedgerIdentifier = req.SourceLedgerIdentifier.Trim(),
+                    SourceLedgerIdentifier = sourceLedgerIdentifier,
                     SourceSystemCode = sourceCode,
-                    SourceSystemName = req.SourceSystemName.Trim(),
+                    SourceSystemName = req.SourceSystemName?.Trim() ?? throw new InvalidOperationException("An external cashbook source-system name is required."),
                     SourceAccountCode = accountCode,
                     StatementReference = req.StatementReference.Trim(),
                     Currency = currency,

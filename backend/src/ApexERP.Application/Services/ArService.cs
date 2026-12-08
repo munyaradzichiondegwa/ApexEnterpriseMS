@@ -309,9 +309,9 @@ namespace ApexERP.Application.Services
 
             foreach (var detail in details)
             {
-                if (detail.InvoiceLineId.HasValue)
+                if (detail.InvoiceLineId is Guid invoiceLineId)
                 {
-                    var sourceLine = invoiceLines.SingleOrDefault(x => x.Id == detail.InvoiceLineId.Value)
+                    var sourceLine = invoiceLines.SingleOrDefault(x => x.Id == invoiceLineId)
                         ?? throw new InvalidOperationException("An AR settlement line must belong to the allocated invoice.");
                     var prior = await _db.SettlementComponentAllocations.Where(x => x.CompanyId == companyId &&
                         x.SettlementKind == "AR" && x.InvoiceLineId == sourceLine.Id).SumAsync(x => (decimal?)x.AmountApplied, ct) ?? 0m;
@@ -320,7 +320,9 @@ namespace ApexERP.Application.Services
                 }
                 else
                 {
-                    var tax = taxComponents.SingleOrDefault(x => x.Id == detail.TaxComponentId.Value)
+                    var taxComponentId = detail.TaxComponentId
+                        ?? throw new InvalidOperationException("An AR settlement tax component identifier is required.");
+                    var tax = taxComponents.SingleOrDefault(x => x.Id == taxComponentId)
                         ?? throw new InvalidOperationException("An AR settlement tax component must belong to the allocated invoice.");
                     if (tax.TaxType != TaxType.VAT)
                         throw new InvalidOperationException("Only VAT tax components can be settled through an AR customer receipt.");

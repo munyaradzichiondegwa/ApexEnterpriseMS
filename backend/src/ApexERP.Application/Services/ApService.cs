@@ -29,8 +29,22 @@ namespace ApexERP.Application.Services
             Guid? fundCentreId = null, Guid? grantId = null, Guid? commitmentId = null, CancellationToken ct = default,
             string? supplierInvoiceNo = null, Guid? purchaseOrderId = null)
         {
+            var normalisedCurrency = (currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (normalisedCurrency.Length != 3 || normalisedCurrency.Any(ch => ch < 'A' || ch > 'Z'))
+                throw new InvalidOperationException("AP invoice currency must be a valid three-letter ISO currency code.");
+            if (exchangeRate <= 0m)
+                throw new InvalidOperationException("AP invoice exchange rate must be greater than zero.");
+            currency = normalisedCurrency;
+            if (lineRequests == null) throw new ArgumentNullException(nameof(lineRequests));
+            var requestedLines = lineRequests.ToList();
             var supplier = await _db.Suppliers.FirstOrDefaultAsync(s => s.Id == supplierId && s.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Supplier not found.");
+            if (!supplier.IsActive)
+                throw new InvalidOperationException("An inactive supplier cannot be used for a new AP invoice.");
+            if (supplier.PaymentTermsDays < 0)
+                throw new InvalidOperationException("Supplier payment terms cannot be negative.");
+            if (supplier.WhtRate < 0m || supplier.WhtRate > 1m)
+                throw new InvalidOperationException("The supplier withholding-tax rate must be between zero and one.");
 
             if (purchaseOrderId.HasValue)
             {
@@ -39,6 +53,10 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The linked purchase order was not found in this company.");
                 if (purchaseOrder.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled))
                     throw new InvalidOperationException("An AP invoice can only be linked to an approved, partially received or fulfilled purchase order.");
+                if (string.IsNullOrWhiteSpace(purchaseOrder.Currency))
+                    throw new InvalidOperationException("The linked legacy purchase order has no verified currency. Reconcile its contractual denomination before capturing an invoice.");
+                if (!string.Equals(currency?.Trim(), purchaseOrder.Currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("The AP invoice currency must match the immutable purchase-order currency. Record any FX difference through an approved variance process.");
                 if (fundCentreId.HasValue && fundCentreId != purchaseOrder.FundCentreId)
                     throw new InvalidOperationException("The invoice fund centre does not match its purchase order.");
                 if (grantId.HasValue && grantId != purchaseOrder.GrantId)
@@ -71,6 +89,14 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A commitment-linked AP invoice must reference its purchase order.");
             }
 
+            if (requestedLines.Count == 0)
+                throw new InvalidOperationException("An AP invoice must contain at least one line.");
+            if (requestedLines.Any(line => string.IsNullOrWhiteSpace(line.Description) ||
+                line.Quantity <= 0m || line.UnitCost < 0m ||
+                (line.TaxCodeId.HasValue && line.TaxCodeId.Value == Guid.Empty) ||
+                (line.GlAccountId == Guid.Empty)))
+                throw new InvalidOperationException("AP invoice lines require a description, positive quantity, non-negative unit cost and valid account references.");
+
             if (!string.IsNullOrWhiteSpace(supplierInvoiceNo))
             {
                 // Duplicate control (spec 16): same supplier + same invoice number (ignoring case/punctuation/leading zeros), or same amount and date.
@@ -81,7 +107,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Supplier invoice {supplierInvoiceNo} has already been captured as {clash.InvoiceNo}.");
             }
 
-            var taxCodeIds = lineRequests.Where(l => l.TaxCodeId.HasValue).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
+            var taxCodeIds = requestedLines.Where(l => l.TaxCodeId.HasValue).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
             var taxCodes = await _db.TaxCodes.Where(t => t.CompanyId == companyId && taxCodeIds.Contains(t.Id) &&
                 t.IsActive && t.EffectiveFrom <= invoiceDate && (!t.EffectiveTo.HasValue || t.EffectiveTo >= invoiceDate))
                 .ToDictionaryAsync(t => t.Id, ct);
@@ -90,7 +116,7 @@ namespace ApexERP.Application.Services
 
             var lines = new List<ApInvoiceLine>();
             decimal subtotal = 0, vatTotal = 0;
-            foreach (var lr in lineRequests)
+            foreach (var lr in requestedLines)
             {
                 if (lr.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
                     x.Id == lr.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
@@ -128,7 +154,7 @@ namespace ApexERP.Application.Services
                 SupplierId = supplierId,
                 InvoiceDate = invoiceDate,
                 DueDate = invoiceDate.AddDays(supplier.PaymentTermsDays),
-                Currency = currency,
+                Currency = normalisedCurrency ?? throw new InvalidOperationException("A valid AP invoice currency is required."),
                 ExchangeRate = exchangeRate,
                 Subtotal = subtotal,
                 VatAmount = vatTotal,
@@ -310,7 +336,8 @@ namespace ApexERP.Application.Services
 
                 if (invoice.CommitmentId.HasValue)
                     await _publicSector!.RealiseCommitmentAsync(companyId, invoice.CommitmentId.Value,
-                        decimal.Round(invoice.Subtotal * invoice.ExchangeRate, 2, MidpointRounding.AwayFromZero), token);
+                        decimal.Round(invoice.Subtotal * invoice.ExchangeRate, 2, MidpointRounding.AwayFromZero), token,
+                        $"AP:{invoice.InvoiceNo}:{invoice.Id:D}");
 
                 return invoice;
             }, ct);
@@ -335,13 +362,33 @@ namespace ApexERP.Application.Services
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null,
             string? bankReference = null)
         {
+            if (amount <= 0m || string.IsNullOrWhiteSpace(currency) ||
+                allocations.Count == 0 || allocations.Any(x => x.Value <= 0m))
+                throw new InvalidOperationException("An AP payment requires a positive amount, currency and positive allocation for at least one invoice.");
             if (allocations.Values.Sum() > amount)
                 throw new InvalidOperationException("Total allocated amount exceeds the payment amount.");
 
-            // Lock every affected invoice in deterministic order so concurrent partial payments
-            // cannot consume the same remaining line/tax-component balance.
-            foreach (var invoiceId in allocations.Keys.OrderBy(x => x))
+            var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == supplierId, ct)
+                ?? throw new InvalidOperationException("Supplier not found.");
+            if (!supplier.IsActive)
+                throw new InvalidOperationException($"Supplier {supplier.Name} is inactive.");
+            if (supplier.PaymentHold)
+                throw new InvalidOperationException($"Payments to {supplier.Name} are on hold while bank details are verified.");
+
+            // Lock invoices first, then all affected POs in sorted order. This protects partial
+            // settlements and serialises payment release against procurement PO/commitment changes.
+            var allocationInvoiceIds = allocations.Keys.ToArray();
+            foreach (var invoiceId in allocationInvoiceIds.OrderBy(x => x))
                 await _db.TryAcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", ct);
+
+            var paymentPurchaseOrderIds = await _db.ApInvoices
+                .Where(x => x.CompanyId == companyId && allocationInvoiceIds.Contains(x.Id) && x.PurchaseOrderId.HasValue)
+                .Select(x => x.PurchaseOrderId!.Value)
+                .Distinct().OrderBy(x => x).ToListAsync(ct);
+            foreach (var purchaseOrderId in paymentPurchaseOrderIds)
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", ct);
 
             var paymentNo = await GenerateNoAsync(companyId, "PAY", ct);
             var payment = new ApPayment
@@ -376,8 +423,19 @@ namespace ApexERP.Application.Services
             {
                 var invoice = await _db.ApInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, ct)
                     ?? throw new InvalidOperationException($"Invoice {invoiceId} not found.");
-                if (appliedAmount > invoice.Outstanding)
-                    throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo}.");
+                if (invoice.SupplierId != supplierId)
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} belongs to a different supplier.");
+                if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} is not in a payable posted state.");
+                if (!string.Equals(invoice.Currency, currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} currency does not match the AP payment currency.");
+                if (invoice.MatchStatus == "Discrepancy")
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} has an unresolved matching discrepancy: {invoice.MatchNotes}");
+                if (invoice.PurchaseOrderId.HasValue)
+                    await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
+                        _db, companyId, invoice.PurchaseOrderId.Value, invoice.Id, invoice.Total, ct);
+                if (appliedAmount <= 0m || appliedAmount > invoice.Outstanding)
+                    throw new InvalidOperationException($"Allocation exceeds outstanding on invoice {invoice.InvoiceNo} or is not positive.");
 
                 invoice.Outstanding -= appliedAmount;
                 invoice.Status = invoice.Outstanding == 0 ? InvoiceStatus.Paid : InvoiceStatus.Partial;
@@ -440,9 +498,9 @@ namespace ApexERP.Application.Services
 
             foreach (var detail in details)
             {
-                if (detail.InvoiceLineId.HasValue)
+                if (detail.InvoiceLineId is Guid invoiceLineId)
                 {
-                    var sourceLine = invoiceLines.SingleOrDefault(x => x.Id == detail.InvoiceLineId.Value)
+                    var sourceLine = invoiceLines.SingleOrDefault(x => x.Id == invoiceLineId)
                         ?? throw new InvalidOperationException("An AP settlement line must belong to the allocated invoice.");
                     var prior = await _db.SettlementComponentAllocations.Where(x => x.CompanyId == companyId &&
                         x.SettlementKind == "AP" && x.InvoiceLineId == sourceLine.Id).SumAsync(x => (decimal?)x.AmountApplied, ct) ?? 0m;
@@ -451,7 +509,9 @@ namespace ApexERP.Application.Services
                 }
                 else
                 {
-                    var tax = taxComponents.SingleOrDefault(x => x.Id == detail.TaxComponentId.Value)
+                    var taxComponentId = detail.TaxComponentId
+                        ?? throw new InvalidOperationException("An AP settlement tax component identifier is required.");
+                    var tax = taxComponents.SingleOrDefault(x => x.Id == taxComponentId)
                         ?? throw new InvalidOperationException("An AP settlement tax component must belong to the allocated invoice.");
                     if (tax.TaxType != TaxType.VAT)
                         throw new InvalidOperationException("WHT is not supplier cash. WHT settlement to the tax authority must be captured from its own bank/payment evidence.");

@@ -79,17 +79,154 @@ namespace ApexERP.API.Controllers
     public record ReviewExpectedCashSourceRegisterAttestationRequest(bool Accepted, string? ReviewNote);
 
     public record CommitRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, bool AllowOverride, string? OverrideReason = null);
+    public record AdjustCommitmentRequest(Guid CommitmentId, decimal AmountDelta, string Reason, string AuthorityEvidenceReference, string IdempotencyKey);
     public record SubmitBudgetOverrideApprovalRequest(Guid FundCentreId, Guid PurchaseOrderId, decimal Amount, string Reason);
     public record CreateTenderRequest(string Title, string? Specifications, DateTime SubmissionDeadline,
         DateOnly GazettePublicationDate, string ProcurementScope, DateTime OpeningDateTime,
-        string OpeningLocation, string BiddingDocumentsOpeningClauseReference);
+        string OpeningLocation, string BiddingDocumentsOpeningClauseReference,
+        string ProcurementCategory, decimal EstimatedPrice, string EstimateCurrency,
+        decimal EstimateToUsdRate, bool EstimateNetOfTaxesAndDuties,
+        bool EstimateIncludesOptionsAndRenewals, bool EstimateIncludesAllLots,
+        bool EstimateNoThresholdAvoidanceAttested, string EstimateBasisEvidenceReference,
+        string? FxRateSourceReference, DateOnly? FxRateEffectiveDate);
+    public record CreateProcurementMethodDocumentDraftRequest(string MethodCode, string MethodName,
+        string ProcurementCategory, string ProcurementScope, int MinimumWorkingDays,
+        string StandardDocumentReference, string StandardDocumentVersion, string StandardDocumentSha256,
+        string LegalAuthorityReference, string SourceEvidenceReference, DateOnly EffectiveFrom,
+        DateOnly? EffectiveTo, string IdempotencyKey);
+    public record ApproveProcurementMethodDocumentRequest(string ApprovalEvidenceReference);
+    public record SelectProcurementMethodDocumentRequest(string MethodCode, int Version);
     public record CreateProcurementCalendarDraftRequest(int Year, int Version, string SourceReference,
         string SourceUrl, bool CompletenessAttested, IReadOnlyList<ZimbabwePublicHoliday> Holidays);
     public record CalculatePrequalificationDeadlineRequest(DateOnly GazettePublicationDate);
+    public record IssuePrequalificationNoticeRequest(DateOnly GazettePublicationDate,
+        string NoticeReference, string CriteriaReference, string NoticeEvidenceReference, string IdempotencyKey);
+    public record SubmitPrequalificationApplicationRequest(Guid VendorId, string ApplicationReference,
+        DateTime SubmittedAtUtc, string EvidenceReference, string IdempotencyKey);
+    public record DeterminePrequalificationApplicationRequest(Guid ApplicationEventId, bool Accepted,
+        string Reason, string AuthorityEvidenceReference, string IdempotencyKey);
+    public record BackfillLegacyTenderScheduleRequest(DateOnly GazettePublicationDate, string ProcurementScope,
+        DateTimeOffset ProposedClosingDateTime, DateTimeOffset ScheduledOpeningDateTime,
+        string ScheduledOpeningLocation, string BiddingDocumentsOpeningClauseReference,
+        string ProcurementCategory, decimal EstimatedPrice, string EstimateCurrency, decimal EstimateToUsdRate,
+        bool EstimateNetOfTaxesAndDuties, bool EstimateIncludesOptionsAndRenewals,
+        bool EstimateIncludesAllLots, bool EstimateNoThresholdAvoidanceAttested,
+        string EstimateBasisEvidenceReference, string? FxRateSourceReference, DateOnly? FxRateEffectiveDate,
+        string PublishedScheduleEvidenceReference, string IdempotencyKey);
+    public record RecordEvaluationCommitteeAppointmentRequest(string AppointmentReference,
+        string AppointmentDocumentSha256, DateOnly AppointmentDate,
+        string AppointingOfficerAuthorityEvidenceReference,
+        IReadOnlyList<ProcurementEvaluationCommitteeMember> Members, string IdempotencyKey);
+    public record RecordPmuEvaluationRouteRequest(string PmuUnitReference,
+        string EvaluationBasisReference, string AccountingOfficerAuthorityEvidenceReference,
+        IReadOnlyList<Guid> PmuEvaluationMemberUserIds, string IdempotencyKey);
+    public record AmendEvaluationCommitteeAppointmentRequest(Guid SupersedesAppointmentEventId,
+        string AmendmentReason, string AppointmentReference, string AppointmentDocumentSha256,
+        DateOnly AppointmentDate, string AppointingOfficerAuthorityEvidenceReference,
+        IReadOnlyList<ProcurementEvaluationCommitteeMember> Members, string IdempotencyKey);
+    public record RecordEvaluationCommitteeMemberRecusalRequest(Guid MemberUserId, string Reason,
+        string ConflictDeclarationEvidenceReference, string RecusalEvidenceReference,
+        string AccountingOfficerAuthorityEvidenceReference, string IdempotencyKey);
+    public record SubmitEvaluationReportAttestationRequest(Guid FileProposalEventId, string CriteriaVersion,
+        string CriteriaEvidenceReference, string ResponsivenessAssessmentEvidenceReference,
+        string ArithmeticCorrectionsEvidenceReference, string CurrencyConversionEvidenceReference,
+        string SignatureEvidenceReference, Guid RecommendedVendorId, string IdempotencyKey);
+    public record ReviewEvaluationReportAttestationRequest(bool Accepted, string ReviewReason,
+        string ReviewEvidenceReference, string IdempotencyKey);
+    public record ProposeProcurementFileRequest(string DocumentType, string DocumentReference,
+        string Title, int VersionNumber, string Sha256, DateOnly DocumentDate, string Confidentiality,
+        string RetentionScheduleReference, string StorageEvidenceReference, string StorageProviderCode, string IdempotencyKey);
+    public record RecordProcurementRetentionScheduleRequest(string ScheduleReference, string DocumentType,
+        int RetentionDays, DateOnly EffectiveFrom, DateOnly? EffectiveTo,
+        string LegalAuthorityReference, string AuthorityEvidenceReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
+    public record PlaceProcurementLegalHoldRequest(string HoldReference, string Reason,
+        string AuthorityEvidenceReference, string? DocumentReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
+    public record ReleaseProcurementLegalHoldRequest(string ReleaseReason,
+        string AuthorityEvidenceReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
+    public record DisposeProcurementFileRequest(string Reason, string AuthorityEvidenceReference,
+        string AuthorityVerifierProviderCode, string IdempotencyKey);
+    public record ReviewProcurementFileRequest(Guid ProposalEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string AuthorityVerifierProviderCode, string IdempotencyKey);
     public record SubmitBidRequest(Guid VendorId, decimal PriceAmount);
     public record ScoreBidRequest(decimal PriceScore, decimal TechnicalScore, decimal LocalContentScore, decimal PriceWeight, decimal TechnicalWeight, decimal LocalContentWeight);
     public record AwardTenderRequest(Guid WinningVendorId, string Justification);
     public record SubmitTenderAwardApprovalRequest(Guid WinningVendorId);
+    public record ResubmitRejectedTenderAwardRequest(Guid WinningVendorId, Guid RejectedWorkflowId, string ResubmissionReason);
+    public record IssueProposedAwardNoticeRequest(Guid WinningBidId, string NoticeReference,
+        IReadOnlyCollection<ProposedAwardRecipient> Recipients, string IdempotencyKey);
+    public record RecordOpeningMinutesRequest(Guid RequestingVendorId, string RequestReference,
+        DateTime ReceivedAtUtc, string EvidenceReference, string IdempotencyKey);
+    public record FulfilOpeningMinutesRequest(Guid RequestEventId, DateTime SuppliedAtUtc,
+        string ResponseReference, string EvidenceReference, string IdempotencyKey);
+    public record RecordStandstillInformationRequest(Guid RequestingVendorId, string RequestReference,
+        DateTime ReceivedAtUtc, string EvidenceReference, string IdempotencyKey);
+    public record DetermineStandstillInformationRequest(Guid RequestEventId, bool ExtendsStandstill,
+        string DeterminationReason, string AuthorityEvidenceReference, string IdempotencyKey);
+    public record RecordStandstillInformationResponse(Guid RequestEventId, DateTime SuppliedAtUtc,
+        string ResponseReference, string EvidenceReference, string IdempotencyKey);
+    public record RecordProcurementChallenge(Guid ChallengingVendorId, string ChallengeReference,
+        DateTime FiledAtUtc, string Grounds, string EvidenceReference, string IdempotencyKey);
+    public record DetermineProcurementChallenge(Guid ChallengeEventId, bool SuspendsExecution,
+        string DeterminationReason, string AuthorityEvidenceReference, string IdempotencyKey);
+    public record LiftProcurementChallengeHold(Guid ChallengeEventId, string LiftReason,
+        string AuthorityEvidenceReference, string IdempotencyKey);
+    public record RecordProcurementContractDraft(Guid WinningBidId, string ContractReference,
+        int ContractVersion, string DocumentSha256, decimal ContractValue, string Currency,
+        DateOnly ContractStartDate, DateOnly ContractEndDate, decimal RequiredSecurityAmount,
+        string IdempotencyKey);
+    public record VerifyProcurementPerformanceSecurity(Guid ContractDraftEventId, string InstrumentType,
+        string InstrumentReference, string IssuingInstitution, decimal SecuredAmount, string Currency,
+        DateOnly ExpiryDate, string EvidenceReference, string IdempotencyKey);
+    public record AttestPerformanceSecurityIssuerVerification(Guid ContractDraftEventId,
+        string InstrumentReference, string IssuingInstitution, string VerificationChannel,
+        string IssuerContact, string ConfirmationEvidenceReference, string IdempotencyKey);
+    public record ExecuteProcurementContract(Guid ContractDraftEventId, string ExecutedDocumentSha256,
+        string SignedContractEvidenceReference, string SignatoryName, string SignatoryRole,
+        string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
+    public record ProposeProcurementContractAmendment(Guid ContractExecutionEventId, string AmendmentReference,
+        string Reason, string DocumentSha256, decimal RevisedContractValue, DateOnly RevisedContractEndDate,
+        string ApprovalAuthorityEvidenceReference, string PerformanceSecurityRevalidationEvidenceReference,
+        string IdempotencyKey);
+    public record ReviewProcurementContractAmendment(Guid ProposalEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record ProposeContractPurchaseOrderLink(Guid ContractExecutionEventId, Guid PurchaseOrderId,
+        string ApprovalAuthorityEvidenceReference, string IdempotencyKey);
+    public record ReviewContractPurchaseOrderLink(Guid ProposalEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record ProposePurchaseOrderChangeOrder(Guid ContractAmendmentExecutionEventId,
+        Guid AcceptedLinkProposalEventId, Guid PurchaseOrderId,
+        IReadOnlyCollection<ProcurementPurchaseOrderChangeLine> Lines, string Reason,
+        string DocumentSha256, string ApprovalAuthorityEvidenceReference, string IdempotencyKey);
+    public record ReviewPurchaseOrderChangeOrder(Guid ProposalEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record ExecutePurchaseOrderChangeOrder(Guid ProposalEventId, string ExecutedDocumentSha256,
+        string SignedChangeOrderEvidenceReference, string SignatoryName, string SignatoryRole,
+        string SignatoryAuthorityEvidenceReference, Guid? BudgetOverrideWorkflowId, string IdempotencyKey);
+
+    public record ProposeProcurementPaymentMilestone(Guid ContractBasisEventId,
+        Guid AcceptedLinkProposalEventId, string MilestoneReference, string Description,
+        decimal Amount, string Currency, DateOnly DueDate, string IdempotencyKey);
+    public record ReviewProcurementPaymentMilestone(Guid ProposalEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record CertifyProcurementPaymentMilestone(Guid ProposalEventId, Guid ApInvoiceId,
+        string CertificationEvidenceReference, string IdempotencyKey);
+    public record ExecuteProcurementContractAmendment(Guid ProposalEventId, string ExecutedDocumentSha256,
+        string SignedAmendmentEvidenceReference, string SignatoryName, string SignatoryRole,
+        string SignatoryAuthorityEvidenceReference, string IdempotencyKey);
+    public record RecordProcurementAwardPublication(DateTime PublishedAtUtc, string PublicationChannel,
+        string PublicationReference, string PublicationEvidenceReference, string PublishedContentSha256,
+        string? PublicUrl, bool SameMannerAsOriginalConfirmed, DateTime AuthorityCopySentAtUtc,
+        string AuthoritySubmissionReference, string AuthoritySubmissionEvidenceReference, string IdempotencyKey);
+    public record ReviewProcurementAwardPublication(Guid PublicationEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
+    public record CorrectProcurementAwardPublication(Guid SupersededPublicationEventId,
+        DateTime PublishedAtUtc, string PublicationChannel, string PublicationReference,
+        string PublicationEvidenceReference, string PublishedContentSha256, string? PublicUrl,
+        bool SameMannerAsOriginalConfirmed, DateTime AuthorityCopySentAtUtc,
+        string AuthoritySubmissionReference, string AuthoritySubmissionEvidenceReference,
+        string CorrectionReason, string AuthorityCorrectionEvidenceReference, string IdempotencyKey);
+    public record ReviewProcurementAwardPublicationCorrection(Guid CorrectionEventId, bool Accepted,
+        string ReviewReason, string ReviewerAuthorityEvidenceReference, string IdempotencyKey);
     public record RecordScanRequest(string ScannedTagValue, string? ConditionNotes);
 
     [Route("api/v1/public-sector")]
@@ -98,6 +235,8 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly PublicSectorService _publicSector;
         private readonly TenderService _tender;
+        private readonly ProcurementLifecycleService _procurementLifecycle;
+        private readonly ProcurementMethodCatalogueService _procurementMethodCatalogue;
         private readonly ZimbabweProcurementCalendarService _procurementCalendar;
         private readonly AssetVerificationService _assetVerification;
         private readonly ApprovalChainService _approvalChains;
@@ -106,11 +245,16 @@ namespace ApexERP.API.Controllers
 
         public PublicSectorController(ApexErpDbContext db, PublicSectorService publicSector, TenderService tender,
             AssetVerificationService assetVerification, ApprovalChainService approvalChains,
-            CashFlowStatementService cashFlow, AuditService audit, ZimbabweProcurementCalendarService? procurementCalendar = null)
+            ProcurementLifecycleService procurementLifecycle,
+            CashFlowStatementService cashFlow, AuditService audit,
+            ZimbabweProcurementCalendarService? procurementCalendar = null,
+            ProcurementMethodCatalogueService? procurementMethodCatalogue = null)
         {
             _db = db;
             _publicSector = publicSector;
             _tender = tender;
+            _procurementLifecycle = procurementLifecycle;
+            _procurementMethodCatalogue = procurementMethodCatalogue ?? new ProcurementMethodCatalogueService(db, audit);
             _procurementCalendar = procurementCalendar ?? new ZimbabweProcurementCalendarService(db, audit);
             _assetVerification = assetVerification;
             _approvalChains = approvalChains;
@@ -425,6 +569,36 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        [HttpPost("tenders/{id}/evaluation-committee/amendment")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> AmendEvaluationCommitteeAppointment(Guid id,
+            AmendEvaluationCommitteeAppointmentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.AmendEvaluationCommitteeAppointmentAsync(CompanyId, id,
+                    req.SupersedesAppointmentEventId, req.AmendmentReason, req.AppointmentReference,
+                    req.AppointmentDocumentSha256, req.AppointmentDate,
+                    req.AppointingOfficerAuthorityEvidenceReference, req.Members, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-committee/recusal")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordEvaluationCommitteeMemberRecusal(Guid id,
+            RecordEvaluationCommitteeMemberRecusalRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordEvaluationCommitteeMemberRecusalAsync(CompanyId, id,
+                    req.MemberUserId, req.Reason, req.ConflictDeclarationEvidenceReference,
+                    req.RecusalEvidenceReference, req.AccountingOfficerAuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
         [HttpGet("fund-centres/{id}/utilization")]
         public async Task<IActionResult> GetUtilization(Guid id)
         {
@@ -434,6 +608,17 @@ namespace ApexERP.API.Controllers
 
         [HttpGet("fund-centres/utilization")]
         public async Task<IActionResult> GetAllUtilization([FromQuery] int year) => Ok(await _publicSector.GetAllBudgetUtilizationAsync(CompanyId, year));
+
+        [HttpGet("commitments/{id:guid}/ledger")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetCommitmentLedger(Guid id, [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 100, CancellationToken ct = default)
+        {
+            try { return Ok(await _publicSector.GetCommitmentLedgerAsync(CompanyId, id, ct, page, pageSize)); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("Commitment not found", StringComparison.Ordinal))
+            { return NotFound(new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
 
         /// <summary>Vote/program/sub-program expenditure reconciled to posted general-ledger actuals.</summary>
         [HttpGet("fund-centres/expenditure-report")]
@@ -972,6 +1157,20 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        [HttpPost("commitments/adjust")]
+        [HasPermission(Permissions.PublicSectorBudgetOverride)]
+        public async Task<IActionResult> AdjustCommitment(AdjustCommitmentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var commitment = await _publicSector.AdjustCommitmentAsync(CompanyId, req.CommitmentId,
+                    req.AmountDelta, req.Reason, req.AuthorityEvidenceReference, UserId,
+                    req.IdempotencyKey, ct, HttpContext.Connection.RemoteIpAddress?.ToString());
+                return Ok(commitment);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
         [HttpPost("fund-centres/{id}/year-end-close")]
         [HasPermission(Permissions.PublicSectorYearEndClose)]
         public async Task<IActionResult> YearEndClose(Guid id, [FromQuery] bool carryForward)
@@ -981,6 +1180,58 @@ namespace ApexERP.API.Controllers
         }
 
         // ---- E-Tendering ----
+
+        [HttpGet("tenders/{id:guid}/prequalification")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetPrequalificationRegister(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetPrequalificationRegisterAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/prequalification/notice")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> IssuePrequalificationNotice(Guid id,
+            IssuePrequalificationNoticeRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.IssuePrequalificationNoticeAsync(CompanyId, id,
+                    req.GazettePublicationDate, req.NoticeReference, req.CriteriaReference,
+                    req.NoticeEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/prequalification/applications")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> SubmitPrequalificationApplication(Guid id,
+            SubmitPrequalificationApplicationRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.SubmitPrequalificationApplicationAsync(CompanyId, id,
+                    req.VendorId, req.ApplicationReference, req.SubmittedAtUtc,
+                    req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/prequalification/applications/{applicationEventId:guid}/decision")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> DeterminePrequalificationApplication(Guid id, Guid applicationEventId,
+            DeterminePrequalificationApplicationRequest req, CancellationToken ct)
+        {
+            if (req.ApplicationEventId != applicationEventId)
+                return BadRequest(new { error = "The route and application event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.DeterminePrequalificationApplicationAsync(CompanyId, id,
+                    applicationEventId, req.Accepted, req.Reason, req.AuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
         [HttpPost("procurement-calendars/prequalification-deadline")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
@@ -1050,10 +1301,115 @@ namespace ApexERP.API.Controllers
             return record == null ? NotFound() : Ok(record);
         }
 
+        [HttpPost("tenders/{id}/procurement-schedule/backfill")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> BackfillLegacyTenderSchedule(Guid id,
+            BackfillLegacyTenderScheduleRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _tender.BackfillLegacyTenderScheduleAsync(CompanyId, id,
+                    req.GazettePublicationDate, req.ProcurementScope, req.ProposedClosingDateTime,
+                    req.ScheduledOpeningDateTime, req.ScheduledOpeningLocation,
+                    req.BiddingDocumentsOpeningClauseReference, req.ProcurementCategory,
+                    req.EstimatedPrice, req.EstimateCurrency, req.EstimateToUsdRate,
+                    req.EstimateNetOfTaxesAndDuties, req.EstimateIncludesOptionsAndRenewals,
+                    req.EstimateIncludesAllLots, req.EstimateNoThresholdAvoidanceAttested,
+                    req.EstimateBasisEvidenceReference, req.FxRateSourceReference, req.FxRateEffectiveDate,
+                    req.PublishedScheduleEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
         [HttpGet("tenders/{id}/procurement-schedule")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
         public async Task<IActionResult> GetTenderProcurementSchedule(Guid id) =>
             Ok(await _tender.GetProcurementScheduleAsync(CompanyId, id));
+
+        [HttpGet("procurement-method-catalogue")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementMethodCatalogue(CancellationToken ct) =>
+            Ok(await _procurementMethodCatalogue.ListAsync(CompanyId, ct));
+
+        [HttpPost("procurement-method-catalogue/drafts")]
+        [HasPermission(Permissions.PublicSectorProcurementMethodManage)]
+        public async Task<IActionResult> CreateProcurementMethodDocumentDraft(
+            CreateProcurementMethodDocumentDraftRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementMethodCatalogue.CreateDraftAsync(CompanyId,
+                    req.MethodCode, req.MethodName, req.ProcurementCategory, req.ProcurementScope,
+                    req.MinimumWorkingDays, req.StandardDocumentReference, req.StandardDocumentVersion,
+                    req.StandardDocumentSha256, req.LegalAuthorityReference, req.SourceEvidenceReference,
+                    req.EffectiveFrom, req.EffectiveTo, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("procurement-method-catalogue/{methodCode}/{version:int}/approve")]
+        [HasPermission(Permissions.PublicSectorProcurementMethodApprove)]
+        public async Task<IActionResult> ApproveProcurementMethodDocument(string methodCode, int version,
+            ApproveProcurementMethodDocumentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementMethodCatalogue.ApproveAsync(CompanyId, methodCode,
+                    version, req.ApprovalEvidenceReference, UserId, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-method")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> SelectTenderProcurementMethod(Guid id,
+            SelectProcurementMethodDocumentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return await _db.InTransactionAsync<IActionResult>(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"procurement-method-selection:{CompanyId:N}:{id:N}", token);
+                    var tender = await _db.TenderNotices.SingleOrDefaultAsync(x =>
+                        x.Id == id && x.CompanyId == CompanyId, token);
+                    if (tender == null) return NotFound();
+                    if (await _db.TenderBids.AnyAsync(x => x.CompanyId == CompanyId &&
+                        x.TenderNoticeId == id, token) ||
+                        await _db.ProcurementLifecycleEvents.AnyAsync(x => x.CompanyId == CompanyId &&
+                        x.TenderNoticeId == id && x.EventType == "TenderEvaluationStarted", token))
+                        return Conflict(new { error = "The procurement method and bidding-document version must be selected before bid receipt or evaluation." });
+                    var schedule = await _tender.GetProcurementScheduleAsync(CompanyId, id, token);
+                    if (schedule == null) return Conflict(new { error = "A source-backed statutory procurement schedule is required before selecting the procurement method." });
+                    var approved = await _procurementMethodCatalogue.GetApprovedAsync(CompanyId,
+                        req.MethodCode, req.Version, schedule.GazettePublicationDate, token);
+                    var requiredWorkingDays = Math.Max(schedule.MinimumWorkingDays, approved.MinimumWorkingDays);
+                    var methodDeadline = await _procurementCalendar.CalculateMethodSpecificDeadlineAsync(
+                        CompanyId, schedule.GazettePublicationDate, requiredWorkingDays, token);
+                    if (schedule.ProposedClosingDate < methodDeadline.MinimumClosingDate)
+                        return Conflict(new { error = $"The tender closing date does not satisfy the selected procurement method's {requiredWorkingDays}-working-day minimum. The earliest permitted date is {methodDeadline.MinimumClosingDate:yyyy-MM-dd}." });
+                    var key = $"procurement.tender.method:{id:N}";
+                    var existing = await _db.CompanySettings.SingleOrDefaultAsync(x =>
+                        x.CompanyId == CompanyId && x.Key == key, token);
+                    if (existing != null)
+                    {
+                        var prior = JsonSerializer.Deserialize<ProcurementMethodDocumentVersion>(existing.Value);
+                        if (prior?.MethodCode == approved.MethodCode && prior.Version == approved.Version)
+                            return Ok(prior);
+                        return Conflict(new { error = "A procurement method/document version is already selected. Changing it requires a separately authorised correction event." });
+                    }
+                    _db.CompanySettings.Add(new CompanySetting
+                    {
+                        CompanyId = CompanyId, Key = key,
+                        Value = JsonSerializer.Serialize(approved), CreatedBy = UserId
+                    });
+                    _audit.Record(CompanyId, UserId, "Procurement.MethodDocumentSelected",
+                        "PublicSector", nameof(TenderNotice), id, null, approved);
+                    await _db.SaveChangesAsync(token);
+                    return Ok(approved);
+                }, ct);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
         [HttpPost("tenders")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
@@ -1067,14 +1423,25 @@ namespace ApexERP.API.Controllers
                 var openingAtZimbabweTime = new DateTimeOffset(localOpening, TimeSpan.FromHours(2));
                 return Ok(await _tender.CreateRegulatedTenderAsync(CompanyId, req.Title, req.Specifications,
                     req.GazettePublicationDate, req.ProcurementScope, closingAtZimbabweTime,
-                    openingAtZimbabweTime, req.OpeningLocation, req.BiddingDocumentsOpeningClauseReference, UserId));
+                    openingAtZimbabweTime, req.OpeningLocation, req.BiddingDocumentsOpeningClauseReference,
+                    req.ProcurementCategory, req.EstimatedPrice, req.EstimateCurrency, req.EstimateToUsdRate,
+                    req.EstimateNetOfTaxesAndDuties, req.EstimateIncludesOptionsAndRenewals,
+                    req.EstimateIncludesAllLots, req.EstimateNoThresholdAvoidanceAttested,
+                    req.EstimateBasisEvidenceReference, req.FxRateSourceReference, req.FxRateEffectiveDate, UserId));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        // Internal staff-mediated bid capture remains available for controlled/manual submissions.
+        // External suppliers use VendorPortalController, which binds access to one company,
+        // vendor and tender and delegates the same eligibility/deadline checks to TenderService.
         [HttpPost("tenders/{id}/bids")]
-        public async Task<IActionResult> SubmitBid(Guid id, SubmitBidRequest req) =>
-            Ok(await _tender.SubmitBidAsync(CompanyId, id, req.VendorId, req.PriceAmount));
+        [HasPermission(Permissions.PublicSectorTendersBidsSubmit)]
+        public async Task<IActionResult> SubmitBid(Guid id, SubmitBidRequest req)
+        {
+            try { return Ok(await _tender.SubmitBidAsync(CompanyId, id, req.VendorId, req.PriceAmount)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
         [HttpPost("tenders/{id}/evaluation")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
@@ -1084,7 +1451,193 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        [HttpPost("tenders/{id}/evaluation-committee/appointment")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordEvaluationCommitteeAppointment(Guid id,
+            RecordEvaluationCommitteeAppointmentRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordEvaluationCommitteeAppointmentAsync(CompanyId, id,
+                    req.AppointmentReference, req.AppointmentDocumentSha256, req.AppointmentDate,
+                    req.AppointingOfficerAuthorityEvidenceReference, req.Members, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-report/attestation")]
+        [HasPermission(Permissions.PublicSectorEvaluationReportSubmit)]
+        public async Task<IActionResult> SubmitEvaluationReportAttestation(Guid id,
+            SubmitEvaluationReportAttestationRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.SubmitEvaluationReportAttestationAsync(CompanyId, id,
+                    req.FileProposalEventId, req.CriteriaVersion, req.CriteriaEvidenceReference,
+                    req.ResponsivenessAssessmentEvidenceReference, req.ArithmeticCorrectionsEvidenceReference,
+                    req.CurrencyConversionEvidenceReference, req.SignatureEvidenceReference,
+                    req.RecommendedVendorId, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-report/attestation/{attestationEventId}/review")]
+        [HasPermission(Permissions.PublicSectorEvaluationReportReview)]
+        public async Task<IActionResult> ReviewEvaluationReportAttestation(Guid id, Guid attestationEventId,
+            ReviewEvaluationReportAttestationRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewEvaluationReportAttestationAsync(CompanyId, id,
+                    attestationEventId, req.Accepted, req.ReviewReason, req.ReviewEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/evaluation-pmu-route")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordPmuEvaluationRoute(Guid id,
+            RecordPmuEvaluationRouteRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordPmuEvaluationRouteAsync(CompanyId, id,
+                    req.PmuUnitReference, req.EvaluationBasisReference,
+                    req.AccountingOfficerAuthorityEvidenceReference, req.PmuEvaluationMemberUserIds,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-retention-schedules")]
+        [HasPermission(Permissions.PublicSectorProcurementRetentionManage)]
+        public async Task<IActionResult> RecordProcurementRetentionSchedule(Guid id,
+            RecordProcurementRetentionScheduleRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordProcurementRetentionScheduleAsync(CompanyId, id,
+                    req.ScheduleReference, req.DocumentType, req.RetentionDays, req.EffectiveFrom, req.EffectiveTo,
+                    req.LegalAuthorityReference, req.AuthorityEvidenceReference, UserId, req.IdempotencyKey, ct, req.AuthorityVerifierProviderCode));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-legal-holds")]
+        [HasPermission(Permissions.PublicSectorProcurementLegalHoldManage)]
+        public async Task<IActionResult> PlaceProcurementLegalHold(Guid id,
+            PlaceProcurementLegalHoldRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.PlaceProcurementLegalHoldAsync(CompanyId, id,
+                    req.HoldReference, req.Reason, req.AuthorityEvidenceReference, req.DocumentReference,
+                    UserId, req.IdempotencyKey, ct, req.AuthorityVerifierProviderCode));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-legal-holds/{holdReference}/release")]
+        [HasPermission(Permissions.PublicSectorProcurementLegalHoldManage)]
+        public async Task<IActionResult> ReleaseProcurementLegalHold(Guid id, string holdReference,
+            ReleaseProcurementLegalHoldRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReleaseProcurementLegalHoldAsync(CompanyId, id,
+                    holdReference, req.ReleaseReason, req.AuthorityEvidenceReference, UserId,
+                    req.IdempotencyKey, ct, req.AuthorityVerifierProviderCode));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/procurement-files/{proposalEventId}/disposal-eligibility")]
+        [HasPermission(Permissions.PublicSectorProcurementRetentionManage)]
+        public async Task<IActionResult> GetProcurementFileDisposalEligibility(Guid id, Guid proposalEventId,
+            CancellationToken ct)
+        {
+            try
+            {
+                var permitted = await _procurementLifecycle.IsProcurementFileDisposalPermittedAsync(
+                    CompanyId, id, proposalEventId, ct);
+                return Ok(new { proposalEventId, disposalPermitted = permitted,
+                    reason = permitted ? "Retention period has expired and no active legal hold applies."
+                        : "Retention period has not expired or an active legal hold prevents disposal." });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-files/{proposalEventId}/dispose")]
+        [HasPermission(Permissions.PublicSectorProcurementRetentionManage)]
+        public async Task<IActionResult> DisposeProcurementFile(Guid id, Guid proposalEventId,
+            DisposeProcurementFileRequest req, CancellationToken ct)
+        {
+            try
+            {
+                var result = await _procurementLifecycle.DisposeProcurementFileAsync(CompanyId, id,
+                    proposalEventId, req.Reason, req.AuthorityEvidenceReference, UserId,
+                    req.IdempotencyKey, ct, req.AuthorityVerifierProviderCode);
+                return Ok(new { proposalEventId, disposed = true, disposalEventId = result.Id,
+                    eventHash = result.EventHash, result.Sequence });
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/procurement-file-register")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementFileRegister(Guid id, CancellationToken ct)
+        {
+            try
+            {
+                var entries = await _procurementLifecycle.GetProcurementFileRegisterAsync(CompanyId, id, ct);
+                // The endpoint's base award permission is not sufficient to disclose protected
+                // procurement records. Classification is enforced server-side on every read.
+                var visible = entries.Where(entry => entry.Confidentiality switch
+                {
+                    "Public" => true,
+                    "CommercialInConfidence" => HasPermission(Permissions.PublicSectorProcurementFilesCommercialRead),
+                    "Confidential" => HasPermission(Permissions.PublicSectorProcurementFilesConfidentialRead),
+                    "HighlyConfidential" => HasPermission(Permissions.PublicSectorProcurementFilesHighlyConfidentialRead),
+                    _ => false
+                }).ToList();
+                return Ok(visible);
+            }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-files")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposeProcurementFile(Guid id, ProposeProcurementFileRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposeProcurementFileAsync(CompanyId, id,
+                    req.DocumentType, req.DocumentReference, req.Title, req.VersionNumber, req.Sha256,
+                    req.DocumentDate, req.Confidentiality, req.RetentionScheduleReference,
+                    req.StorageEvidenceReference, UserId, req.IdempotencyKey, ct, req.StorageProviderCode));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/procurement-files/{proposalEventId}/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementFile(Guid id, Guid proposalEventId,
+            ReviewProcurementFileRequest req, CancellationToken ct)
+        {
+            if (req.ProposalEventId != proposalEventId)
+                return BadRequest(new { error = "The route proposal ID and request proposal ID must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewProcurementFileAsync(CompanyId, id,
+                    proposalEventId, req.Accepted, req.ReviewReason, req.ReviewerAuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct, req.AuthorityVerifierProviderCode));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
         [HttpPost("tenders/bids/{bidId}/score")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
         public async Task<IActionResult> ScoreBid(Guid bidId, ScoreBidRequest req)
         {
             try
@@ -1104,12 +1657,488 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        [HttpPost("tenders/{id}/award/resubmit-rejected")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ResubmitRejectedTenderAward(Guid id,
+            ResubmitRejectedTenderAwardRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _tender.ResubmitRejectedAwardForApprovalAsync(
+                    CompanyId, id, req.WinningVendorId, req.RejectedWorkflowId,
+                    UserId, req.ResubmissionReason, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/award/approval-history")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetTenderAwardApprovalHistory(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _tender.GetAwardApprovalHistoryAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         [HttpPost("tenders/{id}/award")]
         [HasPermission(Permissions.PublicSectorTendersAward)]
         public async Task<IActionResult> AwardTender(Guid id, AwardTenderRequest req) =>
             Ok(await _tender.AwardAsync(CompanyId, id, req.WinningVendorId, req.Justification));
 
+        [HttpPost("tenders/{id}/proposed-award-notice")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> IssueProposedAwardNotice(Guid id,
+            IssueProposedAwardNoticeRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.IssueProposedAwardNoticeAsync(CompanyId, id,
+                    req.WinningBidId, req.NoticeReference, req.Recipients, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/standstill-information-requests")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordStandstillInformationRequest(Guid id,
+            RecordStandstillInformationRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordInformationRequestAsync(CompanyId, id,
+                    req.RequestingVendorId, req.RequestReference, req.ReceivedAtUtc,
+                    req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/standstill-information-requests/{requestEventId}/determine")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> DetermineStandstillInformationRequest(Guid id, Guid requestEventId,
+            DetermineStandstillInformationRequest req, CancellationToken ct)
+        {
+            if (req.RequestEventId != requestEventId)
+                return BadRequest(new { error = "The route and request event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.DetermineInformationRequestEffectAsync(CompanyId, id,
+                    requestEventId, req.ExtendsStandstill, req.DeterminationReason,
+                    req.AuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/standstill-information-requests/{requestEventId}/response-supplied")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordStandstillInformationResponse(Guid id, Guid requestEventId,
+            RecordStandstillInformationResponse req, CancellationToken ct)
+        {
+            if (req.RequestEventId != requestEventId)
+                return BadRequest(new { error = "The route and request event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordInformationResponseSuppliedAsync(CompanyId, id,
+                    requestEventId, req.SuppliedAtUtc, req.ResponseReference, req.EvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/opening-minutes-requests")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordOpeningMinutesRequest(Guid id,
+            RecordOpeningMinutesRequest req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordOpeningMinutesRequestAsync(CompanyId, id,
+                    req.RequestingVendorId, req.RequestReference, req.ReceivedAtUtc,
+                    req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/opening-minutes-requests/{requestEventId}/fulfil")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> FulfilOpeningMinutesRequest(Guid id, Guid requestEventId,
+            FulfilOpeningMinutesRequest req, CancellationToken ct)
+        {
+            if (req.RequestEventId != requestEventId)
+                return BadRequest(new { error = "The route and request event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.FulfilOpeningMinutesRequestAsync(CompanyId, id,
+                    requestEventId, req.SuppliedAtUtc, req.ResponseReference, req.EvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/challenges")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordProcurementChallenge(Guid id,
+            RecordProcurementChallenge req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordChallengeAsync(CompanyId, id,
+                    req.ChallengingVendorId, req.ChallengeReference, req.FiledAtUtc,
+                    req.Grounds, req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/challenges/{challengeEventId}/determine")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> DetermineProcurementChallenge(Guid id, Guid challengeEventId,
+            DetermineProcurementChallenge req, CancellationToken ct)
+        {
+            if (req.ChallengeEventId != challengeEventId)
+                return BadRequest(new { error = "The route and challenge event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.DetermineChallengeEffectAsync(CompanyId, id,
+                    challengeEventId, req.SuspendsExecution, req.DeterminationReason,
+                    req.AuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/challenges/{challengeEventId}/lift-hold")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> LiftProcurementChallengeHold(Guid id, Guid challengeEventId,
+            LiftProcurementChallengeHold req, CancellationToken ct)
+        {
+            if (req.ChallengeEventId != challengeEventId)
+                return BadRequest(new { error = "The route and challenge event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.LiftChallengeHoldAsync(CompanyId, id,
+                    challengeEventId, req.LiftReason, req.AuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/drafts")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordProcurementContractDraft(Guid id,
+            RecordProcurementContractDraft req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordContractDraftAsync(CompanyId, id,
+                    req.WinningBidId, req.ContractReference, req.ContractVersion, req.DocumentSha256,
+                    req.ContractValue, req.Currency, req.ContractStartDate, req.ContractEndDate,
+                    req.RequiredSecurityAmount, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/drafts/{contractDraftEventId}/performance-security/verify")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> VerifyProcurementPerformanceSecurity(Guid id,
+            Guid contractDraftEventId, VerifyProcurementPerformanceSecurity req, CancellationToken ct)
+        {
+            if (req.ContractDraftEventId != contractDraftEventId)
+                return BadRequest(new { error = "The route and contract draft event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.VerifyPerformanceSecurityAsync(CompanyId, id,
+                    contractDraftEventId, req.InstrumentType, req.InstrumentReference,
+                    req.IssuingInstitution, req.SecuredAmount, req.Currency, req.ExpiryDate,
+                    req.EvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/drafts/{contractDraftEventId}/performance-security/issuer-confirmation")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> AttestPerformanceSecurityIssuerConfirmation(Guid id,
+            Guid contractDraftEventId, AttestPerformanceSecurityIssuerVerification req, CancellationToken ct)
+        {
+            if (req.ContractDraftEventId != contractDraftEventId)
+                return BadRequest(new { error = "The route and contract draft event identifiers must match." });
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordPerformanceSecurityIssuerVerificationAsync(
+                    CompanyId, id, contractDraftEventId, req.InstrumentReference, req.IssuingInstitution,
+                    req.VerificationChannel, req.IssuerContact, req.ConfirmationEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/execute")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ExecuteProcurementContract(Guid id,
+            ExecuteProcurementContract req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ExecuteContractAsync(CompanyId, id,
+                    req.ContractDraftEventId, req.ExecutedDocumentSha256,
+                    req.SignedContractEvidenceReference, req.SignatoryName, req.SignatoryRole,
+                    req.SignatoryAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/amendments/propose")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposeProcurementContractAmendment(Guid id,
+            ProposeProcurementContractAmendment req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposeContractAmendmentAsync(CompanyId, id,
+                    req.ContractExecutionEventId, req.AmendmentReference, req.Reason, req.DocumentSha256,
+                    req.RevisedContractValue, req.RevisedContractEndDate, req.ApprovalAuthorityEvidenceReference,
+                    req.PerformanceSecurityRevalidationEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/amendments/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementContractAmendment(Guid id,
+            ReviewProcurementContractAmendment req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewContractAmendmentAsync(CompanyId, id,
+                    req.ProposalEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/amendments/execute")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ExecuteProcurementContractAmendment(Guid id,
+            ExecuteProcurementContractAmendment req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ExecuteContractAmendmentAsync(CompanyId, id,
+                    req.ProposalEventId, req.ExecutedDocumentSha256, req.SignedAmendmentEvidenceReference,
+                    req.SignatoryName, req.SignatoryRole, req.SignatoryAuthorityEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/purchase-order-link/propose")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposeContractPurchaseOrderLink(Guid id,
+            ProposeContractPurchaseOrderLink req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposeContractPurchaseOrderLinkAsync(CompanyId, id,
+                    req.ContractExecutionEventId, req.PurchaseOrderId,
+                    req.ApprovalAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/purchase-order-link/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewContractPurchaseOrderLink(Guid id,
+            ReviewContractPurchaseOrderLink req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewContractPurchaseOrderLinkAsync(CompanyId, id,
+                    req.ProposalEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/purchase-order-change-orders/propose")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposePurchaseOrderChangeOrder(Guid id,
+            ProposePurchaseOrderChangeOrder req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposePurchaseOrderChangeOrderAsync(CompanyId, id,
+                    req.ContractAmendmentExecutionEventId, req.AcceptedLinkProposalEventId,
+                    req.PurchaseOrderId, req.Lines, req.Reason, req.DocumentSha256,
+                    req.ApprovalAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/purchase-order-change-orders/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewPurchaseOrderChangeOrder(Guid id,
+            ReviewPurchaseOrderChangeOrder req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewPurchaseOrderChangeOrderAsync(CompanyId, id,
+                    req.ProposalEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/contracts/purchase-order-change-orders/execute")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ExecutePurchaseOrderChangeOrder(Guid id,
+            ExecutePurchaseOrderChangeOrder req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ExecutePurchaseOrderChangeOrderAsync(CompanyId, id,
+                    req.ProposalEventId, req.ExecutedDocumentSha256, req.SignedChangeOrderEvidenceReference,
+                    req.SignatoryName, req.SignatoryRole, req.SignatoryAuthorityEvidenceReference,
+                    req.BudgetOverrideWorkflowId, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/award-publication")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> RecordProcurementAwardPublication(Guid id,
+            RecordProcurementAwardPublication req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.RecordAwardPublicationAsync(CompanyId, id,
+                    req.PublishedAtUtc, req.PublicationChannel, req.PublicationReference,
+                    req.PublicationEvidenceReference, req.PublishedContentSha256, req.PublicUrl,
+                    req.SameMannerAsOriginalConfirmed, req.AuthorityCopySentAtUtc,
+                    req.AuthoritySubmissionReference, req.AuthoritySubmissionEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/award-publication/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementAwardPublication(Guid id,
+            ReviewProcurementAwardPublication req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewAwardPublicationAsync(CompanyId, id,
+                    req.PublicationEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/award-publication/correct")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> CorrectProcurementAwardPublication(Guid id,
+            CorrectProcurementAwardPublication req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.SubmitAwardPublicationCorrectionAsync(CompanyId, id,
+                    req.SupersededPublicationEventId, req.PublishedAtUtc, req.PublicationChannel,
+                    req.PublicationReference, req.PublicationEvidenceReference, req.PublishedContentSha256,
+                    req.PublicUrl, req.SameMannerAsOriginalConfirmed, req.AuthorityCopySentAtUtc,
+                    req.AuthoritySubmissionReference, req.AuthoritySubmissionEvidenceReference,
+                    req.CorrectionReason, req.AuthorityCorrectionEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id}/award-publication/correction-review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementAwardPublicationCorrection(Guid id,
+            ReviewProcurementAwardPublicationCorrection req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewAwardPublicationCorrectionAsync(CompanyId, id,
+                    req.CorrectionEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/award-publication-status")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementAwardPublicationStatus(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetAwardPublicationStatusAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/standstill-status")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetTenderStandstillStatus(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetStandstillStatusAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpGet("tenders/{id}/procurement-lifecycle")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementLifecycleEvents(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetEventsAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         // ---- Asset Verification ----
+
+
+        [HttpGet("tenders/{id:guid}/contracts/payment-milestones")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> GetProcurementPaymentMilestones(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _procurementLifecycle.GetPaymentMilestonesAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/contracts/payment-milestones/propose")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ProposeProcurementPaymentMilestone(Guid id,
+            ProposeProcurementPaymentMilestone req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ProposePaymentMilestoneAsync(CompanyId, id,
+                    req.ContractBasisEventId, req.AcceptedLinkProposalEventId,
+                    req.MilestoneReference, req.Description, req.Amount, req.Currency,
+                    req.DueDate, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/contracts/payment-milestones/review")]
+        [HasPermission(Permissions.PublicSectorTendersAward)]
+        public async Task<IActionResult> ReviewProcurementPaymentMilestone(Guid id,
+            ReviewProcurementPaymentMilestone req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.ReviewPaymentMilestoneAsync(CompanyId, id,
+                    req.ProposalEventId, req.Accepted, req.ReviewReason,
+                    req.ReviewerAuthorityEvidenceReference, UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("tenders/{id:guid}/contracts/payment-milestones/certify")]
+        [HasPermission(Permissions.ApInvoicesPost)]
+        public async Task<IActionResult> CertifyProcurementPaymentMilestone(Guid id,
+            CertifyProcurementPaymentMilestone req, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _procurementLifecycle.CertifyPaymentMilestoneAsync(CompanyId, id,
+                    req.ProposalEventId, req.ApInvoiceId, req.CertificationEvidenceReference,
+                    UserId, req.IdempotencyKey, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
         [HttpPost("asset-verification/batches")]
         public async Task<IActionResult> StartVerificationBatch([FromQuery] string? location) =>

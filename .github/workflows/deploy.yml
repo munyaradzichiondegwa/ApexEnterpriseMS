@@ -72,6 +72,51 @@ jobs:
     environment: production        # required reviewers on this environment gate the job
     steps:
       - uses: actions/checkout@v4
+      - name: Verify signed production acceptance and measured PITR objectives
+        env:
+          ASPNETCORE_ENVIRONMENT: Production
+          PRODUCTION_DATABASE_RECOVERY_MODE: self_hosted_postgres
+          RLS_ENABLED: "true"
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          APEX_RUNTIME_PASSWORD: ${{ secrets.APEX_RUNTIME_PASSWORD }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          FRONTEND_ORIGIN: ${{ secrets.FRONTEND_ORIGIN }}
+          NEXT_PUBLIC_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL }}
+          BACKUP_COPY_CMD: ${{ secrets.BACKUP_COPY_CMD }}
+          BACKUP_PRUNE_CMD: ${{ secrets.BACKUP_PRUNE_CMD }}
+          BACKUP_RETENTION_DAYS: ${{ secrets.BACKUP_RETENTION_DAYS }}
+          WAL_ARCHIVE_DESTINATION: ${{ secrets.WAL_ARCHIVE_DESTINATION }}
+          WAL_RETENTION_DAYS: ${{ secrets.WAL_RETENTION_DAYS }}
+          POSTGRES_WAL_ARCHIVE_COMMAND: ${{ secrets.POSTGRES_WAL_ARCHIVE_COMMAND }}
+          POSTGRES_WAL_RESTORE_COMMAND: ${{ secrets.POSTGRES_WAL_RESTORE_COMMAND }}
+          PHYSICAL_BACKUP_FETCH_CMD: ${{ secrets.PHYSICAL_BACKUP_FETCH_CMD }}
+          PRODUCTION_RPO_TARGET_SECONDS: ${{ vars.PRODUCTION_RPO_TARGET_SECONDS }}
+          PRODUCTION_RTO_TARGET_SECONDS: ${{ vars.PRODUCTION_RTO_TARGET_SECONDS }}
+          PRODUCTION_ENVIRONMENT_ID: ${{ secrets.PRODUCTION_ENVIRONMENT_ID }}
+          PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256: ${{ secrets.PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256 }}
+          PRODUCTION_ACCEPTANCE_BUNDLE_B64: ${{ secrets.PRODUCTION_ACCEPTANCE_BUNDLE_B64 }}
+          PRAZ_EGP_ACCEPTANCE_REQUIRED: ${{ vars.PRAZ_EGP_ACCEPTANCE_REQUIRED }}
+          STATUTORY_IDENTITY_ACCEPTANCE_REQUIRED: ${{ vars.STATUTORY_IDENTITY_ACCEPTANCE_REQUIRED }}
+          QUALIFIED_SIGNATURE_ACCEPTANCE_REQUIRED: ${{ vars.QUALIFIED_SIGNATURE_ACCEPTANCE_REQUIRED }}
+          PERFORMANCE_SECURITY_ACCEPTANCE_REQUIRED: ${{ vars.PERFORMANCE_SECURITY_ACCEPTANCE_REQUIRED }}
+          THIRD_PARTY_DMS_ACCEPTANCE_REQUIRED: ${{ vars.THIRD_PARTY_DMS_ACCEPTANCE_REQUIRED }}
+          NOTIFICATION_DELIVERY_ACCEPTANCE_REQUIRED: ${{ vars.NOTIFICATION_DELIVERY_ACCEPTANCE_REQUIRED }}
+          PAYMENT_DISBURSEMENT_ACCEPTANCE_REQUIRED: ${{ vars.PAYMENT_DISBURSEMENT_ACCEPTANCE_REQUIRED }}
+          AUTHORITATIVE_FX_ACCEPTANCE_REQUIRED: ${{ vars.AUTHORITATIVE_FX_ACCEPTANCE_REQUIRED }}
+          OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED: ${{ vars.OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED }}
+          SECURE_ERASURE_ACCEPTANCE_REQUIRED: ${{ vars.SECURE_ERASURE_ACCEPTANCE_REQUIRED }}
+        run: |
+          set -euo pipefail
+          : "${PRODUCTION_ACCEPTANCE_BUNDLE_B64:?Upload the signed manifest, signature, public key and evidence archive as the production environment secret}"
+          work="$RUNNER_TEMP/apexerp-production-acceptance"
+          install -d -m 700 "$work"
+          printf '%s' "$PRODUCTION_ACCEPTANCE_BUNDLE_B64" | base64 --decode | tar -xz -C "$work"
+          export PROCUREMENT_ACCEPTANCE_MANIFEST="$work/manifest.json"
+          export PROCUREMENT_ACCEPTANCE_SIGNATURE="$work/manifest.sig"
+          export PROCUREMENT_ACCEPTANCE_PUBLIC_KEY="$work/public-key.pem"
+          export PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR="$work/evidence"
+          bash scripts/procurement-deployment-gate.sh
       - name: Deploy
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}

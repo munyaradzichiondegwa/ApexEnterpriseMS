@@ -53,23 +53,104 @@ This guide covers what a person running the system needs: first-time upgrade ste
 | `controls.exceptions.review` | Independently review and close a control exception |
 | `controls.reconciliation.signoff`, `controls.bank-rec.certify`, `controls.period.certify` | Sign off reconciliations, certify bank reconciliations, certify a period |
 | `controls.evidence.manage` | Attach evidence |
+| `public-sector.procurement-files.commercial.read` | Read commercial-in-confidence procurement file register entries |
+| `public-sector.procurement-files.confidential.read` | Read confidential procurement file register entries |
+| `public-sector.procurement-files.highly-confidential.read` | Read highly confidential procurement file register entries |
+| `public-sector.procurement-retention.manage` | Record retention schedules, assess disposal eligibility and execute controlled file disposal |
+| `public-sector.procurement-legal-hold.manage` | Place and release procurement legal holds |
+| `public-sector.procurement-evidence.verify` | Verify procurement evidence and internal authority (or delegate that authority) |
 | `integrations.manage` | Configure payment integrations and requeue dead letters |
 
 The module permissions `automation.*`, `controls.*` and `integrations.*` also exist (read/write). Segregation-of-duties conflicts between these are checked when a role is created (header `X-Accept-SoD-Risk` records a justified exception).
 
+## 3A. Procurement file governance
+
+The Section 69 file register, retention, legal-hold and disposal workflow is documented in `docs/PROCUREMENT_FILE_GOVERNANCE.md`. The first-party provider codes are `APEX-EVIDENCE` for tender document storage and `APEX-EVIDENCE-AUTHORITY` for internal authority evidence. Grant the permissions above by role using least privilege; file classification is enforced by the API on every register read.
+
+The first-party authority provider verifies ApexERP users and active delegations. It is not a connection to an external statutory identity registry. External statutory identity, PRAZ/e-GP and third-party DMS integrations require their published API specifications, endpoint trust configuration and credentials. Procurement content disposal removes online database content and retains an audit tombstone; it does not erase backup/WAL copies ahead of the configured infrastructure retention schedule.
+
+## 3C. Neon Free backup and recovery boundary
+
+The Neon Free backup workflow creates a daily encrypted PostgreSQL logical dump from the direct (unpooled) Neon endpoint, uploads the encrypted archive with its SHA-256 checksum and keyed HMAC sidecar as a GitHub Actions artifact, then verifies, decrypts and restores it into an isolated PostgreSQL/PostGIS service. The HMAC check detects ciphertext modification before decryption; the checksum detects transfer/storage corruption. The archive is encrypted with OpenSSL AES-256-CBC/PBKDF2 and the passphrase is supplied only through the GitHub Actions secret `APEXERP_BACKUP_PASSPHRASE`. The direct database URI is supplied through `NEON_DIRECT_DATABASE_URL`. Neither secret is written to the repository or emitted by the backup script.
+
+This is a logical backup and restore test, not Neon WAL/PITR, and GitHub Actions artifact storage is not an independent off-site disaster-recovery vault. Artifact retention is limited by the workflow setting and GitHub account storage policy. The workflow is not considered operational until a real run against the configured database completes both backup and isolated restore. Do not treat the synthetic script test or normal application CI as proof of a production recovery drill.
+
+## 3B. Core ERP production gate and optional external integrations
+
+ApexERP's core ERP must remain usable without PRAZ/e-GP, statutory identity, qualified-signature, performance-security, third-party DMS, notification, payment-provider, authoritative FX or secure-erasure services. These integrations are optional capabilities, not prerequisites for starting the ERP or using unrelated finance, inventory, HR, sales, purchasing and internal procurement functions.
+
+Run the signed production preflight from the repository root:
+
+```bash
+bash scripts/procurement-deployment-gate.sh
+```
+
+### Always-required production controls
+
+- Production environment, HTTPS browser/API origins, strong non-placeholder JWT and separate runtime credentials.
+- PostgreSQL RLS enabled and the API running as the least-privilege non-owner role.
+- Encrypted backups and a successful isolated restore, using the recovery mechanism supported by the selected database service.
+- Explicit `PRODUCTION_DATABASE_RECOVERY_MODE`: `managed_neon` for the current Render + Vercel + Neon topology, or `self_hosted_postgres` for a PostgreSQL server operated by the deployment owner.
+- For `managed_neon`: direct/unpooled Neon backup connectivity, encryption key custody, a configured Neon Free history window (1–6 hours), and signed `neonBackupRestore` plus `neonHistoryWindow` evidence. No PostgreSQL server-side WAL or physical base-backup commands are required or supported by this profile.
+- For `self_hosted_postgres`: WAL archiving and restore commands, a physical `pg_basebackup` archive, off-host retention, and a successful isolated replay test.
+- Signed manifest, detached signature, pinned signer fingerprint, immutable production environment binding and current digest-pinned evidence.
+- Measured recovery-point age and restore duration, signed in the profile-specific acceptance controls and within positive integer `PRODUCTION_RPO_TARGET_SECONDS` and `PRODUCTION_RTO_TARGET_SECONDS`. CI fixtures are never accepted as production evidence.
+
+### Optional integration switches
+
+Every switch defaults to `false`. Leave it false until the provider is contracted, configured, contract-tested, sandbox-verified and independently accepted. A switch set to true requires its provider configuration and accepted evidence in the signed manifest.
+
+| Switch | Capability | Safe interim operation while disabled |
+|---|---|---|
+| `PRAZ_EGP_ACCEPTANCE_REQUIRED` | PRAZ / e-GP exchange | Prepare, review and export procurement packets; capture manual portal references as operator evidence. Do not claim publication or receipt. |
+| `STATUTORY_IDENTITY_ACCEPTANCE_REQUIRED` | External statutory identity / delegation | Use internal company users, permissions and controlled delegations; do not label statutory identity as externally verified. |
+| `QUALIFIED_SIGNATURE_ACCEPTANCE_REQUIRED` | Qualified signature and revocation | Keep internal approval workflow and original signature bytes/digests; signature-dependent execution remains blocked where legally required. |
+| `PERFORMANCE_SECURITY_ACCEPTANCE_REQUIRED` | Independent issuer verification | Record instrument metadata and evidence; do not mark issuer authenticity as verified or execute contracts requiring unverified security. |
+| `THIRD_PARTY_DMS_ACCEPTANCE_REQUIRED` | External DMS/object storage | Use the first-party tenant-scoped APEX-EVIDENCE repository and digest verification. |
+| `NOTIFICATION_DELIVERY_ACCEPTANCE_REQUIRED` | External notification delivery | Queue immutable outbox intents and allow controlled manual dispatch; do not infer delivery from queue acceptance. |
+| `PAYMENT_DISBURSEMENT_ACCEPTANCE_REQUIRED` | Bank/payment-provider disbursement | Use existing AP payment-run approval and export/manual bank execution with independent statement reconciliation; never mark paid from instruction creation alone. |
+| `AUTHORITATIVE_FX_ACCEPTANCE_REQUIRED` | External authoritative FX feed | Use approved manual rates with source, timestamp, maker-checker and transaction snapshot; no inferred or stale rate. |
+| `OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED` | Third-party object-lock/version retention | Continue first-party evidence storage and configured backup controls; do not claim external WORM or object-version expiry. |
+| `SECURE_ERASURE_ACCEPTANCE_REQUIRED` | Independent erasure verification | Keep logical disposal/tombstones and deny normal downloads; do not claim physical erasure from backups, WAL or replicas. |
+
+Recovery evidence is mandatory, but the required mechanism is database-profile specific. WAL retention and PITR are mandatory only for `self_hosted_postgres`. For `managed_neon`, the gate instead requires a successful live Neon logical-backup/isolated-restore run and verified history-window evidence. Neither profile may substitute synthetic CI fixtures for production evidence.
+
+### Provider configuration when enabling a capability
+
+Only populate the corresponding credentials in the deployment secret manager when its switch is enabled:
+
+- PRAZ/e-GP: `PRAZ_EGP_BASE_URL`, `PRAZ_EGP_CLIENT_ID`, `PRAZ_EGP_CLIENT_SECRET`, `PRAZ_EGP_CA_BUNDLE`.
+- Statutory identity: `STATUTORY_IDENTITY_BASE_URL`, `STATUTORY_IDENTITY_CLIENT_ID`, `STATUTORY_IDENTITY_CLIENT_SECRET`, `STATUTORY_IDENTITY_CA_BUNDLE`.
+- Qualified signatures: `QUALIFIED_SIGNATURE_TRUST_BUNDLE`, `QUALIFIED_SIGNATURE_REVOCATION_URL`.
+- Performance security: `PERFORMANCE_SECURITY_BASE_URL`, `PERFORMANCE_SECURITY_CLIENT_ID`, `PERFORMANCE_SECURITY_CLIENT_SECRET`, `PERFORMANCE_SECURITY_CA_BUNDLE`.
+- Third-party DMS: `PROCUREMENT_DMS_BASE_URL`, `PROCUREMENT_DMS_CLIENT_ID`, `PROCUREMENT_DMS_CLIENT_SECRET`, `PROCUREMENT_DMS_CA_BUNDLE`.
+- Notifications: `NOTIFICATION_PROVIDER_BASE_URL`, `NOTIFICATION_PROVIDER_CLIENT_ID`, `NOTIFICATION_PROVIDER_CLIENT_SECRET`, `NOTIFICATION_PROVIDER_CALLBACK_SECRET`.
+- Payments: `PAYMENT_DISBURSEMENT_BASE_URL`, `PAYMENT_DISBURSEMENT_CLIENT_ID`, `PAYMENT_DISBURSEMENT_CLIENT_SECRET`, `PAYMENT_DISBURSEMENT_CALLBACK_SECRET`.
+- FX: `FX_RATE_SOURCE_BASE_URL`, `FX_RATE_SOURCE_CLIENT_ID`, `FX_RATE_SOURCE_CLIENT_SECRET`, `FX_RATE_SOURCE_CA_BUNDLE`.
+- Object retention: `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, `OBJECT_STORE_ACCESS_KEY`, `OBJECT_STORE_SECRET_KEY`, `OBJECT_STORE_VERSION_EXPIRY_POLICY_ID`, `OBJECT_STORE_IMMUTABLE_RETENTION_DAYS`.
+- Secure erasure: `SECURE_ERASURE_VERIFIER_BASE_URL`, `SECURE_ERASURE_VERIFIER_CLIENT_ID`, `SECURE_ERASURE_VERIFIER_CLIENT_SECRET`, `SECURE_ERASURE_VERIFIER_CA_BUNDLE`.
+
+The production GitHub Environment must contain `PRODUCTION_ACCEPTANCE_BUNDLE_B64`, a base64-encoded gzip tar archive containing `manifest.json`, `manifest.sig`, `public-key.pem` and the `evidence/` directory. It must also contain the pinned public-key SHA-256, target environment ID, recovery target variables and the normal production runtime/backup/WAL secrets referenced by the deployment workflow. Build the archive only after the target-environment drill; synthetic CI evidence must never be uploaded as production evidence. The deployment job executes the gate after GitHub Environment approval and before creating an SSH key or contacting the production host.
+
+The signed manifest marks each disabled capability as `deferred` or `disabled`. Once enabled, its entry must be `accepted` and reference current, digest-pinned evidence. The gate rejects enabled integrations with missing credentials, trust material or acceptance evidence. The CI fixtures test this conditional logic only; they are not provider acceptance.
+
+A disabled connector must also be disabled at the application capability/business-action boundary. The deployment switch is not permission to silently bypass a statutory requirement. If a particular transaction legally or contractually requires external verification, that transaction remains pending/blocked while the rest of the ERP continues operating.
+
+The production Compose profile provisions the dedicated `apex_app` non-owner, non-superuser, `NOBYPASSRLS` API role and enables WAL archiving. Apply migrations and RLS hardening as database owner, provision the runtime role, then run the API as that role. A local restore or configured archive command is not proof of production PITR, immutable object retention or secure erasure.
+
 ## 4. Backups and recovery
 
-* **Backups:** `scripts/backup.sh` (daily via the `backup` service in `docker-compose.prod.yml`). Compressed, optionally AES-256 encrypted, checksummed, pruned after `BACKUP_RETENTION_DAYS`. **Copy backups off the machine** (`BACKUP_COPY_CMD`, for example `rclone copy {} remote:bucket`). A backup on the same disk as the database is not a backup.
-* **Prove it restores:** run `scripts/restore-test.sh` at least weekly (CI runs it too). It restores into a scratch database, verifies the checksum, confirms the ledger still balances, reports the backup's age and the restore time, and exits non-zero on any failure.
-* **Targets** (adjust to the business; the numbers below are what the default setup achieves):
-  * RPO (data you can lose): up to 24 hours with the daily backup. For less, run `backup.sh` more often or enable PostgreSQL WAL archiving for point-in-time recovery.
-  * RTO (time to be back): the restore time printed by `restore-test.sh` plus start-up; measure it at your real data size and write the figure here: ______.
-* **Recovering:** stop the API; `pg_restore --clean --if-exists --no-owner -d apexerp <backup>` (decrypt first with `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE`); start the API (it applies any newer migrations); run Audit > Control self-tests and the Reconciliation workspace.
+* **Backups:** `scripts/backup.sh` creates the logical dump and `scripts/physical-backup.sh` creates a physical PostgreSQL base backup with streamed WAL. Both run daily through `backup-loop.sh`, are encrypted with the production passphrase, checksummed, copied off-host and pruned by the configured retention hooks. The physical base backup is the base image needed for WAL replay; the logical dump remains useful for logical restore but cannot be replayed with WAL. The deployment script synchronizes the current `scripts/`, `docker-compose.yml`, `docker-compose.prod.yml` and `backend/database/production/pg_hba.conf` from the tagged release to the remote `DEPLOY_PATH` before taking pre-deployment backups. It deliberately does not overwrite the remote `.env` containing production secrets. It permits password-authenticated replication only from private Docker bridge ranges to the non-published database port. The backup service uses the existing database owner/backup identity; the API remains on the separate least-privilege runtime role.
+* **Logical restore test:** run `scripts/restore-test.sh` at least weekly (CI runs it too). It restores the logical dump into an isolated scratch database, checks its checksum, verifies ledger balance and the audit-log append-only guard, reports age/duration and cleans up the scratch database and decrypted dump.
+* **PITR drill:** configure `POSTGRES_WAL_ARCHIVE_COMMAND` and `POSTGRES_WAL_RESTORE_COMMAND` against the same trusted off-host WAL archive; both commands must use PostgreSQL's `%p` and `%f` placeholders. Configure `PHYSICAL_BACKUP_FETCH_CMD` to retrieve the encrypted physical base backup and checksum sidecar into `PHYSICAL_BACKUP_DIR`. The backup service starts independently of PostgreSQL, so the recovery tools remain available when the primary database is down. After a physical base backup exists, run `docker exec apexerp-backup bash -lc 'PITR_SOURCE_AVAILABLE=false PITR_TARGET_TIME_UTC=2026-12-08T10:00:00Z PITR_REPORT_FILE=/backups/pitr-recovery-report.json bash /scripts/pitr-restore-test.sh'` with a real target later than the selected base backup and earlier than current UTC time. Set `PITR_SOURCE_AVAILABLE=false` for a disaster-recovery drill so the script uses only the retained physical backup and off-host WAL archive; set it true only when deliberately testing the live archive-switch path. The script fetches and verifies the physical backup, decrypts and restores it into an isolated PostgreSQL instance, replays WAL to the requested target and validates restored data. It measures RPO from the declared incident boundary to the latest replayed transaction and RTO from drill initiation through promotion and recovery-data validation. It fails closed if replay exceeds the requested target or incident boundary, a data assertion fails, or either measurement exceeds its approved target. The JSON report records recovery start/incident boundary, completion time, target, replay timestamp, base-backup identity, measured RPO/RTO and restored-table count. This is an isolated recovery test; it does not switch the live production database. Do not sign `pitrRecovery` evidence until the target-environment drill succeeds and an independent reviewer approves the report.
+* **Recovery objectives:** there are no assumed production RPO/RTO defaults. The service owner must set positive integer `PRODUCTION_RPO_TARGET_SECONDS` and `PRODUCTION_RTO_TARGET_SECONDS` values reflecting business impact and available infrastructure. The signed production acceptance gate rejects any PITR report whose measured RPO or RTO exceeds those targets. The daily backup interval is not an RPO claim: continuous WAL archiving and the actual replay timestamp determine recovery-point loss. The logical `restore-test.sh` duration is not a PITR RTO measurement.
+* **Logical recovery:** stop the API; restore a logical dump with `pg_restore --clean --if-exists --no-owner -d apexerp <backup>` (decrypt first with `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE`); start the API and run Audit > Control self-tests and the Reconciliation workspace.
+* **PITR recovery:** the drill script validates a separate isolated restore and produces evidence; it does not switch the live database. For a real incident, provision an isolated replacement PostgreSQL instance, retrieve the approved physical backup and WAL archive, restore to the approved recovery target, validate application data and tenant/RLS controls, then execute the documented infrastructure failover/switchover plan. Do not overwrite the failed primary or promote the drill instance automatically.
 * Keep the **backup passphrase and database password in a password manager or secrets vault, not on the server**.
 
-## 5. Row-level security (optional hardening)
+## 5. Row-level security (mandatory in production; optional for development)
 
-The API already filters every query by company. Row-level security makes **PostgreSQL itself** refuse other companies' rows even if code forgot a filter. To enable:
+The production Compose profile forces RLS on and connects the API as the dedicated non-owner `apex_app` role. The API already filters every query by company. Row-level security makes **PostgreSQL itself** refuse other companies' rows even if code forgot a filter. To enable:
 
 1. Take a backup. Deploy this version with `Security__RowLevelSecurity__Enabled=true` (`RLS_ENABLED=true`).
 2. Run `psql -d apexerp -f backend/database/hardening/002_row_level_security.sql` as the table owner. (Undo: `002_row_level_security_disable.sql`.)
@@ -109,3 +190,103 @@ Logs go to the container's standard output (rotated by `docker-compose.prod.yml`
 * **Provider-specific payment formats.** The webhook pipeline (signature check, idempotency, receipt posting, retry, dead letters, reconciliation) is built around a signed-JSON envelope. If EcoCash, OneMoney, PayNow, ZimSwitch or a bank sends a different format or signature scheme, add one `IPaymentProviderAdapter` class for it once you have their specification and sandbox credentials. Initiating payments (outbound) needs the providers' APIs as well.
 * **Statutory rates and loss rates.** The product does not decide these for you. Enter NSSA/AIDS-levy rates (with the notice they come from) under Governance > Statutory rates, and the credit-loss matrix from your own history under Receivables controls. The figures shown on screen are examples only.
 * **Hosting.** `docker-compose.prod.yml` and `.github/workflows/deploy.yml` assume a Docker host reachable by SSH and GitHub Environments named `staging` and `production` (add required reviewers to `production`). Offsite backup storage, TLS and DNS are yours to provide.
+
+
+### Signed acceptance manifest v2 — evidence bundle requirements
+
+The production preflight now requires manifest schema version 2. In addition to the detached signature and pinned signer fingerprint, set:
+
+- `PRODUCTION_ENVIRONMENT_ID`: immutable identifier for the exact production target (for example, the hosting account/project/environment ID, not a display label).
+- `PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR`: read-only directory containing the evidence files referenced by the signed manifest.
+
+Each mandatory control, including `walRetention` and `pitrRecovery`, must include `status`, `evidenceReference`, `evidenceFile` (relative path inside the evidence directory), `evidenceSha256` (SHA-256 of the exact file bytes), `verifiedAtUtc`, `expiresAtUtc`, `verificationMethod` and `testRunReference`. For `pitrRecovery`, the signed control must additionally include `drillCompletedAtUtc`, `measuredRpoSeconds` and `measuredRtoSeconds`; the measurements must not exceed `PRODUCTION_RPO_TARGET_SECONDS` and `PRODUCTION_RTO_TARGET_SECONDS`. The production deploy workflow supplies the signed bundle to the gate after the GitHub production-environment approval and before SSH deployment. Once the gate passes, `scripts/deploy.sh` takes both a logical dump and a physical base backup; either backup failing is now a hard stop before the production image is changed. The gate rejects missing or path-escaping files, digest mismatches, malformed/future timestamps, expired evidence, evidence that outlives the manifest, recovery metrics outside target, and a manifest bound to a different production environment. The manifest approval and each evidence validity window must be current at gate execution.
+
+Generate the manifest and detached signature only after the independent acceptance reviewer has checked the evidence bundle. Keep the evidence directory read-only for the release operator; any evidence-byte change requires a new digest, manifest signature and approval. CI uses synthetic fixtures solely to test the verifier. A passing CI fixture is not production acceptance, provider connectivity, a PITR drill or secure-erasure certification.
+
+
+## WAL archive freshness monitoring
+
+The production backup service runs `scripts/wal-archive-health.sh` every `WAL_MONITOR_INTERVAL_SECONDS` (default 60 seconds) through `scripts/backup-loop.sh`, independently of its daily logical/physical backup schedule. The same probe can also be run manually. It checks PostgreSQL `archive_mode`, configured `archive_command`, the age of `pg_stat_archiver.last_archived_time`, and the archiver's cumulative `failed_count`. It exits non-zero on disabled/misconfigured archiving, a stale or future-dated archive timestamp, invalid settings, or failures above the configured threshold. It can write a machine-readable report with `WAL_ARCHIVE_HEALTH_REPORT`.
+
+Configure `WAL_ARCHIVE_MAX_AGE_SECONDS` (default 300) and `WAL_ARCHIVE_MAX_FAILURES` (default 0) to match the database's WAL generation rate and approved operational policy. Alert on every non-zero exit; investigate archive destination permissions, capacity, credentials and network errors before resetting PostgreSQL archiver statistics. A healthy probe proves recent archive activity only: it does not prove off-host retention, immutable storage, successful PITR, or production RPO/RTO. Keep those as separate signed acceptance controls.
+
+
+The backup service writes a `[wal-monitor] PASS` line on healthy checks and an `[backup-loop] ALERT` line on a failed check. Forward these container logs to the production alerting system and alert on every `ALERT` or `FAIL` line. The loop continues monitoring after a failed probe; it does not silently mark the production acceptance control as passed.
+
+
+The scheduler persists the last attempted UTC backup date in `BACKUP_LAST_RUN_FILE` (default `/backups/.last-backup-day`, on the persistent backup volume). This prevents a backup-container restart after the scheduled time from launching a second full backup set on the same UTC day. If the marker cannot be persisted, the scheduler logs an alert and does not start the scheduled backup pair.
+
+
+## Operational alert delivery
+
+The backup service sends critical notifications for failed WAL archive checks, logical backup failures, physical base-backup failures and inability to persist the daily schedule marker. Configure `OPS_ALERT_WEBHOOK_URL` as an HTTPS endpoint in the production secret store; optionally set `OPS_ALERT_WEBHOOK_TOKEN` for bearer authentication. The webhook receives JSON containing service, severity, message and UTC occurrence time. The endpoint, token and response body are never written to logs. Delivery failures are logged locally as `[ops-alert] FAIL`; the monitoring platform must also alert on those failures. CI tests the request contract with a mock HTTP client; it does not prove the production receiver accepted a message.
+
+
+## 9. Managed Neon Free database backups (Render + Vercel deployment)
+
+The current hosted topology is Vercel frontend + Render API + Neon PostgreSQL. The self-hosted `docker-compose.prod.yml` WAL-archiving and physical-base-backup configuration applies only when PostgreSQL is operated on a host you control. Do not apply those PostgreSQL server settings to Neon: Neon manages the database server and does not expose its WAL archive commands or physical base-backup interface to this application.
+
+A Free-plan recovery path is provided by `.github/workflows/neon-free-backup.yml`:
+
+- Daily scheduled execution at 02:15 UTC, with manual workflow dispatch.
+- Direct/unpooled Neon connection for `pg_dump`. The workflow rejects a hostname containing `-pooler`.
+- Custom-format logical dump, structural archive validation, AES-256-CBC encryption using PBKDF2, SHA-256 sidecar and GitHub Actions artifact storage for 30 days.
+- A separate job downloads the encrypted artifact, verifies its SHA-256 checksum and keyed HMAC, decrypts it and restores it into an isolated PostGIS/PostgreSQL service. It never connects to or modifies the production database during restore. Restore acceptance additionally checks that EF Core migration history exists, tenant RLS policies are present, PostGIS is installed, and the seven core organisation, identity, ledger and procurement tables are restored.
+- On successful restore, the workflow emits a JSON evidence report containing the backup timestamp, measured backup age at restore start (RPO estimate), measured restore-and-validation duration (RTO), restored table count, workflow URL and uploaded backup artifact digest. This report is evidence input; it must still be independently reviewed and included in the signed production manifest.
+- The CI workflow separately tests the backup script's endpoint validation, encryption/decryption, checksum and HMAC tamper detection.
+
+### One-time secret configuration
+
+In the repository's GitHub Actions secrets, configure:
+
+| Secret | Value |
+|---|---|
+| `NEON_DIRECT_DATABASE_URL` | Neon connection URI using the direct hostname (remove `-pooler` from the pooled hostname shown in the Neon connection details), port 5432, database and role, with SSL required. Use the existing authorised password; this workflow does not require changing or rotating it. Store the URI only as a GitHub Actions secret and never commit or log it. |
+| `APEXERP_BACKUP_PASSPHRASE` | A unique randomly generated passphrase of at least 24 characters. Keep a separately secured recovery copy; losing it makes encrypted backups unusable. |
+
+Never commit either value or paste the replacement database password into a chat or issue. The direct Neon URI must be tested by the workflow; do not substitute the pooled Render application URI.
+
+### Neon Free history setting and recovery boundaries
+
+Set the Neon project's history window to the maximum available on the Free plan (up to 6 hours). A history window of 0 hours disables instant restore and Time Travel. Do not select a paid plan.
+
+This approach provides logical backups, not continuous WAL archiving or a physical PITR base backup. The independent backup schedule is daily, so the measured backup-age RPO can approach 24 hours immediately before the next successful run. Neon's configured history window is a separate short-term managed recovery feature; the gate requires evidence that the window is configured but does not pretend the logical restore test itself proves a Neon point-in-time restore. The owner-approved RPO target must reflect this daily schedule; do not silently set a 24-hour RPO if the business cannot tolerate it.
+
+GitHub Actions artifacts are retained for 30 days and consume the repository's artifact-storage allowance. Monitor artifact upload failures and storage usage. A green script unit test does not prove that the real Neon backup succeeded. Production recovery acceptance requires a completed workflow run using the real production database, a successful isolated restore from that run's artifact, retained run/artifact identifiers, and measured elapsed recovery time. Record the actual backup timestamp and incident boundary to calculate RPO; measure RTO from restore initiation through application-level data validation.
+
+The workflow is intentionally fail-closed when secrets are missing, the URI is pooled, encryption fails, the artifact is absent, its checksum/HMAC fails, or restore fails. It does not trigger a production deployment or alter the production database. It runs on pushes to `main`, on the daily schedule, or by manual dispatch, and both jobs are restricted to `refs/heads/main`; a feature-branch workflow cannot receive the production database credential or backup passphrase. The first main-branch run is the required live production backup-and-isolated-restore drill; its evidence artifact must be retained and independently reviewed before it is used in a signed acceptance bundle.
+
+### Managed-host deployment gate
+
+For the Render + Vercel + Neon topology, set `PRODUCTION_DATABASE_RECOVERY_MODE=managed_neon`. The signed release evidence must include `neonBackupRestore` (actual workflow URL, backup artifact SHA-256 digest, backup completion time, successful isolated restore, measured RPO/RTO and independent reviewer) and `neonHistoryWindow` (evidence of the actual Free-plan history setting, 1–6 hours). The gate validates both controls and does not require self-hosted WAL commands. It also checks the recorded restore-start/restore-completion timestamps against the reported RPO/RTO, and rechecks the backup's current age at deployment against the approved RPO target; a once-valid drill cannot authorise deployment from a now-stale backup. The dedicated `.github/workflows/deploy-managed-host.yml` workflow runs only for `main` or a versioned `v*` release tag; it waits for the GitHub `production` Environment approval, verifies the signed bundle, triggers the Render and Vercel deployment hooks, and checks both HTTPS health endpoints. A workflow file referencing `environment: production` does not itself create required reviewers: repository administrators must configure and verify the Environment protection rule. The merge does not invoke this workflow. Configure `RENDER_DEPLOY_HOOK_URL`, `VERCEL_DEPLOY_HOOK_URL`, `API_HEALTH_URL` and `FRONTEND_HEALTH_URL` as production Environment secrets. Render's existing runtime database configuration is not overwritten; the existing Neon credential is reused unchanged.
+
+The separate `.github/workflows/deploy.yml` remains the self-hosted Compose deployment path and explicitly selects `self_hosted_postgres`. Do not use it for the managed Render/Vercel/Neon topology.
+
+**Important release-order control:** disable automatic Git-push deployments from `main` in both Render and Vercel before merging a release that is intended to pass through the signed production gate. Leave deployments enabled only through the approved deploy hooks. Otherwise a provider-side automatic deployment could begin immediately on the GitHub merge and bypass the GitHub Environment approval and acceptance workflow. Re-enable automatic deployment only if the organisation deliberately accepts that bypass.
+
+For the managed-host workflow, configure these additional **production Environment** secrets without changing the existing Render database credential:
+
+| Secret | Purpose |
+|---|---|
+| `JWT_SECRET` | Existing production JWT signing secret (at least 48 characters; never printed by the workflow) |
+| `FRONTEND_ORIGIN` | Exact HTTPS Vercel application origin |
+| `NEXT_PUBLIC_API_URL` | HTTPS Render API origin |
+| `PRODUCTION_ENVIRONMENT_ID` | Stable identifier for this production deployment |
+| `PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256` | Pinned SHA-256 fingerprint for the acceptance-signing public key |
+| `PRODUCTION_ACCEPTANCE_BUNDLE_B64` | Signed manifest, public key and digest-pinned evidence archive |
+| `RENDER_DEPLOY_HOOK_URL` | Render service deploy hook for the production API |
+| `VERCEL_DEPLOY_HOOK_URL` | Vercel production deploy hook for the frontend |
+| `API_HEALTH_URL` | HTTPS API readiness/health endpoint |
+| `FRONTEND_HEALTH_URL` | HTTPS frontend health endpoint |
+
+Set these production Environment variables:
+
+| Variable | Requirement |
+|---|---|
+| `NEON_HISTORY_WINDOW_HOURS` | `6`, matching the configured Neon Free history window |
+| `PRODUCTION_RPO_TARGET_SECONDS` | Owner-approved positive integer; must account for the daily independent-backup interval and Neon history limits |
+| `PRODUCTION_RTO_TARGET_SECONDS` | Owner-approved positive integer |
+| Optional integration switches | Explicit `false` unless the corresponding external provider has been independently accepted |
+
+The GitHub `production` Environment must have required reviewers enabled. Keep the Render runtime `DATABASE_URL` in Render's existing secret configuration; this workflow does not read, replace or rotate it. The deploy hooks must be configured to deploy the intended production branch. A successful hook request is not deployment proof; both health checks must pass before the workflow succeeds.
+

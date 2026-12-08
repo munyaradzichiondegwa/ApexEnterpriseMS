@@ -3,7 +3,12 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
+
 import { downloadCsv } from "@/lib/exports";
+import { buildLifecycleActionRequest, getLifecycleActionSourceEventType, procurementLifecycleActions, type ProcurementLifecycleActionKey } from "@/lib/procurement-lifecycle";
+
+
+
 
 export default function PublicSectorPage() {
   const [tab, setTab] = useState<"funds" | "tenders" | "assets" | "ipsas24">("funds");
@@ -51,7 +56,7 @@ export default function PublicSectorPage() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [newFund, setNewFund] = useState({ code: "", name: "", level: "Vote", financialYear: year, appropriationAmount: 0, carriedForward: 0 });
-  const [newTender, setNewTender] = useState({ title: "", specifications: "", submissionDeadline: "", gazettePublicationDate: "", procurementScope: "NationalOnly", openingDateTime: "", openingLocation: "", biddingDocumentsOpeningClauseReference: "" });
+  const [newTender, setNewTender] = useState({ title: "", specifications: "", submissionDeadline: "", gazettePublicationDate: "", procurementScope: "NationalOnly", openingDateTime: "", openingLocation: "", biddingDocumentsOpeningClauseReference: "", procurementCategory: "Goods", estimatedPrice: "0", estimateCurrency: "USD", estimateToUsdRate: "1", estimateNetOfTaxesAndDuties: true, estimateIncludesOptionsAndRenewals: true, estimateIncludesAllLots: true, estimateNoThresholdAvoidanceAttested: false, estimateBasisEvidenceReference: "", fxRateSourceReference: "", fxRateEffectiveDate: "" });
   const [openingTender, setOpeningTender] = useState<any | null>(null);
   const [openingPreparation, setOpeningPreparation] = useState<any | null>(null);
   const [openingForm, setOpeningForm] = useState({
@@ -63,6 +68,28 @@ export default function PublicSectorPage() {
   });
   const [procurementCalendars, setProcurementCalendars] = useState<any[]>([]);
   const [calendarDraft, setCalendarDraft] = useState({ year: year + 1, version: 1, sourceReference: "", sourceUrl: "", holidaysJson: "[]", completenessAttested: false });
+  const [selectedLifecycleTenderId, setSelectedLifecycleTenderId] = useState("");
+  const [lifecycleEvents, setLifecycleEvents] = useState<any[]>([]);
+  const [standstillStatus, setStandstillStatus] = useState<any | null>(null);
+  const [publicationStatus, setPublicationStatus] = useState<any | null>(null);
+  const [paymentMilestones, setPaymentMilestones] = useState<any[]>([]);
+  const [milestoneAction, setMilestoneAction] = useState<"propose" | "review" | "certify">("propose");
+  const [milestoneRequestJson, setMilestoneRequestJson] = useState(JSON.stringify({
+    contractBasisEventId: "",
+    acceptedLinkProposalEventId: "",
+    milestoneReference: "",
+    description: "",
+    amount: 0,
+    currency: "USD",
+    dueDate: "",
+    idempotencyKey: "",
+  }, null, 2));
+  const [milestoneSubmitting, setMilestoneSubmitting] = useState(false);
+  const [lifecycleLoading, setLifecycleLoading] = useState(false);
+  const [selectedLifecycleEventId, setSelectedLifecycleEventId] = useState("");
+  const [lifecycleAction, setLifecycleAction] = useState<ProcurementLifecycleActionKey>("proposedAward");
+  const [lifecycleActionJson, setLifecycleActionJson] = useState(JSON.stringify(procurementLifecycleActions.proposedAward.template, null, 2));
+  const [lifecycleSubmitting, setLifecycleSubmitting] = useState(false);
 
   function load() {
     api.get(`/public-sector/fund-centres?year=${year}`).then((r) => setFundCentres(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -73,6 +100,73 @@ export default function PublicSectorPage() {
     api.get("/public-sector/asset-verification/batches").then((r) => setBatches(r.data)).catch(() => {});
   }
   useEffect(load, []);
+
+  async function loadProcurementLifecycle(tenderId: string) {
+    if (!tenderId) return;
+    setLifecycleLoading(true);
+    setError(null);
+    try {
+      const [eventsResult, standstillResult, publicationResult, milestonesResult] = await Promise.allSettled([
+        api.get(`/public-sector/tenders/${tenderId}/procurement-lifecycle`),
+        api.get(`/public-sector/tenders/${tenderId}/standstill-status`),
+        api.get(`/public-sector/tenders/${tenderId}/award-publication-status`),
+        api.get(`/public-sector/tenders/${tenderId}/contracts/payment-milestones`),
+      ]);
+      setLifecycleEvents(eventsResult.status === "fulfilled" ? eventsResult.value.data : []);
+      setStandstillStatus(standstillResult.status === "fulfilled" ? standstillResult.value.data : null);
+      setPublicationStatus(publicationResult.status === "fulfilled" ? publicationResult.value.data : null);
+      setPaymentMilestones(milestonesResult.status === "fulfilled" ? milestonesResult.value.data : []);
+      const failures = [eventsResult, standstillResult, publicationResult, milestonesResult]
+        .filter((result) => result.status === "rejected") as PromiseRejectedResult[];
+      if (failures.length === 3) {
+        setError("The lifecycle register could not be loaded. Confirm that the tender is awarded and that you have procurement-award access.");
+      }
+    } finally {
+      setLifecycleLoading(false);
+    }
+  }
+
+  async function submitProcurementLifecycleAction(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedLifecycleTenderId) return;
+    setError(null);
+    setMsg(null);
+    setLifecycleSubmitting(true);
+    try {
+      const action = procurementLifecycleActions[lifecycleAction];
+      const request = buildLifecycleActionRequest(lifecycleAction, lifecycleActionJson, selectedLifecycleEventId, crypto.randomUUID());
+      // Persist the generated key in the editor before sending, so a timeout/network failure can be retried safely.
+      setLifecycleActionJson(JSON.stringify(request.payload, null, 2));
+      await api.post(`/public-sector/tenders/${selectedLifecycleTenderId}/${request.endpoint}`, request.payload);
+      setMsg(`${action.label} recorded. The idempotency key has been retained for a safe retry.`);
+      await loadProcurementLifecycle(selectedLifecycleTenderId);
+    } catch (err) {
+      setError(err instanceof SyntaxError ? "The lifecycle request is not valid JSON. Correct it and try again." : extractErrorMessage(err));
+    } finally {
+      setLifecycleSubmitting(false);
+    }
+  }
+
+  async function submitPaymentMilestone(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedLifecycleTenderId) return;
+    setError(null);
+    setMsg(null);
+    setMilestoneSubmitting(true);
+    try {
+      const payload = JSON.parse(milestoneRequestJson);
+      if (!payload.idempotencyKey) payload.idempotencyKey = crypto.randomUUID();
+      setMilestoneRequestJson(JSON.stringify(payload, null, 2));
+      const endpoint = milestoneAction === "propose" ? "propose" : milestoneAction;
+      await api.post(`/public-sector/tenders/${selectedLifecycleTenderId}/contracts/payment-milestones/${endpoint}`, payload);
+      setMsg(`Payment milestone ${milestoneAction === "propose" ? "proposed" : milestoneAction === "review" ? "reviewed" : "certified"}. The idempotency key has been retained.`);
+      await loadProcurementLifecycle(selectedLifecycleTenderId);
+    } catch (err) {
+      setError(err instanceof SyntaxError ? "The payment milestone request is not valid JSON." : extractErrorMessage(err));
+    } finally {
+      setMilestoneSubmitting(false);
+    }
+  }
 
   async function createFund(e: React.FormEvent) {
     e.preventDefault();
@@ -628,6 +722,10 @@ export default function PublicSectorPage() {
       await api.post("/public-sector/tenders", {
         ...newTender,
         submissionDeadline: newTender.submissionDeadline,
+        estimatedPrice: Number(newTender.estimatedPrice),
+        estimateToUsdRate: Number(newTender.estimateToUsdRate),
+        fxRateSourceReference: newTender.estimateCurrency.toUpperCase() === "USD" ? null : newTender.fxRateSourceReference,
+        fxRateEffectiveDate: newTender.estimateCurrency.toUpperCase() === "USD" ? null : newTender.fxRateEffectiveDate || null,
       });
       setMsg("Tender notice created.");
       load();
@@ -833,6 +931,199 @@ export default function PublicSectorPage() {
             </div>
             <p className="text-xs text-slate-500">No calendar is automatically assumed for 2027 or later. Add the complete dates from the relevant Government Gazette and statutory instruments, with their source references, then obtain independent approval. If a deadline crosses into a year without an approved calendar, creation is blocked.</p>
           </section>
+          <section className="card space-y-4">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div>
+                <h2 className="font-semibold">Procurement lifecycle register</h2>
+                <p className="text-xs text-slate-500">Review immutable award, standstill, contract and publication events for an awarded tender. This panel reads the evidence register; it does not certify statutory compliance.</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  className="input min-w-64"
+                  aria-label="Select awarded tender for lifecycle review"
+                  value={selectedLifecycleTenderId}
+                  onChange={(e) => {
+                    const tenderId = e.target.value;
+                    setSelectedLifecycleTenderId(tenderId);
+                    setLifecycleEvents([]);
+                    setStandstillStatus(null);
+                    setPublicationStatus(null);
+                    if (tenderId) void loadProcurementLifecycle(tenderId);
+                  }}
+                >
+                  <option value="">Select an awarded tender</option>
+                  {tenders.filter((t: any) => t.status === "Awarded").map((t: any) => (
+                    <option key={t.id} value={t.id}>{t.tenderNo} — {t.title}</option>
+                  ))}
+                </select>
+                <button type="button" className="btn-secondary" disabled={!selectedLifecycleTenderId || lifecycleLoading}
+                  onClick={() => void loadProcurementLifecycle(selectedLifecycleTenderId)}>
+                  {lifecycleLoading ? "Refreshing…" : "Refresh"}
+                </button>
+              </div>
+            </div>
+            {selectedLifecycleTenderId && (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="rounded-lg border p-3 space-y-1">
+                    <h3 className="text-sm font-medium">Standstill assessment</h3>
+                    {standstillStatus ? (
+                      <>
+                        <p className="text-sm">Minimum expiry: <strong>{standstillStatus.minimumExpiryDate ?? "—"}</strong></p>
+                        <p className="text-sm">Effective expiry: <strong>{standstillStatus.effectiveExpiryDate ?? "—"}</strong></p>
+                        <p className="text-sm">Status: <strong>{standstillStatus.isExpired ? "Expired" : "Active / unresolved"}</strong></p>
+                        {(standstillStatus.blockers ?? []).length > 0 && <ul className="list-disc pl-5 text-xs text-amber-700">{standstillStatus.blockers.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul>}
+                      </>
+                    ) : <p className="text-xs text-slate-500">No standstill assessment is available. The proposed-award notice may not yet have been recorded.</p>}
+                  </div>
+                  <div className="rounded-lg border p-3 space-y-1">
+                    <h3 className="text-sm font-medium">Section 68 award publication</h3>
+                    {publicationStatus ? (
+                      <>
+                        <p className="text-sm">Award date: <strong>{publicationStatus.awardDateZimbabwe ?? "—"}</strong></p>
+                        <p className="text-sm">Publication due: <strong>{publicationStatus.publicationDueDate ?? "—"}</strong></p>
+                        <p className="text-sm">Evidence: <strong>{publicationStatus.isComplete ? "Independently accepted" : publicationStatus.isLate ? "Recorded late" : publicationStatus.isOverdue ? "Overdue" : "Incomplete / awaiting review"}</strong></p>
+                        {(publicationStatus.blockers ?? []).length > 0 && <ul className="list-disc pl-5 text-xs text-amber-700">{publicationStatus.blockers.map((item: string, index: number) => <li key={index}>{item}</li>)}</ul>}
+                      </>
+                    ) : <p className="text-xs text-slate-500">No award-publication assessment is available for this tender.</p>}
+                  </div>
+                </div>
+                       <section className="rounded-lg border p-4 space-y-3">
+                  <div>
+                    <h3 className="font-semibold">Contract payment milestones</h3>
+                    <p className="text-xs text-slate-500">Milestones are capped by the executed contract and linked approved PO. Review and AP certification are separate controlled actions. Certification does not release payment.</p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="table-base">
+                      <thead><tr><th>Milestone</th><th>Due</th><th>Amount</th><th>Status</th><th>AP invoice</th></tr></thead>
+                      <tbody>
+                        {paymentMilestones.map((milestone: any) => (
+                          <tr key={milestone.proposalEventId}>
+                            <td><strong>{milestone.milestoneReference}</strong><div className="text-xs text-slate-500">{milestone.description}</div></td>
+                            <td>{milestone.dueDate}</td>
+                            <td>{milestone.amount?.toLocaleString?.() ?? milestone.amount} {milestone.currency}</td>
+                            <td>{milestone.status}</td>
+                            <td className="font-mono text-xs">{milestone.apInvoiceIds?.length ? milestone.apInvoiceIds.join(", ") : "—"}</td>
+                          </tr>
+                        ))}
+                        {paymentMilestones.length === 0 && <tr><td colSpan={5} className="text-sm text-slate-500">No payment milestones recorded for this tender.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                  <form onSubmit={submitPaymentMilestone} className="space-y-3 border-t pt-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <label className="label" htmlFor="payment-milestone-action">Milestone action</label>
+                        <select id="payment-milestone-action" className="input" value={milestoneAction}
+                          onChange={(e) => {
+                            const next = e.target.value as "propose" | "review" | "certify";
+                            setMilestoneAction(next);
+                            setMilestoneRequestJson(JSON.stringify(next === "propose" ? {
+                              contractBasisEventId: "",
+                              acceptedLinkProposalEventId: "",
+                              milestoneReference: "",
+                              description: "",
+                              amount: 0,
+                              currency: "USD",
+                              dueDate: "",
+                              idempotencyKey: "",
+                            } : next === "review" ? {
+                              proposalEventId: "",
+                              accepted: true,
+                              reviewReason: "",
+                              reviewerAuthorityEvidenceReference: "",
+                              idempotencyKey: "",
+                            } : {
+                              proposalEventId: "",
+                              apInvoiceId: "",
+                              certificationEvidenceReference: "",
+                              idempotencyKey: "",
+                            }, null, 2));
+                          }}>
+                          <option value="propose">Propose milestone</option>
+                          <option value="review">Review milestone</option>
+                          <option value="certify">Certify AP invoice</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="label" htmlFor="payment-milestone-json">Milestone request fields (JSON)</label>
+                      <textarea id="payment-milestone-json" className="input min-h-40 font-mono text-xs" rows={8}
+                        spellCheck={false} value={milestoneRequestJson}
+                        onChange={(e) => setMilestoneRequestJson(e.target.value)} />
+                      <p className="text-xs text-slate-500">Use event IDs from the immutable history. The authenticated user is recorded as the actor; do not reuse a preparer as reviewer or certifier.</p>
+                    </div>
+                    <button type="submit" className="btn-primary" disabled={milestoneSubmitting || lifecycleLoading || !selectedLifecycleTenderId}>
+                      {milestoneSubmitting ? "Submitting…" : "Submit milestone action"}
+                    </button>
+                  </form>
+                </section>
+                <form onSubmit={submitProcurementLifecycleAction} className="rounded-lg border p-4 space-y-3">
+                  <div>
+                    <h3 className="font-semibold">Record a procurement lifecycle action</h3>
+                    <p className="text-xs text-slate-500">Uses the existing permission-protected API. The acting user comes from the authenticated session; it cannot be entered here. Maker-checker, sequence, standstill and challenge controls remain enforced server-side.</p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="label" htmlFor="procurement-lifecycle-action">Lifecycle action</label>
+                      <select id="procurement-lifecycle-action" className="input" value={lifecycleAction}
+                        onChange={(e) => {
+                          const next = e.target.value as keyof typeof procurementLifecycleActions;
+                          setLifecycleAction(next);
+                          setLifecycleActionJson(JSON.stringify(procurementLifecycleActions[next].template, null, 2));
+                          setSelectedLifecycleEventId("");
+                        }}>
+                        {Object.entries(procurementLifecycleActions).map(([key, action]) => <option key={key} value={key}>{action.label}</option>)}
+                      </select>
+                    </div>
+                    {procurementLifecycleActions[lifecycleAction].eventIdField && (
+                      <div>
+                        <label className="label" htmlFor="procurement-lifecycle-event">Related lifecycle event</label>
+                        <select id="procurement-lifecycle-event" className="input" required value={selectedLifecycleEventId} onChange={(e) => setSelectedLifecycleEventId(e.target.value)}>
+                          <option value="">Select the source event</option>
+                          {lifecycleEvents.filter((event: any) => event.eventType === getLifecycleActionSourceEventType(lifecycleAction))
+                            .map((event: any) => <option key={event.id} value={event.id}>#{event.sequence} — {event.eventType} — {event.id}</option>)}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500">{procurementLifecycleActions[lifecycleAction].description}</p>
+                  <div>
+                    <label className="label" htmlFor="procurement-lifecycle-json">Request fields (JSON)</label>
+                    <textarea id="procurement-lifecycle-json" className="input min-h-52 font-mono text-xs" rows={10} spellCheck={false}
+                      value={lifecycleActionJson} onChange={(e) => setLifecycleActionJson(e.target.value)} />
+                    <p className="text-xs text-slate-500">An idempotencyKey is generated automatically and retained in the request after submission. UUIDs must be valid; timestamps must be ISO-8601 UTC; document digests must be SHA-256. Check all values before submitting.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="submit" className="btn-primary" disabled={lifecycleSubmitting || lifecycleLoading || !selectedLifecycleTenderId}>
+                      {lifecycleSubmitting ? "Submitting…" : "Submit lifecycle action"}
+                    </button>
+                    <button type="button" className="btn-secondary" disabled={lifecycleSubmitting}
+                      onClick={() => setLifecycleActionJson(JSON.stringify(procurementLifecycleActions[lifecycleAction].template, null, 2))}>Reset example</button>
+                  </div>
+                </form>
+                <div className="overflow-x-auto">
+                  <h3 className="font-medium text-sm mb-2">Immutable event history ({lifecycleEvents.length})</h3>
+                  <table className="table-base">
+                    <thead><tr><th>Sequence</th><th>Event</th><th>Recorded (UTC)</th><th>Actor</th><th>Hash</th></tr></thead>
+                    <tbody>
+                      {lifecycleEvents.map((event: any) => (
+                        <tr key={event.id}>
+                          <td className="font-mono">{event.sequence}</td>
+                          <td>{event.eventType}</td>
+                          <td className="whitespace-nowrap">{event.eventAtUtc ? new Date(event.eventAtUtc).toLocaleString() : "—"}</td>
+                          <td className="font-mono text-xs">{event.actorId}</td>
+                          <td className="font-mono text-xs" title={event.eventHash}>{event.eventHash ? `${event.eventHash.slice(0, 12)}…` : "—"}</td>
+                        </tr>
+                      ))}
+                      {lifecycleEvents.length === 0 && <tr><td colSpan={5} className="text-sm text-slate-500">No lifecycle events were returned.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-xs text-slate-500">Evidence references are recorded as submitted by authorised users. Manual references are not independent confirmation from PRAZ/e-GP, banks, notification providers or electronic-signature services. Statutory interpretation remains subject to written legal/PRAZ validation.</p>
+              </>
+            )}
+          </section>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 card overflow-x-auto">
               <table className="table-base">
@@ -853,6 +1144,21 @@ export default function PublicSectorPage() {
               <div><label className="label">Public opening date and time (Zimbabwe time, UTC+02:00)</label><input className="input" type="datetime-local" required value={newTender.openingDateTime} onChange={(e) => setNewTender({ ...newTender, openingDateTime: e.target.value })} /></div>
               <div><label className="label">Public opening venue</label><input className="input" required value={newTender.openingLocation} onChange={(e) => setNewTender({ ...newTender, openingLocation: e.target.value })} /></div>
               <div><label className="label">Bidding-document opening clause reference</label><input className="input" required value={newTender.biddingDocumentsOpeningClauseReference} onChange={(e) => setNewTender({ ...newTender, biddingDocumentsOpeningClauseReference: e.target.value })} /></div>
+              <div><label className="label">Procurement category</label><select className="input" required value={newTender.procurementCategory} onChange={(e) => setNewTender({ ...newTender, procurementCategory: e.target.value })}><option value="Goods">Goods</option><option value="ConstructionWorks">Construction works</option><option value="ConsultancyServices">Consultancy services</option><option value="NonConsultancyServices">Non-consultancy services</option></select></div>
+              <div className="grid grid-cols-2 gap-2">
+                <div><label className="label">Estimated total (net of taxes/duties)</label><input className="input" type="number" min="0.01" step="0.01" required value={newTender.estimatedPrice} onChange={(e) => setNewTender({ ...newTender, estimatedPrice: e.target.value })} /></div>
+                <div><label className="label">Estimate currency</label><input className="input" maxLength={3} required value={newTender.estimateCurrency} onChange={(e) => setNewTender({ ...newTender, estimateCurrency: e.target.value.toUpperCase() })} /></div>
+              </div>
+              <div><label className="label">USD per one estimate-currency unit</label><input className="input" type="number" min="0.00000001" step="0.00000001" required value={newTender.estimateToUsdRate} onChange={(e) => setNewTender({ ...newTender, estimateToUsdRate: e.target.value })} /></div>
+              {newTender.estimateCurrency.toUpperCase() !== "USD" && <div className="grid grid-cols-2 gap-2">
+                <div><label className="label">FX source evidence reference</label><input className="input" required value={newTender.fxRateSourceReference} onChange={(e) => setNewTender({ ...newTender, fxRateSourceReference: e.target.value })} /></div>
+                <div><label className="label">FX rate effective date</label><input className="input" type="date" required value={newTender.fxRateEffectiveDate} onChange={(e) => setNewTender({ ...newTender, fxRateEffectiveDate: e.target.value })} /></div>
+              </div>}
+              <div><label className="label">Estimate basis evidence reference</label><input className="input" required value={newTender.estimateBasisEvidenceReference} onChange={(e) => setNewTender({ ...newTender, estimateBasisEvidenceReference: e.target.value })} /></div>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newTender.estimateNetOfTaxesAndDuties} onChange={(e) => setNewTender({ ...newTender, estimateNetOfTaxesAndDuties: e.target.checked })} /> Estimate excludes taxes and duties</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newTender.estimateIncludesOptionsAndRenewals} onChange={(e) => setNewTender({ ...newTender, estimateIncludesOptionsAndRenewals: e.target.checked })} /> Estimate includes all options and renewals</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newTender.estimateIncludesAllLots} onChange={(e) => setNewTender({ ...newTender, estimateIncludesAllLots: e.target.checked })} /> Estimate includes all lots in this procurement</label>
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newTender.estimateNoThresholdAvoidanceAttested} onChange={(e) => setNewTender({ ...newTender, estimateNoThresholdAvoidanceAttested: e.target.checked })} /> I attest that the estimate is not divided or understated to avoid a statutory threshold</label>
               <button className="btn-primary w-full">Publish Tender</button>
               <p className="text-xs text-slate-500">The server calculates the minimum closing date from the Gazette publication date and approved calendar versions. Weekends and gazetted public holidays are excluded; a missing future-year calendar blocks creation.</p>
             </form>

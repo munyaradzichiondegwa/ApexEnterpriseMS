@@ -360,13 +360,14 @@ namespace ApexERP.Application.Services
             DateTime statementPeriodStart, DateTime statementPeriodEnd, string statementEntityScope,
             Guid actorId, CancellationToken ct = default)
         {
+            var normalizedSection = statementSection?.Trim();
             if (!Enum.IsDefined(type) ||
-                !new[] { "Revenue", "Expense" }.Contains(statementSection?.Trim(), StringComparer.OrdinalIgnoreCase) ||
+                !new[] { "Revenue", "Expense" }.Contains(normalizedSection, StringComparer.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(description) || string.IsNullOrWhiteSpace(supportingReference))
                 throw new InvalidOperationException("Automatic reconciliation requires a supported reconciliation type, Revenue or Expense section, description and supporting reference.");
 
             var section = new[] { "Revenue", "Expense" }.Single(x =>
-                string.Equals(x, statementSection.Trim(), StringComparison.OrdinalIgnoreCase));
+                string.Equals(x, normalizedSection!, StringComparison.OrdinalIgnoreCase));
             return await _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync(
@@ -3386,6 +3387,64 @@ namespace ApexERP.Application.Services
             return fc;
         }
 
+        public async Task<IReadOnlyList<CommitmentLedgerEntry>> GetCommitmentLedgerAsync(
+            Guid companyId, Guid commitmentId, CancellationToken ct = default, int page = 1, int pageSize = 100)
+        {
+            if (page < 1) throw new InvalidOperationException("Ledger page must be at least 1.");
+            if (pageSize < 1 || pageSize > 500)
+                throw new InvalidOperationException("Ledger page size must be between 1 and 500.");
+            int skip;
+            try { skip = checked((page - 1) * pageSize); }
+            catch (OverflowException) { throw new InvalidOperationException("Ledger page is outside the supported range."); }
+
+            var exists = await _db.Commitments.AnyAsync(x => x.CompanyId == companyId && x.Id == commitmentId, ct);
+            if (!exists) throw new InvalidOperationException("Commitment not found in this company.");
+            return await _db.CommitmentLedgerEntries.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.CommitmentId == commitmentId)
+                .OrderByDescending(x => x.Sequence)
+                .Skip(skip).Take(pageSize)
+                .ToListAsync(ct);
+        }
+
+        private async Task AppendCommitmentLedgerEntryAsync(Commitment commitment, string eventType,
+            decimal amountDelta, decimal realisedAmountDelta, decimal outstandingAmount,
+            string reason, string sourceReference, Guid actorId, CancellationToken ct)
+        {
+            var sequence = (await _db.CommitmentLedgerEntries
+                .Where(x => x.CompanyId == commitment.CompanyId && x.CommitmentId == commitment.Id)
+                .Select(x => (long?)x.Sequence).MaxAsync(ct) ?? 0L) + 1L;
+            _db.CommitmentLedgerEntries.Add(new CommitmentLedgerEntry
+            {
+                CompanyId = commitment.CompanyId,
+                CommitmentId = commitment.Id,
+                Sequence = sequence,
+                EventType = eventType,
+                AmountDelta = amountDelta,
+                RealisedAmountDelta = realisedAmountDelta,
+                OutstandingAmount = outstandingAmount,
+                Reason = reason,
+                SourceReference = sourceReference,
+                ActorId = actorId,
+                OccurredAtUtc = DateTime.UtcNow
+            });
+        }
+
+        private async Task EnsureCommitmentOpeningBalanceAsync(
+            Commitment commitment, Guid actorId, CancellationToken ct)
+        {
+            if (await _db.CommitmentLedgerEntries.AnyAsync(x =>
+                x.CompanyId == commitment.CompanyId && x.CommitmentId == commitment.Id, ct))
+                return;
+
+            var outstanding = commitment.Status == CommitmentStatus.Active
+                ? commitment.Amount - commitment.RealisedAmount : 0m;
+            await AppendCommitmentLedgerEntryAsync(commitment, "OpeningBalance",
+                commitment.Amount, commitment.RealisedAmount, outstanding,
+                "Legacy commitment opening balance captured before the first controlled movement.",
+                $"LEGACY-COMMITMENT:{commitment.Id:D}", actorId, ct);
+            await _db.SaveChangesAsync(ct);
+        }
+
         /// <summary>Creates an encumbrance against a fund centre when a PO is approved. Blocks the
         /// commitment (unless overridden) if it would exceed available budget.</summary>
         public async Task<Commitment> CommitAsync(Guid companyId, Guid fundCentreId, Guid purchaseOrderId, decimal amount,
@@ -3398,6 +3457,8 @@ namespace ApexERP.Application.Services
             return await _db.InTransactionAsync(async token =>
             {
                 await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{fundCentreId:N}", token);
+                // Serialise commitment creation with PO cancellation and commitment adjustments.
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
                 var fundCentre = await _db.FundCentres.FirstOrDefaultAsync(f => f.Id == fundCentreId && f.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Fund centre not found.");
                 if (fundCentre.IsClosed) throw new InvalidOperationException("A closed fund centre cannot accept new commitments.");
@@ -3406,6 +3467,14 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Purchase order not found in this company.");
                 if (purchaseOrder.Status != PurchaseOrderStatus.Approved || purchaseOrder.FundCentreId != fundCentreId)
                     throw new InvalidOperationException("A commitment requires an approved purchase order assigned to the same fund centre.");
+                var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x =>
+                    x.Id == companyId && x.TenantId == _db.CurrentTenantId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                var baseCurrency = company.BaseCurrency?.Trim().ToUpperInvariant();
+                if (string.IsNullOrWhiteSpace(purchaseOrder.Currency) ||
+                    purchaseOrder.Currency != baseCurrency)
+                    throw new InvalidOperationException(
+                        "The commitment ledger is denominated in company base currency. The purchase order must have that currency until an approved PO-to-base FX snapshot and provenance are implemented.");
                 if (purchaseOrder.Total != amount)
                     throw new InvalidOperationException("The commitment amount must equal the approved purchase order total.");
                 if (allowOverride)
@@ -3442,6 +3511,9 @@ namespace ApexERP.Application.Services
                     CommittedDate = DateTime.UtcNow
                 };
                 _db.Commitments.Add(commitment);
+                await AppendCommitmentLedgerEntryAsync(commitment, "Created", amount, 0m, amount,
+                    allowOverride ? $"Approved budget override: {overrideReason!.Trim()}" : "Approved purchase order commitment",
+                    purchaseOrder.PoNo, actorId, token);
                 _audit.Record(companyId, actorId, allowOverride ? "BudgetCommitment.Override" : "BudgetCommitment.Created",
                     "PublicSector", nameof(Commitment), commitment.Id,
                     new { utilisation.Available, utilisation.Commitments, utilisation.Actuals },
@@ -3452,15 +3524,122 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>
+        /// Applies an independently authorised, append-only adjustment to an active PO commitment.
+        /// The original amount is retained in the ledger; reductions cannot cross realised expenditure.
+        /// </summary>
+        public Task<Commitment> AdjustCommitmentAsync(Guid companyId, Guid commitmentId, decimal amountDelta,
+            string reason, string authorityEvidenceReference, Guid actorId, string idempotencyKey,
+            CancellationToken ct = default, string? ipAddress = null,
+            Guid? requiredOverrideWorkflowId = null)
+        {
+            if (amountDelta == 0m || string.IsNullOrWhiteSpace(reason) ||
+                string.IsNullOrWhiteSpace(authorityEvidenceReference) || string.IsNullOrWhiteSpace(idempotencyKey))
+                throw new InvalidOperationException("A non-zero adjustment, reason, authority evidence and idempotency key are required.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var initial = await _db.Commitments.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == commitmentId, token)
+                    ?? throw new InvalidOperationException("Commitment not found in this company.");
+
+                // Match the existing budget -> PO -> commitment lock order used when creating
+                // commitments. Re-read after all locks to prevent stale-value adjustments.
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{initial.PurchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitmentId:N}", token);
+
+                var commitment = await _db.Commitments.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == commitmentId, token)
+                    ?? throw new InvalidOperationException("Commitment not found in this company.");
+
+                var sourceReference = $"COMMITMENT-ADJUSTMENT:{idempotencyKey.Trim()}";
+                var ledgerReason = $"{reason.Trim()} | Authority evidence: {authorityEvidenceReference.Trim()}";
+                var prior = await _db.CommitmentLedgerEntries.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.CommitmentId == commitmentId &&
+                    x.EventType == "Adjusted" && x.SourceReference == sourceReference, token);
+                if (prior != null)
+                {
+                    if (prior.ActorId != actorId || prior.AmountDelta != amountDelta ||
+                        !string.Equals(prior.Reason, ledgerReason, StringComparison.Ordinal))
+                        throw new InvalidOperationException("The adjustment idempotency key was already used with a different actor or payload.");
+                    return commitment;
+                }
+
+                if (commitment.Status != CommitmentStatus.Active)
+                    throw new InvalidOperationException("Only an active commitment can be adjusted.");
+                var revisedAmount = commitment.Amount + amountDelta;
+                if (revisedAmount <= 0m || revisedAmount < commitment.RealisedAmount)
+                    throw new InvalidOperationException("The revised commitment must remain positive and cannot be lower than expenditure already realised.");
+
+                var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == commitment.PurchaseOrderId, token)
+                    ?? throw new InvalidOperationException("The commitment's purchase order no longer exists in this company.");
+                if (purchaseOrder.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled) ||
+                    purchaseOrder.FundCentreId != commitment.FundCentreId)
+                    throw new InvalidOperationException("The commitment can only be adjusted while its purchase order remains approved against the same fund centre.");
+
+                if (amountDelta > 0m)
+                {
+                    var utilisation = await GetBudgetUtilizationAsync(companyId, commitment.FundCentreId, token);
+                    WorkflowRequest? approval = null;
+                    if (requiredOverrideWorkflowId.HasValue || utilisation.Available < amountDelta)
+                    {
+                        approval = await _db.WorkflowRequests.Include(w => w.Approvals)
+                            .FirstOrDefaultAsync(w => w.CompanyId == companyId &&
+                                w.Id == requiredOverrideWorkflowId &&
+                                w.RequestType == "PublicSectorBudgetOverride" &&
+                                w.ReferenceTable == "PurchaseOrder" && w.ReferenceId == purchaseOrder.Id &&
+                                w.SubmittedBy == actorId && w.Amount == amountDelta &&
+                                w.FundCentreId == commitment.FundCentreId &&
+                                w.Notes == reason.Trim() && w.Status == WorkflowStatus.Approved &&
+                                w.ApprovalChainId != null, token);
+                    }
+                    if (utilisation.Available < amountDelta &&
+                        (approval == null || approval.Approvals.Count == 0 || approval.Approvals.Any(a => !a.Approved)))
+                        throw new InvalidOperationException($"The increase exceeds available budget ({utilisation.Available:N2}); an independently approved PublicSectorBudgetOverride for this exact increase is required.");
+                    if (requiredOverrideWorkflowId.HasValue &&
+                        (approval == null || approval.Approvals.Count == 0 || approval.Approvals.Any(a => !a.Approved)))
+                        throw new InvalidOperationException("The supplied budget-override workflow does not match this actor, PO, fund centre, amount and reason or is not fully approved.");
+                }
+                else if (requiredOverrideWorkflowId.HasValue)
+                {
+                    throw new InvalidOperationException("A budget-override workflow can only authorise a positive commitment increase.");
+                }
+
+                await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, token);
+                var previousAmount = commitment.Amount;
+                commitment.Amount = revisedAmount;
+                // Persist the aggregate first inside this transaction. The PostgreSQL ledger
+                // trigger validates the new event against the current commitment row.
+                await _db.SaveChangesAsync(token);
+                await AppendCommitmentLedgerEntryAsync(commitment, "Adjusted", amountDelta, 0m,
+                    commitment.Amount - commitment.RealisedAmount, ledgerReason,
+                    sourceReference, actorId, token);
+                _audit.Record(companyId, actorId, "BudgetCommitment.Adjusted", "PublicSector",
+                    nameof(Commitment), commitment.Id,
+                    new { amount = previousAmount, outstanding = previousAmount - commitment.RealisedAmount },
+                    new { amount = commitment.Amount, amountDelta, outstanding = commitment.Amount - commitment.RealisedAmount,
+                        authorityEvidenceReference = authorityEvidenceReference.Trim(), purchaseOrderId = purchaseOrder.Id }, ipAddress);
+                await _db.SaveChangesAsync(token);
+                return commitment;
+            }, ct);
+        }
+
+        /// <summary>
         /// Applies a posted AP invoice's base-currency expense amount against its PO encumbrance.
         /// Partial invoices reduce the remaining commitment; the encumbrance closes only when fully realised.
         /// This operation shares the posting transaction so GL actuals and budget commitments cannot diverge.
         /// </summary>
-        public Task RealiseCommitmentAsync(Guid companyId, Guid commitmentId, decimal realisedAmount, CancellationToken ct = default)
+        public Task RealiseCommitmentAsync(Guid companyId, Guid commitmentId, decimal realisedAmount, CancellationToken ct = default, string? sourceReference = null)
         {
             if (realisedAmount <= 0m) throw new InvalidOperationException("A realised commitment amount must be greater than zero.");
             return _db.InTransactionAsync(async token =>
             {
+                var initial = await _db.Commitments.FirstOrDefaultAsync(c =>
+                    c.CompanyId == companyId && c.Id == commitmentId, token)
+                    ?? throw new InvalidOperationException("Commitment not found in this company.");
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{initial.PurchaseOrderId:N}", token);
                 await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitmentId:N}", token);
                 var commitment = await _db.Commitments.FirstOrDefaultAsync(c =>
                     c.CompanyId == companyId && c.Id == commitmentId, token)
@@ -3471,6 +3650,9 @@ namespace ApexERP.Application.Services
                 if (realisedAmount > remaining + 0.000001m)
                     throw new InvalidOperationException($"The invoice exceeds the remaining commitment ({remaining:N2}).");
 
+                var actorId = _db.CurrentUserId
+                    ?? throw new InvalidOperationException("An authenticated actor is required to record commitment realisation.");
+                await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, token);
                 var previousRealisedAmount = commitment.RealisedAmount;
                 commitment.RealisedAmount = Math.Min(commitment.Amount, commitment.RealisedAmount + realisedAmount);
                 if (commitment.Amount - commitment.RealisedAmount <= 0.000001m)
@@ -3479,13 +3661,19 @@ namespace ApexERP.Application.Services
                     commitment.Status = CommitmentStatus.Released;
                     commitment.ReleasedDate = DateTime.UtcNow;
                 }
-                _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.Realised", "PublicSector",
+                var appliedRealisedAmount = commitment.RealisedAmount - previousRealisedAmount;
+                await AppendCommitmentLedgerEntryAsync(commitment, "Realised", 0m, appliedRealisedAmount,
+                    commitment.Status == CommitmentStatus.Active ? commitment.Amount - commitment.RealisedAmount : 0m,
+                    "Posted AP invoice realisation",
+                    string.IsNullOrWhiteSpace(sourceReference) ? $"COMMITMENT:{commitment.Id:D}" : sourceReference.Trim(),
+                    actorId, token);
+                _audit.Record(companyId, actorId, "BudgetCommitment.Realised", "PublicSector",
                     nameof(Commitment), commitment.Id,
                     new { previousRealisedAmount },
                     new { invoiceRealisedAmount = realisedAmount, cumulativeRealisedAmount = commitment.RealisedAmount,
                         remainingCommitmentAmount = commitment.Amount - commitment.RealisedAmount });
                 if (commitment.Status == CommitmentStatus.Released)
-                    _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.Released", "PublicSector",
+                    _audit.Record(companyId, actorId, "BudgetCommitment.Released", "PublicSector",
                         nameof(Commitment), commitment.Id,
                         new { status = CommitmentStatus.Active, realisedAmount = previousRealisedAmount },
                         new { status = commitment.Status, realisedAmount = commitment.RealisedAmount,
@@ -3499,12 +3687,14 @@ namespace ApexERP.Application.Services
         public Task ReleaseCommitmentForPoAsync(Guid companyId, Guid purchaseOrderId, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
-                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
-                var commitment = await _db.Commitments.FirstOrDefaultAsync(c =>
+                var initial = await _db.Commitments.FirstOrDefaultAsync(c =>
                     c.CompanyId == companyId && c.PurchaseOrderId == purchaseOrderId, token);
-                if (commitment == null) return false;
-                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitment.Id:N}", token);
-                commitment = await _db.Commitments.FirstAsync(c => c.CompanyId == companyId && c.Id == commitment.Id, token);
+                if (initial == null) return false;
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{initial.Id:N}", token);
+                var commitment = await _db.Commitments.FirstAsync(c =>
+                    c.CompanyId == companyId && c.Id == initial.Id, token);
                 return await ReleaseCommitmentLockedAsync(commitment, "Purchase order release request", token);
             }, ct);
 
@@ -3512,10 +3702,14 @@ namespace ApexERP.Application.Services
         public Task ReleaseCommitmentAsync(Guid companyId, Guid commitmentId, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
-                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitmentId:N}", token);
-                var commitment = await _db.Commitments.FirstOrDefaultAsync(c =>
+                var initial = await _db.Commitments.FirstOrDefaultAsync(c =>
                     c.CompanyId == companyId && c.Id == commitmentId, token)
                     ?? throw new InvalidOperationException("Commitment not found in this company.");
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{initial.PurchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitmentId:N}", token);
+                var commitment = await _db.Commitments.FirstAsync(c =>
+                    c.CompanyId == companyId && c.Id == commitmentId, token);
                 return await ReleaseCommitmentLockedAsync(commitment, "Explicit commitment release request", token);
             }, ct);
 
@@ -3531,11 +3725,17 @@ namespace ApexERP.Application.Services
                 return false;
             }
 
+            var actorId = _db.CurrentUserId
+                ?? throw new InvalidOperationException("An authenticated actor is required to record commitment release.");
+            await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, ct);
             var previousStatus = commitment.Status;
             var previousRealisedAmount = commitment.RealisedAmount;
             commitment.Status = CommitmentStatus.Released;
             commitment.ReleasedDate = DateTime.UtcNow;
-            _audit.Record(commitment.CompanyId, _db.CurrentUserId, "BudgetCommitment.Released", "PublicSector",
+            await _db.SaveChangesAsync(ct);
+            await AppendCommitmentLedgerEntryAsync(commitment, "Released", 0m, 0m, 0m,
+                reason, commitment.PurchaseOrderId.ToString("D"), actorId, ct);
+            _audit.Record(commitment.CompanyId, actorId, "BudgetCommitment.Released", "PublicSector",
                 nameof(Commitment), commitment.Id,
                 new { status = previousStatus, realisedAmount = previousRealisedAmount },
                 new { status = commitment.Status, releasedDate = commitment.ReleasedDate, reason });
@@ -3547,12 +3747,14 @@ namespace ApexERP.Application.Services
         public Task CancelCommitmentForPoAsync(Guid companyId, Guid purchaseOrderId, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
             {
-                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
-                var commitment = await _db.Commitments.FirstOrDefaultAsync(c =>
+                var initial = await _db.Commitments.FirstOrDefaultAsync(c =>
                     c.CompanyId == companyId && c.PurchaseOrderId == purchaseOrderId, token);
-                if (commitment == null) return false;
-                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitment.Id:N}", token);
-                commitment = await _db.Commitments.FirstAsync(c => c.CompanyId == companyId && c.Id == commitment.Id, token);
+                if (initial == null) return false;
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{purchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{initial.Id:N}", token);
+                var commitment = await _db.Commitments.FirstAsync(c =>
+                    c.CompanyId == companyId && c.Id == initial.Id, token);
                 if (commitment.Status != CommitmentStatus.Active)
                 {
                     _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.CancelNoOp", "PublicSector",
@@ -3563,10 +3765,16 @@ namespace ApexERP.Application.Services
                     return false;
                 }
 
+                var actorId = _db.CurrentUserId
+                    ?? throw new InvalidOperationException("An authenticated actor is required to record commitment cancellation.");
+                await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, token);
                 var previousStatus = commitment.Status;
                 commitment.Status = CommitmentStatus.Cancelled;
                 commitment.ReleasedDate = DateTime.UtcNow;
-                _audit.Record(companyId, _db.CurrentUserId, "BudgetCommitment.Cancelled", "PublicSector",
+                await _db.SaveChangesAsync(token);
+                await AppendCommitmentLedgerEntryAsync(commitment, "Cancelled", 0m, 0m, 0m,
+                    "Purchase order cancellation", commitment.PurchaseOrderId.ToString("D"), actorId, token);
+                _audit.Record(companyId, actorId, "BudgetCommitment.Cancelled", "PublicSector",
                     nameof(Commitment), commitment.Id,
                     new { status = previousStatus, realisedAmount = commitment.RealisedAmount },
                     new { status = commitment.Status, releasedDate = commitment.ReleasedDate });

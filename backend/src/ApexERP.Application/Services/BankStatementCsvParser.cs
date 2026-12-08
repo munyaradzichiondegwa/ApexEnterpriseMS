@@ -85,9 +85,19 @@ public static class BankStatementCsvParser
                 throw new InvalidOperationException($"CSV line {lineNumber} has a missing or oversized transaction identity or description.");
             if (!externalIds.Add(externalId))
                 throw new InvalidOperationException($"CSV line {lineNumber} repeats external transaction identifier '{externalId}'.");
-            if (!DateTimeOffset.TryParse(row[1].Trim(), CultureInfo.InvariantCulture,
-                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var transactionDate))
-                throw new InvalidOperationException($"CSV line {lineNumber} has an invalid transaction date.");
+            var transactionDateText = row[1].Trim();
+            var normalizedTimestamp = transactionDateText.EndsWith('Z') || transactionDateText.EndsWith('z')
+                ? transactionDateText[..^1] + "+00:00"
+                : transactionDateText;
+            string[] isoTimestampFormats =
+            [
+                "yyyy-MM-dd'T'HH:mm:sszzz",
+                "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz"
+            ];
+            if (!HasExplicitUtcOffset(transactionDateText) ||
+                !DateTimeOffset.TryParseExact(normalizedTimestamp, isoTimestampFormats,
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var transactionDate))
+                throw new InvalidOperationException($"CSV line {lineNumber} must use an ISO-8601 transaction timestamp with an explicit UTC offset.");
             var date = transactionDate.UtcDateTime;
             if (date < periodStart || date >= periodEnd)
                 throw new InvalidOperationException($"CSV line {lineNumber} falls outside the declared statement period.");
@@ -121,6 +131,27 @@ public static class BankStatementCsvParser
             throw new InvalidOperationException("Opening balance plus credits less debits does not reconcile to the declared closing balance.");
 
         return new ParsedBankStatement(parsed, debits, credits);
+    }
+
+    private static bool HasExplicitUtcOffset(string value)
+    {
+        if (value.EndsWith('Z') || value.EndsWith('z'))
+            return true;
+        if (value.Length < 6)
+            return false;
+
+        var offset = value.AsSpan(value.Length - 6);
+        if ((offset[0] != '+' && offset[0] != '-') ||
+            offset[3] != ':' ||
+            !char.IsAsciiDigit(offset[1]) ||
+            !char.IsAsciiDigit(offset[2]) ||
+            !char.IsAsciiDigit(offset[4]) ||
+            !char.IsAsciiDigit(offset[5]))
+            return false;
+
+        var hours = (offset[1] - '0') * 10 + offset[2] - '0';
+        var minutes = (offset[4] - '0') * 10 + offset[5] - '0';
+        return hours < 14 && minutes < 60 || hours == 14 && minutes == 0;
     }
 
     private static List<List<string>> ParseRecords(string text)

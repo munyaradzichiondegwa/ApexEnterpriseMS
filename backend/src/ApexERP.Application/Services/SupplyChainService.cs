@@ -25,7 +25,41 @@ namespace ApexERP.Application.Services
         public async Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
             DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null, Guid? grantId = null, CancellationToken ct = default)
         {
-            var lineEntities = lines.Select(l => new PurchaseOrderLine
+            if (lines == null) throw new ArgumentNullException(nameof(lines));
+            var requestedLines = lines.ToList();
+            if (requestedLines.Count == 0)
+                throw new InvalidOperationException("A purchase order must contain at least one line.");
+            if (requestedLines.Any(line => line.InventoryItemId == Guid.Empty || line.Quantity <= 0m || line.UnitCost < 0m))
+                throw new InvalidOperationException("Purchase-order lines require an inventory item, positive quantity and non-negative unit cost.");
+            if (issueDate == default)
+                throw new InvalidOperationException("A valid purchase-order issue date is required.");
+            if (expectedDelivery.HasValue && expectedDelivery.Value.Date < issueDate.Date)
+                throw new InvalidOperationException("Expected delivery cannot be earlier than the purchase-order issue date.");
+
+            var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == vendorId && v.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Vendor not found.");
+            var today = DateTime.UtcNow.Date;
+            if (!vendor.IsApproved || vendor.IsBlacklisted)
+                throw new InvalidOperationException("Purchase orders may only be raised against approved, non-blacklisted vendors.");
+            if (!vendor.TaxClearanceValidTo.HasValue || vendor.TaxClearanceValidTo.Value.Date < today ||
+                !vendor.RegistrationValidTo.HasValue || vendor.RegistrationValidTo.Value.Date < today)
+                throw new InvalidOperationException("The vendor's tax-clearance and company-registration documents must both be current.");
+
+            var itemIds = requestedLines.Select(l => l.InventoryItemId).Distinct().ToList();
+            var eligibleItemCount = await _db.InventoryItems.CountAsync(i =>
+                i.CompanyId == companyId && i.IsActive && itemIds.Contains(i.Id), ct);
+            if (eligibleItemCount != itemIds.Count)
+                throw new InvalidOperationException("Every purchase-order item must be active and belong to this company.");
+            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
+                ?? throw new InvalidOperationException("Company not found.");
+            var poCurrency = (vendor.Currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (poCurrency.Length != 3 || poCurrency.Any(ch => ch < 'A' || ch > 'Z'))
+                throw new InvalidOperationException("The vendor must have a valid three-letter ISO currency before a purchase order can be created.");
+            if (fundCentreId.HasValue && company.IsPublicSectorEntity &&
+                !string.Equals(poCurrency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("A public-sector purchase order linked to a fund centre must be denominated in the company's functional currency. Foreign-currency procurement requires an approved FX commitment workflow.");
+
+            var lineEntities = requestedLines.Select(l => new PurchaseOrderLine
             {
                 InventoryItemId = l.InventoryItemId,
                 QuantityOrdered = l.Quantity,
@@ -44,6 +78,7 @@ namespace ApexERP.Application.Services
                 ExpectedDelivery = expectedDelivery,
                 Status = PurchaseOrderStatus.Draft,
                 Total = lineEntities.Sum(l => l.LineTotal),
+                Currency = poCurrency,
                 FundCentreId = fundCentreId,
                 GrantId = grantId,
                 Lines = lineEntities
@@ -53,16 +88,37 @@ namespace ApexERP.Application.Services
             return po;
         }
 
-        public async Task<PurchaseOrder> ApproveAsync(Guid companyId, Guid poId, Guid approvedBy, CancellationToken ct = default)
+        public Task<PurchaseOrder> ApproveAsync(Guid companyId, Guid poId, Guid approvedBy, CancellationToken ct = default)
         {
-            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == poId && p.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Purchase order not found.");
-            if (po.Status != PurchaseOrderStatus.Submitted && po.Status != PurchaseOrderStatus.Draft)
-                throw new InvalidOperationException("Purchase order cannot be approved in its current status.");
-            po.Status = PurchaseOrderStatus.Approved;
-            po.ApprovedBy = approvedBy;
-            await _db.SaveChangesAsync(ct);
-            return po;
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{poId:N}", token);
+                var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == poId && p.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Purchase order not found.");
+                if (po.Status != PurchaseOrderStatus.Submitted && po.Status != PurchaseOrderStatus.Draft)
+                    throw new InvalidOperationException("Purchase order cannot be approved in its current status.");
+                var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == po.VendorId && v.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("The purchase-order vendor no longer exists in this company.");
+                var today = DateTime.UtcNow.Date;
+                if (!vendor.IsApproved || vendor.IsBlacklisted ||
+                    !vendor.TaxClearanceValidTo.HasValue || vendor.TaxClearanceValidTo.Value.Date < today ||
+                    !vendor.RegistrationValidTo.HasValue || vendor.RegistrationValidTo.Value.Date < today)
+                    throw new InvalidOperationException("The vendor must remain approved, unblacklisted and document-compliant at purchase-order approval.");
+                if (string.IsNullOrWhiteSpace(po.Currency))
+                    throw new InvalidOperationException("This legacy purchase order has no verified currency. Reconcile its contractual denomination before approval.");
+                if (po.FundCentreId.HasValue)
+                {
+                    var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
+                        ?? throw new InvalidOperationException("Company not found.");
+                    if (company.IsPublicSectorEntity &&
+                        !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("A public-sector budget commitment must be denominated in the company's functional currency.");
+                }
+                po.Status = PurchaseOrderStatus.Approved;
+                po.ApprovedBy = approvedBy;
+                await _db.SaveChangesAsync(token);
+                return po;
+            }, ct);
         }
 
         /// <summary>Records a goods receipt against an approved PO, increasing inventory quantity/value
@@ -77,12 +133,17 @@ namespace ApexERP.Application.Services
             return _db.InTransactionAsync(async token =>
             {
                 // Serialize receipts against the same PO so concurrent GRNs cannot over-receive it.
-                await _db.AcquireTransactionLockAsync($"goods-receipt:{companyId:N}:{poId:N}", token);
+                await _db.AcquireTransactionLockAsync($"purchase-order:{companyId:N}:{poId:N}", token);
                 var po = await _db.PurchaseOrders.Include(p => p.Lines)
                     .FirstOrDefaultAsync(p => p.Id == poId && p.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("Purchase order not found.");
                 if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial))
                     throw new InvalidOperationException("Only approved purchase orders can receive goods.");
+                if (receiptDate.Date < po.IssueDate.Date)
+                    throw new InvalidOperationException("A goods receipt date cannot precede the purchase-order issue date.");
+                if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(w =>
+                    w.Id == warehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
+                    throw new InvalidOperationException("The selected warehouse is not active in this company.");
 
                 var grnNo = await GenerateGrnNoAsync(companyId, token);
                 var grn = new GoodsReceipt
@@ -102,6 +163,11 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("PO line not found.");
                     if (poLine.InventoryItemId != lr.InventoryItemId)
                         throw new InvalidOperationException("The received inventory item does not match the purchase order line.");
+                    if (Math.Round(lr.UnitCost, 6) != Math.Round(poLine.UnitCost, 6))
+                        throw new InvalidOperationException("Goods receipt unit cost must match the approved purchase-order price. Record price variances through an approved change or invoice-discrepancy process.");
+                    if (!await _db.InventoryItems.AnyAsync(i =>
+                        i.Id == lr.InventoryItemId && i.CompanyId == companyId && i.IsActive, token))
+                        throw new InvalidOperationException("The received inventory item is no longer active in this company.");
 
                     var remainingQty = poLine.QuantityOrdered - poLine.QuantityReceived;
                     if (lr.QuantityReceived > remainingQty)

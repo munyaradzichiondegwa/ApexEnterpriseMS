@@ -1,4 +1,6 @@
+using System.Text.Json;
 using ApexERP.Application.Services;
+using ApexERP.API.Authorization;
 using ApexERP.Application.Security;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -31,8 +33,11 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetVendors() => Ok(await _db.Vendors.Where(v => v.CompanyId == CompanyId).ToListAsync());
 
         [HttpPost("vendors")]
+        [HasPermission("supply-chain.write")]
         public async Task<IActionResult> CreateVendor([FromBody] Vendor v)
         {
+            if (v.IsApproved)
+                return BadRequest(new { error = "A vendor must be created as pending and approved separately after eligibility verification." });
             var today = DateTime.UtcNow.Date;
             if (v.IsBlacklisted && string.IsNullOrWhiteSpace(v.BlacklistedReason))
                 return BadRequest(new { error = "A documented reason is required when blacklisting a vendor." });
@@ -40,6 +45,8 @@ namespace ApexERP.API.Controllers
                 !v.RegistrationValidTo.HasValue || v.RegistrationValidTo.Value.Date < today))
                 return BadRequest(new { error = "A vendor cannot be approved without current tax-clearance and company-registration documents." });
             v.CompanyId = CompanyId;
+            v.IsApproved = false;
+            v.CreatedBy = UserId;
             _db.Vendors.Add(v);
             _audit.Record(CompanyId, UserId, "Vendor.Created", "Procurement", nameof(Vendor), v.Id,
                 before: null, after: new { v.Code, v.Name, v.IsApproved, v.IsBlacklisted,
@@ -52,6 +59,7 @@ namespace ApexERP.API.Controllers
             DateTime? TaxClearanceValidTo, DateTime? RegistrationValidTo);
 
         [HttpPut("vendors/{id}/eligibility")]
+        [HasPermission("supply-chain.write")]
         public async Task<IActionResult> UpdateVendorEligibility(Guid id, VendorEligibilityUpdateRequest request)
         {
             var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == id && v.CompanyId == CompanyId);
@@ -59,6 +67,27 @@ namespace ApexERP.API.Controllers
             var today = DateTime.UtcNow.Date;
             if (request.IsBlacklisted && string.IsNullOrWhiteSpace(request.BlacklistedReason))
                 return BadRequest(new { error = "A documented reason is required when blacklisting a vendor." });
+            if (request.IsApproved && vendor.Code.StartsWith("SELF-", StringComparison.OrdinalIgnoreCase))
+            {
+                var verificationSetting = await _db.CompanySettings.IgnoreQueryFilters().SingleOrDefaultAsync(
+                    x => x.CompanyId == CompanyId &&
+                         x.Key == "procurement.vendor-registration.email-verification:" + vendor.Id.ToString("N"));
+                var emailVerified = false;
+                if (verificationSetting != null)
+                {
+                    try
+                    {
+                        using var verification = JsonDocument.Parse(verificationSetting.Value);
+                        emailVerified = verification.RootElement.TryGetProperty("status", out var status) &&
+                            string.Equals(status.GetString(), "Verified", StringComparison.Ordinal);
+                    }
+                    catch (JsonException) { emailVerified = false; }
+                }
+                if (!emailVerified)
+                    return Conflict(new { error = "A self-registered supplier's email address must be verified before eligibility approval." });
+            }
+            if (request.IsApproved && vendor.CreatedBy.HasValue && vendor.CreatedBy.Value == UserId)
+                return Conflict(new { error = "The vendor creator cannot independently approve the same vendor record." });
             if (request.IsApproved && (!request.TaxClearanceValidTo.HasValue || request.TaxClearanceValidTo.Value.Date < today ||
                 !request.RegistrationValidTo.HasValue || request.RegistrationValidTo.Value.Date < today))
                 return BadRequest(new { error = "A vendor cannot be approved without current tax-clearance and company-registration documents." });
@@ -130,14 +159,45 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("purchase-orders/{id}/cancel")]
-        public async Task<IActionResult> CancelPo(Guid id)
+        public async Task<IActionResult> CancelPo(Guid id, CancellationToken ct)
         {
-            var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == CompanyId);
-            if (po == null) return NotFound();
-            po.Status = Domain.Common.PurchaseOrderStatus.Cancelled;
-            await _publicSector.CancelCommitmentForPoAsync(CompanyId, id);
-            await _db.SaveChangesAsync();
-            return Ok(po);
+            try
+            {
+                var cancelled = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"purchase-order:{CompanyId:N}:{id:N}", token);
+                    var po = await _db.PurchaseOrders.FirstOrDefaultAsync(
+                        p => p.Id == id && p.CompanyId == CompanyId, token);
+                    if (po == null) return null;
+
+                    if (po.Status == Domain.Common.PurchaseOrderStatus.Cancelled)
+                        return po;
+                    if (po.Status is not (Domain.Common.PurchaseOrderStatus.Draft or
+                        Domain.Common.PurchaseOrderStatus.Submitted or Domain.Common.PurchaseOrderStatus.Approved))
+                        throw new InvalidOperationException(
+                            "Only draft, submitted or approved purchase orders with no receipts or invoices can be cancelled.");
+
+                    if (await _db.GoodsReceipts.AnyAsync(g =>
+                        g.CompanyId == CompanyId && g.PurchaseOrderId == id, token))
+                        throw new InvalidOperationException(
+                            "A purchase order with a goods receipt cannot be cancelled. Process a controlled return or reversal.");
+
+                    if (await _db.ApInvoices.AnyAsync(i =>
+                        i.CompanyId == CompanyId && i.PurchaseOrderId == id, token))
+                        throw new InvalidOperationException(
+                            "A purchase order linked to an AP invoice cannot be cancelled. Resolve or reverse the invoice through AP controls.");
+
+                    po.Status = Domain.Common.PurchaseOrderStatus.Cancelled;
+                    await _publicSector.CancelCommitmentForPoAsync(CompanyId, id, token);
+                    await _db.SaveChangesAsync(token);
+                    return po;
+                }, ct);
+                return cancelled == null ? NotFound() : Ok(cancelled);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new { error = ex.Message });
+            }
         }
     }
 }

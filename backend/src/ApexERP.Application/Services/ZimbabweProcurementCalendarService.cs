@@ -187,6 +187,15 @@ public sealed class ZimbabweProcurementCalendarService
         DateOnly gazettePublicationDate, CancellationToken ct = default) =>
         CalculateMinimumPeriodAsync(companyId, gazettePublicationDate, 15, ct);
 
+    /// <summary>Calculates a method-specific minimum period against the latest approved company calendars.</summary>
+    public Task<ZimbabweProcurementDeadline> CalculateMethodSpecificDeadlineAsync(Guid companyId,
+        DateOnly gazettePublicationDate, int minimumWorkingDays, CancellationToken ct = default)
+    {
+        if (minimumWorkingDays is < 1 or > 365)
+            throw new InvalidOperationException("A procurement method must specify between 1 and 365 minimum working days.");
+        return CalculateMinimumPeriodAsync(companyId, gazettePublicationDate, minimumWorkingDays, ct);
+    }
+
     private async Task<ZimbabweProcurementDeadline> CalculateMinimumPeriodAsync(Guid companyId,
         DateOnly triggeringDate, int requiredDays, CancellationToken ct)
     {
@@ -213,6 +222,16 @@ public sealed class ZimbabweProcurementCalendarService
             .Select(year => new ZimbabweProcurementCalendarVersion(year, calendars[year].Version))
             .ToList();
         return new ZimbabweProcurementDeadline(minimumClosingDate, requiredDays, usedVersions);
+    }
+
+    /// <summary>Calculates a statutory working-day period using the latest approved,
+    /// versioned Zimbabwe holiday calendars and returns the exact versions used.</summary>
+    public Task<ZimbabweProcurementDeadline> CalculateWorkingDayDeadlineAsync(Guid companyId,
+        DateOnly triggeringDate, int requiredWorkingDays, CancellationToken ct = default)
+    {
+        if (requiredWorkingDays < 1)
+            throw new InvalidOperationException("The statutory working-day period must be positive.");
+        return CalculateMinimumPeriodAsync(companyId, triggeringDate, requiredWorkingDays, ct);
     }
 
     public async Task EnsureWorkingClosingDateAsync(Guid companyId, DateOnly closingDate, CancellationToken ct = default)

@@ -34,8 +34,8 @@ export default function SupplyChainPage() {
       {tab === "pos" && (
         <div className="card overflow-x-auto">
           <table className="table-base">
-            <thead><tr><th>PO #</th><th>Issue Date</th><th>Status</th><th>Total</th></tr></thead>
-            <tbody>{pos.map((p) => (<tr key={p.id}><td className="font-mono">{p.poNo}</td><td>{new Date(p.issueDate).toLocaleDateString()}</td><td>{p.status}</td><td className="text-right">{Number(p.total).toFixed(2)}</td></tr>))}</tbody>
+            <thead><tr><th>PO #</th><th>Issue Date</th><th>Status</th><th>Currency</th><th>Total</th></tr></thead>
+            <tbody>{pos.map((p) => (<tr key={p.id}><td className="font-mono">{p.poNo}</td><td>{new Date(p.issueDate).toLocaleDateString()}</td><td>{p.status}</td><td>{p.currency ?? "Unreconciled"}</td><td className="text-right">{Number(p.total).toFixed(2)} {p.currency ?? ""}</td></tr>))}</tbody>
           </table>
         </div>
       )}

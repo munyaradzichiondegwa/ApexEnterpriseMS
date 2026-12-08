@@ -106,6 +106,9 @@ namespace ApexERP.Application.Services
                 if (inv.SupplierId != supplierId) throw new InvalidOperationException($"Invoice {inv.InvoiceNo} belongs to a different supplier.");
                 if (inv.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled) throw new InvalidOperationException($"Invoice {inv.InvoiceNo} is not payable.");
                 if (inv.MatchStatus == "Discrepancy") throw new InvalidOperationException($"Invoice {inv.InvoiceNo} has an unresolved matching discrepancy: {inv.MatchNotes}");
+                if (inv.PurchaseOrderId.HasValue)
+                    await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
+                        _db, companyId, inv.PurchaseOrderId.Value, inv.Id, inv.Total, ct);
                 if (amount <= 0 || amount > inv.Outstanding) throw new InvalidOperationException($"Invalid amount for invoice {inv.InvoiceNo}.");
             }
         }

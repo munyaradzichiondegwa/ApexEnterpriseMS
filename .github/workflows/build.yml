@@ -1,9 +1,18 @@
 name: build
 
+permissions:
+  contents: read
+
+# Cancel superseded builds so the latest PR head gets runner capacity.
+concurrency:
+  group: apexerp-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
-    branches: [main]
+    branches: [main, feature/procurement-file-governance-20261206]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   backend:
@@ -96,17 +105,18 @@ jobs:
         run: |
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/001_append_only_guards.sql; done
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/002_row_level_security.sql; done
-      - name: Create a least-privilege runtime database role
-        run: |
-          psql -h localhost -U apexerp -d postgres -v ON_ERROR_STOP=1 -c "CREATE ROLE apex_app LOGIN PASSWORD 'ci_app_only_password' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION"
-          psql -h localhost -U apexerp -d postgres -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE apexerp_ci TO apex_app"
-          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO apex_app"
-          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO apex_app"
-          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO apex_app"
-          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c "GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO apex_app"
+      - name: Provision the least-privilege runtime role (same script as production)
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: apexerp
+          PGPASSWORD: ci_only_password
+          PGDATABASE: apexerp_ci
+          APEX_RUNTIME_PASSWORD: ci_app_only_password_0123456789_abcdef
+        run: bash scripts/provision-runtime-role.sh
       - name: API boots with RLS and a non-owner runtime role
         env:
-          ConnectionStrings__Default: "Host=localhost;Port=5432;Database=apexerp_ci;Username=apex_app;Password=ci_app_only_password"
+          ConnectionStrings__Default: "Host=localhost;Port=5432;Database=apexerp_ci;Username=apex_app;Password=ci_app_only_password_0123456789_abcdef"
           Security__RowLevelSecurity__Enabled: "true"
           Database__ApplyMigrationsOnStartup: "false"
         run: |
@@ -117,13 +127,65 @@ jobs:
             sleep 3
           done
           cat /tmp/api.log; exit 1
+      - name: Physical PostgreSQL base backup and PITR replay drill (CI fixture)
+        run: |
+          docker run -d --name apexerp-pitr-ci \
+            --tmpfs /walarchive:rw,size=256m,uid=70,gid=70,mode=0700 \
+            -e POSTGRES_USER=apexerp -e POSTGRES_PASSWORD=ci_only_password -e POSTGRES_DB=apexerp_ci \
+            postgres:16-alpine postgres -c wal_level=replica -c archive_mode=on \
+              -c "archive_command=cp %p /walarchive/%f" -c archive_timeout=1s
+          for i in $(seq 1 40); do docker exec apexerp-pitr-ci pg_isready -h 127.0.0.1 -p 5432 && break; sleep 1; done
+          docker exec apexerp-pitr-ci sh -c 'apk add --no-cache bash openssl coreutils jq su-exec >/dev/null'
+          docker cp scripts/physical-backup.sh apexerp-pitr-ci:/tmp/physical-backup.sh
+          docker cp scripts/pitr-restore-test.sh apexerp-pitr-ci:/tmp/pitr-restore-test.sh
+          docker exec \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=apexerp -e PGPASSWORD=ci_only_password -e PGDATABASE=apexerp_ci \
+            -e PHYSICAL_BACKUP_DIR=/tmp/physical-backups -e BACKUP_PASSPHRASE=ci-physical-backup-pass -e BACKUP_RETENTION_DAYS=14 \
+            -e 'BACKUP_COPY_CMD=printf "%s\n" {} >> /tmp/physical-offsite-copies' \
+            -e 'BACKUP_PRUNE_CMD=printf "%s\n" {} > /tmp/physical-offsite-prune-days' \
+            apexerp-pitr-ci bash /tmp/physical-backup.sh
+          docker exec apexerp-pitr-ci sh -c '[ "$(wc -l < /tmp/physical-offsite-copies)" -eq 2 ] && grep -q ".tar.gz.enc" /tmp/physical-offsite-copies && grep -q ".sha256" /tmp/physical-offsite-copies && [ "$(cat /tmp/physical-offsite-prune-days)" = 14 ]'
+          docker exec apexerp-pitr-ci psql -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'CREATE TABLE pitr_ci_marker (marker text PRIMARY KEY)' -c "INSERT INTO pitr_ci_marker VALUES ('before-target')"
+          sleep 2
+          target="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          sleep 2
+          docker exec apexerp-pitr-ci psql -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c "INSERT INTO pitr_ci_marker VALUES ('after-target')"
+          docker exec \
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=apexerp -e PGPASSWORD=ci_only_password -e PGDATABASE=apexerp_ci \
+            -e BACKUP_PASSPHRASE=ci-physical-backup-pass -e PHYSICAL_BACKUP_DIR=/tmp/physical-backups \
+            -e PITR_RESTORE_COMMAND='cp /walarchive/%f %p' -e PHYSICAL_BACKUP_FETCH_CMD=true -e PITR_TARGET_TIME_UTC="$target" \
+            -e PRODUCTION_RPO_TARGET_SECONDS=60 -e PRODUCTION_RTO_TARGET_SECONDS=300 \
+            -e PITR_VERIFY_SQL='SELECT count(*) FROM pitr_ci_marker' -e PITR_VERIFY_EXPECTED=1 \
+            -e PITR_REPORT_FILE=/tmp/physical-backups/pitr-recovery-report.json \
+            apexerp-pitr-ci bash /tmp/pitr-restore-test.sh
+          docker exec apexerp-pitr-ci sh -c 'test -s /tmp/physical-backups/pitr-recovery-report.json'
+      - name: Always remove PITR CI database container
+        if: always()
+        run: docker rm -f apexerp-pitr-ci 2>/dev/null || true
+      - name: Validate production deployment and recovery script syntax
+        run: |
+          for script in scripts/deploy.sh scripts/physical-backup.sh scripts/pitr-restore-test.sh scripts/backup-loop.sh scripts/wal-archive-health.sh scripts/test-wal-archive-health.sh scripts/test-backup-loop.sh; do bash -n "$script"; done
+      - name: WAL archiver health-monitor regressions
+        run: bash scripts/test-wal-archive-health.sh && bash scripts/test-backup-loop.sh && bash scripts/test-ops-alert.sh
       - name: Backup and restore round-trip
         run: |
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
             -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=apexerp \
             -e PGPASSWORD=ci_only_password -e PGDATABASE=apexerp_ci -e BACKUP_DIR=/tmp/backups \
-            postgres:16-alpine sh -c "apk add --no-cache bash coreutils >/dev/null && bash scripts/backup.sh && bash scripts/restore-test.sh"
+            -e BACKUP_RETENTION_DAYS=14 \
+            -e 'BACKUP_COPY_CMD=printf "%s\\n" {} >> /tmp/offsite-copies' \
+            -e 'BACKUP_PRUNE_CMD=printf "%s\\n" {} > /tmp/offsite-prune-days' \
+            postgres:16-alpine sh -c 'apk add --no-cache bash coreutils >/dev/null && bash scripts/backup.sh && [ "$(wc -l < /tmp/offsite-copies)" -eq 2 ] && grep -q ".dump" /tmp/offsite-copies && grep -q ".sha256" /tmp/offsite-copies && [ "$(cat /tmp/offsite-prune-days)" = 14 ] && bash scripts/restore-test.sh'
+      - name: Neon Free backup encryption and endpoint regressions
+        run: bash scripts/test-neon-free-backup.sh
+      - name: Restore-test input validation regressions
+        run: bash scripts/test-restore-test.sh
+      - name: Procurement production acceptance gate (signed manifest and fail-closed tests)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jq
+          bash scripts/test-procurement-deployment-gate.sh
       - name: Verify RLS rollback script
         run: psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/002_row_level_security_disable.sql
 
@@ -135,19 +197,44 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref || github.ref }}
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22.12.0
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Use patched npm CLI
+        run: npm install --global npm@11.21.3
+      - name: Capture dependency audit reports
+        if: always()
+        run: |
+          npm audit --json > npm-audit.json || true
+          npm audit --omit=dev --json > npm-audit-production.json || true
       - run: npm ci
+      - name: Verify clean install leaves the committed lockfile unchanged
+        run: git diff --exit-code -- package-lock.json
+      - name: Capture resolved dependency tree
+        run: npm ls --json --all > npm-dependency-tree.json
+      - run: npm ls --all postcss cross-spawn tinypool
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8080
-      # Production dependencies: block on critical advisories; high/moderate are reported (see docs/READINESS_TRACKER.md).
-      - name: Dependency audit (production, blocking on critical)
-        run: npm audit --omit=dev --audit-level=critical
-      - name: Dependency audit (all, report only)
-        run: npm audit || true
+      - name: Dependency audit (production, block on every advisory)
+        run: npm audit --omit=dev --audit-level=low
+      - name: Dependency audit (complete tree, block on every advisory)
+        run: npm audit --audit-level=low
+      - name: Upload regenerated lockfile and audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dependency-remediation-evidence
+          path: |
+            frontend/package-lock.json
+            frontend/npm-audit.json
+            frontend/npm-audit-production.json
+            frontend/npm-dependency-tree.json
+          if-no-files-found: warn

@@ -226,15 +226,15 @@ public sealed class ZimbabweDswtWithholdingRegisterService
                 ?? throw new InvalidOperationException("DSWT record not found in this company.");
             if (record.Status == ZimbabweDswtRecordStatus.Reversed)
                 throw new InvalidOperationException("A reversed DSWT record cannot be bank reconciled.");
-            if (!record.ApPaymentId.HasValue)
+            if (record.ApPaymentId is not Guid apPaymentId)
                 throw new InvalidOperationException("Reconcile the DSWT record to its gross AP payment before matching bank evidence.");
             if (record.BankStatementTransactionId.HasValue)
                 throw new InvalidOperationException("This DSWT record is already linked to a bank statement transaction.");
 
             var payment = await _db.ApPayments.FirstOrDefaultAsync(x =>
-                x.CompanyId == companyId && x.Id == record.ApPaymentId.Value, token)
+                x.CompanyId == companyId && x.Id == apPaymentId, token)
                 ?? throw new InvalidOperationException("The linked AP payment no longer exists in this company.");
-            if (!payment.BankAccountId.HasValue || !payment.JournalEntryId.HasValue)
+            if (payment.BankAccountId is not Guid paymentBankAccountId || payment.JournalEntryId is not Guid paymentJournalEntryId)
                 throw new InvalidOperationException("The AP payment has no originating bank account or posted journal.");
 
             var statementLine = await _db.BankStatementImportedTransactions.FirstOrDefaultAsync(x =>
@@ -242,11 +242,13 @@ public sealed class ZimbabweDswtWithholdingRegisterService
                 x.Status == BankStatementImportedTransactionStatus.Matched &&
                 x.MatchedBankTransactionId.HasValue, token)
                 ?? throw new InvalidOperationException("The bank statement row must be independently authenticated and matched to a posted ledger transaction first.");
+            var matchedBankTransactionId = statementLine.MatchedBankTransactionId
+                ?? throw new InvalidOperationException("The matched bank statement row has no linked ledger transaction.");
             var ledgerTransaction = await _db.BankTransactions.FirstOrDefaultAsync(x =>
-                x.CompanyId == companyId && x.Id == statementLine.MatchedBankTransactionId.Value &&
-                x.BankAccountId == payment.BankAccountId.Value && x.IsReconciled &&
+                x.CompanyId == companyId && x.Id == matchedBankTransactionId &&
+                x.BankAccountId == paymentBankAccountId && x.IsReconciled &&
                 x.MatchedStatementLineHash == statementLine.Id &&
-                x.JournalEntryId == payment.JournalEntryId, token)
+                x.JournalEntryId == paymentJournalEntryId, token)
                 ?? throw new InvalidOperationException("The matched bank-ledger transaction does not belong to the linked AP payment.");
             var authenticatedBatch = await _db.BankStatementImportBatches.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == statementLine.ImportBatchId &&
@@ -585,6 +587,9 @@ public sealed class ZimbabweDswtFilingWorkflowService
         if (request.PaidAt == default || string.IsNullOrWhiteSpace(request.PaymentReference) ||
             string.IsNullOrWhiteSpace(request.EvidenceReference))
             throw new ArgumentException("A payment date, bank/ZIMRA payment reference and evidence reference are required.");
+        var paymentCurrency = request.Currency?.Trim().ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(paymentCurrency))
+            throw new ArgumentException("A payment currency is required.");
         return TransitionAsync(companyId, filingId, (filing, token) =>
         {
             if (filing.Status != ZimbabweDswtFilingStatus.Acknowledged)
@@ -593,12 +598,12 @@ public sealed class ZimbabweDswtFilingWorkflowService
                 throw new InvalidOperationException("The evidenced payment amount must exactly equal the DSWT return tax amount.");
             if (!string.Equals(request.Currency?.Trim(), filing.Currency, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The payment currency must match the declared return currency.");
-            if (filing.AcknowledgedAt.HasValue && request.PaidAt < filing.AcknowledgedAt.Value)
+            if (filing.AcknowledgedAt is DateTime acknowledgedAt && request.PaidAt < acknowledgedAt)
                 throw new InvalidOperationException("The payment date cannot precede the TaRMS acknowledgement.");
             filing.PaymentConfirmedAt = request.PaidAt;
             filing.PaymentReference = request.PaymentReference.Trim();
             filing.PaymentAmount = request.Amount;
-            filing.PaymentCurrency = request.Currency.Trim().ToUpperInvariant();
+            filing.PaymentCurrency = paymentCurrency;
             filing.PaymentEvidenceReference = request.EvidenceReference.Trim();
             filing.Status = ZimbabweDswtFilingStatus.PaymentConfirmed;
             _audit.Record(companyId, _db.CurrentUserId, "Dswt.FilingPaymentConfirmed", "Tax",

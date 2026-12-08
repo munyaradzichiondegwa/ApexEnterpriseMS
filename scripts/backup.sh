@@ -9,13 +9,17 @@
 #   BACKUP_DIR            where to write (default ./backups)
 #   BACKUP_PASSPHRASE     if set, the dump is encrypted with AES-256 (store this passphrase separately from the backups!)
 #   BACKUP_RETENTION_DAYS how long to keep local backups (default 14)
-#   BACKUP_COPY_CMD       optional command run after a successful backup with the file path as its argument, to copy it
-#                         off the machine (e.g. "rclone copy {} remote:apexerp-backups"). A backup on the same disk as the
-#                         database does not survive losing that disk.
+#   BACKUP_COPY_CMD       optional trusted command; {} is replaced with the backup file path
+#                         (e.g. "rclone copy {} remote:apexerp-backups").
+#   BACKUP_PRUNE_CMD      optional trusted command; {} is replaced with BACKUP_RETENTION_DAYS
+#                         (e.g. "rclone delete remote:apexerp-backups --min-age {}d").
+#                         Configure versioned-object expiry and immutable-copy retention separately.
+#   A backup on the same disk as the database does not survive losing that disk.
 set -euo pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 RETENTION="${BACKUP_RETENTION_DAYS:-14}"
+[[ "$RETENTION" =~ ^[1-9][0-9]*$ ]] || { echo "[backup] FAIL: BACKUP_RETENTION_DAYS must be a positive integer" >&2; exit 1; }
 DB="${PGDATABASE:?PGDATABASE is required}"
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
@@ -38,8 +42,14 @@ chmod 600 "$file" "$file.sha256"
 echo "[backup] $(du -h "$file" | cut -f1) written, checksum recorded"
 
 if [[ -n "${BACKUP_COPY_CMD:-}" ]]; then
-  echo "[backup] copying off-site"
+  echo "[backup] copying off-site backup and checksum"
   eval "${BACKUP_COPY_CMD//\{\}/\"$file\"}"
+  eval "${BACKUP_COPY_CMD//\{\}/\"$file.sha256\"}"
+
+fi
+if [[ -n "${BACKUP_PRUNE_CMD:-}" ]]; then
+  echo "[backup] pruning off-site backups older than ${RETENTION} days"
+  eval "${BACKUP_PRUNE_CMD//\{\}/$RETENTION}"
 fi
 
 find "$BACKUP_DIR" -type f \( -name 'apexerp-*.dump' -o -name 'apexerp-*.dump.enc' -o -name 'apexerp-*.sha256' \) -mtime +"$RETENTION" -delete

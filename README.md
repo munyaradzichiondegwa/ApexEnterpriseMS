@@ -73,6 +73,7 @@ ApexERP runs real, working business logic across all 16 core ERP modules, not UI
 - [Testing](#testing)
 - [Regulatory Compliance](#regulatory-compliance)
 - [External Integrations](#external-integrations)
+- [Procurement external-integration readiness and placement blueprint](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md)
 - [Operations and Documentation](#operations-and-documentation)
 - [Development Status](#development-status)
 - [Roadmap](#roadmap)
@@ -147,7 +148,9 @@ To explore the API, run the stack locally (see [Getting Started](#getting-starte
 - Vote / Program / Sub-Program fund hierarchy
 - Commitment (encumbrance) accounting as a budgetary-control ledger, separate from the GAAP GL
 - Real-time budget utilisation tracking with over-90%-used alerts and year-end carry-forward
-- PPDPA e-tendering with server-side bid timestamping, late-bid rejection, and weighted evaluation scoring
+- PPDPA e-tendering with server-side bid timestamping, late-bid rejection, public-opening minutes request/fulfilment records, statutory estimate/threshold routing, section 18 committee and below-threshold PMU evaluator controls, approved method/standard-document catalogue and bid-currency reconciliation
+- Invitation-only supplier portal with expiring hashed access tokens, tender-scoped bid submission and immutable retry handling
+- Multi-PO contract allocation with independent commitment checks and per-PO payment-milestone ceilings
 - Barcode/RFID asset verification against the fixed asset register
 
 ### Platform Administration
@@ -444,7 +447,7 @@ Each integration is isolated behind a service boundary, so a production credenti
 | SMS OTP / TOTP two-factor auth | TOTP login challenge, authenticator setup, and single-use recovery codes are implemented. SMS delivery/OTP provider integration remains pending. |
 | Redis-backed refresh tokens | Currently issued as signed JWTs. Redis-backed rotation planned. |
 | Background scheduling | Hosted scheduler runs accrual reversal, prepayment amortisation, revenue recognition, control tests, nightly reconciliation and integration retries. Tenant lifecycle jobs are dispatched to a separately configured worker; production worker deployment remains an operational acceptance item. |
-| PPDPA public e-tendering portal | Bid timestamping, late-bid rejection, and weighted scoring implemented. Public vendor self-registration site not built. |
+| PPDPA public e-tendering portal | Tender lifecycle, invitation-only and self-registration vendor portal, token-bound bid submission, immutable evaluation evidence, procurement method/document catalogue, Section 69 file register, retention/legal holds and controlled disposal are implemented internally. Live PRAZ/e-GP publication/receipt and external statutory acceptance remain outstanding. See the procurement readiness documents. |
 | Barcode / RFID hardware | Matching logic implemented. Physical scanner/reader integration pending. |
 | S3, Meilisearch, SignalR | Not yet implemented. |
 
@@ -464,10 +467,27 @@ Each integration is isolated behind a service boundary, so a production credenti
 
 The core is functionally complete across all 16 modules, and the financial core has been hardened against a source-level audit. See [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md) for details.
 
-The GitHub Actions workflow (`.github/workflows/build.yml`) builds and tests the backend and frontend on every push. `scripts/smoke-test.sh` exercises the posting lifecycle and access control end to end.
+The GitHub Actions workflow (`.github/workflows/build.yml`) builds and tests the backend and frontend for pull requests, pushes to `main`, and the procurement governance branch. `scripts/smoke-test.sh` exercises the posting lifecycle and access control end to end.
 
 The authoritative schema is always the committed EF Core migrations. `scripts/export-schema.sh` writes them out as one idempotent SQL script (`backend/database/schema.generated.sql`) for DBAs and audits. The older hand-written `schema.sql` was removed because it drifted.
 
+
+
+### Procurement implementation and release status — PR #53
+
+The procurement work is tracked in [PR #53](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/53), which remains **draft, unmerged and not approved for deployment**. The current branch includes the Section 69 file-governance workflow (confidentiality permissions, authority-referenced retention schedules, legal holds, integrity-checked evidence storage and controlled disposal), procurement method/document catalogue and tender gates, vendor portal and bid controls, structured evaluation-report attestation, committee amendment/recusal controls, and procurement-to-AP settlement safeguards.
+
+The production deployment gate is fail-closed. CI self-tests prove that a complete signed fixture is accepted and that missing provider credentials, disabled RLS and manifest tampering are rejected. This proves gate behaviour only; it is not external acceptance or a production deployment test.
+
+**Latest verification:** GitHub Actions runs [#48033623450](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48033623450) (pull request) and [#48033614250](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48033614250) (push) both completed successfully on implementation head `fb4b0c14e1962b5bf382108d2563080a0b115766`. Backend/PostgreSQL tests: **528 passed, 0 failed, 0 skipped**. Frontend typecheck, tests, production build, deterministic `npm ci`, lockfile-integrity check and both npm audits passed. Migration drift, clean install, hardening idempotency, least-privilege RLS runtime boot, backup/restore, signed deployment-gate self-tests and RLS rollback also passed. The accompanying README/readiness reconciliation is documentation-only; it changes no implementation or lockfile files.
+
+**Frontend dependency remediation: completed and verified.** The generated `frontend/package-lock.json` was committed in `d662354b9b26024ea37b70bb0de4fe1b921ce89b`. CI now uses the committed lockfile directly with `npm ci`, verifies that installation leaves it unchanged, and does not mutate dependencies or regenerate the lockfile during verification. The final production and full-tree npm audits both report **zero vulnerabilities**; the resolved dependency tree has no reported problems.
+
+**External acceptance still outstanding:** PRAZ/e-GP, statutory identity/delegation, qualified signatures and revocation, independent performance-security issuer confirmation, third-party DMS, final notification delivery, payment disbursement, authoritative FX, production object-store immutability/version expiry, off-site WAL/PITR and secure-erasure evidence. These require real provider specifications, trust material, credentials and target-environment tests. Internal adapters, manual workarounds and CI fixtures do not close these gates.
+
+The authoritative detailed status is [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md), with the integration placement and acceptance plan in [docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md). The release decision remains **MERGE NOT APPROVED; PRODUCTION DEPLOYMENT BLOCKED**.
+
+The CI workflow supports push, pull-request and manual `workflow_dispatch` runs. Dependency verification is now deterministic: it tests the committed lockfile rather than regenerating or silently repairing it. The final CI runs above verify the exact committed lockfile and current stacked implementation.
 
 ---
 
@@ -478,8 +498,8 @@ Not yet done (details and rationale in [docs/AUDIT_REMEDIATION.md](docs/AUDIT_RE
 - Login rate limiting and lockout; production SMS OTP provider integration
 - Month-end close checklist, bank-reconciliation exception workflow with approvals, and three-way-match controls in procurement
 - Production deployment and monitoring of the external tenant lifecycle worker
-- Complete request DTO coverage for remaining endpoints; production RLS activation requires a least-privilege runtime database role
-- React Native mobile apps, predictive analytics and AI-assisted insights, a vendor self-service portal, and an API marketplace
+- Complete request DTO coverage for remaining endpoints; production RLS and least-privilege runtime-role provisioning are implemented and CI-verified, with target-environment activation/acceptance still required
+- React Native mobile apps, predictive analytics and AI-assisted insights, provider-certified supplier/e-GP integrations, and an API marketplace
 
 ---
 
@@ -529,3 +549,97 @@ Munyaradzi holds an MBA and a Bachelor of Accounting (Hons) from Zimbabwe Open U
   Built with ASP.NET Core, PostgreSQL, and Next.js, for Zimbabwe, for Africa, and beyond.
 </p>
 
+
+
+**Current PR #53 status (8 December 2026):** PR #53 has been retargeted to `main` as the consolidated procurement release. Because it is the final branch in a stacked sequence, the PR includes the preceding procurement lifecycle work as well as Section 69 file governance: 89 changed files across the consolidated stack. The exact head `dde94db5bc8d2fe7d33a46fd716288d539bedc42` passed PR workflow [#48091487314](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48091487314): **533 backend/PostgreSQL tests passed, 0 failed, 0 skipped**; frontend typecheck/tests/build passed; migration drift, clean install, RLS, hardening, backup/restore and both recovery-profile deployment-gate tests passed, including measured timestamp consistency and rejection of stale Neon backups at deployment time. PR #53 is ready for review. Use a squash merge to integrate the full stack as one mainline commit rather than importing its long intermediate branch history. The backup workflow is restricted to `main` and is triggered after the consolidated merge, so it can produce the first live recovery artifact when the required GitHub Actions secrets are configured. The managed production deployment workflow is restricted to `main` and versioned release tags. Before merging, confirm Render and Vercel automatic Git-push deployments are disabled so production can deploy only through the signed, approved managed-host workflow. `main` remains unchanged until merge.
+
+
+**Recovery verification hardening:** `scripts/restore-test.sh` now validates operator inputs before database access, requires a checksum sidecar, verifies restored ledger/audit controls and cleans up scratch databases and temporary decrypted dumps on failure. CI runs dedicated negative-input regression tests. This improves the recovery tooling but does not replace a production WAL/PITR drill or measured RPO/RTO evidence; see [docs/OPERATIONS.md](docs/OPERATIONS.md) and [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md).
+
+
+### Production acceptance evidence integrity
+
+The production procurement gate now expects a signed schema-v2 acceptance manifest bound to an immutable production environment identifier. Every required control references a separately stored evidence file with a pinned SHA-256 digest, verification method, test-run reference and UTC validity window. The gate rejects missing or modified evidence, expired approvals, path traversal/symlink escape and manifests intended for a different production environment. CI tests the verifier using synthetic fixtures only; this does not claim external acceptance or production DR/retention certification.
+
+
+### Signed acceptance evidence v2 — verification
+
+PR #53 head `01e85770952eb805df8cb00abb3c02e71f5cb4ed` passed pull-request workflow [#48039149571](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48039149571): **528 backend/PostgreSQL tests passed, 0 failed, 0 skipped**; frontend deterministic install, lockfile integrity, typecheck, tests, production build and both npm audits passed; migration drift, clean install, RLS runtime-role boot, backup/restore and the expanded signed-evidence v2 gate tests passed. Synthetic fixtures validate verifier behaviour only. External provider acceptance and production DR/retention evidence remain outstanding; PR #53 remains draft and production deployment remains blocked.
+
+
+### Core ERP deployment without third-party integrations
+
+ApexERP is designed to operate as a functional core ERP while external provider integrations are introduced incrementally. PRAZ/e-GP, statutory identity, qualified signatures, performance-security issuer checks, third-party DMS, notification delivery, payment disbursement, authoritative FX, object-store retention and secure-erasure verification are independently configurable capabilities, not universal startup requirements. Their switches default to `false`; enabling one requires its provider configuration and signed acceptance evidence. See [Operations — core ERP production gate](docs/OPERATIONS.md#3b-core-erp-production-gate-and-optional-external-integrations) and the [external integration blueprint](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md).
+
+When a connector is deferred, ApexERP uses its documented first-party/manual interim workflow and does not claim external publication, identity verification, qualified signature, issuer confirmation, notification delivery, payment settlement, provider immutability or physical erasure. A legally/contractually dependent action remains blocked even while unrelated ERP functionality continues. Core production security and encrypted recovery evidence remain mandatory. Recovery requirements now follow the actual database profile: managed Neon requires its verified logical-backup/restore and history-window evidence; self-hosted PostgreSQL requires WAL retention and PITR.
+
+
+
+### Core ERP and deferred-integration verification — 8 December 2026
+
+- Optional third-party integrations remain independently deferrable; their acceptance switches default to `false`. The core ERP uses documented first-party/manual workflows, while only the transaction that requires an unavailable statutory/provider action is blocked.
+- Replaced 46 obsolete EF Core check-constraint mappings with the supported table-builder API and tightened nullable handling in AP/AR settlements, procurement attestation parsing, public-sector reconciliation, DSWT reconciliation and external cashbook import.
+- Pull-request workflow [#48045212605](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48045212605) passed all three jobs on head `9bb8d3b0fad62eb872e48969732c730a89353733`: **528 backend/PostgreSQL tests passed, 0 failed, 0 skipped**; frontend typecheck/tests/build and both dependency audits passed; migration drift, clean install, hardening idempotency, least-privilege RLS runtime boot, backup/restore and deferred-integration gate tests passed.
+- Backend build output contained **zero C# compiler warnings** after this cleanup. CI restore testing covered 162 tables and completed its isolated restore in 2 seconds; these are CI measurements, not production RPO/RTO evidence.
+- Still required before production approval: for the actual managed Neon topology, a real live-database backup and isolated restore, evidence of the configured Free history window, measured backup-age RPO and restore RTO, plus monitoring/alert validation. Self-hosted WAL/PITR evidence is not required for managed Neon. No provider acceptance or physical-erasure claim is inferred from CI.
+
+PR #53 remains draft and unmerged; `main` is unchanged. Production approval remains subject to core production operational evidence, not the mere absence of optional third-party integrations.
+
+
+### Bank-statement CSV timestamp validation — 8 December 2026
+
+The first-party statement importer now accepts only explicit ISO-8601 timestamps with a UTC designator or numeric offset, supports fractional seconds, rejects locale-style date strings, and normalizes accepted values to UTC before period checks and transaction fingerprinting. Regression tests cover fractional-second acceptance and locale-style rejection.
+
+### Production deployment and recovery hardening — 8 December 2026
+
+- Production deployment verifies the signed, environment-bound acceptance bundle before deployment. The gate now selects recovery evidence by database profile: managed Neon requires digest-pinned `neonBackupRestore` and `neonHistoryWindow` controls; self-hosted PostgreSQL requires `walRetention` and `pitrRecovery`.
+- The production deploy script synchronizes release scripts, Compose files and the PostgreSQL HBA configuration to the host without overwriting its secret `.env`. A failed logical or physical pre-deployment backup is now a hard stop before the production image changes.
+- Daily backups now include an encrypted, checksummed physical PostgreSQL base backup with streamed WAL alongside the existing logical dump. The WAL archive and restore commands are separately configured; off-host physical-backup retrieval is required for a source-unavailable recovery drill. The backup service starts independently of PostgreSQL so recovery tools remain available during a database outage.
+- Added an isolated PITR drill that restores the physical backup, replays WAL to an explicit UTC target, validates recovered data and measures RPO/RTO. It does not replace or promote the live production database.
+- The daily backup scheduler persists its UTC completion marker only after both logical and physical backups succeed; failed attempts are retried, and regression tests verify restart-safe once-per-day behaviour.
+- CI on code head `834b731b46ed79638aee7f3e640759411046cc51`: push run [#48069548377](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48069548377) and PR run [#48069561844](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48069561844) passed all three jobs. Backend/PostgreSQL: **533 passed, 0 failed, 0 skipped**; backend build succeeded with no C# compiler warnings. Frontend typecheck, tests and production build passed; dependency audits found **0 vulnerabilities**. Migration drift, clean install, RLS, hardening, backup/restore and signed deployment-gate checks passed.
+- The isolated CI PITR fixture passed its recovery-boundary data assertion with measured RPO **4 seconds** and RTO **3 seconds**. These are CI fixture measurements only, not production SLO evidence. The latest code head also passes the backup scheduler retry/restart regression, WAL archiver health monitoring and alert-delivery checks.
+- **Production remains gated correctly:** the actual managed-Neon environment must complete a real backup and isolated restore, provide evidence of its 1–6 hour Free history setting, produce measured RPO/RTO evidence and obtain independent sign-off in the signed production bundle. The managed-host deployment workflow uses Render and Vercel deployment hooks and post-deployment health checks. CI evidence is never substituted for live recovery evidence.
+- Optional PRAZ/e-GP, statutory identity, qualified-signature, DMS, notification, payment, FX, object-store retention and secure-erasure integrations remain independently disabled by default. They do not block unrelated core ERP workflows; actions that require an unavailable capability remain fail-closed.
+
+### WAL archive monitoring — 8 December 2026
+
+Added a fail-closed PostgreSQL WAL archiver probe for operational monitoring. It checks archive mode/configuration, last successful archive freshness, cumulative archiver failures and clock skew, and can emit a JSON health report. CI regression fixtures cover disabled archiving, missing configuration, stale/future timestamps and archive failures. This is an operational alerting control, not production PITR evidence or proof of off-site/immutable retention.
+
+
+### Continuous WAL archiver monitoring — 8 December 2026
+
+The production backup service now runs the WAL archive health probe every 60 seconds independently of the daily logical and physical backup schedule. Non-zero checks are logged as alerts; configurable freshness/failure thresholds are passed through Docker Compose. CI exercises both the health probe's failure conditions and the scheduler's monitoring/once-daily-backup behaviour. Production log forwarding and alert delivery still require environment configuration.
+
+
+The scheduler persists its last attempted UTC backup day on the backup volume to prevent duplicate daily backup runs after a container restart.
+
+
+## PITR report-generation CI defect correction — 8 December 2026
+
+- CI run [#48067215692](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48067215692) exposed a report-generation defect after the isolated PostgreSQL recovery had promoted successfully: the jq report template referenced `targetEpoch` without declaring the corresponding `--argjson` input.
+- Corrected `scripts/pitr-restore-test.sh` to bind the already validated `TARGET_EPOCH` into the report generator. The recovery boundary logic and RPO/RTO calculations were not weakened.
+- This is a genuine CI failure and is not marked passed. The corrected script and the WAL-monitor/scheduler regressions require a fresh full workflow run on the current head.
+- The production gate remains fail-closed pending independently signed target-environment PITR and WAL-retention evidence.
+
+
+Production backup operations support critical alert delivery through a configured HTTPS webhook. Configure `OPS_ALERT_WEBHOOK_URL` and, where required, `OPS_ALERT_WEBHOOK_TOKEN` in the production secret store. CI verifies the request contract with a mock receiver; a live delivery receipt remains a production acceptance requirement.
+
+
+### Managed Neon Free database recovery — 8 December 2026
+
+ApexERP's current hosted topology uses Vercel for the frontend, Render for the API and Neon for PostgreSQL. The self-hosted Docker Compose WAL-archiving profile is not the database backup mechanism for this managed Neon deployment.
+
+A no-paid-plan backup path is implemented in `.github/workflows/neon-free-backup.yml`:
+
+- Runs daily at 02:15 UTC and can also be started manually.
+- Uses a direct, unpooled Neon connection for `pg_dump`; pooled endpoints are rejected.
+- Encrypts the custom-format PostgreSQL archive with AES-256-CBC/PBKDF2 and uploads the encrypted archive plus SHA-256 sidecar as a GitHub Actions artifact for 30 days.
+- Downloads, checksum-verifies, decrypts and restores the archive into an isolated PostGIS/PostgreSQL service before the workflow passes.
+- CI tests direct-host validation, encryption/decryption, SHA-256 checksum validation and keyed HMAC tamper detection.
+
+Required GitHub Actions secrets are `NEON_DIRECT_DATABASE_URL` and `APEXERP_BACKUP_PASSPHRASE`. The existing database credential may be reused as authorised; no password change or rotation is part of this implementation. Keep the connection URI and passphrase only in GitHub Actions secrets or the deployment secret store, never in repository files, commits, logs or documentation. Set the Neon project history window to the Free-plan maximum available (6 hours); the currently reported 0-hour setting disables Neon instant restore/Time Travel.
+
+This is a Free-plan logical-backup and isolated-restore strategy, **not** self-managed WAL archiving or true PITR. The daily backup interval means the independent-backup recovery point can be up to approximately 24 hours old if the scheduled run succeeds; actual RPO must be measured from a real run. GitHub artifact retention is 30 days and subject to the repository's available artifact-storage quota. Do not represent CI fixtures as production recovery evidence.
+
+The backup job also creates a keyed HMAC sidecar and the restore job verifies it before decryption, so ciphertext modification is detected rather than relying on an unkeyed checksum alone. The restore workflow now emits a machine-readable evidence artifact containing the real workflow URL, backup artifact digest, backup completion timestamp, restore-start and restore-completion timestamps, measured backup age at restore start, restore duration and restored table count. The managed-Neon deployment gate requires signed `neonBackupRestore` and `neonHistoryWindow` controls, verifies that the measured RPO/RTO match those timestamps, and rechecks backup freshness at deployment against the approved RPO target; it does not demand self-hosted WAL/PITR settings. A separate managed-host deployment workflow triggers Render and Vercel deploy hooks only after signed acceptance passes, then checks both HTTPS health endpoints. The production deployment gate remains blocked until the secrets are configured, the Neon history window is actually set, a real scheduled/manual backup completes, the isolated restore succeeds, and the evidence is independently reviewed and signed. Render/Vercel auto-deploy must be disabled before merge; use the gated managed-host workflow for production releases. No paid Neon plan or paid backup service is required by this design.
