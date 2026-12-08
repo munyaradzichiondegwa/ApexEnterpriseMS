@@ -114,7 +114,7 @@ jq --arg now "$now" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --ar
   .controls.neonBackupRestore={status:"accepted",evidenceReference:"ci:neon-backup",evidenceFile:"neonBackupRestore.json",
     evidenceSha256:$neon_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",
-    restoreSucceeded:true,workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
+    backupSucceeded:true,restoreSucceeded:true,workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
     artifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     backupCompletedAtUtc:$now,measuredRpoSeconds:3600,measuredRtoSeconds:120},
   .controls.neonHistoryWindow={status:"accepted",evidenceReference:"ci:neon-history",evidenceFile:"neonHistoryWindow.json",
