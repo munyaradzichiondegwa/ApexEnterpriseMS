@@ -471,3 +471,11 @@ Required to close:
 - **Main branch:** unchanged by this PR; PR remains draft and unmerged.
 
 The integration placement, interim operating rules and provider test packs are maintained in `docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md`. Operational deployment sequencing and environment configuration are in `docs/OPERATIONS.md`.
+
+
+### CI dependency-remediation evidence correction — 8 December 2026
+
+- Found and corrected a workflow artifact-path defect: the frontend job runs with `working-directory: frontend`, so the previous `frontend/package-lock.json` and `frontend/npm-audit.json` artifact paths incorrectly pointed to a nested `frontend/frontend` directory.
+- Workflow commit `1fb4e8cb265bd182b064eab91ed873be43941f4c` now uploads the lockfile and audit evidence using paths relative to the frontend working directory.
+- The job now captures the complete resolved dependency tree, explicitly inspects PostCSS, cross-spawn and Tinypool, and records separate full-tree and production audit JSON files.
+- **Status: workflow correction committed; execution not yet verified.** No claim is made that the lockfile has been regenerated, advisories have been cleared, or frontend tests/build have passed on this change. A fresh Actions run and review of the generated artifacts remain mandatory.
