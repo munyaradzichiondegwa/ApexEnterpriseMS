@@ -502,3 +502,11 @@ The integration placement, interim operating rules and provider test packs are m
 - Queried GitHub Actions for both `push` and `pull_request` runs associated with that exact SHA. GitHub returned no runs for either event.
 - The connected GitHub integration exposes run inspection and rerun operations, but no operation to dispatch a new workflow. There is no existing run to rerun. Therefore no new backend, PostgreSQL, frontend, migration/RLS, dependency-audit or deployment-gate test result can honestly be reported from this session.
 - The lockfile remains stale in the repository. The workflow can generate and audit a candidate lockfile when it runs, but that artifact has not been produced or reviewed. Do not mark the dependency remediation complete or approve merge/deployment on the basis of historical CI runs.
+
+
+### PR head workflow trigger and branch divergence check — 8 December 2026
+
+- Updated `.github/workflows/build.yml` on the PR head itself in commit `2037f90165c3fcc5283467f9a79fd619745f05ed`, adding `feature/procurement-file-governance-20261206` to the push trigger. This complements the workflow correction on the stacked base branch and ensures the head branch's own workflow definition includes its push trigger.
+- Queried Actions for both `push` and `pull_request` events on that exact commit; neither query returned a run. No test result is inferred from the trigger configuration.
+- Compared the current PR refs: the head is 336 commits ahead and 6 commits behind the base, with GitHub reporting the PR as not mergeable. This is a separate integration issue requiring branch reconciliation; the available GitHub actions do not expose a safe merge-base/update-branch operation. No force update or retargeting was attempted.
+- The frontend package lock remains inconsistent with the manifest (notably ESLint 8 vs 9, PostCSS 8.4 vs 8.5, Vitest 2 vs 4, and missing root Vite declaration). The workflow's lockfile-generation step is configured, but there is no generated artifact until CI actually executes.
