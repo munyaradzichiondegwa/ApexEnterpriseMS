@@ -31,7 +31,7 @@ while true; do
     if (( logical_status == 0 && physical_status == 0 )); then
       marker_tmp="${LAST_RUN_FILE}.tmp.$$"
       if mkdir -p "$(dirname "$LAST_RUN_FILE")" &&
-          printf '%s\\n' "$today" > "$marker_tmp" &&
+          printf '%s\n' "$today" > "$marker_tmp" &&
           mv "$marker_tmp" "$LAST_RUN_FILE"; then
         last_backup_day="$today"
         echo "[backup-loop] PASS: logical and physical backups completed and daily marker persisted"
