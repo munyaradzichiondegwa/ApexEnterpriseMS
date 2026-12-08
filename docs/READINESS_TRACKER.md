@@ -593,3 +593,15 @@ The README and this tracker were reconciled after the successful runs above. Thi
 - Added `scripts/test-restore-test.sh` negative regression tests and wired them into the migrations/operations CI job.
 - This is repository-side recovery-script hardening only. It does not constitute a production restore, WAL/PITR drill, measured production RPO/RTO, object-store retention proof or secure-erasure acceptance.
 - Verification of this batch is pending the CI run on the resulting branch head; no pass is claimed until all jobs complete.
+
+
+## Signed production acceptance evidence hardening — 8 December 2026
+
+- Upgraded the procurement deployment acceptance manifest from schema v1 to v2.
+- Bound the signed manifest to an explicit immutable `PRODUCTION_ENVIRONMENT_ID`.
+- Required an evidence bundle directory and a relative evidence file for each of the eleven release controls.
+- The manifest now pins every evidence file by SHA-256 and records its verification method, test-run reference, verification timestamp and expiry.
+- The gate verifies detached signature, pinned signer fingerprint, target-environment identity, safe relative paths (including symlink containment), evidence-file existence/digest, strict UTC timestamps, and current approval/evidence validity windows. Evidence cannot outlive the signed manifest.
+- Extended CI negative tests for missing secrets, disabled RLS, altered evidence bytes, missing evidence files, wrong production environment and expired evidence.
+- CI fixtures are synthetic verifier tests only. No external provider acceptance, production object-store/WAL retention, PITR or secure-erasure result is claimed by this change.
+- **Verification pending:** fresh GitHub Actions run on the resulting PR #53 head. Merge remains not approved; production deployment remains blocked until real external and target-environment evidence is independently accepted.
