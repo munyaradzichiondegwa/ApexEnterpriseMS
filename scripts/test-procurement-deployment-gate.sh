@@ -11,7 +11,7 @@ cat > "$tmp/manifest.json" <<'JSON'
 JSON
 openssl dgst -sha256 -sign "$tmp/key.pem" -out "$tmp/manifest.sig" "$tmp/manifest.json"
 export ASPNETCORE_ENVIRONMENT=Production RLS_ENABLED=true
-export JWT_SECRET="$(openssl rand -hex 32)" POSTGRES_PASSWORD=ci-password BACKUP_PASSPHRASE=ci-pass
+export JWT_SECRET="$(openssl rand -hex 32)" POSTGRES_PASSWORD=ci-password APEX_RUNTIME_PASSWORD=ci-runtime-password-0123456789-abcdef BACKUP_PASSPHRASE=ci-pass
 export FRONTEND_ORIGIN=https://erp.example.test NEXT_PUBLIC_API_URL=https://api.example.test
 export BACKUP_COPY_CMD='echo {}' BACKUP_PRUNE_CMD='echo {}' BACKUP_RETENTION_DAYS=30
 export WAL_ARCHIVE_DESTINATION=s3://ci/wal WAL_RETENTION_DAYS=35 POSTGRES_WAL_ARCHIVE_COMMAND='test -f "$1"' 
