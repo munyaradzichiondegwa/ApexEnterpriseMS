@@ -122,20 +122,40 @@ jobs:
             sleep 3
           done
           cat /tmp/api.log; exit 1
-      - name: Physical PostgreSQL base-backup capture
+      - name: Physical PostgreSQL base backup and PITR replay drill (CI fixture)
         run: |
           pg_container="$(docker ps --filter ancestor=postgres:16-alpine --format '{{.ID}}' | head -n1)"
           test -n "$pg_container"
-          docker exec "$pg_container" sh -c 'echo "host replication apexerp 172.16.0.0/12 scram-sha-256" >> "$PGDATA/pg_hba.conf"'
-          docker exec "$pg_container" psql -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'SELECT pg_reload_conf()'
-          docker run --rm --network host \
-            -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
-            -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=apexerp \
-            -e PGPASSWORD=ci_only_password -e PGDATABASE=apexerp_ci -e PHYSICAL_BACKUP_DIR=/tmp/physical-backups \
-            -e BACKUP_PASSPHRASE=ci-physical-backup-pass -e BACKUP_RETENTION_DAYS=14 \
-            -e 'BACKUP_COPY_CMD=printf "%s\\n" {} >> /tmp/physical-offsite-copies' \
-            -e 'BACKUP_PRUNE_CMD=printf "%s\\n" {} > /tmp/physical-offsite-prune-days' \
-            postgres:16-alpine sh -c 'apk add --no-cache bash openssl coreutils >/dev/null && bash scripts/physical-backup.sh && [ "$(wc -l < /tmp/physical-offsite-copies)" -eq 2 ] && grep -q ".tar.gz.enc" /tmp/physical-offsite-copies && grep -q ".sha256" /tmp/physical-offsite-copies && [ "$(cat /tmp/physical-offsite-prune-days)" = 14 ]'
+          docker exec "$pg_container" sh -c 'apk add --no-cache bash openssl coreutils jq su-exec >/dev/null && mkdir -p /tmp/walarchive && chown postgres:postgres /tmp/walarchive'
+          docker exec "$pg_container" psql -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 \\
+            -c "ALTER SYSTEM SET archive_mode = 'on'" \\
+            -c "ALTER SYSTEM SET archive_command = 'cp %p /tmp/walarchive/%f'" \\
+            -c "ALTER SYSTEM SET archive_timeout = '1s'"
+          docker exec "$pg_container" sh -c 'su-exec postgres pg_ctl -D "$PGDATA" restart -m fast'
+          for i in $(seq 1 30); do docker exec "$pg_container" pg_isready -h 127.0.0.1 -p 5432 && break; sleep 1; done
+          docker cp scripts/physical-backup.sh "$pg_container":/tmp/physical-backup.sh
+          docker cp scripts/pitr-restore-test.sh "$pg_container":/tmp/pitr-restore-test.sh
+          docker exec \\
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=apexerp -e PGPASSWORD=ci_only_password -e PGDATABASE=apexerp_ci \\
+            -e PHYSICAL_BACKUP_DIR=/tmp/physical-backups -e BACKUP_PASSPHRASE=ci-physical-backup-pass -e BACKUP_RETENTION_DAYS=14 \\
+            -e 'BACKUP_COPY_CMD=printf "%s\\\\n" {} >> /tmp/physical-offsite-copies' \\
+            -e 'BACKUP_PRUNE_CMD=printf "%s\\\\n" {} > /tmp/physical-offsite-prune-days' \\
+            "$pg_container" bash /tmp/physical-backup.sh
+          docker exec "$pg_container" sh -c '[ "$(wc -l < /tmp/physical-offsite-copies)" -eq 2 ] && grep -q ".tar.gz.enc" /tmp/physical-offsite-copies && grep -q ".sha256" /tmp/physical-offsite-copies && [ "$(cat /tmp/physical-offsite-prune-days)" = 14 ]'
+          docker exec "$pg_container" psql -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'CREATE TABLE pitr_ci_marker (marker text PRIMARY KEY)' -c "INSERT INTO pitr_ci_marker VALUES ('before-target')"
+          sleep 2
+          target="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          sleep 2
+          docker exec "$pg_container" psql -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c "INSERT INTO pitr_ci_marker VALUES ('after-target')"
+          docker exec \\
+            -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=apexerp -e PGPASSWORD=ci_only_password -e PGDATABASE=apexerp_ci \\
+            -e BACKUP_PASSPHRASE=ci-physical-backup-pass -e PHYSICAL_BACKUP_DIR=/tmp/physical-backups \\
+            -e PITR_RESTORE_COMMAND='cp /tmp/walarchive/%f %p' -e PITR_TARGET_TIME_UTC="$target" \\
+            -e PRODUCTION_RPO_TARGET_SECONDS=60 -e PRODUCTION_RTO_TARGET_SECONDS=300 \\
+            -e PITR_VERIFY_SQL='SELECT count(*) FROM pitr_ci_marker' -e PITR_VERIFY_EXPECTED=1 \\
+            -e PITR_REPORT_FILE=/tmp/physical-backups/pitr-recovery-report.json \\
+            "$pg_container" bash /tmp/pitr-restore-test.sh
+          docker exec "$pg_container" sh -c 'test -s /tmp/physical-backups/pitr-recovery-report.json'
       - name: Validate physical backup and PITR script syntax
         run: bash -n scripts/physical-backup.sh scripts/pitr-restore-test.sh scripts/backup-loop.sh
       - name: Backup and restore round-trip

@@ -79,6 +79,11 @@ measured_rpo=$((end_epoch - replay_epoch))
 (( measured_rto >= 0 && measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || { echo "[pitr-test] FAIL: measured RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s" >&2; exit 1; }
 table_count="$(PGPASSWORD="$PGPASSWORD" psql -h 127.0.0.1 -p "$port" -U "$PGUSER" -d "$PGDATABASE" -Atqc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'")"
 [[ "$table_count" =~ ^[1-9][0-9]*$ ]] || { echo "[pitr-test] FAIL: restored database has no public tables" >&2; exit 1; }
+if [[ -n "${PITR_VERIFY_SQL:-}" ]]; then
+  expected="${PITR_VERIFY_EXPECTED:-}"
+  actual="$(PGPASSWORD="$PGPASSWORD" psql -h 127.0.0.1 -p "$port" -U "$PGUSER" -d "$PGDATABASE" -Atqc "$PITR_VERIFY_SQL")"
+  [[ "$actual" == "$expected" ]] || { echo "[pitr-test] FAIL: recovered data assertion expected '$expected' but got '$actual'" >&2; exit 1; }
+fi
 report="${PITR_REPORT_FILE:-./pitr-recovery-report.json}"
 mkdir -p "$(dirname "$report")"
 jq -n --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg target "$PITR_TARGET_TIME_UTC" --arg replay "$replay_time" \
