@@ -694,3 +694,17 @@ PR #53 remains draft and unmerged; `main` is unchanged. Production approval rema
 - CI regressions cover missing PITR evidence and RPO/RTO target breaches. CI fixtures are synthetic and only test gate logic; they cannot satisfy production acceptance.
 - All ten optional provider switches remain independently controlled through GitHub Environment variables and default to false when unset. Deferred providers do not block core ERP deployment; legally dependent actions remain blocked until their capability is accepted.
 - **Production evidence remains an environment action:** the target-environment recovery drill, evidence signing/key custody, GitHub Environment secrets/variables and reviewer configuration must be supplied/performed by the production operator. No production drill or RPO/RTO result is claimed by this code change.
+
+
+## Production PITR release gate and exact-head verification — 8 December 2026
+
+- Added mandatory signed `pitrRecovery` evidence to the production acceptance gate. It requires a digest-pinned evidence file, verification/test references, UTC drill completion time and measured RPO/RTO values.
+- Added positive integer RPO/RTO targets. The gate rejects missing PITR evidence, invalid measurements and results exceeding either target.
+- Wired the production deployment workflow to unpack the signed evidence bundle and run the production gate after environment approval but before SSH deployment.
+- Updated operating instructions for the production environment bundle, signer fingerprint, target environment ID and recovery targets.
+- The ten third-party integration switches remain independent and default-off. They are not required for core ERP deployment; transactions requiring an unaccepted external capability remain fail-closed.
+- Regression coverage passed for deferred integration success, missing PITR evidence rejection, RPO/RTO over-target rejection, enabled-provider credentials/evidence, RLS, environment binding, and tampered/missing/expired evidence.
+- Fixed the bank-statement timestamp regression fixtures so the test rows contain actual CSV line breaks rather than literal backslash-n characters.
+- Exact head `7951de0916a63721f0896d404bde3accb059a7da`: push workflow [#48059900491](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48059900491) and pull-request workflow [#48059911283](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48059911283) both passed all three jobs.
+- Backend build succeeded; **533/533 backend/PostgreSQL tests passed**, zero failed/skipped. Frontend typecheck, tests, production build and both npm audits passed. Migration drift, clean install, hardening, least-privilege RLS boot, backup/restore and signed production-gate tests passed.
+- **Not claimed:** CI uses synthetic evidence only. No target-production PITR drill or production RPO/RTO measurement has been performed by this change. The production GitHub Environment secrets/variables, signed evidence bundle and required reviewers still need to be configured by the environment owner. Until that real evidence exists, production deployment correctly remains blocked.
