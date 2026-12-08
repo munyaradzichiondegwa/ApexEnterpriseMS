@@ -124,6 +124,10 @@ jobs:
           cat /tmp/api.log; exit 1
       - name: Physical PostgreSQL base-backup capture
         run: |
+          pg_container="$(docker ps --filter ancestor=postgres:16-alpine --format '{{.ID}}' | head -n1)"
+          test -n "$pg_container"
+          docker exec "$pg_container" sh -c 'echo "host replication apexerp 172.16.0.0/12 scram-sha-256" >> "$PGDATA/pg_hba.conf"'
+          docker exec "$pg_container" psql -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'SELECT pg_reload_conf()'
           docker run --rm --network host \
             -v "$GITHUB_WORKSPACE:/workspace" -w /workspace \
             -e PGHOST=127.0.0.1 -e PGPORT=5432 -e PGUSER=apexerp \

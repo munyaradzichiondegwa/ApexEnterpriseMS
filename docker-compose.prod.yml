@@ -21,6 +21,8 @@ services:
       - -c
       - wal_level=replica
       - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
       - archive_mode=on
       - -c
       - archive_timeout=300
@@ -28,6 +30,8 @@ services:
       - archive_command=${POSTGRES_WAL_ARCHIVE_COMMAND:?set POSTGRES_WAL_ARCHIVE_COMMAND to a tested off-host WAL archive command}
       - -c
       - restore_command=${POSTGRES_WAL_RESTORE_COMMAND:?set POSTGRES_WAL_RESTORE_COMMAND to a tested off-host WAL restore command}
+    volumes:
+      - ./backend/database/production/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     logging: *logging
     deploy: { resources: { limits: { memory: 2g } } }
     shm_size: 256mb
