@@ -95,10 +95,12 @@ jobs:
             gpg --batch --dearmor -o /etc/apt/keyrings/pigsty.gpg /tmp/pigsty.key
             printf "%s\\n" "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] https://repo.pigsty.io/apt/pgsql/bookworm bookworm main" > /etc/apt/sources.list.d/pigsty.list
             apt-get update
-            apt-get install -y --no-install-recommends postgresql-17-pg-session-jwt
+            apt-get install -y --no-install-recommends postgresql-17-pg-session-jwt=0.5.0-2PIGSTY~bookworm
             test -f "$(pg_config --sharedir)/extension/pg_session_jwt.control"
             rm -rf /var/lib/apt/lists/* /tmp/pigsty.key
           '
+          installed_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command "SELECT default_version FROM pg_available_extensions WHERE name = 'pg_session_jwt';")"
+          test "$installed_version" = "0.5.0"
       - name: Verify, decrypt and restore
         env:
           BACKUP_PASSPHRASE: ${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
