@@ -1,5 +1,8 @@
 name: build
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, feature/procurement-file-governance-20261206]
@@ -140,11 +143,17 @@ jobs:
   frontend:
     name: Frontend (typecheck, tests, build)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
     defaults:
       run:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref || github.ref }}
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22.12.0
@@ -176,6 +185,35 @@ jobs:
         run: npm audit --omit=dev --audit-level=low
       - name: Dependency audit (complete tree, block on every advisory)
         run: npm audit --audit-level=low
+      - name: Persist the CI-verified lockfile on the procurement branch
+        id: persist-lockfile
+        if: success() && (github.ref_name == 'feature/procurement-file-governance-20261206' || github.event.pull_request.head.ref == 'feature/procurement-file-governance-20261206') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          TARGET_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git commit -m "chore(frontend): commit CI-verified dependency lockfile"
+          git push origin "HEAD:${TARGET_BRANCH}"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: Run full CI again on the committed lockfile head
+        if: steps.persist-lockfile.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/build.yml/dispatches" \
+            -d "{\"ref\":\" ${TARGET_BRANCH}\"}"
       - name: Upload regenerated lockfile and audit evidence
         if: always()
         uses: actions/upload-artifact@v4
