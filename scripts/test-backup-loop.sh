@@ -6,18 +6,18 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/scripts" "$tmp/bin"
 cat > "$tmp/scripts/wal-archive-health.sh" <<'MOCK'
 #!/usr/bin/env bash
-printf '%s\\n' "wal-archive-health.sh" >> "$BACKUP_LOOP_LOG"
+printf '%s\n' "wal-archive-health.sh" >> "$BACKUP_LOOP_LOG"
 MOCK
 cat > "$tmp/scripts/backup.sh" <<'MOCK'
 #!/usr/bin/env bash
 count="$(grep -c '^backup.sh$' "$BACKUP_LOOP_LOG" 2>/dev/null || true)"
-printf '%s\\n' "backup.sh" >> "$BACKUP_LOOP_LOG"
+printf '%s\n' "backup.sh" >> "$BACKUP_LOOP_LOG"
 # First logical backup fails; the scheduler must not mark the day complete.
 (( count > 0 ))
 MOCK
 cat > "$tmp/scripts/physical-backup.sh" <<'MOCK'
 #!/usr/bin/env bash
-printf '%s\\n' "physical-backup.sh" >> "$BACKUP_LOOP_LOG"
+printf '%s\n' "physical-backup.sh" >> "$BACKUP_LOOP_LOG"
 MOCK
 cat > "$tmp/bin/sleep" <<'MOCK'
 #!/usr/bin/env bash
