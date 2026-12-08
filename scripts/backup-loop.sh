@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # Daily logical/physical backups plus continuous WAL archive health monitoring.
-# Used by the production backup service; monitor failures are surfaced in container logs.
 set -uo pipefail
 AT="${BACKUP_AT:-01:30}"
 INTERVAL="${WAL_MONITOR_INTERVAL_SECONDS:-60}"
 SCRIPT_DIR="${BACKUP_SCRIPT_DIR:-/scripts}"
 LAST_RUN_FILE="${BACKUP_LAST_RUN_FILE:-/backups/.last-backup-day}"
-last_backup_day="$(cat "$LAST_RUN_FILE" 2>/dev/null || true)"
 [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { echo "[backup-loop] FAIL: BACKUP_AT must be HH:MM UTC" >&2; exit 1; }
 [[ "$INTERVAL" =~ ^[1-9][0-9]*$ ]] || { echo "[backup-loop] FAIL: WAL_MONITOR_INTERVAL_SECONDS must be positive" >&2; exit 1; }
 last_backup_day=""
+if [[ -f "$LAST_RUN_FILE" ]]; then
+  read -r last_backup_day < "$LAST_RUN_FILE" || last_backup_day=""
+fi
 iterations=0
 while true; do
   today="$(date -u +%F)"
-  # Run the health probe independently of the once-daily backup schedule.
   bash "$SCRIPT_DIR/wal-archive-health.sh" || echo "[backup-loop] ALERT: WAL archive health check failed"
   now="$(date -u +%s)"
   target="$(date -u -d "today $AT" +%s)"
