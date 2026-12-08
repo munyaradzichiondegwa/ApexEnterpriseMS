@@ -154,8 +154,11 @@ jobs:
           npm install --package-lock-only --ignore-scripts
           npm audit fix --package-lock-only
           npm audit --json > npm-audit.json || true
+          npm audit --omit=dev --json > npm-audit-production.json || true
       - run: npm ci
-      - run: npm ls --all postcss cross-spawn
+      - name: Capture resolved dependency tree
+        run: npm ls --json --all > npm-dependency-tree.json
+      - run: npm ls --all postcss cross-spawn tinypool
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
@@ -171,6 +174,8 @@ jobs:
         with:
           name: frontend-dependency-remediation-evidence
           path: |
-            frontend/package-lock.json
-            frontend/npm-audit.json
+            package-lock.json
+            npm-audit.json
+            npm-audit-production.json
+            npm-dependency-tree.json
           if-no-files-found: warn
