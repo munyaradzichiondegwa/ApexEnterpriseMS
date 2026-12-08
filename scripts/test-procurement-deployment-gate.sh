@@ -106,8 +106,8 @@ if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: expired WAL evidence was accep
 # Managed Neon must pass with managed backup/restore evidence and no self-hosted WAL settings.
 jq '.controls.prazEgp.status="deferred"' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
-backup_ago="$(date -u -d '-62 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-restore_started="$(date -u -d '-2 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+backup_ago="$(date -u -d "$now - 62 minutes" +%Y-%m-%dT%H:%M:%SZ)"
+restore_started="$(date -u -d "$now - 2 minutes" +%Y-%m-%dT%H:%M:%SZ)"
 jq -n --arg now "$now" --arg backup_ago "$backup_ago" --arg restore_started "$restore_started" '{
   databaseService:"neon-managed",backupSucceeded:true,restoreSucceeded:true,
   backupCompletedAtUtc:$backup_ago,restoreStartedAtUtc:$restore_started,restoreCompletedAtUtc:$now,
