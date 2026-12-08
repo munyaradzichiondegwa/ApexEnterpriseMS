@@ -132,6 +132,8 @@ jobs:
             -e 'BACKUP_COPY_CMD=printf "%s\\n" {} >> /tmp/offsite-copies' \
             -e 'BACKUP_PRUNE_CMD=printf "%s\\n" {} > /tmp/offsite-prune-days' \
             postgres:16-alpine sh -c 'apk add --no-cache bash coreutils >/dev/null && bash scripts/backup.sh && [ "$(wc -l < /tmp/offsite-copies)" -eq 2 ] && grep -q ".dump" /tmp/offsite-copies && grep -q ".sha256" /tmp/offsite-copies && [ "$(cat /tmp/offsite-prune-days)" = 14 ] && bash scripts/restore-test.sh'
+      - name: Restore-test input validation regressions
+        run: bash scripts/test-restore-test.sh
       - name: Procurement production acceptance gate (signed manifest and fail-closed tests)
         run: |
           sudo apt-get update -qq
