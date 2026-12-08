@@ -947,7 +947,8 @@ namespace ApexERP.Tests
                 companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)));
             await using var isolatedReportContext = db.NewContext(companyId, submitterId);
             var isolatedReportLifecycle = new ProcurementLifecycleService(isolatedReportContext,
-                new ZimbabweProcurementCalendarService(isolatedReportContext));
+                new ZimbabweProcurementCalendarService(isolatedReportContext),
+                procurementStorageVerifiers: new[] { new TestProcurementDocumentStorageVerifier() });
             var isolatedReportFile = (await isolatedReportLifecycle.GetProcurementFileRegisterAsync(companyId, tenderId))
                 .Single(x => x.ProposalEventId == pendingEvaluationReportRevision.ProposalEventId);
             Assert.True(isolatedReportFile.RetentionExpiresOn.HasValue,
@@ -956,6 +957,15 @@ namespace ApexERP.Tests
                 companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64));
             Assert.True(isolatedReportStatus.Accepted && isolatedReportStatus.SnapshotCurrent,
                 isolatedReportStatus.FailureReason ?? "The accepted report attestation must remain current across DbContexts.");
+
+            await using var tamperedReportContext = db.NewContext(companyId, submitterId);
+            var tamperedStorageVerifier = new TestProcurementDocumentStorageVerifier(returnWrongDigest: true);
+            var tamperedReportLifecycle = new ProcurementLifecycleService(tamperedReportContext,
+                new ZimbabweProcurementCalendarService(tamperedReportContext),
+                procurementStorageVerifiers: new[] { tamperedStorageVerifier });
+            Assert.False(await tamperedReportLifecycle.HasAcceptedCurrentEvaluationReportAttestationAsync(
+                companyId, tenderId, pendingEvaluationReportRevision.ProposalEventId, new string('f', 64)),
+                "Award readiness must fail when the current DMS bytes no longer match the accepted report digest.");
 
 
 
@@ -6314,12 +6324,16 @@ namespace ApexERP.Tests
 
         private sealed class TestProcurementDocumentStorageVerifier : IProcurementDocumentStorageVerifier
         {
+            private readonly bool _returnWrongDigest;
+            public TestProcurementDocumentStorageVerifier(bool returnWrongDigest = false) =>
+                _returnWrongDigest = returnWrongDigest;
             public string ProviderCode => "TEST-DMS";
             public Task<ProcurementDocumentStorageVerificationResult> VerifyAsync(
                 ProcurementDocumentStorageVerificationRequest request, CancellationToken ct)
             {
+                var digest = _returnWrongDigest ? new string('0', 64) : request.ExpectedSha256;
                 return Task.FromResult(new ProcurementDocumentStorageVerificationResult(
-                    true, ProviderCode, request.ExpectedSha256, 128,
+                    true, ProviderCode, digest, 128,
                     "TEST-DMS:VERIFIED:" + request.StorageEvidenceReference, "Test adapter verified the object digest."));
             }
         }
