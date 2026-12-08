@@ -584,3 +584,12 @@ When a connector is deferred, ApexERP uses its documented first-party/manual int
 - Still required before production approval: target-environment WAL/PITR recovery drill with measured RPO/RTO, encrypted/off-host backup operational proof, monitoring/alert validation and any external connector acceptance needed for the particular business process. No provider acceptance or physical-erasure claim is inferred from CI.
 
 PR #53 remains draft and unmerged; `main` is unchanged. Production approval remains subject to core production operational evidence, not the mere absence of optional third-party integrations.
+
+
+### Bank-statement timestamp integrity hardening — 8 December 2026
+
+- The first-party CSV bank-statement parser now requires an ISO-8601 date-time containing a time component and an explicit UTC designator (`Z`) or numeric UTC offset (`±HH:mm`). Offset values beyond the ISO-8601 maximum of ±14:00 are rejected.
+- Accepted offset timestamps are normalized to UTC before statement-period checks, matching, fingerprinting and downstream ledger reconciliation. This prevents a timezone-less timestamp from being silently interpreted using the server's local timezone.
+- Added regression tests for timezone-less rejection, valid non-UTC offset normalization and invalid +14:30 rejection. No schema migration or third-party bank integration is required.
+- Code head: `7e0143574e01462650639abbd56a475f0b81963e`. The previous exact-head run `#48045980742` passed 528 backend/PostgreSQL tests, frontend build/typecheck/tests, zero npm audit findings, migration drift/clean install, RLS runtime boot and deployment-gate tests. That run predates this timestamp change and does **not** verify the new tests.
+- No Actions run is currently associated with the timestamp-hardening head. The new parser tests remain **pending execution**; do not treat this change as CI-verified until a full run on this exact or later code head passes.
