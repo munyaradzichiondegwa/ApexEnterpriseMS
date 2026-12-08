@@ -154,7 +154,7 @@ namespace ApexERP.Application.Services
                 }
                 var estimatedPriceUsd = decimal.Round(estimatedPrice * estimateToUsdRate, 2, MidpointRounding.AwayFromZero);
                 var requiresEvaluationCommittee = estimatedPriceUsd >= thresholdUsd;
-                const string thresholdSource = "S.I. 5 of 2018 regulation 10(2) and (7); PRAZ Procurement Manual, Module 6 (2024 updated edition)";
+                const string thresholdSource = "S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9); PRAZ Zimbabwe Procurement Guidelines, Module 6 (issued 29 May 2019)";
                 
                 var prefix = $"TND-{DateTime.UtcNow:yyyy}-";
                 await _db.AcquireTransactionLockAsync($"docno:{companyId:N}:{prefix}", token);
