@@ -3,6 +3,9 @@ name: Neon Free database backup
 on:
   push:
     branches: [main]
+    paths:
+      - '.github/workflows/neon-free-backup.yml'
+      - 'scripts/neon-free-backup.sh'
   schedule:
     - cron: "15 2 * * *"
   workflow_dispatch:
