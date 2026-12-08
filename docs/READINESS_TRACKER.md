@@ -1,11 +1,840 @@
-[object Object]
+## Purchase-order currency control finding — 2 December 2026
+
+- Confirmed `Vendor.Currency` exists but `PurchaseOrder` has no currency or FX snapshot.
+- `SupplyChainService.CreatePurchaseOrderAsync` sums quantity × unit cost into `PurchaseOrder.Total` without reading vendor currency or validating against company functional currency; PO approval adds no denomination check.
+- `PublicSectorService.CommitAsync` commits that unqualified total. AP posting realises `ApInvoice.Subtotal × ExchangeRate` in base currency. Thus the encumbrance and AP realisation may not share a proven denomination basis.
+- This is a confirmed control gap, not an assumption that every existing PO is foreign currency. Historical PO denomination cannot safely be reconstructed from the current vendor master.
+- Implemented on PR #28: PO currency is snapshotted at creation and checked at approval/AP matching. `PublicSectorService.CommitAsync` now fails closed unless the PO denomination equals `Company.BaseCurrency`, because the commitment aggregate is base-currency denominated. A PO in functional currency that differs from base currency cannot be committed until an approved PO-to-base FX snapshot and provenance model exists; legacy POs with null currency are not silently inferred.
+- Outstanding: implement approved FX rate source/provenance, realised FX variance handling and controlled reconciliation of legacy POs. Contract amendment-to-commitment adjustments remain blocked until a verified contract-to-PO link and independent approval process exist.
+
+---
+## Purchase-order approval and payment-schedule inspection — 2 December 2026
+
+- Confirmed `SupplyChainController.ApprovePo` transactionally approves the PO and creates its budget commitment against `approved.Total` and the PO's fund centre.
+- Confirmed goods receipt intentionally does not release commitment; AP posting is the realisation point.
+- Flagged existing PO cancellation endpoint for a separate atomicity review: PO status mutation and commitment cancellation are not visibly wrapped in one explicit outer transaction in the controller.
+- Repository search found prepayment amortisation schedules but no contract payment-milestone schedule or amendment-aware payment-run linkage. Do not repurpose `PrepaymentSchedule` for procurement contracts.
+- Contract payment schedule integration therefore requires a separately designed entity/workflow, not a speculative update to an unrelated prepayment schedule.
+
+---
+## Commitment posting and release call-chain verification — 2 December 2026
+
+- Traced `ApService` posting: the GL journal, invoice Posted state and commitment realisation execute inside the invoice posting transaction. AP realisation uses `Subtotal × ExchangeRate` rounded to base currency.
+- Traced `PublicSectorService.RealiseCommitmentAsync`: the existing advisory lock key is `public-sector-commitment:{companyId}:{commitmentId}`. Amendment application must acquire this same lock inside its transaction to serialize against AP posting.
+- Traced PO release, explicit release and cancellation. These methods can release/cancel active commitments with non-zero realised amounts; they are not safe substitutes for amendment-specific partial decommitment.
+- Confirmed `CK_Commitments_RealisedAmount` enforces `0 <= RealisedAmount <= Amount`; reductions below realised expenditure must fail closed.
+- Identified a currency-basis gap requiring inspection of PO creation/approval: PurchaseOrder has no currency/FX fields, `CommitAsync` commits `PurchaseOrder.Total`, while AP realisation is base currency. No implicit foreign-currency amendment conversion is permitted.
+- These are source-inspection findings, not a financial-adjustment implementation. Adjustment ledger, contract-to-PO link, same-lock transactional application, migration, PostgreSQL tests and payment-schedule integration remain outstanding.
+
+---
+## Contract amendment financial integration — 2 December 2026
+
+- Inspected the existing public-sector budget-control service. Approved POs already create a `Commitment` through `PublicSectorService.CommitAsync`; posted AP invoices realise that commitment through `RealiseCommitmentAsync`. This is the existing encumbrance ledger and must be reused rather than duplicated.
+- PR #28's procurement amendment events still do not identify a PO, commitment, budget allocation, payment schedule or GL source. No automatic financial effect is currently claimed.
+- Added the financial-integration specification to `docs/PROCUREMENT_STANDSTILL_IMPLEMENTATION_DESIGN.md`: explicit executed-contract-to-PO linkage, append-only signed commitment adjustments, independent approval, budget revalidation, reduction floors against realised AP, FX provenance, idempotency/concurrency, payment-schedule safeguards and the GL/encumbrance boundary.
+- **Repository inspection finding:** `Commitment` remains a mutable aggregate (`FundCentreId`, `PurchaseOrderId`, `Amount`, `RealisedAmount`, `Status`, `CommittedDate`, `ReleasedDate`); `PurchaseOrder` has no procurement-lifecycle event link. The aggregate is not amendment history.
+- **Implemented on PR #28, verification pending:** added `CommitmentLedgerEntry` and migration `20261202210000_AddCommitmentLedgerEntries`. Commitment creation, posted-AP realisation, explicit release and PO cancellation now append sequenced history rows in the same database transaction as the existing aggregate mutation. PostgreSQL rejects UPDATE, DELETE and TRUNCATE of the history table. An insert trigger serializes writers and enforces consecutive sequence numbers, legal event transitions, commitment-company ownership, and exact reconciliation of each movement to the aggregate's outstanding balance. The migration backfills existing commitments as explicitly labelled `OpeningBalance` snapshots (without inventing pre-migration events), so legacy commitments can continue to be realised/released under the ledger guard. Posted AP realisations now retain the AP invoice number and ID as their source reference. The permission-protected `GET api/v1/public-sector/commitments/{id}/ledger` endpoint exposes company-scoped history newest-first, with bounded `page`/`pageSize` parameters (maximum 500 rows per request). PostgreSQL tests cover creation, partial/final realisation, sequence/order, outstanding balance snapshots, UPDATE/DELETE/TRUNCATE rejection and cross-company read/insert rejection. This is an append-only movement history for existing commitment operations; it is not yet a commitment-adjustment command or amendment-to-PO integration.
+- **Still outstanding / not implemented:** add independently approved contract-to-PO linkage; implement positive/negative commitment adjustment events with authority and budget revalidation; apply an accepted executed amendment against the linked PO and commitment under the same commitment lock and transaction; handle FX provenance and legacy denomination reconciliation; integrate approved payment-schedule changes only where a real schedule model exists; add concurrency, RLS, clean-install, rollback and full CI verification. Legal variation grounds, delegated authority and security issuer validation remain separate gates.
+- Do not treat amendment financial integration as complete and do not merge PR #28 on the strength of this design/documentation increment.
+
+---
+# ApexERP readiness tracker
+
+> **Mainline status correction — 2 December 2026:** PRs #17–#21 are merged. Main is `d5ef6eab027c61b632718fa2c92bbee5570fb3b7`. CI run [#46879204036](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46879204036) passed all three jobs, including **454 backend tests**, frontend checks/build and migration drift/clean-install/hardening/boot checks. IPSAS 24 transfer pairing and same-period source-linked reversal accounting are implemented. Provider-grade bank signature verification, cross-period reversal treatment, Treasury configuration and independent assurance remain open. This is not statutory release certification.
+
+
+Maps every section of *APEXERP: Enterprise Readiness and Accounting Controls Enhancement Specification v1.0* to the repository, and says how each item was checked.
+
+## Zimbabwe public procurement regulatory update (28 November 2026)
+
+- Added `docs/ZIMBABWE_PUBLIC_PROCUREMENT_REQUIREMENTS.md`, mapping the PPDPA Act [Chapter 22:23] and PRAZ tendering guidance to the existing tender workflow.
+- Implemented immutable audit events for tender creation, bid submission (including late rejection), evaluation start, bid scoring (before/after scores and weights), and approved award finalisation (selected bid and approval-workflow reference).
+- Added PostgreSQL regression assertions for evaluation/award audit records, bid score before/after values, and late-bid submission evidence. PR #24 subsequently added atomic, non-overwritable award finalisation and was merged after all backend/PostgreSQL, frontend and migration/RLS CI jobs passed.
+- PR #26 merged the versioned, sourced Zimbabwe holiday-calendar service, maker-checker approval, 20/40 working-day enforcement for API-created competitive tenders, Gazette-date exclusion under Interpretation Act section 33(2), recorded calendar-version provenance and a 15-working-day prequalification deadline calculator. All backend/PostgreSQL, frontend and migration/RLS checks passed. The 2026 calendar is a draft until independently approved. No 2027 calendar is seeded because its official annual holiday notice has not been verified; a deadline crossing into a year without an approved calendar fails closed. Full prequalification workflow remains outstanding.
+- Working branch `feature/procurement-public-bid-opening-20261202` adds scheduled public-opening arrangements, post-deadline and post-scheduled-time bid access with audit, immutable opening records, witness/attendance and bid read-out particulars, and a hard gate preventing evaluation before the opening record. It also removes bid contents from ordinary tender listings. CI is pending; do not mark complete until all checks pass.
+- PR #49, stacked on PR #48, adds hash-chained bidder requests for retained public-opening minutes and separately evidenced fulfilment. Requests are restricted to bidders in the immutable opening record, cannot predate the opening, and require independent fulfilment recording. Idempotency, duplicate-reference, repeat-fulfilment and maker-checker controls are covered. CI run [#47634843190](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47634843190) passed all three jobs, including **514 backend/PostgreSQL tests**, frontend typecheck/tests/build and migration/RLS/backup-restore checks. This is evidence tracking, not proof of an external document-delivery provider.
+- Working branch `feature/procurement-standstill-notice-contract-20261202` now records an immutable `TenderAwardFinalised` event at the actual award-decision transaction, providing the section 68 deadline anchor.
+- **Write-enabled frontend increment:** the public-sector page submits procurement lifecycle commands through a JSON-backed action form. It supports proposed-award notice, information request/determination/response, challenge/determination/hold lifting, contract draft, security verification, contract execution, award-publication evidence/review, and now amendment proposal/review/execution. The authenticated user is server-derived; related event IDs are selected from the immutable event register; idempotency keys are retained before sending. This remains a JSON-backed operational interface rather than guided field-by-field forms.
+- **Lifecycle UI and section 68 controls:** the public-sector page provides a read-only lifecycle assessment and a JSON-backed command form. The backend records the award-decision anchor, proposed-award notice, approved-calendar standstill, section 67(2) request/determination/response, challenge/hold, contract draft/security/execution and section 68 publication/Authority-copy evidence with independent review. The publication deadline uses Zimbabwe-local award date plus one calendar month (not 30 days); a daily tenant-scoped scheduler raises fingerprinted overdue/late control exceptions. These are manual evidence attestations only: no PRAZ/e-GP API, cryptographic publication receipt, issuer-verification or notification-provider integration is claimed.
+- **New contract amendment/variation increment:** the branch now records amendments as immutable events linked to the original executed contract. It requires a separate proposal with reason, revised value/term, document digest and approval-authority evidence; independent accept/reject review; and execution of a matching signed amendment by a third actor. Sequential amendments are blocked until the prior amendment is reviewed and executed. Idempotent retries are tested, including replay of a proposal after execution. Required-security contracts must carry a security-revalidation evidence reference. This is not yet a complete variation-control or accounting integration: the system does not validate statutory variation grounds/thresholds or delegated authority, verify security with an issuer, or update PO commitments, budget encumbrances, payment schedules or GL balances. CI for the latest branch head is pending.
+- **Procurement lifecycle control status:** committee appointment/composition and below-threshold PMU routing are implemented with evaluation gates; opening minutes requests and independently evidenced fulfilment are hash-chained; Section 73 challenge/hold workflows are implemented; contract amendment execution, contract-to-PO linkage, atomic PO change orders, append-only commitment adjustments and contract-backed payment milestones are implemented. Section 69 file governance is implemented on PR #53. The invitation-only vendor portal now includes public supplier self-registration with email verification, one-tender invitations, server-side bid-document upload into the tenant-scoped evidence repository, and server-calculated SHA-256 verification against stored bytes. Emergency delegated authority now requires independent post-use review by an active governance approver. External statutory identity, signatory/delegation registry, performance-security issuer, notification, PRAZ/e-GP and third-party DMS integrations remain provider-specific. Physical signature and witness evidence is captured but not cryptographically verified. Do not treat these internal controls as legal certification.
+- **Contract-to-PO financial integration:** the accepted contract link is the basis for a controlled PO change-order. The change-order workflow snapshots the contract/amendment, PO lines, vendor, fund centre, currency and commitment; requires independent review and a further independent executor; revalidates under budget/PO/commitment locks; applies PO and append-only commitment-ledger adjustments in one transaction; and enforces realised-AP floors and approved budget overrides. Contract-backed payment milestones are separately proposed, independently reviewed and certified against AP invoices. One executed contract can be allocated across multiple independently approved POs; each PO has its own commitment and milestone ceiling, while aggregate current PO allocation cannot exceed the latest executed contract value. A payment-provider disbursement connector remains outstanding.
+- **Purchase-order denomination control implemented on PR #28:** `PurchaseOrder.Currency` is an immutable ISO currency snapshot; creation and approval reject public-sector fund-centre POs not denominated in company functional currency; legacy unknown currency remains null rather than inferred; AP invoice capture must match the PO currency; commitment creation additionally requires PO currency to equal company base currency. This is a fail-closed same-currency policy, not foreign-currency conversion. Approved PO FX snapshots and evidence-based legacy reconciliation remain future work only if foreign-currency public-sector commitments are authorised. The design document was corrected to reflect these implemented controls.
+- **Remaining procurement gaps:** independent parsing of evaluation-report bytes and cryptographic verification of physical signatures/witness appointments; live PRAZ/e-GP and notification-provider integrations with final delivery receipts; legal validation of statutory windows, challenge standing/forum/fees, committee composition and variation grounds/thresholds; external statutory signatory/delegation validation; provider-verified performance security; multi-currency FX conversion with approved rate provenance; production third-party DMS adapters and deletion verification; WAL archive and object-store version-retention/secure-erasure verification; payment-provider disbursement; and expanded cross-tenant/concurrency acceptance coverage. The source-backed legacy opening-schedule backfill, 15-working-day prequalification workflow and bid-submission eligibility gate are implemented and verified by CI run #2037: all three jobs passed and backend/PostgreSQL tests were 518/518 (0 failed, 0 skipped). Earlier backfill verification also passed run #2012 (517/517). PR #53 implements internal Section 69 file governance; it does not certify statutory compliance or external provider integrations.
+
+- Section 68 publication duties are modelled separately: publish in the same manner as the original procurement notice and send a copy to the Authority for publication on its website. SI 2025-77 amended section 68 to expressly include direct procurement, restricted bidding, framework agreements and consultancy services. External PRAZ/e-GP publication remains unintegrated; manual evidence entry is not proof of a live Authority publication.
+
+## Zimbabwe IPSAS regulatory update (28 November 2026)
+
+- Zimbabwe's current prescription framework is SI 137 of 2026, which replaces SI 41 of 2019. The 2026 regulations include IPSAS in the prescribed standards; IFAC still describes public-sector accrual IPSAS implementation as phased / partially adopted. See [IFAC's Zimbabwe jurisdiction profile](https://www.ifac.org/about-ifac/membership/profile/zimbabwe).
+- The [IPSASB 2026 Handbook](https://www.ipsasb.org/publications/2026-handbook-international-public-sector-accounting-standards-board-pronouncements) is now the current international handbook reference (standards published through 31 January 2026).
+- Added `docs/ZIMBABWE_IPSAS_REPORTING_REQUIREMENTS.md` to map the Treasury Circular No. 3 of 2025 reporting set and supporting schedules to existing ApexERP capabilities, with explicit implementation gaps. The circular is for the 2024 reporting year and is not asserted to be the current 2026 submission instruction.
+- The Zimbabwe 2026 statutory-pack baseline already contains ZIMRA's published ZWG monthly PAYE bands. Added a PostgreSQL regression that pins all six monthly thresholds, rates and deductions to the official ZIMRA source URL. The pack remains Draft/baseline-only; this test does not constitute legal approval or authorise activation.
+- Extended the same PostgreSQL regression to pin all six 2026 USD monthly PAYE thresholds, rates and deductions to ZIMRA's USD table as well. ZIMRA separately states that mixed ZWG/USD remuneration uses the USD tax tables and tax due is apportioned; the exact conversion/apportionment policy remains an explicit unimplemented statutory gap, not an assumed calculation. See [ZIMRA PAYE guidance](https://zimra.co.zw/domestic-taxes/individual/pay-as-you-earn-paye).
+- IPSAS 24 implementation now includes versioned original/final budgets; accrual actuals; source-certified cash actuals from bank/AR/AP; expected-source register certification; record-level allocations/exclusions and live revalidation; immutable source-submission revisions; certified actual reversal/replacement; approved cash FX provenance; AR/AP opening/closing control-balance checks; explicit invoice-line, tax-component and cost-centre settlement allocations; VAT/WHT mappings and budget-treatment policies; separate WHT remittance evidence; independently approved variance explanations; and automated basis, timing, entity and presentation reconciliation candidates for the registered reporting entity. The Zimbabwe Appendix 5 export captures Treasury classification, Notes and Comment Ref fields and the core statement columns. Cash-budget comparisons require complete source certification and approved revenue/expense reconciliation to accrual financial statements; the cash-flow bridge independently checks source coverage, each operating/investing/financing section and the Statement of Cash Flows cash reconciliation. Cash-flow bridge adjustments are scoped to the selected budget version, budget period, registered entity and matching cash-flow section, preventing cross-version/year aggregation. The tax/remittance controls and cash-flow bridge hardening passed historical PR #17-era workflow #46149077075 (342/342 backend tests plus frontend and migration/RLS/backup checks); current mainline verification is workflow #46879204036. Remaining boundaries: modified-cash recognition is implemented for GoodsReceived only; other event classes remain disabled pending approved policies and source adapters; external cashbook CSV ingestion, authenticated source-population retrieval, record-level reconciliation, exact account-code/budget-line mapping and certification-time revalidation are implemented, but this is not cryptographically authenticated live bank connectivity; governed two-leg cross-account transfer pairing and same-period source-linked compensating reversal accounting are implemented and tested on mainline; provider-grade bank cryptographic authentication and cross-period reversal treatment remain outstanding; VAT/WHT treatment is implemented in the relevant workflows; the separate ECOT operator-level register/quarterly manual filing workflow and DSWT intermediary-withholding workflow are both on mainline, but neither is enabled as an IPSAS 24 tax actual source without approved public-sector budget-treatment mapping and policy; no automated multi-entity/partial-entity subset ledger adapter; the accessible Appendix 5 is in Treasury Circular 3/2025 for 2024 transitional statements; PAAB SI 137/2026 prescribes IPSASB standards but does not supply a 2026 local budget-comparison template, so Treasury must confirm the 2026 template, classifications, reporting-entity scope and consolidation schedules in writing; statutory issue approval, legal review and audit opinion remain outside code completion. See `docs/IPSAS24_IMPLEMENTATION.md` and `docs/IPSAS24_AR_AP_TAX_ALLOCATION_DESIGN.md`. Mainline is not yet release-certified for statutory IPSAS 24 reporting.
+
+| Mark | Meaning |
+|---|---|
+| ✔ **Verified** | Executed in the build environment: unit tests, real PostgreSQL 16, shell scripts, or the frontend type-check, tests and production build |
+| 🟢 **Built** | Implemented, wired into the API/UI, and type-checked against the real entity model. It runs for the first time on your machine (`dotnet build`, `dotnet test`, then use). It was **not executed** against EF Core and PostgreSQL here |
+| ⛔ **Needs input** | Cannot be completed from here: it depends on something only you or a third party holds |
+
+## Historical branch verification (28 November 2026)
+
+The following feature-branch checks are retained as historical evidence only. They do not describe the current mainline baseline. Use the **Current mainline code verification** row below for the latest engineering verification. The IPSAS 24 status above reflects the later transfer-pair and source-linked reversal work; those controls do not remove the remaining statutory release gates.
+
+| Check | Current result |
+|---|---|
+| Backend build and unit/PostgreSQL integration tests | **Pass** on commit `f0c6672311776a03b9acc9da3382850a136b3951`, workflow [#46046590970](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46046590970). This includes the new payment retry concurrency and invalid-signature/provider-normalisation tests. |
+| Frontend type-check, tests and production build | **Pass** on workflow #46049897283, including the FX-rate source UI and consolidation translation-evidence table. |
+| EF Core migration drift, clean database install, hardening scripts and RLS runtime boot | **Pass** on workflow #46046590970. No manual migration generation is required for the current committed model. |
+| PostgreSQL integration scenarios | **Executed in CI** against real PostgreSQL, including organisation hierarchy, public-sector fund/commitment scenarios, payment webhook concurrency and tenant evidence boundaries. |
+| Dashboard operations-count change | **Pass** on workflow [#46046778338](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46046778338). |
+| Current mainline code verification | **Pass** on mainline commit `d5ef6eab027c61b632718fa2c92bbee5570fb3b7`, workflow [#46879204036](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46879204036): backend build and **454/454 tests**, frontend type-check/tests/production build, EF migration drift, clean PostgreSQL install, hardening scripts, least-privilege RLS runtime boot and backup/restore checks all passed. Regression coverage now includes source-linked cashbook reversal creation, independent certification, reversal-row source-population mapping and record-level reconciliation. Regression coverage includes IPSAS 24 tax and WHT allocations, cash actual source completeness, actual reversals/replacements, FX provenance, AR/AP control balances, automatic basis/timing/entity/presentation reconciliation and independent approval. |
+| Production Vercel deployment | **Not verified**. No current production deployment evidence has been supplied; the earlier provider rate-limit event is historical and does not establish deployment status. |
+| Production backup, isolated restore, encryption/key custody and measured RPO/RTO | **Not verified**. CI restore checks are not evidence of the production environment's recovery objectives. |
+| Live payment provider certification | **Not verified**. Provider-neutral signed webhook processing is implemented; provider-specific protocols, credentials and sandbox certification remain external prerequisites. |
+| Approved jurisdiction statutory content | **Not verified**. The Zimbabwe 2026 baseline remains Draft / baseline-only and cannot be published until specialist legal review and complete schedules are supplied. Publication for non-Zimbabwe jurisdictions is routed through a country-specific activation-adapter contract. The Zimbabwe adapter is implemented; no other country's production adapter or legally approved content is supplied yet, so those jurisdictions remain blocked unless a separately registered and tested adapter is provided. |
+
+## Part II: Accounting engine
+
+| Spec | Item | Status | Where |
+|---|---|---|---|
+| GL-001, 003, 005, 006, 008 | Balanced, open period, numbering, immutability, atomic posting | ✔ existing + database triggers verified | `GlPostingService`, `001_append_only_guards.sql` |
+| GL-002 | Postable accounts and per-source restrictions | 🟢 | `GlAccount.IsPostable/AllowedSourcesCsv`, `PUT gl/accounts/{id}/posting-rules` |
+| GL-004 | Rate validation vs rate on file, max age, rounding-difference account | 🟢 (company settings `gl.fx.*`) | `GlPostingService.ApplyFxControlsAsync` |
+| IAS 21 FX evidence | Effective direct/inverse rate, effective date, source and source reference retained in rate records; revaluation preview/journal and consolidation result expose applied quote evidence | ✔ workflow #46102023511 (320 backend tests) verifies FX provenance, CTA balance, same-day override precedence, strict group-period enforcement, cross-currency balance elimination, linked P&L elimination, mismatch exceptions and orphaned posted intercompany journal detection with affected balances retained | `ExchangeRate`, `FxRevaluationService`, `ConsolidationService`, GL FX Rates UI |
+| Indirect non-controlling interest | NCI must compound ownership percentages through the full group chain and reconcile to consolidated net assets | ✔ PostgreSQL regression verifies 80% × 70% effective ownership, 44% indirect NCI, 56% group equity and the consolidated accounting equation in #46052352753 | `ConsolidationService`, `ConsolidationFxIntegrationTests.cs` |
+| GL-007 | Idempotent posting | 🟢 `Idempotency-Key` header on any POST, stored in the same transaction; fingerprint ✔ | `IdempotencyFilter`, `IdempotencyRecord` |
+| 4 | Accruals: create, approve, post, auto-reverse, match to invoice, ageing | 🟢 (+ integration tests) | `AccrualService`, Automation screen |
+| 4.4 | Prepayments: schedule, approval, idempotent monthly posting | 🟢 (+ integration tests); maths ✔ | `PrepaymentService` |
+| 5 | IFRS 15: contracts, price allocation, billing, contract liability/asset, point-in-time, modification | 🟢; allocation ✔ | `RevenueService` |
+| 6 | IAS 36 impairment with evidence and approval; component link; capitalisation threshold setting | 🟢; calculation ✔ | `ImpairmentService`, `FixedAsset.ParentAssetId`, setting `assets.capitalisationThreshold` |
+
+## Part III: Governance
+
+| Spec | Item | Status | Where |
+|---|---|---|---|
+| 7 | Segregation of duties on journals and workflows | ✔ existing | |
+| 7.3 | Conflict detection on role creation (blocks unless a justified exception is recorded), conflict report, tenant rules | 🟢; rules ✔ | `GovernanceService`, `AdminController`, Governance screen |
+| 7.4 | Delegation, time-bound emergency access with independent review, recertification report | 🟢 | `ApprovalDelegation` |
+| 8 | Approval matrix: limits by role, higher roles cover lower amounts, delegation honoured, applied to journals, accruals, prepayments, contracts, impairments, write-downs, credit notes, ECL, payment runs, petty cash | 🟢; matrix ✔ | `CheckApprovalAuthorityAsync` |
+| 8.5 | Material-field change invalidates approval | ✔ rule; 🟢 used where re-checks occur (payment run release re-validates) | |
+| 9 | Versioned, approved materiality; risk scoring; exception life-cycle with independent review and evidence for high/critical | 🟢; scoring and life-cycle rules ✔ | `ControlMonitoringService` |
+| 15 | Continuous monitoring: 10 detectors, unique fingerprints, owners and due dates, nightly job | 🟢 | `RunDetectorsAsync`, `controls.detect` job |
+
+## Part IV: Security and integrity
+
+| Spec | Item | Status |
+|---|---|---|
+| 10 | Query filters on all tenant entities | ✔ existing (checked mechanically; new entities included) |
+| 10.3 | Row-level security | ✔ SQL verified on PostgreSQL; 🟢 interceptor + cross-tenant scopes in code; opt-in |
+| 11 | Account lockout with back-off | 🟢; policy ✔ |
+| 11 | Rotating refresh tokens, reuse detection, revocation, logout, password change ends sessions, deactivation revokes sessions | 🟢 (+ integration tests) |
+| 11 | MFA (TOTP, recovery codes, admin reset), encrypted seeds | 🟢; TOTP and encryption ✔ |
+| 11 | HttpOnly refresh cookie, access token in memory only, no tokens in localStorage, CSRF header, silent renewal | 🟢 API; ✔ frontend tests |
+| 11 | Rate limiting (sign-in, webhooks, global) and security headers (API and web) | ✔ pattern verified; 🟢 wired |
+| 12 | Audit append-only at database level; client IP on every row; correlation id | ✔ triggers; 🟢 IP and correlation id |
+| 12.3 | Evidence: upload with SHA-256, tamper warning on download, no delete; cross-company attach/list/download isolation exercised against PostgreSQL | ✔ workflow #46104593988 | `EvidenceService` |
+| 13.4 | Statement-to-source drill-down (account postings, journal, source document, audit trail, evidence) | 🟢 Audit workspace |
+
+## Part V: Reporting and intelligence
+
+| Spec | Item | Status |
+|---|---|---|
+| 13 | Five-statement suite, integrity check | ✔ existing |
+| 13.3 | Reconciliation of AP, AR, inventory, fixed assets, payroll, bank to the GL; explain and independent sign-off | 🟢 `ReconciliationService` |
+| 13.5 | Accounting policy versions and policy stamp for reports | 🟢 |
+| 14 | Executive dashboard: financial position (ageing, DSO, DPO), control health, period close, compliance, operations, with links | 🟢 |
+| 24 | Reconciliation, period-close and audit workspaces; accessible tables, tabs and notices; CSV export with spreadsheet-injection protection | ✔ build and tests (export logic ✔) |
+
+## Part VI: Modules
+
+| Spec | Item | Status |
+|---|---|---|
+| 16 | Three-way match with tolerances; blocks posting and payment; override with authority and reason | 🟢; match ✔ |
+| 16 | Duplicate invoices (database unique index, normalised numbers, amount+date detector) | 🟢 |
+| 16 | Payment runs with independent authorisation, re-check at release | 🟢 |
+| 16 | Supplier bank-detail change control with payment hold and independent verification | 🟢 |
+| 16 | Supplier statement reconciliation; withholding-tax schedule | 🟢 |
+| 16 | Create-supplier/customer endpoints no longer bind entities (over-posting fixed) | 🟢 |
+| 17 | Credit limits (blocks posting, overrides with approval), credit notes with VAT, ECL matrix and provision with approval, customer statements | 🟢; credit and ECL maths ✔ |
+| 18 | Bank reconciliation certification (preparer ≠ reviewer), petty cash (imprest, vouchers, replenishment), 13-week forecast | 🟢; forecast ✔ |
+| 19 | IAS 2 NRV write-down, obsolescence, write-off with approval | 🟢; NRV ✔ |
+| 20, 21 | Grants and public-sector budget rules | ✔ PostgreSQL tests cover fund hierarchy, atomic PO commitment, budget rejection/rollback, duplicate commitments, GRN item/quantity validation and atomic rollback, concurrent GRN over-receipt prevention, commitment remaining active after GRN, partial/final AP invoice realisation, over-realisation rejection, late bids, release, posted-GL actuals, year-end carry-forward/lapse and closed-budget controls. The Vote/Programme/Sub-Programme schedule reports appropriation, carry-forward, commitments, realisation, encumbrances, posted GL actuals and fund-centre variance. **New:** controlled allocations by expense GL account and optional cost centre; only approved allocations appear in the dimensional variance report; approval requires an independent workflow and cannot exceed the fund-centre appropriation plus carry-forward. PostgreSQL regression verifies that a cost-centre line reports only its own posted actuals and excludes pending allocations. **New:** a classification schedule reports approved allocations and posted actuals across Vote/Programme/Sub-Programme, tenant-defined GL account SubType economic classifications and cost-centre objective dimensions. PostgreSQL regression verifies these dimensions. Official economic/objective code dictionaries, programme-performance measures, additional government schedules and statutory forms remain dependent on an approved jurisdictional reporting standard. |
+
+## Part VII: Architecture and database
+
+| Spec | Item | Status |
+|---|---|---|
+| 22.3 | Correlation ids and structured request logging; API versioned (`/api/v1`) | 🟢 |
+| 23.2 | Database constraints, append-only triggers, optional RLS | ✔ SQL |
+| 23.3 | New entities and schema migrations | ✔ EF model snapshot, migration drift check and clean PostgreSQL install pass in CI; public-sector dimensional budget allocation migration `20261128020000_AddPublicSectorBudgetAllocations` is included and applied in workflow #46104593988 |
+| 23.4 | Migration policy | 🟢 CI: drift check, clean install, hardening scripts twice, least-privilege RLS boot, backup round-trip; latest workflow #46104593988. Stale `schema.sql` removed; `export-schema.sh` generates it |
+| 26 | Background jobs | 🟢 `ScheduledJobs` (once per company per run key; retry ×3) |
+| 27 | Pagination | 🟢 journals, AP and AR invoices (`page`/`pageSize`, old behaviour without them) |
+
+## Part IX: Zimbabwe integrations
+
+| Spec | Item | Status |
+|---|---|---|
+| 25.1 | Fiscal device key (persistent, loaded from `FDMS_DEVICE_KEY_PEM`), honest "not fiscalised" records when unset, verifiable signatures, gateway interface | 🟢 |
+| 25.1 | Submission to ZIMRA | ⛔ needs the registered device, its key and ZIMRA's current API specification: implement `IFdmsGateway` |
+| 25.2 | Statutory rates as effective-dated, approved configuration with source reference; payroll uses them (falls back to old defaults) | 🟢 |
+| 25.3, 25.5 | Payment integration pipeline: HMAC/replay checks, duplicate-delivery protection, atomic receipt + GL + invoice allocation, retry claim/lease recovery, dead-letter queue and exception reconciliation | ✔ backend and PostgreSQL concurrency tests pass; provider-specific sandbox certification remains pending |
+| 25.3 | Provider-specific formats (EcoCash, OneMoney, PayNow, ZimSwitch, bank APIs) and outbound payments | ⛔ provider-specific protocol adapters, credentials and sandbox tests still require each provider's specification; current signed-JSON adapter is a provider-neutral contract, not live certification |
+
+## Part XI to XII: Testing and production
+
+| Spec | Item | Status |
+|---|---|---|
+| 28.4 | Tests A to H as runtime self-tests (nightly) and in the integration suite | 🟢 |
+| 28.5 | CI/CD: build, tests, vulnerability reports, audit gate, migration job, staged deploy with approval and automatic rollback | 🟢 workflows validated as YAML; need your GitHub Environments |
+| 29 | Backup, encryption, retention, off-site hook, restore test, RPO/RTO evidence | ✔ CI backup/restore checks; ⛔ production encryption/key custody, isolated recovery and measured RPO/RTO remain deployment acceptance items |
+| 29 | Production compose: health checks, limits, log rotation, database not published, backup service | 🟢 |
+| 29 | Monitoring and runbooks | 🟢 `docs/OPERATIONS.md` |
+| | npm advisories | Production: 1 high (PostCSS inside Next; fix is Next 16, a major upgrade). Dev only: Vitest chain (fix is Vitest 5, major). Left deliberately; upgrade and re-run tests |
+
+## Acceptance (spec 31)
+
+| ID | Status |
+|---|---|
+| AR-001 Balanced journals | 🟢 unit and integration tests exist; run them |
+| AR-002 Atomic posting | 🟢 integration test exists; run it |
+| AR-003 Duplicate prevention | 🟢 idempotency + duplicate invoice index |
+| AR-004 Closed periods | 🟢 integration test exists; checklist added |
+| AR-005 Tenant isolation | ✔ query filters/RLS checks; PostgreSQL evidence covers company-scoped evidence, scheduled-job tenant context and financial-report source isolation. CSV exports are client-side serialisations of the authenticated report response, not a separate server data source. No shared application cache or asynchronous export worker is currently present; future queued payloads must carry and validate company/tenant identity. |
+| AR-006 Segregation of duties | 🟢 |
+| AR-007 Approval integrity | 🟢 |
+| AR-008 Statement reconciliation | 🟢 |
+| AR-009 Sub-ledger reconciliation | 🟢 |
+| AR-010 Audit evidence | 🟢 |
+| AR-011 Database integrity | ✔ triggers, constraints; 🟢 migration job |
+| AR-012 Automated schedules | 🟢 |
+| AR-013 Backup and recovery | ✔ restore test; real RTO to be measured on your data |
+| AR-014 Production integrations | ⛔ provider-specific sandbox certification, ZIMRA device registration and production SMTP/provider credentials remain external prerequisites |
+| AR-015 Operational monitoring | 🟢 health, dashboard, correlation ids, runbooks |
+
+**Classification (spec 32).** The consolidated branch has passing backend/PostgreSQL, frontend, migration and hardening CI evidence on the latest verified commit above. It is **not yet release-certified**: deployment-specific RPO/RTO and worker evidence must be supplied, provider-specific payment/fiscalisation integrations must be certified or explicitly scoped out, and jurisdiction packs require legal approval. Do not treat a green CI run as production deployment or statutory certification.
+
+
+- **Procurement lifecycle UI verification:** workflow [#46917283907](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46917283907) passed: backend 463/463 tests, frontend typecheck/tests/production build, migration drift, clean database installation and RLS hardening. Frontend request-builder tests cover all 12 action definitions, related-event mapping, idempotency-key preservation and invalid request-body rejection.
+
+
+- **Scheduled-job tenant isolation verification:** `ScheduledJobsTenantIsolationIntegrationTests` proves a job is given the owning active tenant/company context, can see only that tenant's company graph, and is skipped when the owning tenant is inactive. Workflow [#46918315930](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/46918315930) passed with backend **464/464**, frontend typecheck/tests/build, migration drift, clean install, RLS and backup/restore checks.
+
+
+- **Commitment adjustment increment (PR #28):** added a permission-protected transactional adjustment endpoint. Adjustments are append-only ledger entries with signed deltas and idempotency; reductions cannot fall below realised expenditure; increases beyond available budget require an exact, independently approved budget-override workflow. This does not change the PO total and is not yet wired to executed contract amendments. PostgreSQL regression/concurrency tests and integrated PO change-order workflow remain outstanding.
+
+- **Procurement decision replay hardening (3 December 2026):** amendment review, amendment execution and contract-to-PO link review retries now require the same actor and exact original decision/instrument payload. Conflicting reuse of an idempotency key is rejected; the original event remains immutable. PostgreSQL integration assertions cover changed reviewer, changed decision, changed executor and changed signed-document digest. These tests are added but not yet executed on the current head. This does not implement the separately approved PO change order or amendment-to-PO/commitment orchestration.
+
+- **Signed commitment-ledger database enforcement:** corrected the EF constraint and model snapshot to permit signed commitment amount deltas; extended the PostgreSQL append-only trigger to reconcile Adjusted events against the prior outstanding balance and current active commitment. The same trigger continues to validate realisation, release and cancellation separately. Build and PostgreSQL migration/test verification are pending on the latest head.
+
+- **Commitment-ledger EF drift correction (3 December 2026):** CI identified the convention-created `IX_CommitmentLedgerEntries_CommitmentId` foreign-key index as missing from the migration and model snapshot. Added the index to the migration and snapshot; the existing unique `(CompanyId, CommitmentId, Sequence)` index remains in place. Verification is running in GitHub Actions run #1785. Do not treat migration readiness as passed until drift, clean install and hardening steps complete.
+
+- **Commitment-ledger verification (3 December 2026):** First complete backend execution reached 491 tests: 476 passed, 15 failed. The failures identified regression issues in company base-currency lookup under the tenant EF filter, AP validation ordering for deliberately empty-line negative tests, missing authenticated actor context in older public-sector integration fixtures, and a legacy AP-linked PO fixture without its now-required currency. Corrected the company lookup to use the exact company ID while retaining database RLS, restored PO currency validation precedence, supplied authenticated actors in the affected tests, and set the AP-linked fixture's immutable currency. The standstill date assertion now uses a deterministic 2 December 2026 clock. Run #1792 is verifying the correction set; this area remains unverified until backend and migration jobs pass.
+## Procurement change-order orchestration — verified 3 December 2026
+
+This section supersedes the earlier entries above that describe PO change-order execution and amendment-to-commitment orchestration as outstanding.
+
+- Implemented the end-to-end one-contract/one-PO change-order lifecycle in ProcurementLifecycleService: proposal, independent review, signed execution, append-only lifecycle events and audit records.
+- A proposal is bound to the latest executed contract amendment and an independently accepted contract-to-PO link. It snapshots the PO header, complete line schedule, vendor, fund centre, currency, commitment amount/realised amount and line hash.
+- Existing PO lines must be supplied exactly once. Item identity is retained; received quantities cannot be reduced; a received line cannot be repriced; new lines must reference active company inventory items at review and execution; revised PO total must reconcile to the amendment value and cannot fall below realised AP expenditure.
+- Review is independent of the proposer, original contract executor, contract-link proposer/reviewer and amendment proposer/reviewer/executor. Execution is a further actor, independent of all prior actors, and requires the exact reviewed SHA-256 digest, signed instrument evidence and signatory/authority evidence.
+- Execution revalidates under the existing budget → PO → commitment advisory locks, then applies PO header/line changes and the signed commitment adjustment inside one outer database transaction. Failed budget override and stale snapshots leave the commitment and PO unchanged.
+- Positive increases above available budget require an exact, independently approved PublicSectorBudgetOverride workflow for the same PO, fund centre, executor, delta and reason. Successful increases and reductions append signed Adjusted ledger entries; realised AP expenditure is preserved.
+- Idempotency is actor and signed-instrument-payload bound. PostgreSQL concurrency coverage verifies that concurrent same-key execution attempts create one execution event and one commitment movement.
+- Added eight PostgreSQL integration tests in ProcurementChangeOrderIntegrationTests: successful atomic execution/replay; failed override rollback; exact approved override success; received-line repricing/quantity restrictions; concurrent execution; stale PO snapshot; realised-AP floor; and original contract executor segregation.
+- Added public-sector lifecycle UI actions and frontend source-event mapping/tests for proposal, review and execution. The operational interface remains JSON-backed rather than guided field-by-field forms.
+- The workflow does not create a payment schedule or GL journal. It supports one contract linked to one PO; multi-PO allocation remains unsupported. Legal variation grounds/thresholds, formal delegation-register validation, cryptographic signatory verification, provider-verified performance security and external PRAZ/e-GP integration remain external/legal acceptance gates.
+
+**GitHub Actions run #1822 passed on commit `1a2a4307bd97e738c1fc974843031f9852d79090`:**
+- Backend build and **499/499 unit/PostgreSQL integration tests passed**.
+- Frontend typecheck, tests, production build and dependency audits passed.
+- EF model/migration drift check and clean PostgreSQL database installation passed.
+- Hardening scripts were idempotent; least-privilege runtime role and API boot with RLS passed.
+- Backup/restore round-trip and RLS rollback verification passed.
+
+PR #28 remains draft and unmerged. `main` remains unchanged.
+
+
+## Procurement lifecycle consolidation — 6 December 2026
+
+- PR #53 now contains the Section 69 file-governance work, source-backed legacy schedule backfill, prequalification workflow, dedicated staff bid-capture permission, and the committee amendment/recusal controls originally developed on PR #52.
+- Committee appointment amendments are append-only and restricted to before evaluation; they supersede the latest appointment, preserve the statutory roster composition, and cannot reinstate recused or previously conflicted members. Independent post-appointment recusals immediately remove the member from scoring. Effective committee composition and active-user status are rechecked before evaluation and scoring.
+- Bid capture is staff-mediated and protected by public-sector.tenders.bids.submit, distinct from public-sector.tenders.award. No anonymous bidder endpoint is exposed.
+- Award finalisation now allows only the enumerated pre-award evidence events (opening minutes, committee/PMU route, prequalification and Section 69 file-register records); post-award notices, challenges, contract, publication and payment events remain blocked until award finalisation.
+- CI run #2054 identified one test failure caused by the pre-award allowlist omitting prequalification/file-register events (518 passed, 1 failed). The allowlist correction is on the current branch; run #2055 is the verification run. Do not mark this consolidated batch verified until all three jobs pass.
+- Internal status: the controlled method catalogue and structured evaluation-report workflow are implemented and tested. The report snapshot binds eligible bids, amounts, currency, scores and locked weights; the Section 69 register verifies stored bytes/digests and independent review. Independent parsing of the report's contents and cryptographic signature verification remain acceptance work.
+- Remaining external/legal gates: public vendor self-registration, full DMS binary upload/byte verification and final notification-delivery receipts; live PRAZ/e-GP integrations; external statutory identity/signatory verification; independent performance-security issuer confirmation; qualified e-signature/physical witness verification; and production DMS/object-store/WAL/backup expiry and secure-erasure controls.
+
+PR #52's committee changes are included in PR #53; keep PR #52 draft and do not merge it separately. PR #53 remains draft and unmerged. main is unchanged.
+
+
+### Structured evaluation-report control — 6 December 2026
+
+- Added a Section 69 file-version-bound evaluation-report attestation and independent review workflow.
+- The server snapshots all timely eligible bids and the locked price/technical/local-content score weights; recalculates weighted totals; checks the recommended vendor against the authoritative ranking; and records criteria, responsiveness, arithmetic, currency and signed-report evidence references.
+- Award approval and final award now require the latest accepted, retained, non-held report version, an accepted independent structured review and an unchanged bid/score/weight/ranking snapshot. Any new report revision or changed bid snapshot invalidates the earlier attestation.
+- Added separate permissions for report submit and review, separate API routes, and PostgreSQL regression coverage for incorrect recommendation, missing attestation, revision invalidation and accepted review.
+- The report/signature evidence references are still human-reviewed references: cryptographic signature verification, independent parsing of report bytes, authoritative criteria/standard-document catalogue and per-bid calculation-evidence verification remain acceptance work.
+- Current head CI run #2069 is verifying the new workflow; do not mark this batch verified until all three jobs pass.
+
+
+## Procurement method and standard bidding-document register — 6 December 2026
+
+- Implemented company-scoped versioned catalogue records with method/category/scope, declared working-day rule, PRAZ standard-document reference/version/SHA-256, legal-source and evidence references, and effective dates.
+- Added separate method-catalogue draft/manage and independent-approval permissions; self-approval is prohibited.
+- Added tender-level selection of an approved/effective version before any bid is received; the selection cannot be overwritten through the normal endpoint. Once a company has an approved catalogue entry, bid receipt and evaluation are blocked until the tender selects a current approved/effective version.
+- Added PostgreSQL integration tests for tenant/company isolation, digest validation, effective dates, maker-checker separation, version increments and idempotency.
+- Verified by workflow [#47661940024](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47661940024): 524/524 backend/PostgreSQL tests and all frontend/migration jobs passed. The catalogue is not legal validation of source documents, and method-specific deadline enforcement beyond existing competitive bidding remains open.
+
+
+- **Procurement method catalogue verification — 6 December 2026:** workflow [#47661940024](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47661940024) passed: backend/PostgreSQL **524/524**, frontend typecheck/tests/build, migration drift, clean install, hardening, RLS/non-owner runtime boot and backup/restore. The test suite includes maker-checker, effective dates, digest validation, company isolation, idempotency, approval replay and fail-closed bid/evaluation gates when an approved catalogue exists.
+
+
+- **Bid currency integrity:** public opening now rejects a bid currency that differs from the approved procurement estimate currency; evaluation revalidates the opening register's complete bid set and currency before scoring. Regression test added. Multi-currency tenders remain unsupported pending an independently approved date-specific FX conversion workflow; no FX rate is fabricated.
+
+
+- **Bid-currency and evaluation evidence control (6 December 2026):** opening rejects mixed currencies and currencies inconsistent with the approved estimate; bid-security currency codes are validated; scoring/award progression revalidates the opening register against the complete bid population and exact amounts; evaluation-report snapshots now bind bid currency. Tests cover opening, scoring, award and post-attestation tampering. Multi-currency FX conversion remains outstanding pending an authoritative rate source and independent approval workflow. Workflow #47663762424 (#2121) passed 524/524 backend/PostgreSQL tests, frontend typecheck/tests/build and migration/RLS/backup checks. Follow-up workflow [#47663778219](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47663778219) also passed all three jobs, including **524/524 backend/PostgreSQL tests**, frontend checks/build and migration/RLS/backup verification. It covers the final evaluation-snapshot and legacy-sentinel corrections.
+
+
+- **Bid currency verification — 6 December 2026:** workflow [#47663762424](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47663762424) passed all three jobs: backend/PostgreSQL **524 passed, 0 failed, 0 skipped**; frontend typecheck/tests/build passed; migration drift, clean install, hardening, RLS runtime boot and backup/restore passed. This run verified the mixed-currency opening rejection, bid-security currency validation and PMU empty-opening compatibility. Workflow [#47667172573](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47667172573) passed all three jobs, including backend/PostgreSQL 525/525, frontend checks/build and migration/RLS/backup verification. It includes the multi-PO allocation and amendment reconciliation changes.
+
+
+- **Restricted vendor portal (6 December 2026):** added tender/vendor-scoped, expiring hashed-token invitations, revocation on reissue, anonymous read access limited to the invited tender, one-bid submission with evidence reference/digest, exact retry semantics and SMTP invitation dispatch when configured. The supplier UI is `/vendor-portal`; the API validates the same vendor eligibility, prequalification, method-selection and deadline rules as staff capture. PostgreSQL integration coverage added. Remaining boundary: existing vendors only; no public registration, binary file upload/byte verification, or final SMTP delivery receipt.
+
+
+### Multi-PO contract allocation and milestone controls — 6 December 2026
+
+- Replaced the one-contract/one-PO restriction with multiple independently reviewed allocations against one executed contract.
+- Each PO must belong to the same company and awarded vendor, use the contract currency and the active matching commitment, and have its own approved total. Pending and accepted allocations are serialised and cannot exceed the latest executed contract value; duplicate PO allocation is rejected.
+- Payment milestones reference the latest accepted allocation for the specific PO. Each PO has its own remaining milestone capacity, and aggregate current PO totals cannot exceed the current contract value. Partial encumbrance remains valid; payment cannot exceed the approved PO/contract ceilings.
+- Every accepted PO allocation must be reconciled through its own independently reviewed and executed PO change order before a subsequent contract amendment can be proposed. The latest accepted allocation per PO is used for that reconciliation.
+- PostgreSQL regression coverage allocates an amended contract across two POs (700 + 400), verifies independent acceptance, duplicate and over-allocation rejection, and separate 700/400 payment milestones.
+- Verified by workflow [#47667172573](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47667172573): backend/PostgreSQL 525 passed, 0 failed, 0 skipped; frontend and migration/RLS/backup jobs passed. Workflow [#47667453494](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47667453494) passed all three jobs, including 525/525 backend/PostgreSQL tests, frontend checks/build and migration/RLS/backup verification. It also covers hashed-token persistence and tamper rejection.
+
+### Restricted vendor portal — 6 December 2026
+
+- Invitation-only supplier portal at /vendor-portal; API endpoints are tender/vendor/company scoped and rate-limited.
+- Tokens are high-entropy, stored only as SHA-256 hashes, expire within 1–168 hours, are sent in a request header rather than a URL, and are revoked when a replacement invitation is issued, including after bid submission.
+- Suppliers can view only their invited tender and submit one bid with a document-storage reference and supplied SHA-256 digest. Exact retries replay the original submission; changed payloads are rejected. The normal vendor eligibility, prequalification, procurement-method and server-side deadline checks remain in force.
+- SMTP invitation sending is optional and requires VendorPortal:BaseUrl and SMTP configuration. The result is explicitly labelled AcceptedBySmtpRelay; it is not treated as proof of final delivery.
+- Boundaries: existing vendor records only (no public registration); the portal records a DMS reference and digest but does not upload or independently hash binary document bytes; provider delivery receipts remain outstanding.
+
+
+## Procurement readiness reconciliation — 6 December 2026
+
+This section supersedes earlier readiness statements in this tracker that describe the vendor portal's public registration and binary evidence upload as outstanding.
+
+### Verified internal capabilities
+- Vendor self-registration, email verification, staff-controlled eligibility approval, tender invitation access, server-side binary evidence upload and server-calculated SHA-256 verification are implemented. Email verification alone does not grant procurement eligibility.
+- AP direct settlement revalidates active supplier/payment hold, invoice supplier/status/currency/match state, positive allocations and procurement milestone certification under deterministic invoice and PO/commitment locks.
+- The AP currency-mismatch regression and corrected vendor-registration eligibility test passed in GitHub Actions workflow [#47679393450](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/47679393450). Backend/PostgreSQL, frontend, migration drift, clean install, RLS, hardening and backup/restore jobs all passed.
+- The standalone AP hardening PR #33 and committee integration PR #52 are closed as superseded by the consolidated procurement review branch. Neither was merged independently.
+
+### Remaining acceptance and deployment gates
+- External PRAZ/e-GP and statutory identity/signatory verification require authoritative API specifications, trust configuration and credentials.
+- Qualified digital-signature verification requires the approved trust anchors, revocation policy and signature format. Uploaded signature evidence is not itself cryptographic validation.
+- Independent performance-security issuer confirmation requires issuer-side verification channels or APIs.
+- Third-party DMS, final notification-delivery receipts and outbound payment disbursement require provider specifications, credentials and sandbox/production access. The first-party evidence repository and SMTP relay acceptance are not substitutes for provider-side delivery/issuer confirmation.
+- Multi-currency bid evaluation remains fail-closed until a date-specific FX source, evidence record and independent approval workflow are implemented. No exchange rate is inferred.
+- Object-store version expiry, immutable-copy/WAL retention and secure-erasure verification must be configured and tested in the target hosting environment.
+
+These are not marked complete by internal mocks, evidence references or successful local database tests. PR #53 remains draft and unmerged; `main` is unchanged.
+
+
+## Procurement control hardening and verification — 8 December 2026
+
+- Corrected the sequential PO change-order regression expectation to match the immutable opening-balance event semantics.
+- Hardened AP settlement at the service boundary: validates positive allocations, active supplier/payment holds, invoice supplier/status/currency/match state and procurement milestone certification; acquires deterministic invoice and sorted PO/commitment locks before settlement.
+- Corrected the vendor self-registration test so email verification does not grant procurement eligibility; staff approval remains separate and requires current statutory evidence.
+- Hardened asset verification batches: batch numbering is transaction-locked; scans and closure share a batch lock; cross-company batch access, blank/oversized and duplicate tags, and scans after closure are rejected; completion is idempotent.
+- Re-verifies the retained evaluation-report object bytes, byte length, SHA-256 and storage-verification evidence at report attestation/review and award-readiness checks. A tampered or unavailable retained object fails closed.
+- Enforces procurement-method-specific working-day minimums at method selection and again at bid receipt/evaluation against the latest approved calendar. The catalogue cannot shorten the statutory schedule.
+- Added PostgreSQL regression coverage for the above controls and corrected test fixtures for effective dates and independent storage-verifier injection.
+
+**Verification:** GitHub Actions run [#48012603007](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48012603007) passed on code head `20868f6d306e71815d3e8ddf5cb6fdfb0cbf3ae8`:
+- Backend build and PostgreSQL/unit tests: **528 passed, 0 failed, 0 skipped**.
+- Frontend typecheck, tests, production build and dependency checks: passed.
+- Migration drift, clean PostgreSQL install, hardening idempotency, least-privilege runtime role, API boot with RLS, backup/restore and RLS rollback: passed.
+
+The remaining acceptance gates are provider/legal/deployment dependent: cryptographic signature and trusted signatory verification; external PRAZ/e-GP and statutory identity; independent performance-security issuer confirmation; third-party DMS/notification/payment-provider receipts; authoritative date-specific FX source and approval workflow; and production object-store version expiry, immutable backup/WAL retention and secure-erasure verification. These are not represented as complete without provider specifications, trust anchors, credentials and deployment configuration. PR #53 remains draft and unmerged; `main` is unchanged.
+
+**Final branch-head verification — 8 December 2026:** the documentation-only readiness reconciliation commit was also exercised by workflow [#48013641055](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48013641055) on PR head `54045c1cdf02815ce6e33745c025a069a6db8f02`. All three jobs completed successfully: backend build and PostgreSQL/unit tests **528 passed, 0 failed, 0 skipped**; frontend typecheck/tests/production build passed; migration drift, clean install, hardening, RLS runtime boot, backup/restore and rollback checks passed. The NuGet vulnerability audit reported no vulnerable direct or transitive packages. Existing compiler/analyser and Node deprecation warnings remain non-failing and are not represented as fixed.
+
+## External acceptance and production gate implementation — 8 December 2026
+
+- Added `scripts/procurement-deployment-gate.sh`: production deployment now has a fail-closed preflight for strong production secrets, HTTPS origins, RLS, encrypted/off-site backup configuration, WAL archive command/retention, object-store expiry/immutable retention configuration, provider endpoints/credentials/trust bundles and a detached-signature-approved acceptance manifest.
+- The acceptance manifest requires explicit accepted evidence references for PRAZ/e-GP, statutory identity, qualified signatures, performance-security issuer confirmation, third-party DMS, final notification delivery, payment disbursement, authoritative FX, object-store retention, WAL retention and secure erasure. Its detached signature is verified against a public key whose SHA-256 fingerprint is separately pinned.
+- Added `scripts/test-procurement-deployment-gate.sh` and a blocking CI step. The test creates an ephemeral signed fixture and verifies successful validation plus rejection of missing provider credentials, disabled RLS and tampered manifest bytes. This tests gate behavior only; it is not provider acceptance.
+- Production Compose now forces API RLS on and configures PostgreSQL `wal_level=replica`, `archive_mode=on` and `archive_timeout=300`; an operator-supplied tested `POSTGRES_WAL_ARCHIVE_COMMAND` is mandatory. The deployment guide requires RLS hardening to be applied before API startup.
+- Documented provider configuration groups, signed-manifest requirements and deployment sequence in `docs/OPERATIONS.md`.
+
+**Not falsely marked complete:** the live provider adapters and their contract-specific sandbox/live tests still cannot be implemented or accepted without the provider API specifications, credentials, trust roots, callback contracts and sandbox access. In particular, the first-party internal evidence and authority adapters are not PRAZ/e-GP, statutory identity, qualified signature, security issuer, third-party DMS, delivery-receipt, payment-disbursement or authoritative FX integrations. Production object-store version expiry, immutable copies, actual WAL delivery/PITR and secure-erasure receipts also require the selected hosting/provider configuration and external test evidence. The signed manifest must remain unaccepted until those real tests have been executed by authorised operators.
+
+### Production database isolation follow-up — 8 December 2026
+
+- Replaced the production API's use of the database-owner login with a dedicated `apex_app` role. `scripts/provision-runtime-role.sh` idempotently creates/rotates the role, grants only schema usage, DML, sequence and function access, sets migration-owner default privileges, and asserts the role is not superuser, `BYPASSRLS`, database creator or role administrator.
+- Production Compose runs the provisioner as a one-shot dependency and connects the API using `APEX_RUNTIME_PASSWORD`; database-owner credentials remain confined to migration/backup/provisioning operations.
+- CI's PostgreSQL RLS boot job now uses the same provisioner script as production rather than duplicating SQL grants. This gives the runtime-role provisioning path a live PostgreSQL integration check.
+- Updated `.env.example` and operations guidance for the runtime password, mandatory production RLS, and WAL archive command.
+- Verification is pending on the current branch head; no pass is claimed until the updated migration/RLS job, including the shared provisioner script, completes successfully.
+
+
+
+---
+
+## Procurement external integration readiness — 8 December 2026
+
+- Added [the procurement external-integration readiness and placement blueprint](PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md). It defines safe interim workflows, exact existing extension ports and proposed adapter locations, connector-specific acceptance packs, pre-integration test layers, failure-injection requirements and provider acceptance evidence.
+- This is an integration design and readiness control, not evidence that any external provider has accepted or connected. Mandatory PRAZ/e-GP, statutory identity, qualified signature, security issuer, third-party DMS, notification, payment, FX, object-retention, WAL/PITR and secure-erasure gates remain open until their real provider/target-environment tests pass.
+- Dependency remediation is version-specific against the current frontend lockfile: nested Next.js PostCSS 8.4.31, cross-spawn 7.0.6 and tinypool 1.1.1. The blueprint records safe target versions and compatibility constraints; no dependency is marked fixed until npm regenerates the lockfile and the complete suite passes.
+
+
+---
+
+## Frontend dependency remediation — 8 December 2026
+
+- Replaced the vulnerable Vitest 2 toolchain with Vitest 4.1.12. Vitest 4 removes Tinypool from its worker architecture, eliminating the critical Tinypool dependency rather than overriding it across a major-version boundary.
+- Upgraded the frontend toolchain to Vite 7.3.7 and ESLint 9.39.2; moved CI to Node 22.12.0 to satisfy current Vite/Vitest engine requirements.
+- Added npm overrides for PostCSS 8.5.34 (including Next.js's pinned nested PostCSS) and cross-spawn 7.1.2.
+- Updated frontend CI to regenerate the lockfile from the manifest, apply non-breaking npm audit fixes, run the production and complete dependency audits as blocking checks, and upload the generated lockfile/audit evidence.
+- **Pending verification:** the package manifest and CI changes are committed, but the regenerated lockfile has not yet been persisted to the branch. No new GitHub Actions run has been returned for the current head SHA, so these dependency changes are not yet verified and no vulnerability is marked remediated. The lockfile artifact must be committed after the workflow succeeds, followed by verification of the committed head.
+
+
+---
+
+## Procurement consolidated status and current verification boundary — 8 December 2026
+
+**Scope:** PR #53, branch `feature/procurement-file-governance-20261206`. This entry supersedes older procurement notes where they describe an earlier implementation state. It does not change the base branch or authorise merge/deployment.
+
+### Implemented internally
+
+- Section 69 tender file register with confidentiality-classified reads and granular permissions.
+- Authority-referenced retention schedules, document-type matching, effective-date checks, calculated expiry and disposal eligibility.
+- Append-only legal-hold placement/release events, tender-wide or document-specific scope, and independent release control.
+- First-party `APEX-EVIDENCE` storage verification by re-reading stored bytes and checking tenant/company/tender scope, byte length and SHA-256 at registration, review and disposal.
+- First-party `APEX-EVIDENCE-AUTHORITY` checks for active company identity, procurement-evidence permission, action-bound evidence and current unrevoked delegations. This is internal authorisation/evidence validation, not a statutory registry lookup.
+- Controlled disposal that revalidates retention, legal holds, authority and object integrity; erases online stored content transactionally; preserves digest/byte-count tombstone and immutable disposal event; and denies ordinary downloads with HTTP 410 and an audit event.
+- Procurement method and standard bidding-document catalogue with versioning, independent approval, effective-date checks and fail-closed tender selection gates.
+- Tender schedule backfill, prequalification, bid-submission permissions, vendor portal, bid currency controls, immutable opening/evaluation snapshots, structured evaluation-report attestation/review and award-readiness revalidation.
+- Committee appointment amendments and recusal controls; AP settlement revalidation and deterministic locking.
+- Production deployment preflight requiring production configuration, RLS, off-host/encrypted backup and WAL settings, provider credentials/trust material and a signed acceptance manifest. CI fixtures test acceptance/rejection behaviour only.
+- Production runtime database role is separated from the database owner; CI provisions the restricted `apex_app` role and boots the API with RLS enabled.
+
+### Verification evidence — distinguish tested head from current head
+
+The last complete full verification explicitly recorded in this PR is workflow [#48015961396](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48015961396), on code head `ba6660f0748f31ed4ea87ccaa7baa9423a60cb7f):
+
+- Backend build and PostgreSQL integration suite: **528 passed, 0 failed, 0 skipped**.
+- Frontend typecheck, tests and production build: passed.
+- EF model/migration drift, clean PostgreSQL install, hardening idempotency, least-privilege runtime-role provisioning, API boot with RLS under the non-owner role, backup/restore round-trip, signed deployment-gate self-tests and RLS rollback: passed.
+
+This is not a current-head result. Later dependency-manifest/workflow changes have not received a fresh complete run. Do not carry forward the 528-test pass as evidence for the current dependency state.
+
+### Dependency remediation — not yet fixed/verified
+
+The frontend manifest now requests Vitest 4.1.12, Vite 7.3.7, ESLint 9.39.2, PostCSS 8.5.34 and cross-spawn 7.1.2. The committed lockfile is stale relative to that manifest: it still records Vitest 2.1.9, Vite 5.4.21, root PostCSS 8.5.32, nested Next.js PostCSS 8.4.31 and cross-spawn 7.0.6. The lockfile also retains the old root manifest ranges for ESLint, PostCSS and Vitest.
+
+Required to close:
+1. Regenerate and review `frontend/package-lock.json` against the updated manifest using the intended Node/npm toolchain.
+2. Inspect the resolved dependency tree and full/production `npm audit` output; correct all fixable findings without an unreviewed forced major upgrade.
+3. Commit the lockfile and restore deterministic CI installation with `npm ci`; do not mutate the lockfile during the verification job.
+4. Run frontend typecheck, tests, production build, production/full dependency audits, and the complete backend/PostgreSQL, migration/RLS, hardening, backup/restore and deployment-gate suite on the exact final PR head.
+5. Record the exact head SHA, run URL, test counts, audit result and any remaining accepted exceptions here and in the PR summary.
+
+### External acceptance — outstanding / externally blocked
+
+| Gate | Current state | Evidence required to close |
+|---|---|---|
+| PRAZ / e-GP | Internal export/operator evidence only; no live acceptance | Provider specification, credentials, sandbox contract tests, publication/submission receipts and independent acceptance |
+| Statutory identity / appointment / delegation | Internal company identity and delegation checks only | Authoritative registry integration, trust configuration and independently verified registry response |
+| Qualified signatures / revocation | Uploaded bytes/digests and signer claims can be retained; no qualified validation | Trusted PKI roots, certificate/revocation and timestamp validation, provider test vectors and accepted signature profile |
+| Performance-security issuer | Instrument metadata and issuer-contact evidence only | Independent issuer confirmation of authenticity, amount, beneficiary, currency and validity |
+| Third-party DMS | First-party tenant-scoped evidence repository works internally | Provider contract/sandbox, object version and retention proof, deletion receipt and independent byte verification |
+| Notifications | Outbox/manual dispatch; submission is not delivery | Authenticated provider delivery/bounce receipts reconciled to notification events |
+| Payments | Approved instructions and reconciliation controls; no external disbursement acceptance | Bank/payment-provider sandbox and production acceptance, settlement/reversal receipts and reconciliation |
+| Authoritative FX | Controlled manual provenance workflow; no authoritative feed acceptance | Approved rate provider/source, credentials, effective-dated rates, independent approval and variance tests |
+| Object retention / immutability | Local evidence and retention policy controls only | Target object-store versioning/object-lock configuration, retention expiry and provider evidence |
+| WAL / PITR | Production archive configuration and CI backup/restore tests | Continuous target-environment WAL archive validation and isolated point-in-time restore drill with measured RPO/RTO |
+| Secure erasure | Online content disposal/tombstones; backup copies may persist | Provider/operations evidence covering replicas, snapshots, WAL and backup expiry/erasure |
+
+### Current state and release decision
+
+- **Implemented internally:** the controls listed above, subject to exact-head verification.
+- **Fixed and verified on a later head:** only items with a corresponding completed CI run and explicit evidence; do not infer from historical results.
+- **In progress:** dependency lockfile remediation and current-head verification.
+- **Outstanding:** all external acceptance gates in the table and production-specific recovery/retention evidence.
+- **Merge:** **NOT APPROVED**.
+- **Production deployment:** **BLOCKED**.
+- **Main branch:** unchanged by this PR; PR remains draft and unmerged.
+
+The integration placement, interim operating rules and provider test packs are maintained in `docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md`. Operational deployment sequencing and environment configuration are in `docs/OPERATIONS.md`.
+
+
+### CI dependency-remediation evidence correction — 8 December 2026
+
+- Found and corrected a workflow artifact-path defect: the frontend job runs with `working-directory: frontend`, so the previous `frontend/package-lock.json` and `frontend/npm-audit.json` artifact paths incorrectly pointed to a nested `frontend/frontend` directory.
+- Workflow commit `1fb4e8cb265bd182b064eab91ed873be43941f4c` now uploads the lockfile and audit evidence using paths relative to the frontend working directory.
+- The job now captures the complete resolved dependency tree, explicitly inspects PostCSS, cross-spawn and Tinypool, and records separate full-tree and production audit JSON files.
+- **Status: workflow correction committed; execution not yet verified.** No claim is made that the lockfile has been regenerated, advisories have been cleared, or frontend tests/build have passed on this change. A fresh Actions run and review of the generated artifacts remain mandatory.
+
+
+### Manual verification trigger — 8 December 2026
+
+- Added the `workflow_dispatch` trigger to `.github/workflows/build.yml`, preserving the existing `push` and `pull_request` triggers. This makes the same full backend, PostgreSQL, migration/RLS, backup/restore, frontend and dependency-audit workflow manually runnable from GitHub Actions when a branch event has not started it.
+- Workflow change commit: `6e526bf7bc319ad9bfcdac16a0b85fe437fe100a`.
+- The connected GitHub integration available in this session has no workflow-dispatch operation. It can inspect runs and rerun existing failed jobs, but cannot start a new manual run. The current head still has no associated pull-request or push run. Therefore this trigger is committed but the run is not executed or verified here.
+- Next verification remains: start the workflow against this PR branch, inspect the generated lockfile/audit artifacts, persist and review the lockfile, then rerun the full suite on the exact final commit. Merge remains NOT APPROVED; production deployment remains BLOCKED.
+
+
+### PR workflow activation correction — 8 December 2026
+
+- PR #53 is stacked on `feature/procurement-file-register-section69-20261206`. GitHub evaluates pull-request workflow triggers from the base branch; the base branch's workflow did not include the current procurement verification workflow or its manual trigger, and its push trigger covered only `main`.
+- Updated the PR base branch workflow in commit `2f3c5b09c2912dda1c1f61bb4ce921bad42a1925` to use the full procurement verification pipeline and explicitly run on pushes to the PR #53 head branch, while preserving pull-request and manual triggers.
+- This addresses workflow activation configuration; it does not itself constitute a test run. The frontend lockfile remains unverified until npm generates and the audit/test pipeline validates it. No test pass is claimed by this entry.
+
+
+### Verification attempt after workflow activation correction — 8 December 2026
+
+- PR head after the workflow-base and tracker updates: `1c1aa81c09db1bdd9c5906cf3f363c92e83371c6`.
+- Queried GitHub Actions for both `push` and `pull_request` runs associated with that exact SHA. GitHub returned no runs for either event.
+- The connected GitHub integration exposes run inspection and rerun operations, but no operation to dispatch a new workflow. There is no existing run to rerun. Therefore no new backend, PostgreSQL, frontend, migration/RLS, dependency-audit or deployment-gate test result can honestly be reported from this session.
+- The lockfile remains stale in the repository. The workflow can generate and audit a candidate lockfile when it runs, but that artifact has not been produced or reviewed. Do not mark the dependency remediation complete or approve merge/deployment on the basis of historical CI runs.
+
+
+### PR head workflow trigger and branch divergence check — 8 December 2026
+
+- Updated `.github/workflows/build.yml` on the PR head itself in commit `2037f90165c3fcc5283467f9a79fd619745f05ed`, adding `feature/procurement-file-governance-20261206` to the push trigger. This complements the workflow correction on the stacked base branch and ensures the head branch's own workflow definition includes its push trigger.
+- Queried Actions for both `push` and `pull_request` events on that exact commit; neither query returned a run. No test result is inferred from the trigger configuration.
+- Compared the current PR refs: the head is 336 commits ahead and 6 commits behind the base, with GitHub reporting the PR as not mergeable. This is a separate integration issue requiring branch reconciliation; the available GitHub actions do not expose a safe merge-base/update-branch operation. No force update or retargeting was attempted.
+- The frontend package lock remains inconsistent with the manifest (notably ESLint 8 vs 9, PostCSS 8.4 vs 8.5, Vitest 2 vs 4, and missing root Vite declaration). The workflow's lockfile-generation step is configured, but there is no generated artifact until CI actually executes.
+
+
+## Statutory procurement threshold and committee-routing reconciliation — 8 December 2026
+
+- PR #50 records the statutory evaluation route from the evidenced estimate and FX basis. Above-threshold tenders require an appointment event with one non-voting PMU adviser and at least three distinct voting members covering requirements/technical specifications, finance and additional technical/legal/financial/commercial expertise. Appointment evidence and conflict declarations are mandatory; conflicted members cannot vote.
+- The threshold source is S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9), read with the PRAZ Zimbabwe Procurement Guidelines, Module 6 (issued 29 May 2019). CI evidence for PR #50 is recorded in workflow #47636912313 (515 backend/PostgreSQL tests; frontend and migration/RLS checks passed).
+- Thresholds remain code-versioned pending a dynamic, independently approved schedule and written legal/PRAZ confirmation of the equal-to-or-above boundary. Legacy tenders without an evidenced estimate/threshold assessment remain blocked until source-backed backfill is complete.
+- Committee appointment amendments and post-appointment conflict/recusal changes are implemented in the current branch, but formal external signatory-authority verification and legal/PRAZ confirmation remain outstanding.
+
+
+---
+
+## Final CI, lockfile and stacked-branch reconciliation — 8 December 2026
+
+This entry supersedes the earlier pending-verification and stale-lockfile statements above. Those earlier entries remain as historical records of the state before the final dependency and branch corrections.
+
+### Exact verified implementation head
+
+- PR #53 verified implementation head: `fb4b0c14e1962b5bf382108d2563080a0b115766`.
+- PR #53 stacked base: `feature/procurement-file-register-section69-20261206`, at `349159519de15c620875b5873dbc6634cac597e1`.
+- GitHub comparison: **358 commits ahead, 0 behind**; PR #53 reports **mergeable / clean**.
+- PR #51 head: `349159519de15c620875b5873dbc6634cac597e1`; its base is `feature/procurement-evaluation-committee-controls-20261206` at `2304ff0697e9cc38ddb0b04e7411ecd9b3dc9608`. GitHub comparison: **27 commits ahead, 0 behind**; PR #51 reports **mergeable / clean**.
+- The stacked order is preserved. Neither PR was retargeted to `main`; `main` was not modified.
+
+### Dependency lockfile — committed and verified
+
+- The generated `frontend/package-lock.json` is committed in `d662354b9b26024ea37b70bb0de4fe1b921ce89b`; its Git blob is `62dcf5d7763eb23ebfe8e653e968ebd895a22c83`.
+- Lockfile version 3 records the manifest's current root versions: ESLint 9.39.2, PostCSS 8.5.34, Vite 7.3.7 and Vitest 4.1.12.
+- The verification workflow no longer deletes/regenerates the lockfile or applies `npm audit fix`. It runs `npm ci` against the committed lockfile and then `git diff --exit-code -- package-lock.json` to prove the clean install did not modify it.
+- Production and full-tree `npm audit` both report **0 vulnerabilities**. The resolved dependency tree reports no problems.
+
+### Final CI evidence
+
+Both final workflow runs completed successfully on the exact implementation head above:
+
+- Pull-request run [#48032534392](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48032534392): all three jobs passed.
+- Push run [#48032527229](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48032527229): all three jobs passed.
+- Backend/PostgreSQL suite: **528 passed, 0 failed, 0 skipped**.
+- Frontend: committed-lockfile `npm ci`, lockfile immutability check, dependency-tree inspection, typecheck, tests, production build, production audit and full-tree audit all passed.
+- Migration/operations: EF model/migration drift, clean PostgreSQL install, hardening idempotency, least-privilege runtime role, API boot with RLS, backup/restore, production-gate positive/negative self-tests and RLS rollback all passed.
+
+### External procurement acceptance — still outstanding
+
+Internal controls and CI fixtures do not prove provider acceptance. The following still require real provider specifications, credentials/trust material, sandbox or production test access, and independently retained receipts:
+
+- PRAZ/e-GP publication/submission and authenticated Authority receipts.
+- Statutory identity, appointment and delegation registry responses.
+- Qualified signature, timestamp and certificate-revocation validation.
+- Independent performance-security issuer confirmation.
+- Third-party DMS integration and provider-side retention/deletion evidence.
+- Notification delivery/bounce receipts, payment settlement/reversal receipts and authoritative FX-source acceptance.
+
+### Production DR and retention — still outstanding
+
+CI verifies the backup/restore scripts, configured copy/prune hooks and fail-closed deployment gate. It does **not** prove production recovery or retention. Closure requires evidence from the selected production environment:
+
+- Successful encrypted off-site backup delivery and independently verified restore.
+- Continuous WAL archive delivery and an isolated point-in-time recovery drill.
+- Measured and approved RPO/RTO, including restore duration and data-loss window.
+- Object-store versioning/object-lock, immutable retention and expiry evidence.
+- Legal-hold interaction, authorised disposal and secure-erasure evidence covering replicas, snapshots, WAL and backup copies.
+
+### Release decision
+
+- **Engineering verification:** passed on the exact implementation head.
+- **Branch synchronisation:** complete; PR #51 and PR #53 are zero commits behind their respective stacked bases.
+- **PR #53:** remains draft and unmerged.
+- **Merge approval:** **NOT APPROVED** pending the required external acceptance evidence and release governance decision.
+- **Production deployment:** **BLOCKED** pending real provider acceptance and production DR/retention evidence.
+- **Main branch:** unchanged.
+
+
+### Documentation-only status reconciliation
+
+The README and this tracker were reconciled after the successful runs above. This commit changes documentation only; it does not modify application source, tests, dependency manifests or the committed lockfile. External provider acceptance and production-environment DR/retention evidence remain open and fail-closed.
+
+
+### Restore verification hardening — 8 December 2026
+
+- `scripts/restore-test.sh` now rejects unsafe scratch-database identifiers and malformed/negative backup-age limits before SQL or arithmetic; requires the checksum sidecar; fails if a restored database is empty, the ledger is unbalanced, or an existing audit log has lost its append-only trigger; and cleans up the scratch database and temporary decrypted dump on failure as well as success.
+- Added `scripts/test-restore-test.sh` negative regression tests and wired them into the migrations/operations CI job.
+- This is repository-side recovery-script hardening only. It does not constitute a production restore, WAL/PITR drill, measured production RPO/RTO, object-store retention proof or secure-erasure acceptance.
+- Verification of this batch is pending the CI run on the resulting branch head; no pass is claimed until all jobs complete.
+
+
+## Signed production acceptance evidence hardening — 8 December 2026
+
+- Upgraded the procurement deployment acceptance manifest from schema v1 to v2.
+- Bound the signed manifest to an explicit immutable `PRODUCTION_ENVIRONMENT_ID`.
+- Required an evidence bundle directory and a relative evidence file for each of the eleven release controls.
+- The manifest now pins every evidence file by SHA-256 and records its verification method, test-run reference, verification timestamp and expiry.
+- The gate verifies detached signature, pinned signer fingerprint, target-environment identity, safe relative paths (including symlink containment), evidence-file existence/digest, strict UTC timestamps, and current approval/evidence validity windows. Evidence cannot outlive the signed manifest.
+- Extended CI negative tests for missing secrets, disabled RLS, altered evidence bytes, missing evidence files, wrong production environment and expired evidence.
+- CI fixtures are synthetic verifier tests only. No external provider acceptance, production object-store/WAL retention, PITR or secure-erasure result is claimed by this change.
+- **Verification pending:** fresh GitHub Actions run on the resulting PR #53 head. Merge remains not approved; production deployment remains blocked until real external and target-environment evidence is independently accepted.
+
+
+## Signed acceptance evidence v2 — CI verification result — 8 December 2026
+
+- Tested PR #53 head: `01e85770952eb805df8cb00abb3c02e71f5cb4ed`.
+- Pull-request workflow [#48039149571](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48039149571) completed successfully; all three jobs passed.
+- Backend build and PostgreSQL integration tests: **528 passed, 0 failed, 0 skipped**.
+- Frontend: deterministic `npm ci`, committed-lockfile immutability, typecheck, Vitest suite, production build, production dependency audit and full-tree dependency audit all passed.
+- Database/deployment: EF model/migration drift check, clean PostgreSQL migration installation, hardening idempotency, least-privilege runtime-role provisioning, API boot under RLS/non-owner role, backup/restore round-trip, restore-input negative tests, acceptance-manifest v2 positive/negative tests and RLS rollback all passed.
+- The new gate self-test confirmed rejection of missing provider credentials, disabled RLS, altered/missing evidence files, wrong production environment and expired evidence. Its successful fixture is synthetic and does not represent external acceptance.
+- The separate push workflow [#48039136548](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48039136548) was still completing its backend job at the time of this tracker update; the PR-required run above is fully green.
+- Compiler warnings remain non-blocking: EF Core obsolete check-constraint configuration and nullable-reference warnings in existing service/controller code. These are not test failures and should be handled in a separate warning-remediation batch.
+
+**Release decision unchanged:** PR remains draft/unmerged; merge is not approved and production deployment remains blocked pending real external provider acceptance and production object-store/WAL/PITR/RPO/RTO/secure-erasure evidence.
+
+
+## Core ERP with deferred external integrations — 8 December 2026
+
+The deployment model has been changed from "every listed provider must be live before the ERP can run" to **core ERP first, optional integrations enabled independently**.
+
+### Core operation available without third parties
+- Existing first-party tenant-scoped evidence repository remains the procurement DMS fallback.
+- Internal users, company roles, permissions and controlled delegations remain available without statutory identity registry connectivity.
+- Procurement packets can be prepared, reviewed and exported locally; external publication/receipt is not asserted.
+- Existing AP payment-run authorisation and manual bank execution/reconciliation remain the interim route; an instruction is not treated as settlement.
+- Approved manual FX rates remain possible with provenance, maker-checker and transaction snapshot.
+- Notification intents can remain in the outbox for controlled manual dispatch; queueing is not delivery.
+- Ordinary internal approvals and ERP workflows continue; signature/security-dependent contract execution remains blocked where the applicable legal/contract rule requires external verification.
+
+### Optional integration switches (all default false)
+- `PRAZ_EGP_ACCEPTANCE_REQUIRED`
+- `STATUTORY_IDENTITY_ACCEPTANCE_REQUIRED`
+- `QUALIFIED_SIGNATURE_ACCEPTANCE_REQUIRED`
+- `PERFORMANCE_SECURITY_ACCEPTANCE_REQUIRED`
+- `THIRD_PARTY_DMS_ACCEPTANCE_REQUIRED`
+- `NOTIFICATION_DELIVERY_ACCEPTANCE_REQUIRED`
+- `PAYMENT_DISBURSEMENT_ACCEPTANCE_REQUIRED`
+- `AUTHORITATIVE_FX_ACCEPTANCE_REQUIRED`
+- `OBJECT_STORE_RETENTION_ACCEPTANCE_REQUIRED`
+- `SECURE_ERASURE_ACCEPTANCE_REQUIRED`
+
+When a switch is false, the signed manifest must mark that control `deferred` or `disabled`. When true, provider configuration/trust material and accepted digest-pinned evidence become mandatory for that capability. The deployment gate rejects unknown switch values and rejects enabled capabilities without credentials or signed evidence. CI regression coverage exercises default-off success, missing-provider-credential rejection, enabled-but-unaccepted rejection, accepted provider fixture, and continued RLS/WAL/environment/evidence fail-closed behaviour.
+
+### Controls that remain production requirements
+- Production identity/configuration, HTTPS, strong secrets, least-privilege runtime role and PostgreSQL RLS.
+- Encrypted off-host backups and retention controls.
+- WAL archive delivery configuration and positive retention; a real isolated PITR drill and measured RPO/RTO remain required before production release approval.
+- Signed, environment-bound acceptance manifest and current evidence for mandatory core controls.
+
+Object-store immutability, third-party DMS, independent secure-erasure verification and the other external connectors are no longer unconditional ERP startup/release prerequisites. Deferred capabilities must not be represented as completed, and the specific business action remains blocked whenever law, contract or policy requires that external assurance.
+
+**Implementation status:** deployment gate, signed manifest template, negative/positive regression tests, operating guide, integration blueprint and this tracker updated. CI execution is pending for the resulting source head; no new test pass is claimed yet. Main remains unchanged; PR #53 remains draft/unmerged.
+
+
+### Core ERP and deferred-integration verification — 8 December 2026
+
+- Optional third-party integrations remain independently deferrable; their acceptance switches default to `false`. The core ERP uses documented first-party/manual workflows, while only the transaction that requires an unavailable statutory/provider action is blocked.
+- Replaced 46 obsolete EF Core check-constraint mappings with the supported table-builder API and tightened nullable handling in AP/AR settlements, procurement attestation parsing, public-sector reconciliation, DSWT reconciliation and external cashbook import.
+- Pull-request workflow [#48045212605](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48045212605) passed all three jobs on head `9bb8d3b0fad62eb872e48969732c730a89353733`: **528 backend/PostgreSQL tests passed, 0 failed, 0 skipped**; frontend typecheck/tests/build and both dependency audits passed; migration drift, clean install, hardening idempotency, least-privilege RLS runtime boot, backup/restore and deferred-integration gate tests passed.
+- Backend build output contained **zero C# compiler warnings** after this cleanup. CI restore testing covered 162 tables and completed its isolated restore in 2 seconds; these are CI measurements, not production RPO/RTO evidence.
+- Still required before production approval: target-environment WAL/PITR recovery drill with measured RPO/RTO, encrypted/off-host backup operational proof, monitoring/alert validation and any external connector acceptance needed for the particular business process. No provider acceptance or physical-erasure claim is inferred from CI.
+
+PR #53 remains draft and unmerged; `main` is unchanged. Production approval remains subject to core production operational evidence, not the mere absence of optional third-party integrations.
+
+
+### Bank-statement timestamp integrity hardening — 8 December 2026
+
+- The first-party CSV bank-statement parser now requires an ISO-8601 date-time containing a time component and an explicit UTC designator (`Z`) or numeric UTC offset (`±HH:mm`). Offset values beyond the ISO-8601 maximum of ±14:00 are rejected.
+- Accepted offset timestamps are normalized to UTC before statement-period checks, matching, fingerprinting and downstream ledger reconciliation. This prevents a timezone-less timestamp from being silently interpreted using the server's local timezone.
+- Added regression tests for timezone-less rejection, valid non-UTC offset normalization and invalid +14:30 rejection. No schema migration or third-party bank integration is required.
+- Code head: `7e0143574e01462650639abbd56a475f0b81963e`. The previous exact-head run `#48045980742` passed 528 backend/PostgreSQL tests, frontend build/typecheck/tests, zero npm audit findings, migration drift/clean install, RLS runtime boot and deployment-gate tests. That run predates this timestamp change and does **not** verify the new tests.
+- No Actions run is currently associated with the timestamp-hardening head. The new parser tests remain **pending execution**; do not treat this change as CI-verified until a full run on this exact or later code head passes.
+
+
+## Bank-statement timestamp strictness — 8 December 2026
+
+- The first-party CSV importer now parses transaction timestamps using an explicit ISO-8601 allowlist (seconds with optional fractional seconds and a mandatory UTC designator or numeric offset). Locale-style dates are rejected even if they contain a timezone marker; accepted offsets are normalized to UTC before period validation and fingerprinting.
+- Added regression coverage for fractional-second acceptance and locale-style date rejection, alongside the existing missing-offset, offset-normalization and out-of-range-offset tests.
+- This is an internal import-integrity control; it requires no bank API, provider credentials or schema migration. Verification is recorded against the exact CI head below only after the workflow completes.
+
+
+## Production release gate correction — 8 December 2026
+
+- The production deploy job now runs the signed acceptance preflight after GitHub Environment approval and before SSH deployment.
+- The gate requires both accepted WAL-retention evidence and a completed target-production PITR drill. The signed `pitrRecovery` control must include a digest-pinned evidence file, verification/test references, UTC drill completion timestamp, measured RPO seconds and measured RTO seconds.
+- Measured RPO/RTO must be within the positive integer `PRODUCTION_RPO_TARGET_SECONDS` and `PRODUCTION_RTO_TARGET_SECONDS` deployment targets. Missing, stale, unsigned, tampered, wrong-environment or out-of-target evidence blocks production deployment.
+- CI regressions cover missing PITR evidence and RPO/RTO target breaches. CI fixtures are synthetic and only test gate logic; they cannot satisfy production acceptance.
+- All ten optional provider switches remain independently controlled through GitHub Environment variables and default to false when unset. Deferred providers do not block core ERP deployment; legally dependent actions remain blocked until their capability is accepted.
+- **Production evidence remains an environment action:** the target-environment recovery drill, evidence signing/key custody, GitHub Environment secrets/variables and reviewer configuration must be supplied/performed by the production operator. No production drill or RPO/RTO result is claimed by this code change.
+
+
+## Production PITR release gate and exact-head verification — 8 December 2026
+
+- Added mandatory signed `pitrRecovery` evidence to the production acceptance gate. It requires a digest-pinned evidence file, verification/test references, UTC drill completion time and measured RPO/RTO values.
+- Added positive integer RPO/RTO targets. The gate rejects missing PITR evidence, invalid measurements and results exceeding either target.
+- Wired the production deployment workflow to unpack the signed evidence bundle and run the production gate after environment approval but before SSH deployment.
+- Updated operating instructions for the production environment bundle, signer fingerprint, target environment ID and recovery targets.
+- The ten third-party integration switches remain independent and default-off. They are not required for core ERP deployment; transactions requiring an unaccepted external capability remain fail-closed.
+- Regression coverage passed for deferred integration success, missing PITR evidence rejection, RPO/RTO over-target rejection, enabled-provider credentials/evidence, RLS, environment binding, and tampered/missing/expired evidence.
+- Fixed the bank-statement timestamp regression fixtures so the test rows contain actual CSV line breaks rather than literal backslash-n characters.
+- Exact head `7951de0916a63721f0896d404bde3accb059a7da`: push workflow [#48059900491](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48059900491) and pull-request workflow [#48059911283](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48059911283) both passed all three jobs.
+- Backend build succeeded; **533/533 backend/PostgreSQL tests passed**, zero failed/skipped. Frontend typecheck, tests, production build and both npm audits passed. Migration drift, clean install, hardening, least-privilege RLS boot, backup/restore and signed production-gate tests passed.
+- **Not claimed:** CI uses synthetic evidence only. No target-production PITR drill or production RPO/RTO measurement has been performed by this change. The production GitHub Environment secrets/variables, signed evidence bundle and required reviewers still need to be configured by the environment owner. Until that real evidence exists, production deployment correctly remains blocked.
+
+
+## PITR measurement correction — 8 December 2026
+
+- Corrected `scripts/pitr-restore-test.sh`: measured RPO is now calculated from the declared incident/recovery-start boundary to the latest replayed transaction timestamp. It is no longer calculated from drill completion, which incorrectly mixed restore duration into data-loss measurement.
+- Measured RTO now ends only after the isolated instance has promoted, the restored schema is present and any configured recovery-data assertion has passed. This makes RTO include recovery validation rather than stopping before it.
+- The recovery report records the UTC recovery-start/incident boundary, completion time, target time, replay timestamp, backup identity, measured RPO/RTO and restored table count.
+- Commit: `4cf784eeff5a6f73e36f6c50ba3deeecbea24079`.
+- **Verification pending:** GitHub Actions must complete on this exact or later head. The synthetic PostgreSQL drill validates script behaviour only. A target-production drill using the actual off-host backup/WAL archive and production configuration is still required; its signed evidence cannot be generated from CI fixtures.
+- Production deployment remains fail-closed until the target-environment WAL retention and PITR evidence is signed, digest-pinned and within the approved RPO/RTO objectives. Optional integrations remain default-off and are not a core ERP deployment prerequisite.
+
+
+## PITR replay-boundary fail-closed hardening — 8 December 2026
+
+- Added explicit assertions that the latest replayed transaction timestamp cannot be later than either the requested PITR target or the declared incident boundary. A future replay timestamp now fails the drill instead of being clamped to zero RPO; this detects target-boundary violations and clock-skew/invalid evidence.
+- The recovery JSON report now records the target epoch alongside the UTC target and last replay timestamp.
+- Commit: `798c6585a82246b0376c218ed4c6dcc4989c572b`.
+- CI verification for this exact head is pending. Production acceptance still requires an independently witnessed drill using the actual production off-host physical backup and WAL archive.
+
+
+## WAL archive monitoring implementation — 8 December 2026
+
+- Added `scripts/wal-archive-health.sh` to inspect PostgreSQL `pg_stat_archiver` and fail closed unless WAL archiving is enabled, an archive command is configured, the last successful archive is within the configured freshness threshold, no disallowed archive failures exist, and timestamps are not in the future.
+- Added configurable freshness/failure thresholds and an optional machine-readable JSON health report. The probe emits a non-zero exit code for monitoring systems to alert on; it does not expose database credentials in its report.
+- Added shell regression fixtures for healthy status, archive mode disabled, missing archive command, stale archive, failed archive count and future timestamp/clock skew; wired them into GitHub Actions.
+- This verifies monitoring-script behaviour only. It does not prove that production WAL is stored off-host or immutable, nor does it replace the signed production PITR drill and measured RPO/RTO evidence. Production deployment remains blocked until those target-environment controls are accepted. Optional provider integrations remain independently deferred.
+- **Verification:** pending GitHub Actions on the new commit; no pass is claimed until the workflow completes.
+
+
+## Continuous WAL monitoring scheduler — 8 December 2026
+
+- Wired the WAL archiver health probe into the production backup service's long-running loop. It now executes every 60 seconds by default, independently of daily logical and physical backup scheduling.
+- Added Docker Compose configuration for the archive freshness threshold, permitted archiver failures and monitoring interval. Failed checks produce explicit `ALERT` log entries while the loop continues to monitor.
+- Added a scheduler regression proving two health checks occur over two iterations while logical and physical backups execute once for the UTC day; wired it into CI.
+- Remaining environment action: forward backup-container logs to the production monitoring/alerting platform and configure alert delivery. A successful health probe is not a substitute for off-host WAL-retention evidence or the signed target-production PITR drill.
+- **Verification:** pending GitHub Actions on the updated head.
+
+
+- Follow-up scheduler hardening: the last attempted UTC backup day is persisted on the backup volume, preventing duplicate daily backup launches after a backup-container restart. If the marker cannot be persisted, the scheduler alerts and does not start the backup pair.
+
+
+## Production backup, PITR and deployment enforcement — 8 December 2026
+
+- Added daily encrypted/checksummed physical PostgreSQL base backups with streamed WAL, alongside logical dumps; added an explicit off-host physical-backup retrieval command and PostgreSQL WAL restore command.
+- The backup service no longer depends on the primary database being healthy, so its recovery tooling remains available during a database outage.
+- Added an isolated PITR recovery drill with source-unavailable mode, explicit UTC recovery target, checksum verification, off-host base-backup retrieval, WAL replay, recovered-data assertion, and measured RPO/RTO. The script records recovery start/incident boundary and completion in its JSON report.
+- Added a PostgreSQL HBA policy for authenticated physical replication from private Docker bridge networks. The production deploy process synchronizes the release scripts, Compose files and HBA policy to the host while preserving the host's secret `.env`.
+- Production deployment now runs the signed acceptance preflight before SSH and requires WAL-retention and PITR evidence bound to the target environment. It validates that WAL archive/restore commands use PostgreSQL's `%p`/`%f` placeholders. A failed logical or physical pre-deployment backup stops the release before the image is changed.
+- Optional third-party integrations remain independently disabled by default. Their absence does not block unrelated core ERP operation; a transaction that requires an unaccepted external action remains fail-closed.
+- **Exact code verification:** code head `834b731b46ed79638aee7f3e640759411046cc51`; push workflow [#48069548377](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48069548377) and PR workflow [#48069561844](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48069561844) both passed all three jobs. Backend/PostgreSQL tests: **533 passed, 0 failed, 0 skipped**; frontend typecheck/tests/build passed; npm audits reported zero vulnerabilities; migration drift, clean install, RLS, hardening and restore checks passed.
+- **End-to-end CI PITR fixture:** physical backup capture, encryption/checksum, WAL archive, restore-command replay, target-time boundary assertion and data validation passed. Fixture measurements: RPO **4 seconds**, RTO **3 seconds**. These are synthetic CI measurements and are not represented as production recovery objectives or evidence.
+- **Still an environment acceptance action:** run the same drill against the actual production off-host physical backup and WAL archive, set owner-approved positive RPO/RTO targets, sign the evidence manifest and configure the production GitHub Environment secrets/variables and required reviewers. Until that evidence is independently accepted, production deployment remains blocked. CI does not substitute for it.
+- Documentation commits after the verified code head trigger a fresh full CI cycle; their exact-head result is recorded only after completion.
+
+
+## PITR report-generation CI defect correction — 8 December 2026
+
+- CI run [#48067215692](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48067215692) exposed a report-generation defect after the isolated PostgreSQL recovery had promoted successfully: the jq report template referenced `targetEpoch` without declaring the corresponding `--argjson` input.
+- Corrected `scripts/pitr-restore-test.sh` to bind the already validated `TARGET_EPOCH` into the report generator. The recovery boundary logic and RPO/RTO calculations were not weakened.
+- This is a genuine CI failure and is not marked passed. The corrected script and the WAL-monitor/scheduler regressions require a fresh full workflow run on the current head.
+- The production gate remains fail-closed pending independently signed target-environment PITR and WAL-retention evidence.
+
+
+## Production alert delivery and CI queue controls — 8 December 2026
+
+- Added authenticated HTTPS webhook delivery for critical WAL, logical-backup, physical-backup and scheduler-marker failures. Endpoint and bearer token are configurable via production environment secrets; credentials and response bodies are redacted from logs.
+- Added mock-client regression coverage for webhook payload delivery, bearer authentication and rejection of non-HTTPS endpoints. CI runs this test with WAL monitor and scheduler regressions.
+- Added workflow concurrency cancellation so superseded commits do not leave an avoidable queue of duplicate full builds; newest PR head remains the required verification target.
+- Production receiver URL/token still need to be provisioned in the production secret store and a live delivery receipt retained. A mock test is not external delivery evidence.
+- GitHub Environment protection rules and environment secrets cannot be provisioned through the repository connection available to this session. The repository administrator must configure the `production` environment, required reviewers and protected secrets before production approval can be evidenced.
+- Actual production off-host WAL retention and independently witnessed PITR RPO/RTO evidence cannot be generated from CI fixtures. These require access to the production PostgreSQL/WAL/object-store environment and an independent witness.
+
+
+## Latest verification supersedes earlier pending snapshots — 8 December 2026
+
+- **Exact tested head:** `834b731b46ed79638aee7f3e640759411046cc51`.
+- Push workflow [#48069548377](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48069548377) and PR workflow [#48069561844](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48069561844) both passed all three jobs.
+- Backend/PostgreSQL suite: **533 passed, 0 failed, 0 skipped**. Backend build completed with no C# compiler warnings. Frontend typecheck, tests and production build passed; dependency audits reported zero vulnerabilities. Migration drift, clean install, RLS runtime role, hardening, backup/restore, signed deployment-gate and external-integration deferral checks passed.
+- End-to-end CI PITR fixture: encrypted/checksummed physical base backup, WAL archive, restore-command replay, requested recovery-time boundary, recovered-data assertion and report generation all passed. CI measurements: RPO **4 seconds**, RTO **3 seconds**. These are synthetic CI results, not production acceptance evidence.
+- WAL archiver health regressions passed for disabled archiving, missing command, stale archive, archiver failures and clock skew. Backup scheduler regression passed: failed logical/physical backup attempts are retried; the daily marker is persisted only after both succeed; a restarted service does not repeat a completed day's backups. Ops-alert payload, bearer-authentication and HTTPS checks passed.
+- PITR report generation now includes the numeric target epoch required by the signed evidence schema. The previous CI failure caused by the missing report field was corrected and the latest full push and PR workflows pass.
+- **Release boundary unchanged:** PR #53 remains draft/unmerged; main is unchanged. Production deployment remains blocked until the actual production off-host physical backup and WAL archive are used in a source-unavailable PITR drill, measured RPO/RTO meet owner-approved targets, and the resulting evidence is independently signed and accepted. CI fixtures do not satisfy that production requirement. Optional provider integrations remain independently deferred and do not block unrelated core ERP workflows.
+
+
+---
+
+## Managed Neon Free recovery path — 8 December 2026
+
+The user has explicitly selected **Neon Free only**; paid Neon plans and paid backup services are excluded.
+
+- Added `scripts/neon-free-backup.sh`: rejects pooled Neon hostnames, requires SSL, creates a PostgreSQL custom-format logical dump over a direct connection, validates the archive, encrypts it with AES-256-CBC/PBKDF2 and creates a SHA-256 checksum and keyed HMAC authentication sidecar.
+- Added `scripts/test-neon-free-backup.sh` and wired it into the full build workflow to test direct-host enforcement, encryption/decryption, checksum validation, HMAC verification and ciphertext tamper detection.
+- Added `.github/workflows/neon-free-backup.yml`: daily 02:15 UTC and manual execution, encrypted artifact retention for 30 days, and a separate isolated PostGIS/PostgreSQL restore job. The successful restore now emits a machine-readable evidence artifact with workflow URL, backup artifact digest, backup completion timestamp, measured backup-age RPO, restore-and-validation RTO and restored table count.
+- Documented the managed Render + Vercel + Neon topology, required GitHub secrets, Free-plan history setting and recovery limitations in README and Operations.
+- This managed-Neon path does not use PostgreSQL server-side WAL archiving or physical `pg_basebackup`; those controls in `docker-compose.prod.yml` are for self-hosted PostgreSQL only. The Free-plan Neon history window is limited to up to 6 hours and must be set above the current 0-hour value. No paid plan is required.
+- **Managed-Neon recovery gate correction:** `scripts/procurement-deployment-gate.sh` now requires explicit `PRODUCTION_DATABASE_RECOVERY_MODE`. In `managed_neon` mode it requires the direct unpooled TLS Neon URI, the backup passphrase, a 1–6 hour Neon Free history-window setting, and signed `neonBackupRestore` plus `neonHistoryWindow` evidence. It does not require PostgreSQL server-side WAL archive commands, physical base-backup retrieval or a self-hosted PITR report. In `self_hosted_postgres` mode, the original WAL/physical-backup/PITR requirements remain mandatory.
+- Added `.github/workflows/deploy-managed-host.yml` for the actual Render + Vercel + Neon topology. It requires the signed managed-Neon acceptance bundle and GitHub production-environment approval, triggers Render and Vercel deployment hooks, then checks both HTTPS health endpoints. The existing `deploy.yml` explicitly selects `self_hosted_postgres` and remains for Docker Compose deployments only.
+- **Still required before production recovery acceptance:** configure `NEON_DIRECT_DATABASE_URL` and `APEXERP_BACKUP_PASSPHRASE` as GitHub Actions secrets, reuse the existing authorised database credential without changing or rotating it, set Neon history to 6 hours, execute the real workflow, inspect its recovery-evidence artifact, approve RPO/RTO targets and have an independent reviewer sign the evidence bundle. GitHub artifact storage is quota-limited and retention is 30 days.
+- The daily independent backup is not continuous WAL/PITR. Its backup-age RPO can approach 24 hours before the next successful run. Neon history is a separate short-term managed recovery feature; the gate records its configured duration but does not claim that the logical restore test proves a Neon Time Travel restore. Actual RPO/RTO remain unmeasured until a real run. CI fixtures are not production evidence.
+- **Exact-head verification passed:** PR workflow [#48089130706](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48089130706) on `6873d30ce6a9a1b7d7f68fb383bc51a2196ebe06` passed all three jobs: **533 backend/PostgreSQL tests passed, 0 failed, 0 skipped**; frontend typecheck/tests/build passed; migration drift, clean install, RLS runtime boot, hardening, CI backup/restore and managed-Neon/self-hosted recovery-gate regressions passed, including backup timestamp consistency and stale-backup rejection at deployment. Later main-only workflow trigger changes are under verification.
+- PR #53 is now retargeted to `main`, ready for review, and contains the complete preceding procurement stack plus Section 69 file governance (89 changed files). Squash merge is the intended integration method. `main` remains unchanged.
+- **Still required before production deployment:** the real production backup/restore evidence, Neon history setting, signed acceptance bundle, owner-approved RPO/RTO, independent reviewer, GitHub production-environment approval, Render/Vercel deploy hooks and health checks. Disable provider-side automatic Git-push deployments before merge so the signed production gate cannot be bypassed. Optional external integrations remain deferred and do not block unrelated core ERP operation.
+
+## Managed-Neon deployment gate alignment — 8 December 2026
+
+- Corrected the production gate's database recovery profile mismatch. The current managed topology must select `PRODUCTION_DATABASE_RECOVERY_MODE=managed_neon`; self-hosted Compose selects `self_hosted_postgres`.
+- Managed Neon now validates direct/unpooled TLS backup connectivity, Free history-window configuration (1–6 hours), a signed backup/restore evidence control, a signed history-window evidence control, the actual workflow run URL, backup artifact digest, backup completion timestamp, successful isolated restore, and measured backup-age RPO / restore RTO against approved targets.
+- Self-hosted PostgreSQL retains mandatory WAL archive, physical base-backup, off-host retention and signed PITR evidence. Those settings are no longer imposed on Neon.
+- Added managed-host deployment workflow for Render and Vercel deployment hooks, production-environment approval and HTTPS API/frontend health checks. Existing Compose deployment workflow explicitly selects the self-hosted profile.
+- Added regression coverage for both recovery modes, including rejection of pooled Neon endpoints, zero-hour history settings, missing Neon restore evidence, missing self-hosted PITR evidence, RPO/RTO overruns and existing signature/evidence tampering controls.
+- **Not yet production accepted:** the actual Neon GitHub secrets and 6-hour history must be configured; a real backup/restore must run and produce its evidence artifact; owner-approved RPO/RTO and independent signature must be supplied; Render/Vercel deploy hooks and health endpoints must be configured and exercised. Disable provider-side automatic Git-push deployments before merge so the signed production gate cannot be bypassed. No credential rotation is required or authorised.
+- PR #53 is already retargeted to `main`, marked ready for review and green on its latest exact head. It includes the full preceding procurement stack and file-governance work; squash merge is intended to add it as one mainline commit.
+
+
+## Managed-Neon evidence freshness hardening — 8 December 2026
+
+- The managed-Neon acceptance gate now binds measured RPO to the backup-completion and restore-start timestamps, and measured RTO to restore-start and restore-completion timestamps in the actual recovery evidence artifact.
+- At deployment time, it recalculates the age of the accepted backup and blocks if that backup has become older than the owner-approved RPO target. A signed restore drill cannot remain valid indefinitely while its source backup becomes stale.
+- The recovery workflow emits `restoreStartedAtUtc` alongside `restoreCompletedAtUtc`; CI includes regressions for inconsistent metrics and a backup that is stale at deployment time.
+- These checks are implementation-level controls. A real Neon backup/restore, Free history-window evidence, approved RPO/RTO, and independent signature are still required before production deployment.
 
 ## Managed production recovery and deployment authorisation — 8 December 2026
 
 - Corrected the managed-host recovery profile for the actual Render + Vercel + Neon topology. The managed-Neon gate requires real backup/restore evidence and Neon history-window evidence; self-hosted WAL archive and physical base-backup controls apply only to self-hosted PostgreSQL.
-- Added a main-branch push trigger for the Neon backup workflow so the first real encrypted logical backup and isolated restore start automatically after PR #53 is merged. The daily schedule and manual trigger remain. Both backup and restore jobs now run only when the workflow ref is `refs/heads/main`, preventing feature-branch code from receiving the production Neon connection or backup passphrase.
-- Restricted the managed production deployment job to `main` and versioned release tags. It still requires the signed acceptance bundle and the GitHub `production` Environment. The merge itself does not deploy through this workflow.
-- Added exact recovery-evidence timestamp reconciliation and current-backup-age validation to the gate. The deployment hook workflow still requires provider secrets and live HTTPS health checks.
+- The Neon backup workflow is restricted to `main` for scheduled and post-merge runs. It performs an encrypted logical backup, verifies SHA-256 and keyed HMAC, restores into isolated PostGIS/PostgreSQL, and checks EF migration history, tenant RLS policies, PostGIS and seven core ERP tables. The workflow emits restore-start/restore-completion timestamps, measured backup-age RPO, restore RTO and artifact digest.
+- The managed production deployment workflow is restricted to `main` and versioned release tags. It requires a signed acceptance bundle and the GitHub `production` Environment, then triggers Render/Vercel deployment hooks and validates HTTPS health endpoints.
+- At deployment time, the gate recalculates the age of the accepted Neon backup and rejects it if it has become older than the owner-approved RPO target. It also verifies that the measured RPO/RTO match the backup/restore timestamps.
 - **Not represented as complete:** this session cannot read or configure GitHub Actions secrets, Render/Vercel deploy hooks, Neon project settings, or GitHub Environment protection rules. It cannot run the real backup until the production connection and encryption passphrase are configured as Actions secrets. It cannot create an independent review or sign a production acceptance manifest on behalf of the authorised reviewer.
-- **Release distinction:** a successful CI run validates code and synthetic fixtures only. Production authorisation requires (1) a successful main-branch Neon backup and isolated restore artifact, (2) owner-approved RPO/RTO values, (3) the configured Neon history-window evidence, (4) a signed, digest-pinned acceptance bundle from the authorised independent reviewer, (5) required reviewers configured on the GitHub `production` Environment, (6) verified Render/Vercel deploy hooks and health endpoints, and (7) confirmation that provider-side automatic deployments cannot bypass this workflow.
-- Existing production database credentials are reused unchanged; no password rotation or `.env` disclosure is required by these changes. No paid Neon plan is assumed.
+- **Release distinction:** CI success validates code and synthetic fixtures only. Production authorisation still requires (1) a successful main-branch Neon backup and isolated restore artifact, (2) owner-approved RPO/RTO values, (3) configured Neon history-window evidence, (4) a signed, digest-pinned acceptance bundle from the authorised independent reviewer, (5) required reviewers on the GitHub `production` Environment, (6) verified Render/Vercel deploy hooks and health endpoints, and (7) confirmation that provider-side automatic deployments cannot bypass this workflow.
+- Existing production database credentials are reused unchanged; no password rotation or `.env` disclosure is required. No paid Neon plan is assumed.
