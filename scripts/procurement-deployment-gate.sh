@@ -34,27 +34,57 @@ need BACKUP_PRUNE_CMD
 need WAL_ARCHIVE_DESTINATION
 need POSTGRES_WAL_ARCHIVE_COMMAND
 [[ "${WAL_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "WAL_RETENTION_DAYS must be a positive integer"
-need OBJECT_STORE_ENDPOINT
-https OBJECT_STORE_ENDPOINT
-for n in OBJECT_STORE_BUCKET OBJECT_STORE_ACCESS_KEY OBJECT_STORE_SECRET_KEY OBJECT_STORE_VERSION_EXPIRY_POLICY_ID OBJECT_STORE_IMMUTABLE_RETENTION_DAYS; do need "$n"; done
-[[ "${OBJECT_STORE_IMMUTABLE_RETENTION_DAYS}" =~ ^[1-9][0-9]*$ ]] || fail "OBJECT_STORE_IMMUTABLE_RETENTION_DAYS must be a positive integer"
+# Core production recovery remains mandatory. Provider integrations and optional
+# storage capabilities are independently enabled per deployment; all default OFF.
+need WAL_ARCHIVE_DESTINATION
+need POSTGRES_WAL_ARCHIVE_COMMAND
+[[ "${WAL_RETENTION_DAYS:-}" =~ ^[1-9][0-9]*$ ]] || fail "WAL_RETENTION_DAYS must be a positive integer"
 
-# Provider endpoints and credentials are intentionally provider-specific. A generic URL or
-# SMTP relay acceptance is not treated as an authenticated statutory/provider integration.
-for n in PRAZ_EGP_BASE_URL STATUTORY_IDENTITY_BASE_URL PERFORMANCE_SECURITY_BASE_URL PROCUREMENT_DMS_BASE_URL NOTIFICATION_PROVIDER_BASE_URL PAYMENT_DISBURSEMENT_BASE_URL FX_RATE_SOURCE_BASE_URL SECURE_ERASURE_VERIFIER_BASE_URL; do
-  need "$n"; https "$n"
-done
-for n in PRAZ_EGP_CLIENT_ID PRAZ_EGP_CLIENT_SECRET PRAZ_EGP_CA_BUNDLE \
-  STATUTORY_IDENTITY_CLIENT_ID STATUTORY_IDENTITY_CLIENT_SECRET STATUTORY_IDENTITY_CA_BUNDLE \
-  PERFORMANCE_SECURITY_CLIENT_ID PERFORMANCE_SECURITY_CLIENT_SECRET PERFORMANCE_SECURITY_CA_BUNDLE \
-  PROCUREMENT_DMS_CLIENT_ID PROCUREMENT_DMS_CLIENT_SECRET PROCUREMENT_DMS_CA_BUNDLE \
-  NOTIFICATION_PROVIDER_CLIENT_ID NOTIFICATION_PROVIDER_CLIENT_SECRET NOTIFICATION_PROVIDER_CALLBACK_SECRET \
-  PAYMENT_DISBURSEMENT_CLIENT_ID PAYMENT_DISBURSEMENT_CLIENT_SECRET PAYMENT_DISBURSEMENT_CALLBACK_SECRET \
-  FX_RATE_SOURCE_CLIENT_ID FX_RATE_SOURCE_CLIENT_SECRET FX_RATE_SOURCE_CA_BUNDLE \
-  QUALIFIED_SIGNATURE_TRUST_BUNDLE QUALIFIED_SIGNATURE_REVOCATION_URL \
-  SECURE_ERASURE_VERIFIER_CLIENT_ID SECURE_ERASURE_VERIFIER_CLIENT_SECRET SECURE_ERASURE_VERIFIER_CA_BUNDLE; do need "$n"; done
-[[ -f "$PRAZ_EGP_CA_BUNDLE" && -f "$STATUTORY_IDENTITY_CA_BUNDLE" && -f "$PERFORMANCE_SECURITY_CA_BUNDLE" && -f "$PROCUREMENT_DMS_CA_BUNDLE" && -f "$FX_RATE_SOURCE_CA_BUNDLE" && -f "$SECURE_ERASURE_VERIFIER_CA_BUNDLE" && -f "$QUALIFIED_SIGNATURE_TRUST_BUNDLE" ]] || fail "one or more configured CA/trust bundle files do not exist"
-https QUALIFIED_SIGNATURE_REVOCATION_URL
+integration_enabled() {
+  local name="$1" value="${!1:-false}"
+  [[ "$value" == "true" || "$value" == "false" ]] || fail "$name must be exactly true or false"
+  [[ "$value" == "true" ]]
+}
+require_provider() {
+  local endpoint="$1"; shift
+  need "$endpoint"; https "$endpoint"
+  local n
+  for n in "$@"; do need "$n"; done
+}
+require_file() { [[ -f "${!1:-}" ]] || fail "$1 must point to an existing trust bundle file"; }
+
+if integration_enabled PRAZ_EGP_ENABLED; then
+  require_provider PRAZ_EGP_BASE_URL PRAZ_EGP_CLIENT_ID PRAZ_EGP_CLIENT_SECRET PRAZ_EGP_CA_BUNDLE; require_file PRAZ_EGP_CA_BUNDLE
+fi
+if integration_enabled STATUTORY_IDENTITY_ENABLED; then
+  require_provider STATUTORY_IDENTITY_BASE_URL STATUTORY_IDENTITY_CLIENT_ID STATUTORY_IDENTITY_CLIENT_SECRET STATUTORY_IDENTITY_CA_BUNDLE; require_file STATUTORY_IDENTITY_CA_BUNDLE
+fi
+if integration_enabled QUALIFIED_SIGNATURE_ENABLED; then
+  need QUALIFIED_SIGNATURE_TRUST_BUNDLE; require_file QUALIFIED_SIGNATURE_TRUST_BUNDLE
+  need QUALIFIED_SIGNATURE_REVOCATION_URL; https QUALIFIED_SIGNATURE_REVOCATION_URL
+fi
+if integration_enabled PERFORMANCE_SECURITY_ENABLED; then
+  require_provider PERFORMANCE_SECURITY_BASE_URL PERFORMANCE_SECURITY_CLIENT_ID PERFORMANCE_SECURITY_CLIENT_SECRET PERFORMANCE_SECURITY_CA_BUNDLE; require_file PERFORMANCE_SECURITY_CA_BUNDLE
+fi
+if integration_enabled THIRD_PARTY_DMS_ENABLED; then
+  require_provider PROCUREMENT_DMS_BASE_URL PROCUREMENT_DMS_CLIENT_ID PROCUREMENT_DMS_CLIENT_SECRET PROCUREMENT_DMS_CA_BUNDLE; require_file PROCUREMENT_DMS_CA_BUNDLE
+fi
+if integration_enabled NOTIFICATION_DELIVERY_ENABLED; then
+  require_provider NOTIFICATION_PROVIDER_BASE_URL NOTIFICATION_PROVIDER_CLIENT_ID NOTIFICATION_PROVIDER_CLIENT_SECRET NOTIFICATION_PROVIDER_CALLBACK_SECRET
+fi
+if integration_enabled PAYMENT_DISBURSEMENT_ENABLED; then
+  require_provider PAYMENT_DISBURSEMENT_BASE_URL PAYMENT_DISBURSEMENT_CLIENT_ID PAYMENT_DISBURSEMENT_CLIENT_SECRET PAYMENT_DISBURSEMENT_CALLBACK_SECRET
+fi
+if integration_enabled AUTHORITATIVE_FX_ENABLED; then
+  require_provider FX_RATE_SOURCE_BASE_URL FX_RATE_SOURCE_CLIENT_ID FX_RATE_SOURCE_CLIENT_SECRET FX_RATE_SOURCE_CA_BUNDLE; require_file FX_RATE_SOURCE_CA_BUNDLE
+fi
+if integration_enabled OBJECT_STORE_RETENTION_ENABLED; then
+  require_provider OBJECT_STORE_ENDPOINT OBJECT_STORE_BUCKET OBJECT_STORE_ACCESS_KEY OBJECT_STORE_SECRET_KEY OBJECT_STORE_VERSION_EXPIRY_POLICY_ID OBJECT_STORE_IMMUTABLE_RETENTION_DAYS
+  [[ "${OBJECT_STORE_IMMUTABLE_RETENTION_DAYS}" =~ ^[1-9][0-9]*$ ]] || fail "OBJECT_STORE_IMMUTABLE_RETENTION_DAYS must be a positive integer"
+fi
+if integration_enabled SECURE_ERASURE_ENABLED; then
+  require_provider SECURE_ERASURE_VERIFIER_BASE_URL SECURE_ERASURE_VERIFIER_CLIENT_ID SECURE_ERASURE_VERIFIER_CLIENT_SECRET SECURE_ERASURE_VERIFIER_CA_BUNDLE; require_file SECURE_ERASURE_VERIFIER_CA_BUNDLE
+fi
 
 need PROCUREMENT_ACCEPTANCE_MANIFEST
 need PROCUREMENT_ACCEPTANCE_SIGNATURE
@@ -77,8 +107,8 @@ manifest_expiry_epoch="$(utc_epoch "$(jq -r '.expiresAtUtc' "$PROCUREMENT_ACCEPT
 (( approved_epoch <= now_epoch )) || fail "manifest approval time is in the future"
 (( manifest_expiry_epoch > now_epoch && manifest_expiry_epoch > approved_epoch )) || fail "signed acceptance manifest has expired or has an invalid validity window"
 
-controls=(prazEgp statutoryIdentity qualifiedSignature performanceSecurity thirdPartyDms notificationDelivery paymentDisbursement fxSource objectStoreRetention walRetention secureErasure)
-for c in "${controls[@]}"; do
+verify_accepted_control() {
+  local c="$1" evidence_file evidence_path expected_digest actual_digest verified_epoch expiry_epoch
   jq -e --arg c "$c" '
     .controls[$c].status == "accepted" and
     (.controls[$c].evidenceReference|type=="string" and length>0) and
@@ -88,8 +118,7 @@ for c in "${controls[@]}"; do
     (.controls[$c].expiresAtUtc|type=="string" and length>0) and
     (.controls[$c].verificationMethod|type=="string" and length>0) and
     (.controls[$c].testRunReference|type=="string" and length>0)
-  ' "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null || fail "signed acceptance manifest lacks complete evidence metadata for $c"
-
+  ' "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null || fail "enabled/mandatory control $c lacks complete accepted evidence metadata"
   evidence_file="$(jq -r --arg c "$c" '.controls[$c].evidenceFile' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   [[ "$evidence_file" != /* && "$evidence_file" != *".."* ]] || fail "evidence path for $c must be a safe relative path"
   evidence_path="$(realpath -e "$evidence_root/$evidence_file" 2>/dev/null)" || fail "evidence file for $c is missing"
@@ -97,12 +126,23 @@ for c in "${controls[@]}"; do
   expected_digest="$(jq -r --arg c "$c" '.controls[$c].evidenceSha256' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   actual_digest="$(sha256sum "$evidence_path" | awk '{print $1}')"
   [[ "$actual_digest" == "$expected_digest" ]] || fail "evidence digest mismatch for $c"
-
   verified_epoch="$(utc_epoch "$(jq -r --arg c "$c" '.controls[$c].verifiedAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" "$c verifiedAtUtc")"
   expiry_epoch="$(utc_epoch "$(jq -r --arg c "$c" '.controls[$c].expiresAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" "$c expiresAtUtc")"
   (( verified_epoch <= now_epoch )) || fail "verification time for $c is in the future"
   (( expiry_epoch > now_epoch && expiry_epoch > verified_epoch && expiry_epoch <= manifest_expiry_epoch )) || fail "acceptance evidence for $c is expired or outlives the signed manifest"
+}
+# WAL/PITR is a production data-protection prerequisite. Optional connectors are
+# required only when enabled; otherwise the signed manifest must say deferred/disabled.
+verify_accepted_control walRetention
+optional_controls=(prazEgp statutoryIdentity qualifiedSignature performanceSecurity thirdPartyDms notificationDelivery paymentDisbursement fxSource objectStoreRetention secureErasure)
+optional_flags=(PRAZ_EGP_ENABLED STATUTORY_IDENTITY_ENABLED QUALIFIED_SIGNATURE_ENABLED PERFORMANCE_SECURITY_ENABLED THIRD_PARTY_DMS_ENABLED NOTIFICATION_DELIVERY_ENABLED PAYMENT_DISBURSEMENT_ENABLED AUTHORITATIVE_FX_ENABLED OBJECT_STORE_RETENTION_ENABLED SECURE_ERASURE_ENABLED)
+for i in "${!optional_controls[@]}"; do
+  c="${optional_controls[$i]}"; flag="${optional_flags[$i]}"
+  if integration_enabled "$flag"; then verify_accepted_control "$c"; else
+    status="$(jq -r --arg c "$c" '.controls[$c].status // "missing"' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+    [[ "$status" == "deferred" || "$status" == "disabled" ]] || fail "disabled integration $c must be explicitly marked deferred or disabled"
+  fi
 done
 
-echo "[procurement-gate] PASS: production configuration, target binding, signer pinning, evidence digests and validity windows are present."
-echo "[procurement-gate] No provider transaction has been executed by this preflight; live connectivity/contract tests remain a separate deployment verification."
+echo "[procurement-gate] PASS: core production controls and WAL evidence are valid; enabled integrations have signed evidence; deferred integrations remain disabled."
+echo "[procurement-gate] Deferred integrations are not release blockers for core ERP operation. Their dependent actions remain unavailable until explicitly enabled with provider configuration and accepted evidence."
