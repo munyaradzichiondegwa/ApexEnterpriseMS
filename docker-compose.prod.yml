@@ -54,7 +54,7 @@ services:
       Security__TrustForwardedHeaders: "true"
       # The API is only reachable through the web container's proxy
       Jobs__Enabled: "${JOBS_ENABLED:-true}"
-      # Turn on only after running backend/database/hardening/002_row_level_security.sql (see docs/OPERATIONS.md):
+      # Required: apply backend/database/hardening/002_row_level_security.sql before API startup (see docs/OPERATIONS.md):
       Security__RowLevelSecurity__Enabled: "true"
       # Set to the PEM of the ZIMRA-issued fiscal device key to enable fiscal signing (leave unset to record invoices as NOT fiscalised):
       FDMS_DEVICE_KEY_PEM: "${FDMS_DEVICE_KEY_PEM:-}"
