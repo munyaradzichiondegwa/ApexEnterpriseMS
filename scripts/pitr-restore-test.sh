@@ -94,14 +94,15 @@ for _ in $(seq 1 "$timeout"); do
   sleep 1
 done
 [[ "$recovering" == "f" ]] || { cat "$work/postgres.log" >&2; echo "[pitr-test] FAIL: restore did not reach the target and promote" >&2; exit 1; }
-end_epoch="$(date -u +%s)"
-measured_rto=$((end_epoch - start_epoch))
 replay_time="$(PGPASSWORD="$PGPASSWORD" psql -h 127.0.0.1 -p "$port" -U "$PGUSER" -d "$PGDATABASE" -Atqc 'SELECT pg_last_xact_replay_timestamp()' | tr -d '\r')"
 [[ -n "$replay_time" && "$replay_time" != " " ]] || { echo "[pitr-test] FAIL: PostgreSQL did not expose a replay timestamp; RPO cannot be measured" >&2; exit 1; }
 replay_epoch="$(date -u -d "$replay_time" +%s)"
-measured_rpo=$((end_epoch - replay_epoch))
-(( measured_rpo >= 0 && measured_rpo <= PRODUCTION_RPO_TARGET_SECONDS )) || { echo "[pitr-test] FAIL: measured RPO ${measured_rpo}s exceeds target ${PRODUCTION_RPO_TARGET_SECONDS}s" >&2; exit 1; }
-(( measured_rto >= 0 && measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || { echo "[pitr-test] FAIL: measured RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s" >&2; exit 1; }
+# RPO is data loss at the declared incident boundary, not elapsed time after
+# recovery. Using end_epoch here incorrectly counted the entire restore duration
+# as data loss and conflated RPO with RTO.
+measured_rpo=$((recovery_started_epoch - replay_epoch))
+(( measured_rpo < 0 )) && measured_rpo=0
+(( measured_rpo <= PRODUCTION_RPO_TARGET_SECONDS )) || { echo "[pitr-test] FAIL: measured RPO ${measured_rpo}s exceeds target ${PRODUCTION_RPO_TARGET_SECONDS}s" >&2; exit 1; }
 table_count="$(PGPASSWORD="$PGPASSWORD" psql -h 127.0.0.1 -p "$port" -U "$PGUSER" -d "$PGDATABASE" -Atqc "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'")"
 [[ "$table_count" =~ ^[1-9][0-9]*$ ]] || { echo "[pitr-test] FAIL: restored database has no public tables" >&2; exit 1; }
 if [[ -n "${PITR_VERIFY_SQL:-}" ]]; then
@@ -109,11 +110,16 @@ if [[ -n "${PITR_VERIFY_SQL:-}" ]]; then
   actual="$(PGPASSWORD="$PGPASSWORD" psql -h 127.0.0.1 -p "$port" -U "$PGUSER" -d "$PGDATABASE" -Atqc "$PITR_VERIFY_SQL")"
   [[ "$actual" == "$expected" ]] || { echo "[pitr-test] FAIL: recovered data assertion expected '$expected' but got '$actual'" >&2; exit 1; }
 fi
+# RTO ends only after the isolated instance is promoted and all recovery/data
+# assertions pass, so the reported duration includes validation.
+end_epoch="$(date -u +%s)"
+measured_rto=$((end_epoch - start_epoch))
+(( measured_rto <= PRODUCTION_RTO_TARGET_SECONDS )) || { echo "[pitr-test] FAIL: measured RTO ${measured_rto}s exceeds target ${PRODUCTION_RTO_TARGET_SECONDS}s" >&2; exit 1; }
 report="${PITR_REPORT_FILE:-./pitr-recovery-report.json}"
 mkdir -p "$(dirname "$report")"
-jq -n --arg started "$recovery_started_utc" --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg target "$PITR_TARGET_TIME_UTC" --arg replay "$replay_time" \
+jq -n --arg started "$recovery_started_utc" --argjson incidentEpoch "$recovery_started_epoch" --arg completed "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg target "$PITR_TARGET_TIME_UTC" --arg replay "$replay_time" \
   --arg backup "$(basename "$latest")" --argjson rpo "$measured_rpo" --argjson rto "$measured_rto" --argjson tables "$table_count" '{
-    recoveryStartedAtUtc:$started,drillCompletedAtUtc:$completed,targetTimeUtc:$target,lastReplayTimestampUtc:$replay,
+    recoveryStartedAtUtc:$started,incidentBoundaryEpoch:$incidentEpoch,drillCompletedAtUtc:$completed,targetTimeUtc:$target,lastReplayTimestampUtc:$replay,
     physicalBaseBackup:$backup,measuredRpoSeconds:$rpo,measuredRtoSeconds:$rto,restoredTableCount:$tables
   }' > "$report"
 echo "[pitr-test] PASS: isolated physical restore reached PITR target; measured RPO=${measured_rpo}s, RTO=${measured_rto}s; report=$report"
