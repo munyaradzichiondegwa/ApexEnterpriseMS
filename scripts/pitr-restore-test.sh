@@ -16,7 +16,7 @@ TARGET_EPOCH="$(date -u -d "$PITR_TARGET_TIME_UTC" +%s)"
 NOW_EPOCH="$(date -u +%s)"
 (( TARGET_EPOCH < NOW_EPOCH )) || { echo "[pitr-test] FAIL: recovery target must be in the past" >&2; exit 1; }
 # Force the active source WAL segment to archive before the isolated restore starts.
-wal_to_archive="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "$PGDATABASE" -Atqc 'SELECT pg_walfile_name(pg_switch_wal())')"
+wal_to_archive="$(psql -h "$PGHOST" -p "${PGPORT:-5432}" -U "$PGUSER" -d "$PGDATABASE" -Atqc 'SELECT pg_walfile_name(pg_switch_wal() - 1)')"
 wait_seconds="${PITR_ARCHIVE_WAIT_SECONDS:-120}"
 archived=false
 for _ in $(seq 1 "$wait_seconds"); do
@@ -26,7 +26,7 @@ for _ in $(seq 1 "$wait_seconds"); do
 done
 [[ "$archived" == true ]] || { echo "[pitr-test] FAIL: source WAL segment $wal_to_archive was not confirmed archived" >&2; exit 1; }
 DIR="${PHYSICAL_BACKUP_DIR:-./backups/physical}"
-latest="$(find "$DIR" -maxdepth 1 -type f -name 'apexerp-physical-*.tar.gz.enc' -printf '%T@ %p\n' | sort -nr | head -n1 | cut -d' ' -f2-)"
+latest="$(ls -1t "$DIR"/apexerp-physical-*.tar.gz.enc 2>/dev/null | head -n1 || true)"
 [[ -n "$latest" ]] || { echo "[pitr-test] FAIL: no encrypted physical base backup found" >&2; exit 1; }
 checksum="${latest}.sha256"
 [[ -f "$checksum" ]] || { echo "[pitr-test] FAIL: physical backup checksum sidecar missing" >&2; exit 1; }
