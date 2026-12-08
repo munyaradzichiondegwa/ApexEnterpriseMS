@@ -20,6 +20,7 @@ if [[ "$source_available" == "true" ]]; then : "${PGHOST:?source PGHOST is requi
 [[ "$PITR_TARGET_TIME_UTC" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { echo "[pitr-test] FAIL: target must be ISO-8601 UTC ending in Z" >&2; exit 1; }
 [[ "$(date -u -d "$PITR_TARGET_TIME_UTC" +%Y-%m-%dT%H:%M:%SZ)" == "$PITR_TARGET_TIME_UTC" ]] || { echo "[pitr-test] FAIL: target is not a valid UTC calendar timestamp" >&2; exit 1; }
 TARGET_EPOCH="$(date -u -d "$PITR_TARGET_TIME_UTC" +%s)"
+POSTGRES_RECOVERY_TARGET="$(date -u -d "$PITR_TARGET_TIME_UTC" '+%Y-%m-%d %H:%M:%S+00')"
 NOW_EPOCH="$(date -u +%s)"
 (( TARGET_EPOCH < NOW_EPOCH )) || { echo "[pitr-test] FAIL: recovery target must be in the past" >&2; exit 1; }
 if [[ "$source_available" == "true" ]]; then
