@@ -151,7 +151,11 @@ function Trace() {
         </form>
         {evidence.length > 0 && <div className="mt-4"><DataTable caption="Attachments" rowKey={(r) => r.id} rows={evidence} columns={[
           { header: "File", cell: (r) => r.fileName }, { header: "Size", align: "right", cell: (r) => `${Math.ceil(r.sizeBytes / 1024)} KB` }, { header: "Fingerprint (SHA-256)", cell: (r) => <code className="text-xs">{String(r.sha256).slice(0, 16)}…</code> },
-          { header: "Uploaded", cell: (r) => fmtDateTime(r.createdAt) }, { header: "Action", cell: (r) => <button className="btn-secondary text-xs" onClick={() => download(r.id, r.fileName)}>Download</button> }]} /></div>}
+          { header: "Uploaded", cell: (r) => fmtDateTime(r.createdAt) },
+          { header: "Status", cell: (r) => String(r.description ?? "").startsWith("DISPOSED:") ? "Disposed" : "Available" },
+          { header: "Action", cell: (r) => String(r.description ?? "").startsWith("DISPOSED:")
+            ? <span className="text-xs text-slate-500">Content erased</span>
+            : <button className="btn-secondary text-xs" onClick={() => download(r.id, r.fileName)}>Download</button> }]} /></div>}
       </Section>
     </>
   );

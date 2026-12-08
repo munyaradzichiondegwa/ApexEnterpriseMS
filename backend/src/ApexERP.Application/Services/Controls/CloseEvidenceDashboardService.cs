@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.IO.Compression;
+using System.Text;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Controls;
 using ApexERP.Domain.Entities;
@@ -150,6 +152,11 @@ namespace ApexERP.Application.Services
     }
 
     /// <summary>Supporting documents with tamper detection, plus statement-to-source drill-down (spec 12.3, 13.4).</summary>
+    public sealed class EvidenceDisposedException : InvalidOperationException
+    {
+        public EvidenceDisposedException(string message) : base(message) { }
+    }
+
     public class EvidenceService
     {
         private readonly ApexErpDbContext _db;
@@ -164,10 +171,77 @@ namespace ApexERP.Application.Services
         {
             nameof(JournalEntry), nameof(ApInvoice), nameof(ArInvoice), nameof(ApPayment), nameof(ApPaymentRun), nameof(ControlException), nameof(ReconciliationRun),
             nameof(BankReconciliation), nameof(ImpairmentAssessment), nameof(InventoryNrvAssessment), nameof(AccrualSchedule), nameof(PrepaymentSchedule), nameof(RevenueContract),
-            nameof(ArCreditNote), nameof(SupplierBankChange), nameof(PeriodCloseTask), nameof(PettyCashVoucher)
+            nameof(ArCreditNote), nameof(SupplierBankChange), nameof(PeriodCloseTask), nameof(PettyCashVoucher),
+            nameof(TenderNotice)
         };
 
         public EvidenceService(ApexErpDbContext db, AuditService audit) { _db = db; _audit = audit; }
+
+        private static void ValidateVendorUpload(string fileName, string contentType, byte[] content)
+        {
+            var extension = Path.GetExtension(fileName).ToLowerInvariant();
+            var expectedType = extension switch
+            {
+                ".pdf" => "application/pdf",
+                ".png" => "image/png",
+                ".jpg" or ".jpeg" => "image/jpeg",
+                ".csv" => "text/csv",
+                ".txt" => "text/plain",
+                ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                _ => throw new InvalidOperationException("Unsupported bid document extension.")
+            };
+            if (!string.Equals(expectedType, contentType, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The file extension and declared content type do not match.");
+
+            static bool StartsWith(byte[] value, params byte[] signature) =>
+                value.Length >= signature.Length && value.AsSpan(0, signature.Length).SequenceEqual(signature);
+
+            switch (extension)
+            {
+                case ".pdf":
+                    if (!StartsWith(content, 0x25, 0x50, 0x44, 0x46, 0x2D))
+                        throw new InvalidOperationException("The uploaded file does not contain a PDF signature.");
+                    break;
+                case ".png":
+                    if (!StartsWith(content, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+                        throw new InvalidOperationException("The uploaded file does not contain a PNG signature.");
+                    break;
+                case ".jpg":
+                case ".jpeg":
+                    if (!StartsWith(content, 0xFF, 0xD8, 0xFF))
+                        throw new InvalidOperationException("The uploaded file does not contain a JPEG signature.");
+                    break;
+                case ".csv":
+                case ".txt":
+                    try
+                    {
+                        var text = new UTF8Encoding(false, true).GetString(content);
+                        if (text.Contains('\0'))
+                            throw new InvalidOperationException("Text bid documents cannot contain binary null bytes.");
+                    }
+                    catch (DecoderFallbackException)
+                    {
+                        throw new InvalidOperationException("Text bid documents must be valid UTF-8.");
+                    }
+                    break;
+                case ".xlsx":
+                case ".docx":
+                    try
+                    {
+                        using var archive = new ZipArchive(new MemoryStream(content), ZipArchiveMode.Read);
+                        var hasContentTypes = archive.GetEntry("[Content_Types].xml") != null;
+                        var requiredPart = extension == ".xlsx" ? "xl/workbook.xml" : "word/document.xml";
+                        if (!hasContentTypes || archive.GetEntry(requiredPart) == null)
+                            throw new InvalidOperationException("The uploaded Office document is missing required Open XML package parts.");
+                    }
+                    catch (InvalidDataException)
+                    {
+                        throw new InvalidOperationException("The uploaded Office document is not a valid ZIP/Open XML package.");
+                    }
+                    break;
+            }
+        }
 
         private void AssertCompanyContext(Guid companyId)
         {
@@ -198,6 +272,7 @@ namespace ApexERP.Application.Services
                 "supplierbankchange" => await _db.SupplierBankChanges.AnyAsync(x => x.Id == entityId && x.CompanyId == companyId, ct),
                 "periodclosetask" => await _db.PeriodCloseTasks.AnyAsync(x => x.Id == entityId && x.CompanyId == companyId, ct),
                 "pettycashvoucher" => await _db.PettyCashVouchers.AnyAsync(x => x.Id == entityId && x.CompanyId == companyId, ct),
+                "tendernotice" => await _db.TenderNotices.AnyAsync(x => x.Id == entityId && x.CompanyId == companyId, ct),
                 _ => false
             };
         }
@@ -209,6 +284,8 @@ namespace ApexERP.Application.Services
             if (!await TargetExistsInCompanyAsync(companyId, entityType, entityId, ct))
                 throw new InvalidOperationException("The target record does not exist in the authenticated company.");
             if (content.Length == 0 || content.Length > MaxBytes) throw new InvalidOperationException($"Files must be between 1 byte and {MaxBytes / 1024 / 1024} MB.");
+            if (description?.StartsWith("DISPOSED:", StringComparison.Ordinal) == true)
+                throw new InvalidOperationException("The DISPOSED evidence marker is reserved for the controlled records-disposal workflow.");
             if (!AllowedTypes.Contains(contentType)) throw new InvalidOperationException("Allowed types: PDF, PNG, JPEG, CSV, text, Excel (.xlsx) and Word (.docx).");
             var safeName = Path.GetFileName(fileName);
             if (string.IsNullOrWhiteSpace(safeName)) throw new InvalidOperationException("A file name is required.");
@@ -220,6 +297,49 @@ namespace ApexERP.Application.Services
             _db.AuditEvidenceReferences.Add(e);
             _audit.Record(companyId, userId, "Evidence.Attached", "Audit", entityType, entityId, null, new { safeName, e.Sha256, e.SizeBytes });
             await _db.SaveChangesAsync(ct); return e;
+        }
+
+        /// <summary>
+        /// Stores a supplier-uploaded bid document. The invitation issuer is retained as the
+        /// authorising audit actor; UploadedBy remains null because an external supplier is not
+        /// an internal ApexERP user. The supplier identity is bound in the reserved description.
+        /// </summary>
+        public async Task<AuditEvidenceReference> AttachVendorPortalAsync(
+            Guid companyId, Guid tenderId, Guid vendorId, string fileName, string contentType,
+            byte[] content, Guid invitationIssuerId, CancellationToken ct = default)
+        {
+            // Anonymous portal requests have no CurrentCompanyId. The controller has already
+            // resolved the invitation under a narrowly scoped SystemAccessScope; reject only
+            // an explicitly conflicting authenticated company context here.
+            if (companyId == Guid.Empty || (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId))
+                throw new UnauthorizedAccessException("Evidence operations must use the invited company context.");
+            if (vendorId == Guid.Empty || invitationIssuerId == Guid.Empty)
+                throw new UnauthorizedAccessException("A valid vendor invitation is required.");
+            if (!AllowedEntities.Contains(nameof(TenderNotice)) ||
+                !await TargetExistsInCompanyAsync(companyId, nameof(TenderNotice), tenderId, ct))
+                throw new InvalidOperationException("The tender does not exist in the invited company.");
+            if (content.Length == 0 || content.Length > MaxBytes)
+                throw new InvalidOperationException($"Files must be between 1 byte and {MaxBytes / 1024 / 1024} MB.");
+            if (!AllowedTypes.Contains(contentType))
+                throw new InvalidOperationException("Allowed types: PDF, PNG, JPEG, CSV, text, Excel (.xlsx) and Word (.docx).");
+            var safeName = Path.GetFileName(fileName);
+            if (string.IsNullOrWhiteSpace(safeName))
+                throw new InvalidOperationException("A file name is required.");
+            ValidateVendorUpload(safeName, contentType, content);
+            var marker = $"VENDOR-PORTAL-BID:{vendorId:N}";
+            var evidence = new AuditEvidenceReference
+            {
+                CompanyId = companyId, EntityType = nameof(TenderNotice), EntityId = tenderId,
+                FileName = safeName, ContentType = contentType, SizeBytes = content.LongLength,
+                Sha256 = Convert.ToHexString(SHA256.HashData(content)), Content = content,
+                Description = marker, UploadedBy = null, CreatedBy = invitationIssuerId
+            };
+            _db.AuditEvidenceReferences.Add(evidence);
+            _audit.Record(companyId, invitationIssuerId, "Procurement.VendorPortalBidDocumentUploaded",
+                "PublicSector", nameof(TenderNotice), tenderId, null,
+                new { VendorId = vendorId, EvidenceId = evidence.Id, evidence.FileName, evidence.Sha256, evidence.SizeBytes });
+            await _db.SaveChangesAsync(ct);
+            return evidence;
         }
 
         public Task<List<object>> ListAsync(Guid companyId, string entityType, Guid entityId, CancellationToken ct = default)
@@ -234,6 +354,13 @@ namespace ApexERP.Application.Services
         {
             AssertCompanyContext(companyId);
             var e = await _db.AuditEvidenceReferences.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Evidence not found.");
+            if (e.Description?.StartsWith("DISPOSED:", StringComparison.Ordinal) == true)
+            {
+                _audit.Record(companyId, userId, "Evidence.DownloadDeniedDisposed", "Audit",
+                    e.EntityType, e.EntityId, null, new { e.FileName, e.Sha256, e.SizeBytes });
+                await _db.SaveChangesAsync(ct);
+                throw new EvidenceDisposedException("This evidence content has been disposed under an approved retention decision.");
+            }
             var ok = string.Equals(Convert.ToHexString(SHA256.HashData(e.Content)), e.Sha256, StringComparison.OrdinalIgnoreCase);
             _audit.Record(companyId, userId, "Evidence.Downloaded", "Audit", e.EntityType, e.EntityId, null, new { e.FileName, ok });
             await _db.SaveChangesAsync(ct);

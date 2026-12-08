@@ -369,6 +369,30 @@ namespace ApexERP.Tests
                 "own.pdf", "application/pdf", bytes, null, Approver);
             Assert.Equal(companyA, attached.CompanyId);
 
+            // A disposed evidence tombstone remains visible to records/audit users, but its
+            // content must never be downloadable through the general evidence endpoint.
+            var disposedBytes = Encoding.UTF8.GetBytes("retention-expired procurement file");
+            var disposed = await evidence.AttachAsync(companyA, nameof(ControlException), ownTarget.Id,
+                "disposed-procurement.pdf", "application/pdf", disposedBytes, "Approved disposal test", Approver);
+            await using (var disposalContext = db.NewContext(null))
+            {
+                var tombstone = await disposalContext.AuditEvidenceReferences.IgnoreQueryFilters()
+                    .SingleAsync(x => x.Id == disposed.Id);
+                tombstone.Content = Array.Empty<byte>();
+                tombstone.Description = "DISPOSED:2026-12-06T12:00:00Z:Approved disposal test";
+                await disposalContext.SaveChangesAsync();
+            }
+            await using (var disposedReadContext = db.NewContext(companyA, Approver))
+            {
+                var disposedEvidenceService = new EvidenceService(disposedReadContext, new AuditService(disposedReadContext));
+                await Assert.ThrowsAsync<EvidenceDisposedException>(() =>
+                    disposedEvidenceService.DownloadAsync(companyA, disposed.Id, Approver));
+            }
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                evidence.AttachAsync(companyA, nameof(ControlException), ownTarget.Id,
+                    "forged-tombstone.pdf", "application/pdf", disposedBytes,
+                    "DISPOSED:forged by uploader", Approver));
+
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 evidence.AttachAsync(companyA, nameof(ControlException), foreignTarget.Id,
                     "cross-tenant.pdf", "application/pdf", bytes, null, Approver));
@@ -377,7 +401,7 @@ namespace ApexERP.Tests
                     "wrong-context.pdf", "application/pdf", bytes, null, Approver));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 evidence.DownloadAsync(companyA, foreignEvidence.Id, Approver));
-            Assert.Single(await evidence.ListAsync(companyA, nameof(ControlException), ownTarget.Id));
+            Assert.Equal(2, (await evidence.ListAsync(companyA, nameof(ControlException), ownTarget.Id)).Count);
             Assert.Empty(await evidence.ListAsync(companyA, nameof(ControlException), foreignTarget.Id));
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
                 evidence.ListAsync(companyB, nameof(ControlException), foreignTarget.Id));

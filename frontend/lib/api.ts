@@ -18,6 +18,16 @@ export const api = axios.create({
   timeout: 20_000,
 });
 
+// Anonymous supplier portal calls deliberately bypass the tenant user's access-token
+// interceptor and refresh-cookie flow. The tender-scoped invitation is sent separately
+// in X-Vendor-Portal-Token and is never placed in a URL.
+export const vendorPortalApi = axios.create({
+  baseURL: API_ROOT,
+  headers: { "Content-Type": "application/json" },
+  withCredentials: false,
+  timeout: 20_000,
+});
+
 // A plain client for the refresh call itself, so it can never trigger the 401-retry logic below (no loops).
 const bare = axios.create({
   baseURL: API_ROOT,

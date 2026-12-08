@@ -12,20 +12,53 @@ x-logging: &logging
 services:
   postgres:
     ports: !reset []
+    environment:
+      WAL_ARCHIVE_DESTINATION: "${WAL_ARCHIVE_DESTINATION:?set WAL_ARCHIVE_DESTINATION}"
+      WAL_RETENTION_DAYS: "${WAL_RETENTION_DAYS:?set WAL_RETENTION_DAYS}"
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=300
+      - -c
+      - archive_command=${POSTGRES_WAL_ARCHIVE_COMMAND:?set POSTGRES_WAL_ARCHIVE_COMMAND to a tested off-host WAL archive command}
     logging: *logging
     deploy: { resources: { limits: { memory: 2g } } }
     shm_size: 256mb
 
+  runtime-role:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: apexerp
+      PGPASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+      PGDATABASE: apexerp
+      APEX_RUNTIME_PASSWORD: "${APEX_RUNTIME_PASSWORD:?set APEX_RUNTIME_PASSWORD}"
+    volumes:
+      - ./scripts:/scripts:ro
+    entrypoint: ["/bin/sh", "-c", "apk add --no-cache bash >/dev/null && exec bash /scripts/provision-runtime-role.sh"]
+    logging: *logging
+
   api:
+    depends_on:
+      postgres: { condition: service_healthy }
+      runtime-role: { condition: service_completed_successfully }
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       Jwt__Secret: "${JWT_SECRET:?set JWT_SECRET}"
-      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=apexerp;Username=apexerp;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=apexerp;Username=apex_app;Password=${APEX_RUNTIME_PASSWORD:?set APEX_RUNTIME_PASSWORD}"
       Security__TrustForwardedHeaders: "true"
       # The API is only reachable through the web container's proxy
       Jobs__Enabled: "${JOBS_ENABLED:-true}"
-      # Turn on only after running backend/database/hardening/002_row_level_security.sql (see docs/OPERATIONS.md):
-      Security__RowLevelSecurity__Enabled: "${RLS_ENABLED:-false}"
+      # Required: apply backend/database/hardening/002_row_level_security.sql before API startup (see docs/OPERATIONS.md):
+      Security__RowLevelSecurity__Enabled: "true"
       # Set to the PEM of the ZIMRA-issued fiscal device key to enable fiscal signing (leave unset to record invoices as NOT fiscalised):
       FDMS_DEVICE_KEY_PEM: "${FDMS_DEVICE_KEY_PEM:-}"
     ports: !reset [] # reachable only from the web container, not from the network
@@ -59,6 +92,7 @@ services:
       BACKUP_PASSPHRASE: "${BACKUP_PASSPHRASE:?set BACKUP_PASSPHRASE}"
       BACKUP_RETENTION_DAYS: "${BACKUP_RETENTION_DAYS:-14}"
       BACKUP_COPY_CMD: "${BACKUP_COPY_CMD:-}"
+      BACKUP_PRUNE_CMD: "${BACKUP_PRUNE_CMD:-}"
     volumes:
       - apexerp_backups:/backups
       - ./scripts:/scripts:ro

@@ -383,9 +383,138 @@ The remaining acceptance gates are provider/legal/deployment dependent: cryptogr
 
 
 
+---
+
+## Procurement external integration readiness — 8 December 2026
+
+- Added [the procurement external-integration readiness and placement blueprint](PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md). It defines safe interim workflows, exact existing extension ports and proposed adapter locations, connector-specific acceptance packs, pre-integration test layers, failure-injection requirements and provider acceptance evidence.
+- This is an integration design and readiness control, not evidence that any external provider has accepted or connected. Mandatory PRAZ/e-GP, statutory identity, qualified signature, security issuer, third-party DMS, notification, payment, FX, object-retention, WAL/PITR and secure-erasure gates remain open until their real provider/target-environment tests pass.
+- Dependency remediation is version-specific against the current frontend lockfile: nested Next.js PostCSS 8.4.31, cross-spawn 7.0.6 and tinypool 1.1.1. The blueprint records safe target versions and compatibility constraints; no dependency is marked fixed until npm regenerates the lockfile and the complete suite passes.
+
+
+---
+
+## Frontend dependency remediation — 8 December 2026
+
+- Replaced the vulnerable Vitest 2 toolchain with Vitest 4.1.12. Vitest 4 removes Tinypool from its worker architecture, eliminating the critical Tinypool dependency rather than overriding it across a major-version boundary.
+- Upgraded the frontend toolchain to Vite 7.3.7 and ESLint 9.39.2; moved CI to Node 22.12.0 to satisfy current Vite/Vitest engine requirements.
+- Added npm overrides for PostCSS 8.5.34 (including Next.js's pinned nested PostCSS) and cross-spawn 7.1.2.
+- Updated frontend CI to regenerate the lockfile from the manifest, apply non-breaking npm audit fixes, run the production and complete dependency audits as blocking checks, and upload the generated lockfile/audit evidence.
+- **Pending verification:** the package manifest and CI changes are committed, but the regenerated lockfile has not yet been persisted to the branch. No new GitHub Actions run has been returned for the current head SHA, so these dependency changes are not yet verified and no vulnerability is marked remediated. The lockfile artifact must be committed after the workflow succeeds, followed by verification of the committed head.
+
+
+---
+
+## Procurement consolidated status and current verification boundary — 8 December 2026
+
+**Scope:** PR #53, branch `feature/procurement-file-governance-20261206`. This entry supersedes older procurement notes where they describe an earlier implementation state. It does not change the base branch or authorise merge/deployment.
+
+### Implemented internally
+
+- Section 69 tender file register with confidentiality-classified reads and granular permissions.
+- Authority-referenced retention schedules, document-type matching, effective-date checks, calculated expiry and disposal eligibility.
+- Append-only legal-hold placement/release events, tender-wide or document-specific scope, and independent release control.
+- First-party `APEX-EVIDENCE` storage verification by re-reading stored bytes and checking tenant/company/tender scope, byte length and SHA-256 at registration, review and disposal.
+- First-party `APEX-EVIDENCE-AUTHORITY` checks for active company identity, procurement-evidence permission, action-bound evidence and current unrevoked delegations. This is internal authorisation/evidence validation, not a statutory registry lookup.
+- Controlled disposal that revalidates retention, legal holds, authority and object integrity; erases online stored content transactionally; preserves digest/byte-count tombstone and immutable disposal event; and denies ordinary downloads with HTTP 410 and an audit event.
+- Procurement method and standard bidding-document catalogue with versioning, independent approval, effective-date checks and fail-closed tender selection gates.
+- Tender schedule backfill, prequalification, bid-submission permissions, vendor portal, bid currency controls, immutable opening/evaluation snapshots, structured evaluation-report attestation/review and award-readiness revalidation.
+- Committee appointment amendments and recusal controls; AP settlement revalidation and deterministic locking.
+- Production deployment preflight requiring production configuration, RLS, off-host/encrypted backup and WAL settings, provider credentials/trust material and a signed acceptance manifest. CI fixtures test acceptance/rejection behaviour only.
+- Production runtime database role is separated from the database owner; CI provisions the restricted `apex_app` role and boots the API with RLS enabled.
+
+### Verification evidence — distinguish tested head from current head
+
+The last complete full verification explicitly recorded in this PR is workflow [#48015961396](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48015961396), on code head `ba6660f0748f31ed4ea87ccaa7baa9423a60cb7f):
+
+- Backend build and PostgreSQL integration suite: **528 passed, 0 failed, 0 skipped**.
+- Frontend typecheck, tests and production build: passed.
+- EF model/migration drift, clean PostgreSQL install, hardening idempotency, least-privilege runtime-role provisioning, API boot with RLS under the non-owner role, backup/restore round-trip, signed deployment-gate self-tests and RLS rollback: passed.
+
+This is not a current-head result. Later dependency-manifest/workflow changes have not received a fresh complete run. Do not carry forward the 528-test pass as evidence for the current dependency state.
+
+### Dependency remediation — not yet fixed/verified
+
+The frontend manifest now requests Vitest 4.1.12, Vite 7.3.7, ESLint 9.39.2, PostCSS 8.5.34 and cross-spawn 7.1.2. The committed lockfile is stale relative to that manifest: it still records Vitest 2.1.9, Vite 5.4.21, root PostCSS 8.5.32, nested Next.js PostCSS 8.4.31 and cross-spawn 7.0.6. The lockfile also retains the old root manifest ranges for ESLint, PostCSS and Vitest.
+
+Required to close:
+1. Regenerate and review `frontend/package-lock.json` against the updated manifest using the intended Node/npm toolchain.
+2. Inspect the resolved dependency tree and full/production `npm audit` output; correct all fixable findings without an unreviewed forced major upgrade.
+3. Commit the lockfile and restore deterministic CI installation with `npm ci`; do not mutate the lockfile during the verification job.
+4. Run frontend typecheck, tests, production build, production/full dependency audits, and the complete backend/PostgreSQL, migration/RLS, hardening, backup/restore and deployment-gate suite on the exact final PR head.
+5. Record the exact head SHA, run URL, test counts, audit result and any remaining accepted exceptions here and in the PR summary.
+
+### External acceptance — outstanding / externally blocked
+
+| Gate | Current state | Evidence required to close |
+|---|---|---|
+| PRAZ / e-GP | Internal export/operator evidence only; no live acceptance | Provider specification, credentials, sandbox contract tests, publication/submission receipts and independent acceptance |
+| Statutory identity / appointment / delegation | Internal company identity and delegation checks only | Authoritative registry integration, trust configuration and independently verified registry response |
+| Qualified signatures / revocation | Uploaded bytes/digests and signer claims can be retained; no qualified validation | Trusted PKI roots, certificate/revocation and timestamp validation, provider test vectors and accepted signature profile |
+| Performance-security issuer | Instrument metadata and issuer-contact evidence only | Independent issuer confirmation of authenticity, amount, beneficiary, currency and validity |
+| Third-party DMS | First-party tenant-scoped evidence repository works internally | Provider contract/sandbox, object version and retention proof, deletion receipt and independent byte verification |
+| Notifications | Outbox/manual dispatch; submission is not delivery | Authenticated provider delivery/bounce receipts reconciled to notification events |
+| Payments | Approved instructions and reconciliation controls; no external disbursement acceptance | Bank/payment-provider sandbox and production acceptance, settlement/reversal receipts and reconciliation |
+| Authoritative FX | Controlled manual provenance workflow; no authoritative feed acceptance | Approved rate provider/source, credentials, effective-dated rates, independent approval and variance tests |
+| Object retention / immutability | Local evidence and retention policy controls only | Target object-store versioning/object-lock configuration, retention expiry and provider evidence |
+| WAL / PITR | Production archive configuration and CI backup/restore tests | Continuous target-environment WAL archive validation and isolated point-in-time restore drill with measured RPO/RTO |
+| Secure erasure | Online content disposal/tombstones; backup copies may persist | Provider/operations evidence covering replicas, snapshots, WAL and backup expiry/erasure |
+
+### Current state and release decision
+
+- **Implemented internally:** the controls listed above, subject to exact-head verification.
+- **Fixed and verified on a later head:** only items with a corresponding completed CI run and explicit evidence; do not infer from historical results.
+- **In progress:** dependency lockfile remediation and current-head verification.
+- **Outstanding:** all external acceptance gates in the table and production-specific recovery/retention evidence.
+- **Merge:** **NOT APPROVED**.
+- **Production deployment:** **BLOCKED**.
+- **Main branch:** unchanged by this PR; PR remains draft and unmerged.
+
+The integration placement, interim operating rules and provider test packs are maintained in `docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md`. Operational deployment sequencing and environment configuration are in `docs/OPERATIONS.md`.
+
+
+### CI dependency-remediation evidence correction — 8 December 2026
+
+- Found and corrected a workflow artifact-path defect: the frontend job runs with `working-directory: frontend`, so the previous `frontend/package-lock.json` and `frontend/npm-audit.json` artifact paths incorrectly pointed to a nested `frontend/frontend` directory.
+- Workflow commit `1fb4e8cb265bd182b064eab91ed873be43941f4c` now uploads the lockfile and audit evidence using paths relative to the frontend working directory.
+- The job now captures the complete resolved dependency tree, explicitly inspects PostCSS, cross-spawn and Tinypool, and records separate full-tree and production audit JSON files.
+- **Status: workflow correction committed; execution not yet verified.** No claim is made that the lockfile has been regenerated, advisories have been cleared, or frontend tests/build have passed on this change. A fresh Actions run and review of the generated artifacts remain mandatory.
+
+
+### Manual verification trigger — 8 December 2026
+
+- Added the `workflow_dispatch` trigger to `.github/workflows/build.yml`, preserving the existing `push` and `pull_request` triggers. This makes the same full backend, PostgreSQL, migration/RLS, backup/restore, frontend and dependency-audit workflow manually runnable from GitHub Actions when a branch event has not started it.
+- Workflow change commit: `6e526bf7bc319ad9bfcdac16a0b85fe437fe100a`.
+- The connected GitHub integration available in this session has no workflow-dispatch operation. It can inspect runs and rerun existing failed jobs, but cannot start a new manual run. The current head still has no associated pull-request or push run. Therefore this trigger is committed but the run is not executed or verified here.
+- Next verification remains: start the workflow against this PR branch, inspect the generated lockfile/audit artifacts, persist and review the lockfile, then rerun the full suite on the exact final commit. Merge remains NOT APPROVED; production deployment remains BLOCKED.
+
+
+### PR workflow activation correction — 8 December 2026
+
+- PR #53 is stacked on `feature/procurement-file-register-section69-20261206`. GitHub evaluates pull-request workflow triggers from the base branch; the base branch's workflow did not include the current procurement verification workflow or its manual trigger, and its push trigger covered only `main`.
+- Updated the PR base branch workflow in commit `2f3c5b09c2912dda1c1f61bb4ce921bad42a1925` to use the full procurement verification pipeline and explicitly run on pushes to the PR #53 head branch, while preserving pull-request and manual triggers.
+- This addresses workflow activation configuration; it does not itself constitute a test run. The frontend lockfile remains unverified until npm generates and the audit/test pipeline validates it. No test pass is claimed by this entry.
+
+
+### Verification attempt after workflow activation correction — 8 December 2026
+
+- PR head after the workflow-base and tracker updates: `1c1aa81c09db1bdd9c5906cf3f363c92e83371c6`.
+- Queried GitHub Actions for both `push` and `pull_request` runs associated with that exact SHA. GitHub returned no runs for either event.
+- The connected GitHub integration exposes run inspection and rerun operations, but no operation to dispatch a new workflow. There is no existing run to rerun. Therefore no new backend, PostgreSQL, frontend, migration/RLS, dependency-audit or deployment-gate test result can honestly be reported from this session.
+- The lockfile remains stale in the repository. The workflow can generate and audit a candidate lockfile when it runs, but that artifact has not been produced or reviewed. Do not mark the dependency remediation complete or approve merge/deployment on the basis of historical CI runs.
+
+
+### PR head workflow trigger and branch divergence check — 8 December 2026
+
+- Updated `.github/workflows/build.yml` on the PR head itself in commit `2037f90165c3fcc5283467f9a79fd619745f05ed`, adding `feature/procurement-file-governance-20261206` to the push trigger. This complements the workflow correction on the stacked base branch and ensures the head branch's own workflow definition includes its push trigger.
+- Queried Actions for both `push` and `pull_request` events on that exact commit; neither query returned a run. No test result is inferred from the trigger configuration.
+- Compared the current PR refs: the head is 336 commits ahead and 6 commits behind the base, with GitHub reporting the PR as not mergeable. This is a separate integration issue requiring branch reconciliation; the available GitHub actions do not expose a safe merge-base/update-branch operation. No force update or retargeting was attempted.
+- The frontend package lock remains inconsistent with the manifest (notably ESLint 8 vs 9, PostCSS 8.4 vs 8.5, Vitest 2 vs 4, and missing root Vite declaration). The workflow's lockfile-generation step is configured, but there is no generated artifact until CI actually executes.
+
+
 ## Statutory procurement threshold and committee-routing reconciliation — 8 December 2026
 
 - PR #50 records the statutory evaluation route from the evidenced estimate and FX basis. Above-threshold tenders require an appointment event with one non-voting PMU adviser and at least three distinct voting members covering requirements/technical specifications, finance and additional technical/legal/financial/commercial expertise. Appointment evidence and conflict declarations are mandatory; conflicted members cannot vote.
 - The threshold source is S.I. 5 of 2018 as amended by S.I. 219 of 2020, regulation 10(2) and (7)-(9), read with the PRAZ Zimbabwe Procurement Guidelines, Module 6 (issued 29 May 2019). CI evidence for PR #50 is recorded in workflow #47636912313 (515 backend/PostgreSQL tests; frontend and migration/RLS checks passed).
 - Thresholds remain code-versioned pending a dynamic, independently approved schedule and written legal/PRAZ confirmation of the equal-to-or-above boundary. Legacy tenders without an evidenced estimate/threshold assessment remain blocked until source-backed backfill is complete.
-- Committee appointment amendments and post-appointment conflict/recusal changes remain outstanding. Appointment-document integrity is digest-checked; external signatory authority is not independently verified.
+- Committee appointment amendments and post-appointment conflict/recusal changes are implemented in the current branch, but formal external signatory-authority verification and legal/PRAZ confirmation remain outstanding.

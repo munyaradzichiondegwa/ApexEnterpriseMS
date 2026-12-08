@@ -859,6 +859,11 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Equal(certified.Id, replay.Id);
         await ProcurementPaymentMilestoneGuard.EnsureInvoiceCertifiedAsync(
             scenario.Context, scenario.CompanyId, scenario.PurchaseOrderId, invoice.Id, invoice.Total);
+        var currencyMismatch = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            apService.PayAndAllocateAsync(scenario.CompanyId, supplier.Id, new DateTime(2027, 1, 20),
+                "EUR", 1m, PaymentMethod.BankTransfer, Guid.NewGuid(), Guid.NewGuid(),
+                new Dictionary<Guid, decimal> { [invoice.Id] = 1m }));
+        Assert.Contains("currency does not match", currencyMismatch.Message);
         await apControls.ValidatePaymentAsync(scenario.CompanyId, supplier.Id,
             new Dictionary<Guid, decimal> { [invoice.Id] = 1m });
         var milestone = Assert.Single(await scenario.Lifecycle.GetPaymentMilestonesAsync(
@@ -919,6 +924,115 @@ public sealed class ProcurementChangeOrderIntegrationTests
                 scenario.CompanyId, scenario.TenderNoticeId, secondProposal.Id, secondInvoice.Id,
                 "DUPLICATE-INVOICE-CERTIFICATION", Guid.NewGuid(), "milestone-certify-duplicate"));
         Assert.Contains("already been certified", duplicate.Message);
+    }
+
+    [PostgresFact]
+    public async Task A_purchase_order_can_have_sequential_change_orders_for_successive_contract_amendments()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await CreateScenarioAsync(db, appropriationAmount: 1_000m,
+            createChangeOrderProposal: true);
+
+        // Execute the PO change order for the first contract amendment.
+        await scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            true, "First amendment and PO schedule independently reconciled",
+            "AUTH-PO-CO-FIRST-REVIEW", scenario.ChangeOrderReviewerId,
+            "po-change-first-review");
+        await scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, scenario.ChangeOrderProposalEventId,
+            scenario.ChangeOrderDocumentSha256, "SIGNED-PO-CO-FIRST",
+            "Procurement Executive", "Accounting Officer", "AUTH-PO-CO-FIRST-SIGN",
+            null, scenario.ChangeOrderExecutorId, "po-change-first-execute");
+
+        scenario.Context.ChangeTracker.Clear();
+        var firstPo = await scenario.Context.PurchaseOrders.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == scenario.PurchaseOrderId);
+        Assert.Equal(120m, firstPo.Total);
+        Assert.Equal(12m, firstPo.Lines.Single().QuantityOrdered);
+        Assert.Equal(120m, (await scenario.Context.Commitments.SingleAsync(
+            x => x.Id == scenario.CommitmentId)).Amount);
+
+        var events = await scenario.Lifecycle.GetEventsAsync(
+            scenario.CompanyId, scenario.TenderNoticeId);
+        var originalContract = Assert.Single(events.Where(
+            x => x.EventType == "ProcurementContractExecuted"));
+
+        // Propose and execute a second amendment against the original executed contract.
+        var secondAmendmentDigest = new string('d', 64);
+        var amendmentProposer = Guid.NewGuid();
+        var amendmentReviewer = Guid.NewGuid();
+        var amendmentExecutor = Guid.NewGuid();
+        var secondAmendment = await scenario.Lifecycle.ProposeContractAmendmentAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, originalContract.Id,
+            "AMENDMENT-CO-002", "Approved additional delivery scope",
+            secondAmendmentDigest, 140m, new DateOnly(2029, 12, 31),
+            "AUTH-CONTRACT-AMENDMENT-002", "AUTH-SECURITY-REVALIDATION-002",
+            amendmentProposer, "contract-amendment-second-propose");
+        await scenario.Lifecycle.ReviewContractAmendmentAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, secondAmendment.Id, true,
+            "Second amendment value and security revalidation independently checked",
+            "AUTH-CONTRACT-AMENDMENT-002-REVIEW", amendmentReviewer,
+            "contract-amendment-second-review");
+        var secondAmendmentExecution = await scenario.Lifecycle.ExecuteContractAmendmentAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, secondAmendment.Id,
+            secondAmendmentDigest, "SIGNED-CONTRACT-AMENDMENT-002",
+            "Authorised Signatory", "Accounting Officer",
+            "AUTH-CONTRACT-AMENDMENT-002-SIGN", amendmentExecutor,
+            "contract-amendment-second-execute");
+        Assert.Equal("ProcurementContractAmendmentExecuted", secondAmendmentExecution.EventType);
+
+        // A completed change order on this PO for amendment one must not block amendment two.
+        var secondProposer = Guid.NewGuid();
+        var secondReviewer = Guid.NewGuid();
+        var secondExecutor = Guid.NewGuid();
+        const string secondChangeOrderDigest =
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        var secondProposal = await scenario.Lifecycle.ProposePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, secondAmendmentExecution.Id,
+            scenario.LinkProposalEventId, scenario.PurchaseOrderId,
+            new[] { new ProcurementPurchaseOrderChangeLine(
+                scenario.PurchaseOrderLineId, scenario.InventoryItemId, 14m, 10m) },
+            "Reconcile the PO schedule to the second executed contract amendment",
+            secondChangeOrderDigest, "AUTH-PO-CO-SECOND",
+            secondProposer, "po-change-second-propose");
+        Assert.Equal("ProcurementPurchaseOrderChangeOrderProposed", secondProposal.EventType);
+
+        await scenario.Lifecycle.ReviewPurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, secondProposal.Id, true,
+            "Second amendment and PO commitment independently reconciled",
+            "AUTH-PO-CO-SECOND-REVIEW", secondReviewer,
+            "po-change-second-review");
+        var secondExecution = await scenario.Lifecycle.ExecutePurchaseOrderChangeOrderAsync(
+            scenario.CompanyId, scenario.TenderNoticeId, secondProposal.Id,
+            secondChangeOrderDigest, "SIGNED-PO-CO-SECOND",
+            "Procurement Executive", "Accounting Officer", "AUTH-PO-CO-SECOND-SIGN",
+            null, secondExecutor, "po-change-second-execute");
+        Assert.Equal("ProcurementPurchaseOrderChangeOrderExecuted", secondExecution.EventType);
+
+        scenario.Context.ChangeTracker.Clear();
+        var finalPo = await scenario.Context.PurchaseOrders.Include(x => x.Lines)
+            .SingleAsync(x => x.Id == scenario.PurchaseOrderId);
+        var finalCommitment = await scenario.Context.Commitments.SingleAsync(
+            x => x.Id == scenario.CommitmentId);
+        Assert.Equal(140m, finalPo.Total);
+        Assert.Equal(14m, finalPo.Lines.Single().QuantityOrdered);
+        Assert.Equal(140m, finalPo.Lines.Sum(x => x.LineTotal));
+        Assert.Equal(140m, finalCommitment.Amount);
+        Assert.Equal(0m, finalCommitment.RealisedAmount);
+
+        var ledger = await scenario.Context.CommitmentLedgerEntries
+            .Where(x => x.CommitmentId == scenario.CommitmentId)
+            .OrderBy(x => x.Sequence).ToListAsync();
+        Assert.Equal(new[] { "Created", "Adjusted", "Adjusted" },
+            ledger.Select(x => x.EventType));
+        Assert.Equal(new[] { 20m, 20m }, ledger.Skip(1).Select(x => x.AmountDelta));
+        Assert.Equal(140m, ledger[^1].OutstandingAmount);
+
+        var allEvents = await scenario.Lifecycle.GetEventsAsync(
+            scenario.CompanyId, scenario.TenderNoticeId);
+        Assert.Equal(2, allEvents.Count(x =>
+            x.EventType == "ProcurementPurchaseOrderChangeOrderExecuted"));
     }
 
     private sealed record Scenario(
@@ -1080,6 +1194,10 @@ public sealed class ProcurementChangeOrderIntegrationTests
             "Bank Guarantee", "BG-CO-001", "Test Bank", 10m, "USD",
             new DateOnly(2027, 12, 31), "SECURITY-EVIDENCE-CO-001",
             securityVerifier, "security-verify-co-001");
+        var issuerVerifier = Guid.NewGuid();
+        await lifecycle.RecordPerformanceSecurityIssuerVerificationAsync(companyId, tenderId, draft.Id,
+            "BG-CO-001", "Test Bank", "Telephone", "Bank officer",
+            "ISSUER-CALL-LOG-CO-001", issuerVerifier, "issuer-confirmation-co-001");
         var executedContract = await lifecycle.ExecuteContractAsync(companyId, tenderId, draft.Id,
             originalContractDigest, "SIGNED-CONTRACT-CO-001", "Accounting Officer",
             "Accounting Officer", "AUTH-CONTRACT-CO-001", contractExecutor, "contract-execute-co-001");

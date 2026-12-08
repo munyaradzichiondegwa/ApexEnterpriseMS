@@ -53,13 +53,61 @@ This guide covers what a person running the system needs: first-time upgrade ste
 | `controls.exceptions.review` | Independently review and close a control exception |
 | `controls.reconciliation.signoff`, `controls.bank-rec.certify`, `controls.period.certify` | Sign off reconciliations, certify bank reconciliations, certify a period |
 | `controls.evidence.manage` | Attach evidence |
+| `public-sector.procurement-files.commercial.read` | Read commercial-in-confidence procurement file register entries |
+| `public-sector.procurement-files.confidential.read` | Read confidential procurement file register entries |
+| `public-sector.procurement-files.highly-confidential.read` | Read highly confidential procurement file register entries |
+| `public-sector.procurement-retention.manage` | Record retention schedules, assess disposal eligibility and execute controlled file disposal |
+| `public-sector.procurement-legal-hold.manage` | Place and release procurement legal holds |
+| `public-sector.procurement-evidence.verify` | Verify procurement evidence and internal authority (or delegate that authority) |
 | `integrations.manage` | Configure payment integrations and requeue dead letters |
 
 The module permissions `automation.*`, `controls.*` and `integrations.*` also exist (read/write). Segregation-of-duties conflicts between these are checked when a role is created (header `X-Accept-SoD-Risk` records a justified exception).
 
+## 3A. Procurement file governance
+
+The Section 69 file register, retention, legal-hold and disposal workflow is documented in `docs/PROCUREMENT_FILE_GOVERNANCE.md`. The first-party provider codes are `APEX-EVIDENCE` for tender document storage and `APEX-EVIDENCE-AUTHORITY` for internal authority evidence. Grant the permissions above by role using least privilege; file classification is enforced by the API on every register read.
+
+The first-party authority provider verifies ApexERP users and active delegations. It is not a connection to an external statutory identity registry. External statutory identity, PRAZ/e-GP and third-party DMS integrations require their published API specifications, endpoint trust configuration and credentials. Procurement content disposal removes online database content and retains an audit tombstone; it does not erase backup/WAL copies ahead of the configured infrastructure retention schedule.
+
+## 3B. Procurement external acceptance and production deployment gate
+
+Do not deploy the public-sector procurement module as externally accepted merely because its internal workflows and PostgreSQL tests pass. Before production deployment, run the fail-closed preflight from the repository root:
+
+```bash
+bash scripts/procurement-deployment-gate.sh
+```
+
+The gate requires all of the following:
+
+- Production-only configuration, HTTPS browser/API origins, a strong non-placeholder JWT secret, a separate strong `APEX_RUNTIME_PASSWORD`, PostgreSQL RLS enabled, encrypted backups, off-host backup copy/prune hooks and positive retention periods.
+- A configured PostgreSQL `archive_command`, WAL archive destination and positive WAL retention period. The production Compose profile enables `wal_level=replica`, `archive_mode=on` and `archive_timeout=300`; the operator-supplied archive command must actually deliver and verify WAL files off-host.
+- HTTPS endpoints and credentials/trust material for PRAZ/e-GP, statutory identity, performance-security issuer confirmation, third-party DMS, notification delivery, payment disbursement, authoritative FX rates, qualified-signature trust/revocation and secure-erasure verification.
+- A signed production acceptance manifest, detached signature, and pinned SHA-256 fingerprint of the acceptance public key. The manifest must identify the approver and approval time and record `status: accepted` plus a non-empty evidence reference for every control: `prazEgp`, `statutoryIdentity`, `qualifiedSignature`, `performanceSecurity`, `thirdPartyDms`, `notificationDelivery`, `paymentDisbursement`, `fxSource`, `objectStoreRetention`, `walRetention` and `secureErasure`.
+
+The gate expects these environment-variable groups (secret values must come from the deployment secret manager, not source control):
+
+- `PRAZ_EGP_BASE_URL`, `PRAZ_EGP_CLIENT_ID`, `PRAZ_EGP_CLIENT_SECRET`, `PRAZ_EGP_CA_BUNDLE`
+- `STATUTORY_IDENTITY_BASE_URL`, `STATUTORY_IDENTITY_CLIENT_ID`, `STATUTORY_IDENTITY_CLIENT_SECRET`, `STATUTORY_IDENTITY_CA_BUNDLE`
+- `PERFORMANCE_SECURITY_BASE_URL`, `PERFORMANCE_SECURITY_CLIENT_ID`, `PERFORMANCE_SECURITY_CLIENT_SECRET`, `PERFORMANCE_SECURITY_CA_BUNDLE`
+- `PROCUREMENT_DMS_BASE_URL`, `PROCUREMENT_DMS_CLIENT_ID`, `PROCUREMENT_DMS_CLIENT_SECRET`, `PROCUREMENT_DMS_CA_BUNDLE`
+- `NOTIFICATION_PROVIDER_BASE_URL`, `NOTIFICATION_PROVIDER_CLIENT_ID`, `NOTIFICATION_PROVIDER_CLIENT_SECRET`, `NOTIFICATION_PROVIDER_CALLBACK_SECRET`
+- `PAYMENT_DISBURSEMENT_BASE_URL`, `PAYMENT_DISBURSEMENT_CLIENT_ID`, `PAYMENT_DISBURSEMENT_CLIENT_SECRET`, `PAYMENT_DISBURSEMENT_CALLBACK_SECRET`
+- `FX_RATE_SOURCE_BASE_URL`, `FX_RATE_SOURCE_CLIENT_ID`, `FX_RATE_SOURCE_CLIENT_SECRET`, `FX_RATE_SOURCE_CA_BUNDLE`
+- `QUALIFIED_SIGNATURE_TRUST_BUNDLE`, `QUALIFIED_SIGNATURE_REVOCATION_URL`
+- `SECURE_ERASURE_VERIFIER_BASE_URL`, `SECURE_ERASURE_VERIFIER_CLIENT_ID`, `SECURE_ERASURE_VERIFIER_CLIENT_SECRET`, `SECURE_ERASURE_VERIFIER_CA_BUNDLE`
+- `OBJECT_STORE_ENDPOINT`, `OBJECT_STORE_BUCKET`, `OBJECT_STORE_ACCESS_KEY`, `OBJECT_STORE_SECRET_KEY`, `OBJECT_STORE_VERSION_EXPIRY_POLICY_ID`, `OBJECT_STORE_IMMUTABLE_RETENTION_DAYS`
+- `WAL_ARCHIVE_DESTINATION`, `WAL_RETENTION_DAYS`, `POSTGRES_WAL_ARCHIVE_COMMAND`
+- `PROCUREMENT_ACCEPTANCE_MANIFEST`, `PROCUREMENT_ACCEPTANCE_SIGNATURE`, `PROCUREMENT_ACCEPTANCE_PUBLIC_KEY`, `PROCUREMENT_ACCEPTANCE_PUBLIC_KEY_SHA256`
+
+The detached signature is checked with OpenSSL and the public-key fingerprint is pinned separately to prevent silently replacing the acceptance signer. The manifest is an approval record, not proof that ApexERP itself has executed provider transactions. Each provider adapter must be implemented against its actual published contract and pass sandbox/live connectivity, authentication, callback-signature, idempotency, failure/retry and reconciliation tests before its evidence reference can be accepted. Do not enter placeholder or CI evidence into the production manifest.
+
+CI runs `scripts/test-procurement-deployment-gate.sh`, which proves that a complete signed fixture passes and that missing credentials, disabled RLS and manifest tampering fail closed. This self-test validates the gate logic only; it is not external provider acceptance.
+
+The production Compose profile now provisions a dedicated `apex_app` API role using `scripts/provision-runtime-role.sh`, connects the API as that non-owner/non-superuser/`NOBYPASSRLS` role, forces PostgreSQL RLS on and enables WAL archiving. The role provisioner is idempotent, grants only DML/sequence/function access and sets default privileges for objects subsequently created by the migration owner. Apply migrations and the RLS hardening SQL using the database owner before starting the API; then run the role provisioner (Compose runs it as a one-shot dependency). For an existing database volume, the one-shot service provisions the role on the next `docker compose up`. Configure/test the supplied archive command with the hosting provider. A configured command string or a successful local restore is not proof of immutable off-site retention or point-in-time recovery.
+
 ## 4. Backups and recovery
 
-* **Backups:** `scripts/backup.sh` (daily via the `backup` service in `docker-compose.prod.yml`). Compressed, optionally AES-256 encrypted, checksummed, pruned after `BACKUP_RETENTION_DAYS`. **Copy backups off the machine** (`BACKUP_COPY_CMD`, for example `rclone copy {} remote:bucket`). A backup on the same disk as the database is not a backup.
+* **Backups:** `scripts/backup.sh` (daily via the `backup` service in `docker-compose.prod.yml`). Compressed, AES-256 encrypted in production, checksummed, and locally pruned after `BACKUP_RETENTION_DAYS`. **Copy backups off the machine** (`BACKUP_COPY_CMD`, for example `rclone copy {} remote:bucket`). Configure `BACKUP_PRUNE_CMD` to expire off-site copies using the same retention window (for example `rclone delete remote:bucket --min-age {}d`; `{}` is replaced with the configured number of days). These commands are trusted operator configuration. For object stores with versioning, retention lock or legal hold, configure and verify version-expiry separately: deleting a current object does not necessarily erase prior versions or immutable copies. A backup on the same disk as the database is not a backup.
 * **Prove it restores:** run `scripts/restore-test.sh` at least weekly (CI runs it too). It restores into a scratch database, verifies the checksum, confirms the ledger still balances, reports the backup's age and the restore time, and exits non-zero on any failure.
 * **Targets** (adjust to the business; the numbers below are what the default setup achieves):
   * RPO (data you can lose): up to 24 hours with the daily backup. For less, run `backup.sh` more often or enable PostgreSQL WAL archiving for point-in-time recovery.
@@ -67,9 +115,9 @@ The module permissions `automation.*`, `controls.*` and `integrations.*` also ex
 * **Recovering:** stop the API; `pg_restore --clean --if-exists --no-owner -d apexerp <backup>` (decrypt first with `openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE`); start the API (it applies any newer migrations); run Audit > Control self-tests and the Reconciliation workspace.
 * Keep the **backup passphrase and database password in a password manager or secrets vault, not on the server**.
 
-## 5. Row-level security (optional hardening)
+## 5. Row-level security (mandatory in production; optional for development)
 
-The API already filters every query by company. Row-level security makes **PostgreSQL itself** refuse other companies' rows even if code forgot a filter. To enable:
+The production Compose profile forces RLS on and connects the API as the dedicated non-owner `apex_app` role. The API already filters every query by company. Row-level security makes **PostgreSQL itself** refuse other companies' rows even if code forgot a filter. To enable:
 
 1. Take a backup. Deploy this version with `Security__RowLevelSecurity__Enabled=true` (`RLS_ENABLED=true`).
 2. Run `psql -d apexerp -f backend/database/hardening/002_row_level_security.sql` as the table owner. (Undo: `002_row_level_security_disable.sql`.)
