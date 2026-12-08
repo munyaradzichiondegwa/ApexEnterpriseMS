@@ -127,3 +127,10 @@ The signed deployment manifest must reference this evidence by immutable identif
 ## 8. Release position
 
 This blueprint reduces integration risk and makes the code ready to receive real providers. It does not close external acceptance. Until each mandatory acceptance record exists and the signed production gate passes, keep the integration disabled, keep the PR unmerged and keep production deployment blocked.
+
+
+### Signed evidence bundle enforcement
+
+The deployment gate's signed manifest is schema version 2 and is bound to `PRODUCTION_ENVIRONMENT_ID`. Each mandatory control must point to a relative evidence file under `PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR`, include the file's SHA-256, verification method, test-run reference, verification timestamp and expiry. The gate resolves paths and rejects traversal/symlink escape, verifies every digest, checks UTC validity windows, and rejects evidence or an approval that has expired. A changed provider endpoint, trust bundle, credential scope, adapter version or evidence file requires fresh acceptance and a newly signed manifest.
+
+The evidence digest proves that the reviewed bytes have not changed; it does not prove the underlying claim is true. Independent review must still validate provider-originated transaction IDs, trust-chain results, object/WAL retention configuration, measured restore results and secure-erasure receipts. CI's synthetic evidence bundle tests the verifier only and must never be copied into a production acceptance directory.
