@@ -137,3 +137,8 @@ The deployment gate keeps WAL retention and signed production evidence mandatory
 The schema-v2 manifest remains bound to `PRODUCTION_ENVIRONMENT_ID`. WAL evidence is always required. For every enabled integration, the manifest must point to a relative evidence file under `PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR`, include its SHA-256, verification method, test-run reference, verification timestamp and expiry. Disabled capabilities must be explicitly marked `deferred` or `disabled` and do not require provider evidence. The gate rejects path traversal/symlink escape, modified evidence, expired approvals and evidence intended for another production environment.
 
 A digest proves that reviewed bytes have not changed; it does not prove the underlying claim is true. Independent review must validate provider-originated transaction IDs, trust-chain results and target-environment evidence. CI fixtures test conditional gate behaviour only and must never be copied into a production acceptance directory.
+
+
+### Acceptance switches are not adapter activation
+
+The `*_ACCEPTANCE_REQUIRED` environment variables are release-gate controls only. They decide whether the signed production manifest must contain accepted provider evidence; they do not enable or implement a provider adapter. Provider adapters remain deferred until the actual provider specification, credentials and application-layer implementation are available. This separation allows the core ERP to operate without third-party connectors while preserving a fail-closed boundary on every transaction that legally or contractually requires external verification.
