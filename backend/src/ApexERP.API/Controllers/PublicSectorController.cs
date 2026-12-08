@@ -1382,6 +1382,11 @@ namespace ApexERP.API.Controllers
                     if (schedule == null) return Conflict(new { error = "A source-backed statutory procurement schedule is required before selecting the procurement method." });
                     var approved = await _procurementMethodCatalogue.GetApprovedAsync(CompanyId,
                         req.MethodCode, req.Version, schedule.GazettePublicationDate, token);
+                    var requiredWorkingDays = Math.Max(schedule.MinimumWorkingDays, approved.MinimumWorkingDays);
+                    var methodDeadline = await _procurementCalendar.CalculateMethodSpecificDeadlineAsync(
+                        CompanyId, schedule.GazettePublicationDate, requiredWorkingDays, token);
+                    if (schedule.ProposedClosingDate < methodDeadline.MinimumClosingDate)
+                        return Conflict(new { error = $"The tender closing date does not satisfy the selected procurement method's {requiredWorkingDays}-working-day minimum. The earliest permitted date is {methodDeadline.MinimumClosingDate:yyyy-MM-dd}." });
                     var key = $"procurement.tender.method:{id:N}";
                     var existing = await _db.CompanySettings.SingleOrDefaultAsync(x =>
                         x.CompanyId == CompanyId && x.Key == key, token);
