@@ -262,6 +262,8 @@ For the Render + Vercel + Neon topology, set `PRODUCTION_DATABASE_RECOVERY_MODE=
 
 The separate `.github/workflows/deploy.yml` remains the self-hosted Compose deployment path and explicitly selects `self_hosted_postgres`. Do not use it for the managed Render/Vercel/Neon topology.
 
+**Important release-order control:** disable automatic Git-push deployments from `main` in both Render and Vercel before merging a release that is intended to pass through the signed production gate. Leave deployments enabled only through the approved deploy hooks. Otherwise a provider-side automatic deployment could begin immediately on the GitHub merge and bypass the GitHub Environment approval and acceptance workflow. Re-enable automatic deployment only if the organisation deliberately accepts that bypass.
+
 For the managed-host workflow, configure these additional **production Environment** secrets without changing the existing Render database credential:
 
 | Secret | Purpose |
