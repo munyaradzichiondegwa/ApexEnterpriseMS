@@ -17,8 +17,8 @@ jobs:
     name: Encrypted daily Neon logical backup
     runs-on: ubuntu-latest
     outputs:
-      artifact_digest: \${{ steps.upload.outputs.artifact-digest }}
-      backup_completed_at_utc: \${{ steps.timestamp.outputs.backup_completed_at_utc }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+      backup_completed_at_utc: ${{ steps.timestamp.outputs.backup_completed_at_utc }}
     steps:
       - uses: actions/checkout@v4
       - name: Install PostgreSQL client
@@ -27,8 +27,8 @@ jobs:
           sudo apt-get install -y postgresql-client
       - name: Create encrypted backup
         env:
-          DATABASE_URL: \${{ secrets.NEON_DIRECT_DATABASE_URL }}
-          BACKUP_PASSPHRASE: \${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
+          DATABASE_URL: ${{ secrets.NEON_DIRECT_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
           BACKUP_DIR: ./neon-backups
         run: bash scripts/neon-free-backup.sh
       - id: timestamp
@@ -41,7 +41,7 @@ jobs:
         name: Upload encrypted backup and integrity sidecars
         uses: actions/upload-artifact@v4
         with:
-          name: apexerp-neon-backup-\${{ github.run_id }}
+          name: apexerp-neon-backup-${{ github.run_id }}
           path: neon-backups/*
           if-no-files-found: error
           retention-days: 30
@@ -68,7 +68,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: apexerp-neon-backup-\${{ github.run_id }}
+          name: apexerp-neon-backup-${{ github.run_id }}
           path: ./neon-backups
       - name: Install PostgreSQL client
         run: |
@@ -76,11 +76,11 @@ jobs:
           sudo apt-get install -y postgresql-client
       - name: Verify, decrypt and restore
         env:
-          BACKUP_PASSPHRASE: \${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
+          BACKUP_PASSPHRASE: ${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
           PGPASSWORD: ci_restore_only_password
-          BACKUP_COMPLETED_AT_UTC: \${{ needs.backup.outputs.backup_completed_at_utc }}
-          BACKUP_ARTIFACT_DIGEST: \${{ needs.backup.outputs.artifact_digest }}
-          WORKFLOW_RUN_URL: \${{ github.server_url }}/\${{ github.repository }}/actions/runs/\${{ github.run_id }}
+          BACKUP_COMPLETED_AT_UTC: ${{ needs.backup.outputs.backup_completed_at_utc }}
+          BACKUP_ARTIFACT_DIGEST: ${{ needs.backup.outputs.artifact_digest }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           restore_started_epoch="$(date -u +%s)"
@@ -107,7 +107,8 @@ jobs:
               return datetime.datetime.fromtimestamp(int(value), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
           backup = datetime.datetime.strptime(os.environ["BACKUP_COMPLETED_AT_UTC"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
           restore_completed = datetime.datetime.fromtimestamp(int(os.environ["RESTORE_COMPLETED_EPOCH"]), datetime.timezone.utc)
-          rpo = max(0, int((restore_completed - backup).total_seconds()))
+          restore_started = datetime.datetime.fromtimestamp(int(os.environ["RESTORE_STARTED_EPOCH"]), datetime.timezone.utc)
+          rpo = max(0, int((restore_started - backup).total_seconds()))
           rto = max(0, int(os.environ["RESTORE_COMPLETED_EPOCH"]) - int(os.environ["RESTORE_STARTED_EPOCH"]))
           evidence = {
               "schemaVersion": 1,
@@ -130,7 +131,7 @@ jobs:
       - name: Upload measured recovery evidence
         uses: actions/upload-artifact@v4
         with:
-          name: apexerp-neon-recovery-evidence-\${{ github.run_id }}
+          name: apexerp-neon-recovery-evidence-${{ github.run_id }}
           path: neon-backups/neon-production-recovery-evidence.json
           if-no-files-found: error
           retention-days: 30
