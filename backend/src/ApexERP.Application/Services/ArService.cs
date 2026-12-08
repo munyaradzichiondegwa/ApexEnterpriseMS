@@ -309,9 +309,9 @@ namespace ApexERP.Application.Services
 
             foreach (var detail in details)
             {
-                if (detail.InvoiceLineId.HasValue)
+                if (detail.InvoiceLineId is Guid invoiceLineId)
                 {
-                    var sourceLine = invoiceLines.SingleOrDefault(x => x.Id == detail.InvoiceLineId.Value)
+                    var sourceLine = invoiceLines.SingleOrDefault(x => x.Id == invoiceLineId)
                         ?? throw new InvalidOperationException("An AR settlement line must belong to the allocated invoice.");
                     var prior = await _db.SettlementComponentAllocations.Where(x => x.CompanyId == companyId &&
                         x.SettlementKind == "AR" && x.InvoiceLineId == sourceLine.Id).SumAsync(x => (decimal?)x.AmountApplied, ct) ?? 0m;
