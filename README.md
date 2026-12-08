@@ -467,7 +467,7 @@ Each integration is isolated behind a service boundary, so a production credenti
 
 The core is functionally complete across all 16 modules, and the financial core has been hardened against a source-level audit. See [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md) for details.
 
-The GitHub Actions workflow (`.github/workflows/build.yml`) builds and tests the backend and frontend on every push. `scripts/smoke-test.sh` exercises the posting lifecycle and access control end to end.
+The GitHub Actions workflow (`.github/workflows/build.yml`) builds and tests the backend and frontend for pull requests, pushes to `main`, and the procurement governance branch. `scripts/smoke-test.sh` exercises the posting lifecycle and access control end to end.
 
 The authoritative schema is always the committed EF Core migrations. `scripts/export-schema.sh` writes them out as one idempotent SQL script (`backend/database/schema.generated.sql`) for DBAs and audits. The older hand-written `schema.sql` was removed because it drifted.
 
@@ -549,3 +549,6 @@ Munyaradzi holds an MBA and a Bachelor of Accounting (Hons) from Zimbabwe Open U
   Built with ASP.NET Core, PostgreSQL, and Next.js, for Zimbabwe, for Africa, and beyond.
 </p>
 
+
+
+**Current PR #53 execution and integration status (8 December 2026):** the head-branch workflow push trigger has been added, but GitHub returned no `push` or `pull_request` workflow run for the latest inspected head. The head is 336 commits ahead and 6 commits behind its stacked base, and GitHub reports it as not mergeable. The frontend lockfile still does not match the dependency manifest. Consequently, historical passing CI is not current-head evidence; merge remains unapproved and production deployment remains blocked. See the readiness tracker for the exact verification boundary and outstanding provider acceptance evidence.
