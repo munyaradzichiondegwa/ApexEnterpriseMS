@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgis/postgis:17-3.5-alpine
+        image: postgis/postgis:17-3.5
         env:
           POSTGRES_USER: apex_restore
           POSTGRES_PASSWORD: ci_restore_only_password
@@ -81,6 +81,24 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client
+      - name: Install Neon-compatible pg_session_jwt extension in isolated restore target
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_id="$(docker ps --filter "ancestor=postgis/postgis:17-3.5" --format '{{.ID}}' | head -n 1)"
+          test -n "$container_id"
+          docker exec "$container_id" bash -euc '
+            apt-get update
+            apt-get install -y --no-install-recommends ca-certificates curl gnupg
+            install -d -m 0755 /etc/apt/keyrings
+            curl -fsSL https://repo.pigsty.io/key -o /tmp/pigsty.key
+            gpg --batch --dearmor -o /etc/apt/keyrings/pigsty.gpg /tmp/pigsty.key
+            printf "%s\\n" "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] https://repo.pigsty.io/apt/pgsql/bookworm bookworm main" > /etc/apt/sources.list.d/pigsty.list
+            apt-get update
+            apt-get install -y --no-install-recommends postgresql-17-pg-session-jwt
+            test -f "$(pg_config --sharedir)/extension/pg_session_jwt.control"
+            rm -rf /var/lib/apt/lists/* /tmp/pigsty.key
+          '
       - name: Verify, decrypt and restore
         env:
           BACKUP_PASSPHRASE: ${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
