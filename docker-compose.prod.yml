@@ -101,6 +101,9 @@ services:
       WAL_ARCHIVE_MAX_AGE_SECONDS: "${WAL_ARCHIVE_MAX_AGE_SECONDS:-300}"
       WAL_ARCHIVE_MAX_FAILURES: "${WAL_ARCHIVE_MAX_FAILURES:-0}"
       WAL_MONITOR_INTERVAL_SECONDS: "${WAL_MONITOR_INTERVAL_SECONDS:-60}"
+      OPS_ALERT_WEBHOOK_URL: "${OPS_ALERT_WEBHOOK_URL:?set OPS_ALERT_WEBHOOK_URL to the production alert receiver HTTPS endpoint}"
+      OPS_ALERT_WEBHOOK_TOKEN: "${OPS_ALERT_WEBHOOK_TOKEN:-}"
+      OPS_ALERT_WEBHOOK_TIMEOUT_SECONDS: "${OPS_ALERT_WEBHOOK_TIMEOUT_SECONDS:-10}"
       PITR_RESTORE_COMMAND: "${POSTGRES_WAL_RESTORE_COMMAND:?set POSTGRES_WAL_RESTORE_COMMAND}"
       PRODUCTION_RPO_TARGET_SECONDS: "${PRODUCTION_RPO_TARGET_SECONDS:?set PRODUCTION_RPO_TARGET_SECONDS}"
       PRODUCTION_RTO_TARGET_SECONDS: "${PRODUCTION_RTO_TARGET_SECONDS:?set PRODUCTION_RTO_TARGET_SECONDS}"
@@ -108,7 +111,7 @@ services:
       - apexerp_backups:/backups
       - ./scripts:/scripts:ro
     # Daily at BACKUP_AT (default 01:30 UTC). These are the backups scripts/restore-test.sh proves can be restored.
-    entrypoint: ["/bin/sh", "-c", "apk add --no-cache bash openssl coreutils jq su-exec >/dev/null && exec bash /scripts/backup-loop.sh"]
+    entrypoint: ["/bin/sh", "-c", "apk add --no-cache bash openssl coreutils jq su-exec curl >/dev/null && exec bash /scripts/backup-loop.sh"]
     logging: *logging
 
 volumes:
