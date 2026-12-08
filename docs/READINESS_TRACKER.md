@@ -487,3 +487,10 @@ The integration placement, interim operating rules and provider test packs are m
 - Workflow change commit: `6e526bf7bc319ad9bfcdac16a0b85fe437fe100a`.
 - The connected GitHub integration available in this session has no workflow-dispatch operation. It can inspect runs and rerun existing failed jobs, but cannot start a new manual run. The current head still has no associated pull-request or push run. Therefore this trigger is committed but the run is not executed or verified here.
 - Next verification remains: start the workflow against this PR branch, inspect the generated lockfile/audit artifacts, persist and review the lockfile, then rerun the full suite on the exact final commit. Merge remains NOT APPROVED; production deployment remains BLOCKED.
+
+
+### PR workflow activation correction — 8 December 2026
+
+- PR #53 is stacked on `feature/procurement-file-register-section69-20261206`. GitHub evaluates pull-request workflow triggers from the base branch; the base branch's workflow did not include the current procurement verification workflow or its manual trigger, and its push trigger covered only `main`.
+- Updated the PR base branch workflow in commit `2f3c5b09c2912dda1c1f61bb4ce921bad42a1925` to use the full procurement verification pipeline and explicitly run on pushes to the PR #53 head branch, while preserving pull-request and manual triggers.
+- This addresses workflow activation configuration; it does not itself constitute a test run. The frontend lockfile remains unverified until npm generates and the audit/test pipeline validates it. No test pass is claimed by this entry.
