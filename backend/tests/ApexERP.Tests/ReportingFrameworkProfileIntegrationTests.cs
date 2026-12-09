@@ -1,0 +1,109 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class ReportingFrameworkProfileIntegrationTests
+{
+    [PostgresFact]
+    public async Task Framework_profile_requires_separate_review_approval_and_publisher_and_never_claims_compliance()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var publisher = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Framework Test Tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Framework Test Company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.TenantJurisdictions.Add(new TenantJurisdiction
+            {
+                TenantId = tenantId, CompanyId = companyId, CountryCode = "ZW",
+                FunctionalCurrency = "USD", FiscalYearStartMonth = 1,
+                ReportingFramework = "IFRS", IsPrimary = true, ConfigurationStatus = "PendingReview"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var service = new ReportingFrameworkProfileService(ctx, new AuditService(ctx));
+        var standards = new List<ReportingFrameworkStandardReference>
+        {
+            new("IAS 1", "Presentation of Financial Statements", null, new DateTime(2026, 1, 1), null,
+                "https://www.ifrs.org/issued-standards/list-of-standards/ias-1-presentation-of-financial-statements/")
+        };
+        var sources = new List<ReportingFrameworkSource>
+        {
+            new("IFRS Foundation", "Issued IFRS Accounting Standards", "https://www.ifrs.org/issued-standards/", null, new DateTime(2026, 1, 1))
+        };
+
+        var draft = await service.CreateDraftAsync(companyId, "IFRS", "IFRS Accounting Standards", "ZW",
+            1, "Issued as at 2026-12-09", new DateTime(2026, 1, 1), null,
+            "Accrual", "baseline-only", "pending", standards, sources, preparer);
+        Assert.Equal("Draft", draft.Status);
+        Assert.Equal("baseline-only", draft.CoverageStatus);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ReviewAsync(companyId, "ZW", "IFRS", 1, preparer));
+
+        await service.ReviewAsync(companyId, "ZW", "IFRS", 1, reviewer);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ApproveAsync(companyId, "ZW", "IFRS", 1, reviewer));
+        await service.ApproveAsync(companyId, "ZW", "IFRS", 1, approver);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.PublishAsync(companyId, "ZW", "IFRS", 1, approver));
+
+        var published = await service.PublishAsync(companyId, "ZW", "IFRS", 1, publisher);
+        Assert.Equal("Published", published.Status);
+        Assert.Equal("baseline-only", published.CoverageStatus);
+        Assert.Equal("pending", published.LicensingStatus);
+
+        var effective = await service.GetEffectiveAsync(companyId, "ZW", "IFRS", new DateTime(2026, 12, 9));
+        Assert.NotNull(effective);
+        Assert.Equal("Issued as at 2026-12-09", effective!.StandardSetEdition);
+        Assert.Equal("baseline-only", effective.CoverageStatus);
+
+        var jurisdiction = await ctx.TenantJurisdictions.SingleAsync(x => x.CompanyId == companyId && x.CountryCode == "ZW");
+        Assert.Equal("IFRS", jurisdiction.ReportingFramework);
+        Assert.Equal("Configured", jurisdiction.ConfigurationStatus);
+        var company = await ctx.Companies.SingleAsync(x => x.Id == companyId);
+        Assert.Equal(ApexERP.Domain.Common.AccountingBasis.Accrual, company.AccountingBasis);
+    }
+
+    [PostgresFact]
+    public async Task Framework_profile_rejects_invalid_source_urls_and_wrong_cash_basis_selection()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company { Id = companyId, Name = "Framework Validation", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var service = new ReportingFrameworkProfileService(ctx, new AuditService(ctx));
+        var standards = new List<ReportingFrameworkStandardReference>
+        {
+            new("IPSAS 1", "Presentation of Financial Statements", null, new DateTime(2026, 1, 1), null, "http://example.org/ipsas-1")
+        };
+        var sources = new List<ReportingFrameworkSource>
+        {
+            new("IPSASB", "Standards and Pronouncements", "https://www.ipsasb.org/standards-pronouncements", null, new DateTime(2026, 1, 1))
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateDraftAsync(
+            companyId, "IPSAS_CASH", "Cash Basis IPSAS", "ZW", 1, "2026 edition",
+            new DateTime(2026, 1, 1), null, "Accrual", "baseline-only", "not-assessed",
+            standards, sources, Guid.NewGuid()));
+    }
+}
