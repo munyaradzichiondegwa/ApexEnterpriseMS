@@ -70,19 +70,30 @@ public sealed class AddIpsas24CashFxProvenance : Migration
             type: "timestamp with time zone",
             nullable: true);
 
-        // Existing certified actuals are immutable at runtime. This one-time schema
-        // backfill runs under the migration owner while the table's user triggers are disabled.
-        migrationBuilder.Sql("ALTER TABLE \"PublicSectorBudgetExecutionActuals\" DISABLE TRIGGER USER;");
-
+        // Existing certified actuals are immutable at runtime. This one-time provenance
+        // backfill bypasses only the table's known immutability trigger. The exception handler
+        // restores that trigger even when this migration is executed without an outer transaction.
         migrationBuilder.Sql("""
-            UPDATE "PublicSectorBudgetExecutionActuals"
-            SET "SourceAmount" = "Amount",
-                "ExchangeRateDate" = "SourceDate",
-                "ExchangeRateSource" = 'IDENTITY',
-                "ExchangeRateSourceReference" = 'Historical same-currency capture'
-            """);
+            ALTER TABLE "PublicSectorBudgetExecutionActuals"
+                DISABLE TRIGGER trg_budget_execution_actual_immutable;
 
-        migrationBuilder.Sql("ALTER TABLE \"PublicSectorBudgetExecutionActuals\" ENABLE TRIGGER USER;");
+            DO $migration$
+            BEGIN
+                UPDATE "PublicSectorBudgetExecutionActuals"
+                SET "SourceAmount" = "Amount",
+                    "ExchangeRateDate" = "SourceDate",
+                    "ExchangeRateSource" = 'IDENTITY',
+                    "ExchangeRateSourceReference" = 'Historical same-currency capture';
+            EXCEPTION WHEN OTHERS THEN
+                ALTER TABLE "PublicSectorBudgetExecutionActuals"
+                    ENABLE TRIGGER trg_budget_execution_actual_immutable;
+                RAISE;
+            END
+            $migration$;
+
+            ALTER TABLE "PublicSectorBudgetExecutionActuals"
+                ENABLE TRIGGER trg_budget_execution_actual_immutable;
+            """);
 
         migrationBuilder.AlterColumn<decimal>(
             name: "SourceAmount",
