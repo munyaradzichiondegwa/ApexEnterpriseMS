@@ -14,6 +14,7 @@ public sealed class CashForecastIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var usdBankGlId = Guid.NewGuid();
         var eurBankGlId = Guid.NewGuid();
@@ -23,9 +24,11 @@ public sealed class CashForecastIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Cash Forecast Test Tenant" });
             seed.Companies.Add(new Company
             {
                 Id = companyId,
+                TenantId = tenantId,
                 Name = "Cash Forecast Currency Test",
                 BaseCurrency = "USD",
                 FunctionalCurrency = "USD"
@@ -64,7 +67,7 @@ public sealed class CashForecastIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var ctx = db.NewContext(companyId);
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
         var audit = new AuditService(ctx);
         var settings = new SettingsService(ctx);
         var governance = new GovernanceService(ctx, audit, settings);
