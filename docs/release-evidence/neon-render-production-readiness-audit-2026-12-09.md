@@ -1,0 +1,56 @@
+# Neon and Render production readiness audit — 9 December 2026
+
+**Environment:** ApexERP Neon production branch `production`, database `neondb`; Render workspace `My Workspace`, service `ApexEnterpriseMS`.
+**Method:** read-only Neon catalog/aggregate/migration queries; manual pre-change snapshot; read-only Render service, deployment, environment-variable-name, event and application-log inspection.
+**Decision:** **NO-GO — do not apply migrations, enable RLS, merge PR #58 for release, or deploy tenant changes yet.**
+
+## Neon evidence
+
+- PostgreSQL 18.7.
+- EF migration history contains 4 records; latest `20261124084104_ControlsAndAutomation`.
+- Current repository branch contains more than 50 migration files beyond that recorded history. The live schema already contains many module tables, so treat this as schema/history drift, not a clean database awaiting a migration replay.
+- `Companies` contains 4 active rows; `TenantId` is absent.
+- `CustomerOrganisations` does not exist.
+- `PayrollRuns` contains 0 rows and has no `Currency` column.
+- `JournalEntries` and `JournalLines` each contain 0 rows.
+- RLS is disabled on `Companies`, `Employees`, `JournalEntries`, `JournalLines`, and `PayrollRuns`; no public-schema RLS policies returned.
+- Existing journal guard triggers/functions are present.
+- Manual pre-change snapshot created: `ApexERP pre-release audit checkpoint 2026-12-09`.
+- Neon rejected protected-branch configuration and automatic snapshot scheduling on the current plan. The manual snapshot is not proof of a restore, WAL/PITR, or measured RPO/RTO.
+
+## Existing company and login inventory
+
+The four active company records each have one active Administrator user. Company names and identifiers are retained in the owner's operational view and intentionally omitted from this public repository document. One company has a self-referencing `ParentCompanyId`; the other three have no recorded parent. That metadata does not prove whether the four companies are four separate customers or legal entities within one customer organisation.
+
+The login code in `AuthService.LoginAsync` looks up the existing user by normalized email and verifies the stored password hash. Token issuance then requires the user's company to resolve to an active `CustomerOrganisations` record through `Companies.TenantId`. Thus existing email/password credentials can be retained; the missing prerequisite is the company-to-tenant relationship and tenant record. Preserve existing user IDs, emails, password hashes, CompanyId, RoleId, MFA settings, lockout state and refresh-token history. Do not recreate users or reset credentials.
+
+## Render evidence
+
+- Service `ApexEnterpriseMS` is a Docker web service from `munyaradzichiondegwa/ApexEnterpriseMS`, root `backend`, branch `main`, auto-deploy on commit, Oregon region, Free plan, one instance.
+- Render service URL: `https://apexenterprisems.onrender.com`; no custom health-check path configured.
+- Latest deploy is live on commit `c3b0eba9b71c6be257edc3cc1504bc62c213ef02` (merged PR #53); build/deploy event succeeded 8 December 2026.
+- Application logs repeatedly show PostgreSQL SQLSTATE `42P01`, relation `CustomerOrganisations` does not exist, from `ApexERP.API.Jobs.ScheduledJobRunner` line 35. The scheduled-job tick fails repeatedly even though Render reports the service as live.
+- Environment-variable names were inspected only; values and secrets were not read or changed.
+- No Render configuration, environment variables, credentials, deployment, or service state was changed.
+
+## Vercel connector status
+
+Vercel plugin discovery reports the connector available but not installed/connected in this session. No Vercel deployment inspection or change was performed.
+
+## CI evidence
+
+GitHub Actions [#48279808154](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48279808154) passed all three jobs on commit `c420d0ed993c7c63abc718792a520934eb684023`; backend/PostgreSQL tests: 535 passed, 0 failed, 0 skipped. Frontend checks/build and migration clean-install/hardening checks passed. These are disposable CI results, not proof of production migration, RLS or recovery state.
+
+## Closure sequence
+
+1. Confirm the authoritative relationship of each legacy company to its customer organisation. If each is an independent customer, create one tenant per company; if several companies belong to one customer organisation, assign them the same tenant. Do not infer this from names or parent IDs alone.
+2. Reconcile the production migration history and existing schema against the exact production baseline; rehearse a reviewed, idempotent repair on an isolated clone.
+3. Create approved customer-organisation records and backfill `Companies.TenantId` while preserving every existing user credential and identity field. Validate active tenant records and company mappings before enforcing non-null constraints.
+4. Enable RLS only after backfill and verify with the least-privilege runtime role and positive/negative cross-tenant tests.
+5. Configure supported backup/WAL/PITR capability and complete an isolated restore drill with measured RPO/RTO and independent witness.
+6. Resolve the Render scheduled-job schema error and verify application health. Inspect Vercel after the connector is installed.
+7. Keep PR #58 draft and production release NO-GO until the target evidence and independent approvals are complete.
+
+## Change control
+
+No production schema, business data, user credential, secret, Render configuration or deployment state was changed during this audit. The manual snapshot was created before proposed schema work.
