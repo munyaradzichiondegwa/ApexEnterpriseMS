@@ -203,6 +203,14 @@ export default function ReportsPage() {
     setError(null);
     setLoading(true);
     setLoadedKey(null);
+    if (t === "tb") setTrialBalance(null);
+    if (t === "is") setIncomeStatement(null);
+    if (t === "bs") setBalanceSheet(null);
+    if (t === "equity") setEquity(null);
+    if (t === "cashflow") setCashFlow(null);
+    if (t === "notes") setNotes(null);
+    if (t === "comparative") setComparative(null);
+    if (t === "operations") setOperational(null);
     try {
       if (t === "tb") setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data);
       if (t === "is") setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data);
@@ -238,11 +246,11 @@ export default function ReportsPage() {
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
       <div className="card mb-6 flex flex-wrap items-end gap-3">
-        <div><label className="label">From</label><input className="input" type="date" value={range.from} onChange={(e) => changeRange({ ...range, from: e.target.value })} /></div>
-        <div><label className="label">To / As Of</label><input className="input" type="date" value={range.to} onChange={(e) => changeRange({ ...range, to: e.target.value })} /></div>
+        <div><label className="label">From</label><input className="input" type="date" disabled={loading} value={range.from} onChange={(e) => changeRange({ ...range, from: e.target.value })} /></div>
+        <div><label className="label">To / As Of</label><input className="input" type="date" disabled={loading} value={range.to} onChange={(e) => changeRange({ ...range, to: e.target.value })} /></div>
         {tab === "comparative" && <>
-          <div><label className="label">Compare from</label><input className="input" type="date" value={compareRange.from} onChange={(e) => changeCompareRange({ ...compareRange, from: e.target.value })} /></div>
-          <div><label className="label">Compare to</label><input className="input" type="date" value={compareRange.to} onChange={(e) => changeCompareRange({ ...compareRange, to: e.target.value })} /></div>
+          <div><label className="label">Compare from</label><input className="input" type="date" disabled={loading} value={compareRange.from} onChange={(e) => changeCompareRange({ ...compareRange, from: e.target.value })} /></div>
+          <div><label className="label">Compare to</label><input className="input" type="date" disabled={loading} value={compareRange.to} onChange={(e) => changeCompareRange({ ...compareRange, to: e.target.value })} /></div>
         </>}
         <button className="btn-primary" onClick={() => void selectTab(tab)} disabled={loading || !range.from || !range.to || range.from > range.to || (tab === "comparative" && (!compareRange.from || !compareRange.to || compareRange.from > compareRange.to))}>{loading ? "Loading…" : "Refresh"}</button>
         <button className="btn-secondary" onClick={exportCurrentReport} disabled={!currentReportLoaded || loading}>Export CSV</button>
@@ -253,7 +261,7 @@ export default function ReportsPage() {
 
       <div className="flex flex-wrap gap-2 mb-6">
         {TABS.map((t) => (
-          <button key={t.key} className={tab === t.key ? "btn-primary" : "btn-secondary"} onClick={() => void selectTab(t.key)}>{t.label}</button>
+          <button key={t.key} className={tab === t.key ? "btn-primary" : "btn-secondary"} onClick={() => void selectTab(t.key)} disabled={loading}>{t.label}</button>
         ))}
       </div>
 
