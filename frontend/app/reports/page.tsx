@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
@@ -247,8 +248,13 @@ export default function ReportsPage() {
 
   return (
     <AppShell>
-      <h1 className="text-2xl font-bold mb-1">Reporting & BI</h1>
-      <p className="text-slate-500 mb-2">Financial statements, management analysis and comparative reporting from posted ledger data and connected ERP modules.</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+        <div>
+          <h1 className="text-2xl font-bold mb-1">Reporting & BI</h1>
+          <p className="text-slate-500">Financial statements, management analysis and comparative reporting from posted ledger data and connected ERP modules.</p>
+        </div>
+        <Link href="/reports/frameworks" className="btn-secondary">Manage Accounting Frameworks</Link>
+      </div>
       {reportContext && (
         <div className="text-xs text-slate-500 mb-5">
           <strong>{reportContext.companyName}</strong> · {reportContext.jurisdictionCode ?? "Jurisdiction not configured"} ·
