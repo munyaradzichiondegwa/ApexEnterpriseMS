@@ -47,6 +47,8 @@ namespace ApexERP.Tests
             Assert.False(await Evaluate("gl.journals.approve", readOnly));
             Assert.False(await Evaluate("accounting.period.close", readOnly));
             Assert.True(await Evaluate("reports.financial.read", readOnly));
+            Assert.False(await Evaluate(Permissions.ReportsDisclosuresManage, readOnly));
+            Assert.True(await Evaluate(Permissions.ReportsDisclosuresManage, "[\"reports.disclosures.manage\"]"));
         }
     }
 
@@ -449,6 +451,8 @@ namespace ApexERP.Tests
             Assert.Equal("ar.invoices.post", Permission(Find(typeof(ArController), nameof(ArController.PostInvoice))));
             Assert.Equal("reports.financial.read", Permission(Find(typeof(ReportingController), nameof(ReportingController.GetBalanceSheet))));
             Assert.Equal("reports.financial.read", Permission(Find(typeof(ReportingController), nameof(ReportingController.GetTrialBalance))));
+            Assert.Equal("reports.financial.read", Permission(Find(typeof(ReportingController), nameof(ReportingController.GetCashForecast))));
+            Assert.Equal(Permissions.ReportsDisclosuresManage, Permission(Find(typeof(ReportingController), nameof(ReportingController.AddDisclosureNote))));
         }
 
         [Fact]
