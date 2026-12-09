@@ -297,7 +297,7 @@ namespace ApexERP.API.Controllers
 
         /// <summary>Exports the selected company-scoped financial statement pack as a genuine Office Open XML workbook.</summary>
         [HttpGet("full-statement-pack.xlsx")]
-        [HasPermission(Permissions.ReportsFinancialRead)]
+        [HasPermission(Permissions.ReportsExport)]
         public async Task<IActionResult> ExportFullStatementPackXlsx([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
         {
             if (!IsValidPeriod(from, to))
@@ -320,7 +320,7 @@ namespace ApexERP.API.Controllers
 
         /// <summary>Exports the same company-scoped financial statement pack as a readable PDF document.</summary>
         [HttpGet("full-statement-pack.pdf")]
-        [HasPermission(Permissions.ReportsFinancialRead)]
+        [HasPermission(Permissions.ReportsExport)]
         public async Task<IActionResult> ExportFullStatementPackPdf([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
         {
             if (!IsValidPeriod(from, to))
