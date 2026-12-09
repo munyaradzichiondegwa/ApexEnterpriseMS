@@ -1,0 +1,127 @@
+# Persistent-environment release evidence gate
+
+**Purpose:** define the auditable evidence required before the payroll-currency migrations or a production release can be approved for any persistent ApexERP environment.
+
+**Status:** this procedure is implemented in the repository; it does not certify any target. Complete one evidence record per environment and retain it in the organisation's restricted evidence store.
+
+## 1. Scope and non-negotiable controls
+
+Apply this gate separately to staging, production, disaster-recovery targets, and every other persistent database that may receive the migrations. CI databases, local developer databases, previews, and test restores are not persistent-target evidence.
+
+- Use an approved change record and a non-secret environment alias. Never put hostnames, connection strings, credentials, tokens, encryption keys, employee data, payroll amounts, or row-level extracts in this repository or chat.
+- Run the payroll audit using an authorised read-only database role and the environment's existing secret manager / PostgreSQL service configuration.
+- Do not apply, repair, fake, or manually insert migration-history entries during evidence collection.
+- Do not infer historical payroll currency from the migration default, current employee/company settings, exchange rates, or a neighbouring payroll period.
+- Never restore over the live target. Restore to an isolated recovery environment.
+- Missing, inconsistent, or unverified evidence is NO-GO.
+
+## 2. Payroll schema and migration-history audit
+
+Run the read-only audit independently against each persistent target. From the repository root, with `psql` already configured for the intended target through approved secret management:
+
+```powershell
+psql --set=ON_ERROR_STOP=1 --file docs/sql/audit-payroll-currency-readiness.sql
+```
+
+The script opens a read-only transaction and reports database identity, PostgreSQL version, read-only state, `PayrollRuns.Currency` definition/default, aggregate row/null/blank counts, currency buckets, and whether both payroll migration IDs are recorded.
+
+Capture the unedited aggregate output in the restricted evidence store. Record only a non-secret database alias in the evidence form. Independently verify the target selected by the connection profile before execution; do not rely on a developer's default connection profile.
+
+### Required interpretation
+
+| Observed state | Required disposition |
+|---|---|
+| Migration pending and `PayrollRuns` has rows | **NO-GO.** The new preflight should stop the migration. Reconcile historical currency from approved source evidence and obtain a separately reviewed remediation plan. |
+| Migration pending and `PayrollRuns` is empty | Preflight may permit migration, but target-specific backup/recovery evidence, SQL review, and approvals are still required. |
+| Migration recorded as applied and rows exist | Do not assume the USD default represents historical fact. Reconcile every historical payroll run to authoritative records, including migration application date and prior schema/data changes. |
+| Currency column, migration history, and actual schema disagree | **NO-GO.** Preserve evidence and investigate drift. Do not edit migration history or rerun migrations to make the audit appear clean. |
+| Null, blank, or unsupported currency values exist | **NO-GO** until each affected run is resolved from authoritative evidence and approved remediation is tested. |
+| No payroll rows exist | Record the zero-row result for this target only. It proves nothing about another environment. |
+
+## 3. Authoritative historical-currency reconciliation
+
+The Finance/Payroll owner must establish the original transaction currency for each existing payroll run from source records created or approved at the time of that payroll. Use controlled records such as:
+
+1. Approved payroll register / payroll-run report showing the run's currency.
+2. Signed or approved payroll batch and payslip register for that same run.
+3. Posted payroll journal and ledger support, including source batch reference and currency, as corroborating accounting evidence.
+4. Statutory submissions or bank settlement evidence only as corroboration where they explicitly identify the payroll transaction currency.
+
+For each run, reconcile a stable payroll-run identifier (or restricted cross-reference), period, authoritative currency, source-document reference, recorded database currency, and outcome. Keep employee names, identifiers, payslips, account numbers, gross/net amounts, and other personal or financial details out of repository records.
+
+**Evidence rules**
+- A source must refer to the same payroll run and period; a current employee or company currency setting is not historical proof.
+- A USD default created by a migration is not evidence that the original run was USD.
+- Do not infer transaction currency from an exchange rate or converted ledger amount.
+- Conflicts between payroll register, approved batch, payslips, and posted journal must be logged and resolved by the Finance/Payroll owner.
+- Unresolved runs remain NO-GO. Do not silently coerce them to USD or another currency.
+- Reconciliation must be prepared by one authorised person and independently reviewed by a Finance/Payroll approver who did not prepare it.
+- If correction is required, create a separately reviewed, environment-specific remediation plan with backup, transaction-safe script, before/after aggregate validation, audit trail, rollback strategy, and approvals. Do not modify historical migration IDs to conceal the issue.
+
+The restricted evidence store retains the detailed run-to-source reconciliation. The repository record contains only aggregate counts, exception counts, non-sensitive evidence references, reviewer roles, and decision timestamps.
+
+## 4. Target-specific backup and recovery proof
+
+A successful CI backup/PITR fixture is not production recovery evidence. For each persistent target, the DBA/operations owner must evidence:
+
+- A backup of the named target completed before any schema/data change, with UTC completion time, backup type, immutable artifact reference, SHA-256 checksum, encryption status, and off-site/independent-copy receipt.
+- WAL archiving enabled and healthy for the target; covered WAL range and latest successfully archived WAL segment evidenced. Investigate and resolve archive gaps.
+- Encryption-key availability and authorised recovery access verified without copying keys or secrets into the evidence.
+- Backup restored to an isolated recovery environment, not over the source. Record recovery target alias, restore start/end times, selected PITR target timestamp, database integrity checks, schema/migration checks, and application readiness checks.
+- Actual RPO and RTO measured against approved service objectives:
+  - **Measured RPO:** elapsed time between the recovery point and incident/failure simulation point (or the approved equivalent used in the drill).
+  - **Measured RTO:** elapsed time from declared recovery start to verified service restoration.
+- Representative application-level verification and documented data-integrity comparison. A script exit code alone is insufficient.
+- An independent witness reviews the evidence and confirms the restore did not affect the live target.
+
+Keep backup files, encrypted archives, encryption keys, and connection details out of Git. If no target-specific restore has been performed, mark recovery evidence **NOT TESTED** and release decision **NO-GO**.
+
+## 5. Independent approvals and release decision
+
+Record named people (not just teams), roles, UTC approval timestamps, and controlled change/evidence references for:
+
+| Approval | Required responsibility |
+|---|---|
+| Finance / Payroll owner | Confirms authoritative historical currency reconciliation and resolves exceptions. |
+| DBA / database operator | Confirms schema/history audit, reviewed SQL, backup integrity, WAL continuity, and isolated restore. |
+| Application owner | Confirms compatibility, migration sequencing, health checks, and rollback plan. |
+| Security / risk owner | Confirms access controls, evidence handling, encryption/key custody, and separation of duties. |
+| Change authority / release manager | Records final GO/NO-GO after checking all evidence and approvals. |
+
+No person should approve their own reconciliation or independently attest their own recovery drill. Approvals must be recorded in the organisation's authorised change/release system; a blank template or GitHub comment is not an approval.
+
+## 6. Per-environment evidence supplement
+
+Create one copy per persistent environment in the restricted evidence store. Use the companion [payroll currency audit record](payroll-currency-audit-record.md) for SQL results and reconciliation summary, and attach this supplement:
+
+| Field | Evidence / value |
+|---|---|
+| Environment alias and type | |
+| Change / release reference | |
+| Audit script commit and UTC execution time | |
+| Read-only payroll audit evidence reference | |
+| Total payroll rows / currency buckets / null or blank count | |
+| Both payroll migration IDs and actual schema state reconciled | |
+| Historical reconciliation evidence reference | |
+| Total runs reconciled / unresolved / exceptions | |
+| Finance/Payroll independent review reference | |
+| Backup artifact reference, UTC time, SHA-256, off-site receipt | |
+| WAL archive continuity evidence reference | |
+| Isolated restore report reference and PITR target | |
+| Measured RPO / approved RPO objective | |
+| Measured RTO / approved RTO objective | |
+| Database integrity and application verification reference | |
+| DBA / operator and independent witness | |
+| Application owner approval reference and UTC timestamp | |
+| Security / risk approval reference and UTC timestamp | |
+| Finance / Payroll approval reference and UTC timestamp | |
+| Change authority approval reference and UTC timestamp | |
+| Final decision, decision owner, and UTC timestamp | |
+
+**GO** is permitted only when every applicable field is evidenced, all historical payroll currencies are supported by authoritative source records, all exceptions are resolved, target-specific recovery meets approved objectives, and all independent approvals are recorded. Otherwise the decision is **NO-GO**.
+
+## 7. What CI proves—and does not prove
+
+CI uses disposable PostgreSQL containers and synthetic data. It verifies code/build/test behaviour, clean migration application, the payroll audit on a clean database, the populated-payroll fail-closed regression, and backup/PITR script behaviour in a CI fixture. It does not connect to staging or production, prove historical payroll currencies, verify target-specific backup/WAL continuity, measure production RPO/RTO, or create business approvals.
+
+**Current release posture:** persistent-environment evidence is not available through the connected repository workflow. Keep PR #58 in draft and do not apply the payroll migration or authorise production release until the completed per-environment evidence record has been reviewed and approved.
