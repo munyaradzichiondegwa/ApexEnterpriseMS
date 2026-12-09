@@ -188,7 +188,7 @@ BEGIN
         EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', r.child_table);
         EXECUTE format('DROP POLICY IF EXISTS apex_tenant_isolation ON %I', r.child_table);
         EXECUTE format(
-            'CREATE POLICY apex_tenant_isolation ON %I USING (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = "%I")) WITH CHECK (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = "%I"))',
+            'CREATE POLICY apex_tenant_isolation ON %I USING (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I)) WITH CHECK (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I))',
             r.child_table, r.parent_table, r.parent_key,
             r.parent_table, r.parent_key);
     END LOOP;
