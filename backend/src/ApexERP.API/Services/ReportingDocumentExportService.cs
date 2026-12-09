@@ -164,8 +164,9 @@ public static class ReportingDocumentExportService
         }
         if (value.Length > 0) yield return value;
     }
-    private static string Ascii(string value) => Encoding.ASCII.GetString(Encoding.ASCII.GetBytes(value));
-    private static string PdfText(string value) => Ascii(value);
+    private static byte[] Ascii(string value) => Encoding.ASCII.GetBytes(value);
+    private static string AsciiText(string value) => Encoding.ASCII.GetString(Encoding.ASCII.GetBytes(value));
+    private static string PdfText(string value) => AsciiText(value);
     private static string EscapePdf(string value) => value.Replace("\\", "\\\\").Replace("(", "\\(").Replace(")", "\\)");
     private static byte[] Combine(params byte[][] parts) { using var ms = new MemoryStream(); foreach (var part in parts) ms.Write(part); return ms.ToArray(); }
     private static void Write(Stream stream, byte[] bytes) => stream.Write(bytes, 0, bytes.Length);
