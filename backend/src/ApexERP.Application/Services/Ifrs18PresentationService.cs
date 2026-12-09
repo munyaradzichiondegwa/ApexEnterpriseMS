@@ -1,5 +1,5 @@
-using ApexERP.Domain.Common;
 using System.Text.Json;
+using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -17,8 +17,16 @@ public static class Ifrs18PresentationCategories
     { Operating, Investing, Financing, IncomeTax, DiscontinuedOperations };
 }
 
-public sealed record Ifrs18AccountMapping(Guid AccountId, string AccountCode, string AccountName,
-    string AccountType, string? Category);
+public sealed record Ifrs18AccountMapping(
+    Guid AccountId, string AccountCode, string AccountName, string AccountType,
+    Guid? MappingId, string? Category, DateTime? EffectiveFrom, DateTime? EffectiveTo,
+    string? Rationale, string? MappingStatus, Guid? PreparedBy, Guid? ApprovedBy, DateTime? ApprovedAt);
+
+public sealed record Ifrs18PresentationMappingRecord(
+    Guid Id, Guid AccountId, string Category, DateTime EffectiveFrom, DateTime? EffectiveTo,
+    string Rationale, string Status, Guid PreparedBy, DateTime PreparedAt,
+    Guid? ApprovedBy, DateTime? ApprovedAt);
+
 public sealed record Ifrs18PresentationLine(string Category, decimal Amount);
 public sealed record Ifrs18ProfitOrLossPresentation(
     Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency,
@@ -34,13 +42,14 @@ public sealed record Ifrs18ProfitOrLossPresentation(
     bool MappingComplete, string Status);
 
 /// <summary>
-/// Company-scoped account classification and category aggregation foundation for IFRS 18.
-/// It uses posted GL activity in functional currency. Unmapped accounts are surfaced and the
-/// presentation is explicitly marked incomplete; no category is inferred from account names.
+/// Company-scoped, effective-dated IFRS 18 account classification register. Classification
+/// proposals are drafts until approved by a different user. A statement only uses an approved
+/// mapping that covers its entire reporting period; no account-name inference is performed.
 /// </summary>
 public sealed class Ifrs18PresentationService
 {
-    private const string SettingsKey = "reporting.ifrs18.presentation-account-mappings.v1";
+    private const string SettingsKey = "reporting.ifrs18.presentation-account-mappings.v2";
+    private const string LegacySettingsKey = "reporting.ifrs18.presentation-account-mappings.v1";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ApexErpDbContext _db;
     private readonly AuditService _audit;
@@ -48,46 +57,88 @@ public sealed class Ifrs18PresentationService
     public Ifrs18PresentationService(ApexErpDbContext db, AuditService audit)
     { _db = db; _audit = audit; }
 
-    public async Task<IReadOnlyList<Ifrs18AccountMapping>> GetMappingsAsync(Guid companyId, CancellationToken ct = default)
+    public async Task<IReadOnlyList<Ifrs18AccountMapping>> GetMappingsAsync(
+        Guid companyId, DateTime? asOf = null, CancellationToken ct = default)
     {
         var accounts = await GetProfitAndLossAccounts(companyId, ct);
-        var saved = await ReadMappings(companyId, ct);
-        return accounts.OrderBy(a => a.Code).Select(a => new Ifrs18AccountMapping(
-            a.Id, a.Code, a.Name, a.Type.ToString(),
-            saved.TryGetValue(a.Id, out var category) ? category : null)).ToArray();
+        var records = await ReadMappings(companyId, ct);
+        var date = (asOf ?? DateTime.UtcNow).Date;
+        return accounts.OrderBy(a => a.Code).Select(account =>
+        {
+            var mapping = records.Where(x => x.AccountId == account.Id &&
+                    x.EffectiveFrom.Date <= date && (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= date))
+                .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
+            return ToAccountMapping(account, mapping);
+        }).ToArray();
     }
 
-    public async Task<IReadOnlyList<Ifrs18AccountMapping>> SaveMappingsAsync(
-        Guid companyId, Guid actorId, IReadOnlyDictionary<Guid, string> mappings, CancellationToken ct = default)
+    public async Task<IReadOnlyList<Ifrs18PresentationMappingRecord>> CreateDraftsAsync(
+        Guid companyId, Guid actorId, IReadOnlyDictionary<Guid, string> mappings,
+        DateTime effectiveFrom, DateTime? effectiveTo, string rationale, CancellationToken ct = default)
     {
-        if (companyId == Guid.Empty || actorId == Guid.Empty || mappings == null || mappings.Count == 0 || mappings.Count > 2000)
-            throw new InvalidOperationException("A company, actor and between 1 and 2,000 account mappings are required.");
+        if (companyId == Guid.Empty || actorId == Guid.Empty || mappings == null ||
+            mappings.Count == 0 || mappings.Count > 2000)
+            throw new InvalidOperationException("A company, preparer and between 1 and 2,000 account mappings are required.");
         if (mappings.Any(x => x.Key == Guid.Empty || !Ifrs18PresentationCategories.All.Contains(x.Value)))
             throw new InvalidOperationException("Every account must have a valid IFRS 18 presentation category.");
+        if (effectiveFrom == default || (effectiveTo.HasValue && effectiveTo.Value.Date < effectiveFrom.Date))
+            throw new InvalidOperationException("A valid effective-from date and optional effective-to date are required.");
+        if (string.IsNullOrWhiteSpace(rationale) || rationale.Trim().Length < 10 || rationale.Length > 2000)
+            throw new InvalidOperationException("Provide an accounting-policy rationale of 10 to 2,000 characters.");
 
         return await _db.InTransactionAsync(async token =>
         {
+            await _db.AcquireTransactionLockAsync($"ifrs18-mapping:{companyId:N}", token);
             var accounts = await GetProfitAndLossAccounts(companyId, token);
             var validIds = accounts.Select(a => a.Id).ToHashSet();
             if (mappings.Keys.Any(id => !validIds.Contains(id)))
                 throw new InvalidOperationException("Mappings may only reference income and expense accounts belonging to the selected company.");
 
-            var setting = await _db.CompanySettings.FirstOrDefaultAsync(
-                x => x.CompanyId == companyId && x.Key == SettingsKey, token);
-            var current = setting == null ? new Dictionary<Guid, string>() : Deserialize(setting.Value);
-            foreach (var mapping in mappings) current[mapping.Key] = mapping.Value;
-            var json = JsonSerializer.Serialize(current, JsonOptions);
-            if (setting == null)
-                _db.CompanySettings.Add(new CompanySetting { CompanyId = companyId, Key = SettingsKey, Value = json });
-            else setting.Value = json;
+            var records = await ReadMappings(companyId, token);
+            foreach (var item in mappings)
+            {
+                var overlaps = records.Any(existing => existing.AccountId == item.Key &&
+                    existing.Status is "Draft" or "Approved" &&
+                    DatesOverlap(effectiveFrom, effectiveTo, existing.EffectiveFrom, existing.EffectiveTo));
+                if (overlaps)
+                    throw new InvalidOperationException($"An existing draft or approved mapping overlaps the proposed effective period for account {item.Key}.");
+            }
 
-            _audit.Record(companyId, actorId, "Reporting.IFRS18.PresentationMappings.Saved", "Reporting",
-                nameof(CompanySetting), Guid.Empty, null,
-                new { UpdatedAccountCount = mappings.Count, Categories = mappings.Values.Distinct().OrderBy(x => x).ToArray() });
-            await _db.SaveChangesAsync(token);
-            return accounts.OrderBy(a => a.Code).Select(a => new Ifrs18AccountMapping(
-                a.Id, a.Code, a.Name, a.Type.ToString(),
-                current.TryGetValue(a.Id, out var category) ? category : null)).ToArray();
+            var created = mappings.Select(item => new Ifrs18PresentationMappingRecord(
+                Guid.NewGuid(), item.Key, item.Value, effectiveFrom.Date, effectiveTo?.Date,
+                rationale.Trim(), "Draft", actorId, DateTime.UtcNow, null, null)).ToArray();
+            records.AddRange(created);
+            await SaveMappings(companyId, actorId, records, "Reporting.IFRS18.PresentationMappings.DraftsCreated",
+                new { CreatedCount = created.Length, EffectiveFrom = effectiveFrom.Date, EffectiveTo = effectiveTo?.Date });
+            return created;
+        }, ct);
+    }
+
+    public async Task<Ifrs18PresentationMappingRecord> ApproveDraftAsync(
+        Guid companyId, Guid mappingId, Guid approverId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || mappingId == Guid.Empty || approverId == Guid.Empty)
+            throw new InvalidOperationException("A company, mapping and approver are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"ifrs18-mapping:{companyId:N}", token);
+            var records = await ReadMappings(companyId, token);
+            var index = records.FindIndex(x => x.Id == mappingId);
+            if (index < 0) throw new InvalidOperationException("IFRS 18 mapping draft not found in the selected company.");
+            var draft = records[index];
+            if (draft.Status != "Draft")
+                throw new InvalidOperationException("Only a draft IFRS 18 mapping can be approved.");
+            if (draft.PreparedBy == approverId)
+                throw new InvalidOperationException("The mapping preparer cannot approve their own classification.");
+            if (records.Any(x => x.Id != mappingId && x.AccountId == draft.AccountId && x.Status == "Approved" &&
+                DatesOverlap(draft.EffectiveFrom, draft.EffectiveTo, x.EffectiveFrom, x.EffectiveTo)))
+                throw new InvalidOperationException("The proposed approval overlaps another approved classification for this account.");
+
+            var approved = draft with { Status = "Approved", ApprovedBy = approverId, ApprovedAt = DateTime.UtcNow };
+            records[index] = approved;
+            await SaveMappings(companyId, approverId, records, "Reporting.IFRS18.PresentationMapping.Approved",
+                new { approved.Id, approved.AccountId, approved.Category, approved.EffectiveFrom, approved.EffectiveTo });
+            return approved;
         }, ct);
     }
 
@@ -100,7 +151,10 @@ public sealed class Ifrs18PresentationService
         var company = await _db.Companies.AsNoTracking().FirstOrDefaultAsync(x => x.Id == companyId, ct)
             ?? throw new InvalidOperationException("Company not found in the selected tenant context.");
         var accounts = await GetProfitAndLossAccounts(companyId, ct);
-        var saved = await ReadMappings(companyId, ct);
+        var records = await ReadMappings(companyId, ct);
+        var applicable = records.Where(x => x.Status == "Approved" &&
+            x.EffectiveFrom.Date <= from.Date && (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= to.Date))
+            .GroupBy(x => x.AccountId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.EffectiveFrom).First());
         var start = ReportingDates.StartInclusive(from);
         var end = ReportingDates.EndExclusive(to);
         var ids = accounts.Select(x => x.Id).ToArray();
@@ -115,16 +169,16 @@ public sealed class Ifrs18PresentationService
         var categoryTotals = Ifrs18PresentationCategories.All.ToDictionary(x => x, _ => 0m);
         foreach (var account in accounts)
         {
-            if (!saved.TryGetValue(account.Id, out var category)) continue;
+            if (!applicable.TryGetValue(account.Id, out var mapping)) continue;
             movementByAccount.TryGetValue(account.Id, out var movement);
             var debit = movement?.Debit ?? 0m;
             var credit = movement?.Credit ?? 0m;
-            var contribution = account.Type == GlAccountType.Income ? credit - debit : credit - debit;
-            categoryTotals[category] += contribution;
+            categoryTotals[mapping.Category] += credit - debit;
         }
 
-        var unmapped = accounts.Where(x => !saved.ContainsKey(x.Id)).OrderBy(x => x.Code)
-            .Select(x => new Ifrs18AccountMapping(x.Id, x.Code, x.Name, x.Type.ToString(), null)).ToArray();
+        var unmapped = accounts.Where(x => !applicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
+            .Select(x => ToAccountMapping(x, records.Where(m => m.AccountId == x.Id)
+                .OrderByDescending(m => m.EffectiveFrom).FirstOrDefault())).ToArray();
         decimal Sum(params string[] categories) => categories.Sum(x => categoryTotals[x]);
         var operating = Sum(Ifrs18PresentationCategories.Operating);
         var beforeFinancingAndTax = Sum(Ifrs18PresentationCategories.Operating, Ifrs18PresentationCategories.Investing);
@@ -137,23 +191,60 @@ public sealed class Ifrs18PresentationService
             categoryTotals.OrderBy(x => x.Key).Select(x => new Ifrs18PresentationLine(x.Key, x.Value)).ToArray(),
             operating, beforeFinancingAndTax, beforeTax, continuing, discontinued, profitOrLoss,
             accounts.Count, accounts.Count - unmapped.Length, unmapped, complete,
-            complete ? "Mapped; accounting-policy and framework validation still required" : "Incomplete; classify every income and expense account");
+            complete ? "Approved mappings cover the reporting period; accounting-policy and framework validation still required"
+                : "Incomplete; approved classifications must cover the entire reporting period for every income and expense account");
     }
 
     private async Task<List<GlAccount>> GetProfitAndLossAccounts(Guid companyId, CancellationToken ct) =>
         await _db.GlAccounts.AsNoTracking().Where(a => a.CompanyId == companyId &&
             (a.Type == GlAccountType.Income || a.Type == GlAccountType.Expense)).ToListAsync(ct);
 
-    private async Task<Dictionary<Guid, string>> ReadMappings(Guid companyId, CancellationToken ct)
+    private async Task<List<Ifrs18PresentationMappingRecord>> ReadMappings(Guid companyId, CancellationToken ct)
     {
         var setting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
             x => x.CompanyId == companyId && x.Key == SettingsKey, ct);
-        var mappings = setting == null ? new Dictionary<Guid, string>() : Deserialize(setting.Value);
-        return mappings.Where(x => Ifrs18PresentationCategories.All.Contains(x.Value))
-            .ToDictionary(x => x.Key, x => x.Value);
+        if (setting != null)
+            return JsonSerializer.Deserialize<List<Ifrs18PresentationMappingRecord>>(setting.Value, JsonOptions)
+                ?? throw new InvalidOperationException("Stored IFRS 18 mapping register is invalid.");
+
+        // Legacy unapproved values are retained as review-required records, never used by statements.
+        var legacy = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == LegacySettingsKey, ct);
+        if (legacy == null) return new List<Ifrs18PresentationMappingRecord>();
+        using var document = JsonDocument.Parse(legacy.Value);
+        if (document.RootElement.ValueKind != JsonValueKind.Object) return new List<Ifrs18PresentationMappingRecord>();
+        return document.RootElement.EnumerateObject().Select(property =>
+        {
+            if (!Guid.TryParse(property.Name, out var accountId) || !Ifrs18PresentationCategories.All.Contains(property.Value.GetString() ?? ""))
+                return null;
+            return new Ifrs18PresentationMappingRecord(Guid.Empty, accountId, property.Value.GetString()!,
+                DateTime.MinValue, null, "Legacy mapping retained for review; re-submit with rationale and independent approval.",
+                "ReviewRequired", Guid.Empty, DateTime.MinValue, null, null);
+        }).Where(x => x != null).Cast<Ifrs18PresentationMappingRecord>().ToList();
     }
 
-    private static Dictionary<Guid, string> Deserialize(string value) =>
-        JsonSerializer.Deserialize<Dictionary<Guid, string>>(value, JsonOptions)
-        ?? throw new InvalidOperationException("Stored IFRS 18 account mappings are invalid.");
+    private async Task SaveMappings(Guid companyId, Guid actorId,
+        IReadOnlyList<Ifrs18PresentationMappingRecord> records, string eventName, object details)
+    {
+        var setting = await _db.CompanySettings.FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == SettingsKey);
+        var json = JsonSerializer.Serialize(records, JsonOptions);
+        if (setting == null)
+            _db.CompanySettings.Add(new CompanySetting { CompanyId = companyId, Key = SettingsKey, Value = json });
+        else setting.Value = json;
+        _audit.Record(companyId, actorId, eventName, "Reporting", nameof(CompanySetting), Guid.Empty, null, details);
+        await _db.SaveChangesAsync();
+    }
+
+    private static Ifrs18AccountMapping ToAccountMapping(GlAccount account, Ifrs18PresentationMappingRecord? mapping) =>
+        new(account.Id, account.Code, account.Name, account.Type.ToString(),
+            mapping?.Id == Guid.Empty ? null : mapping?.Id, mapping?.Category,
+            mapping?.EffectiveFrom == DateTime.MinValue ? null : mapping?.EffectiveFrom,
+            mapping?.EffectiveTo, mapping?.Rationale, mapping?.Status,
+            mapping?.PreparedBy == Guid.Empty ? null : mapping?.PreparedBy,
+            mapping?.ApprovedBy, mapping?.ApprovedAt);
+
+    private static bool DatesOverlap(DateTime aStart, DateTime? aEnd, DateTime bStart, DateTime? bEnd) =>
+        (!aEnd.HasValue || bStart.Date <= aEnd.Value.Date) &&
+        (!bEnd.HasValue || aStart.Date <= bEnd.Value.Date);
 }
