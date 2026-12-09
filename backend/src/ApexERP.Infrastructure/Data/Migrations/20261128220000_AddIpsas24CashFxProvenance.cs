@@ -71,28 +71,29 @@ public sealed class AddIpsas24CashFxProvenance : Migration
             nullable: true);
 
         // Existing certified actuals are immutable at runtime. This one-time provenance
-        // backfill bypasses only the table's known immutability trigger. The exception handler
-        // restores that trigger even when this migration is executed without an outer transaction.
+        // backfill bypasses only the table's known immutability trigger. The entire operation
+        // is one atomic DO statement, so an error rolls back the trigger DDL even without an
+        // outer migration transaction. The nested exception block also rolls back the UPDATE.
         migrationBuilder.Sql("""
-            ALTER TABLE "PublicSectorBudgetExecutionActuals"
-                DISABLE TRIGGER trg_budget_execution_actual_immutable;
-
             DO $migration$
             BEGIN
-                UPDATE "PublicSectorBudgetExecutionActuals"
-                SET "SourceAmount" = "Amount",
-                    "ExchangeRateDate" = "SourceDate",
-                    "ExchangeRateSource" = 'IDENTITY',
-                    "ExchangeRateSourceReference" = 'Historical same-currency capture';
-            EXCEPTION WHEN OTHERS THEN
+                ALTER TABLE "PublicSectorBudgetExecutionActuals"
+                    DISABLE TRIGGER trg_budget_execution_actual_immutable;
+
+                BEGIN
+                    UPDATE "PublicSectorBudgetExecutionActuals"
+                    SET "SourceAmount" = "Amount",
+                        "ExchangeRateDate" = "SourceDate",
+                        "ExchangeRateSource" = 'IDENTITY',
+                        "ExchangeRateSourceReference" = 'Historical same-currency capture';
+                EXCEPTION WHEN OTHERS THEN
+                    RAISE;
+                END;
+
                 ALTER TABLE "PublicSectorBudgetExecutionActuals"
                     ENABLE TRIGGER trg_budget_execution_actual_immutable;
-                RAISE;
             END
             $migration$;
-
-            ALTER TABLE "PublicSectorBudgetExecutionActuals"
-                ENABLE TRIGGER trg_budget_execution_actual_immutable;
             """);
 
         migrationBuilder.AlterColumn<decimal>(
