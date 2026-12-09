@@ -283,3 +283,15 @@ The Reporting & BI workspace now exposes this forecast as a dedicated tab with w
 ### Cross-framework accounting-policy note correction
 
 The generated accounting-policies note previously hard-coded revenue, inventory, IAS 16 PPE and FX treatment while also allowing the company to be configured for cash accounting. Those assertions were not safe to reuse across IFRS, IFRS for SMEs, US GAAP and IPSAS. The note now states only the configured accounting basis and functional currency, makes policy choices subject to the effective approved framework, and explicitly records that generated schedules do not certify compliance. Management must complete and approve material policy, judgement, estimate, restriction, commitment, contingency and subsequent-event disclosures. This is a correctness guard, not a replacement for the missing framework-specific accounting engines and note matrices.
+
+
+### Document export implementation — 9 December 2026
+
+The Reporting API now provides two additional company-scoped, permission-protected full statement pack endpoints:
+
+- `GET /api/v1/reports/full-statement-pack.pdf?from=YYYY-MM-DD&to=YYYY-MM-DD` returns a generated PDF document.
+- `GET /api/v1/reports/full-statement-pack.xlsx?from=YYYY-MM-DD&to=YYYY-MM-DD` returns a genuine Office Open XML workbook with separate worksheets for financial position, profit or loss, changes in equity, cash flows, notes and report metadata.
+
+Both endpoints reuse the existing statement-pack services and reporting context for the requested period; they do not calculate a second set of accounting figures. The date-range validation and `reports.financial.read` permission apply to both exports. The UI exposes these full-pack downloads alongside the existing selected-tab CSV export. Regression tests verify the XLSX ZIP/package structure and multiple worksheets, the PDF header/trailer and nested data flattening.
+
+**Boundary:** this closes the document-format export foundation only. It does not supply framework-specific statutory templates, PAAB mappings, full legal disclosure matrices, filing validation, electronic signatures or independent accounting certification. The existing report schedules and their reconciliation limitations remain applicable to every output format.
