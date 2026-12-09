@@ -243,3 +243,6 @@ The official PAAB Gazette instrument is broader than an accounting-framework sel
 The instrument also gives PAAB power to adopt, adapt or revise standards by Gazette notice and states that a conflicting local PAAB pronouncement takes precedence to the extent of the inconsistency. The product therefore needs a **separate local adoption/endorsement register and precedence mechanism**. Do not treat an IFRS/IPSAS standard-set edition as automatically effective in Zimbabwe merely because the international board has issued it.
 
 The current framework-profile register is for the accounting basis selected for financial statements. ISSB sustainability disclosures, ISA/ISQM assurance obligations, IESBA ethics and IAESB education standards are related compliance domains and must be represented in their own control/disclosure registers rather than mislabelled as accounting bases.
+
+
+The framework profile register now has an application screen at `/reports/frameworks`, linked from Reporting & BI. Authorised users can create a versioned draft with standard/source JSON references, list profiles, and submit them for review, approval and publication. The UI displays lifecycle, effective dates, coverage, licensing and the non-certification boundary.
