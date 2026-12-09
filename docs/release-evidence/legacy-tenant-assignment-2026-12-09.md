@@ -51,3 +51,14 @@ No production schema or data mutation was made as part of this rehearsal. The ma
 After migration, verify each existing administrator can sign in using their existing login details, and verify the issued JWT contains that company's tenant ID and company ID. Do not request, disclose, reset, or replace user passwords to perform this check. Verify the scheduled-job runner discovers only companies belonging to active tenants and that Render logs no longer contain SQLSTATE 42P01 for `CustomerOrganisations`.
 
 Do not enable PostgreSQL RLS or make `Companies.TenantId` non-nullable as part of this assignment step. Those changes require separate full-schema drift review, runtime-role validation, and release approval.
+
+
+## Production execution — 9 December 2026
+
+The tenant foundation, enterprise platform schema, and approved legacy provisioning migrations were applied to the Neon production branch after a separate production snapshot restore rehearsal and isolated migration rehearsal. Production postflight checks confirmed four distinct active tenants, four valid company foreign keys, four active default memberships, four active standard 30-day TRIAL subscriptions, four onboarding rows, and an exact match of the pre/post account-state fingerprint. Existing company names and parent-company metadata were preserved. No existing user credential, role, MFA, lockout, password-change, or refresh-token data was changed.
+
+The migration history now includes the tenant foundation, enterprise platform foundation, and approved legacy provisioning migration. The subsequent migration backlog remains unapplied. RLS remains disabled and unchanged. The manual snapshot was restored to a separate branch before production mutation; this proves snapshot-to-branch restore only, not WAL/PITR continuity or a measured production RPO/RTO.
+
+CI workflow [#48296127699](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48296127699) passed all three jobs; 538 backend/PostgreSQL tests passed with zero failures or skips. Frontend and migration/hardening/recovery-fixture jobs passed. Actual administrator password sign-in and authenticated application request checks remain to be completed after Render's health-check configuration is approved and the running service has been revalidated.
+
+Render Blueprint plan [ApexERP production service configuration](https://dashboard.render.com/blueprint/exs-dcck638ae00c73a0jii0/sync/exe-dcck63gae00c73a0jjg0) proposes only setting the existing web service health-check path to `/health/ready`. The plan is not yet approved or applied. No Render secrets or environment-variable values were read or changed.
