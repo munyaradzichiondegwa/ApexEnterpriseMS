@@ -52,6 +52,29 @@ namespace ApexERP.Tests
         }
     }
 
+    public class ReportingExportPermissionTests
+    {
+        [Theory]
+        [InlineData("ExportFullStatementPackXlsx")]
+        [InlineData("ExportFullStatementPackPdf")]
+        public void Statement_pack_exports_require_the_dedicated_export_permission(string actionName)
+        {
+            var method = typeof(ReportingController).GetMethod(actionName);
+            Assert.NotNull(method);
+            var permission = method!.GetCustomAttribute<HasPermissionAttribute>();
+            Assert.NotNull(permission);
+            Assert.Equal(Permissions.ReportsExport, permission!.Permission);
+        }
+
+        [Fact]
+        public void Export_permission_is_registered_as_a_known_role_permission()
+        {
+            Assert.Contains(Permissions.ReportsExport, Permissions.Catalogue);
+            Assert.True(Permissions.IsKnown(Permissions.ReportsExport));
+            Assert.False(Permissions.IsKnown("reports.export_typo"));
+        }
+    }
+
     public class PolicyProviderTests
     {
         private static PermissionPolicyProvider Provider() => new(Options.Create(new AuthorizationOptions()));
