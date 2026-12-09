@@ -66,8 +66,10 @@ public sealed class ReportingFrameworkProfileService
              framework == "UK_GAAP_FRS102" || framework == "IPSAS_ACCRUAL") &&
             !string.Equals(accountingBasis, "Accrual", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("This reporting framework profile requires the Accrual accounting basis.");
-        if (!new[] { "baseline-only", "partial", "complete" }.Contains(coverageStatus, StringComparer.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Coverage status must be baseline-only, partial or complete.");
+        if (string.Equals(coverageStatus, "complete", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Framework coverage cannot be self-declared complete. Complete status requires an independently validated standards-to-requirements assessment and recorded acceptance evidence; profile metadata alone is not an accounting engine.");
+        if (!new[] { "baseline-only", "partial" }.Contains(coverageStatus, StringComparer.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Coverage status must be baseline-only or partial until independent completeness validation is recorded.");
         if (!new[] { "not-assessed", "pending", "licensed", "not-required" }.Contains(licensingStatus, StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("Licensing status must be not-assessed, pending, licensed or not-required.");
         ValidateStandards(standards);
