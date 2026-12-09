@@ -41,10 +41,18 @@ namespace ApexERP.API.Controllers
         /// </summary>
         [HttpGet("context")]
         [HasPermission(Permissions.ReportsFinancialRead)]
-        public async Task<IActionResult> GetReportingContext(CancellationToken ct)
+        public async Task<IActionResult> GetReportingContext([FromQuery] DateTime? asOf, CancellationToken ct) =>
+            Ok(await BuildReportingContextAsync(asOf?.Date ?? DateTime.UtcNow.Date, ct));
+
+        /// <summary>
+        /// Resolves the accounting framework and its effective standards at the report's
+        /// reporting date. This is deliberately period-end based: a 2026 comparative must not
+        /// inherit a 2027 standard merely because the report is generated in 2027.
+        /// </summary>
+        private async Task<object> BuildReportingContextAsync(DateTime asOfDate, CancellationToken ct)
         {
             var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == CompanyId, ct);
-            if (company == null) return NotFound(new { error = "The selected reporting company was not found in the current tenant." });
+            if (company == null) throw new InvalidOperationException("The selected reporting company was not found in the current tenant.");
 
             var jurisdiction = company.TenantId.HasValue
                 ? await _db.TenantJurisdictions
@@ -64,7 +72,7 @@ namespace ApexERP.API.Controllers
                 try
                 {
                     effectiveFrameworkProfile = await _frameworkProfiles.GetEffectiveAsync(company.Id,
-                        jurisdiction.CountryCode, jurisdiction.ReportingFramework, DateTime.UtcNow, ct);
+                        jurisdiction.CountryCode, jurisdiction.ReportingFramework, asOfDate, ct);
                     if (effectiveFrameworkProfile != null) frameworkProfileResolutionStatus = "Effective profile found";
                 }
                 catch (InvalidOperationException)
@@ -73,11 +81,18 @@ namespace ApexERP.API.Controllers
                 }
             }
 
-            return Ok(new
+            var effectiveStandards = effectiveFrameworkProfile?.Standards
+                .Where(x => x.EffectiveFrom.Date <= asOfDate.Date &&
+                    (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= asOfDate.Date))
+                .OrderBy(x => x.Code)
+                .ToArray() ?? Array.Empty<ReportingFrameworkStandardReference>();
+
+            return new
             {
                 companyId = company.Id,
                 companyName = company.Name,
                 tenantId = company.TenantId,
+                reportingDate = asOfDate.Date,
                 jurisdictionCode = jurisdiction?.CountryCode,
                 reportingFramework = string.IsNullOrWhiteSpace(jurisdiction?.ReportingFramework)
                     ? "Not configured"
@@ -88,6 +103,7 @@ namespace ApexERP.API.Controllers
                 standardSetEdition = effectiveFrameworkProfile?.StandardSetEdition ?? "Not versioned",
                 frameworkCoverageStatus = effectiveFrameworkProfile?.CoverageStatus ?? "not-versioned",
                 frameworkLicensingStatus = effectiveFrameworkProfile?.LicensingStatus ?? "not-assessed",
+                effectiveStandards,
                 frameworkComplianceStatus = "Not certified",
                 functionalCurrency = company.FunctionalCurrency,
                 baseCurrency = company.BaseCurrency,
@@ -96,7 +112,7 @@ namespace ApexERP.API.Controllers
                 isPublicSectorEntity = company.IsPublicSectorEntity,
                 isNgoEntity = company.IsNgoEntity,
                 generatedAtUtc = DateTime.UtcNow
-            });
+            };
         }
 
         /// <summary>Company-scoped operational KPIs across inventory, assets, procurement, payroll, grants, projects, manufacturing and treasury.</summary>
@@ -211,11 +227,13 @@ namespace ApexERP.API.Controllers
             if (!IsValidPeriod(from, to))
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             var pack = await BuildStatementPackAsync(from, to, ct);
+            var reportingContext = await BuildReportingContextAsync(to.Date, ct);
             return Ok(new
             {
                 periodStart = from.Date,
                 periodEnd = to.Date,
                 generatedAtUtc = DateTime.UtcNow,
+                reportingContext,
                 balanceSheet = pack.BalanceSheet,
                 incomeStatement = pack.IncomeStatement,
                 statementOfChangesInEquity = pack.StatementOfChangesInEquity,
@@ -240,11 +258,15 @@ namespace ApexERP.API.Controllers
 
             var current = await BuildStatementPackAsync(from, to, ct);
             var comparative = await BuildStatementPackAsync(compareFrom, compareTo, ct);
+            var currentReportingContext = await BuildReportingContextAsync(to.Date, ct);
+            var comparativeReportingContext = await BuildReportingContextAsync(compareTo.Date, ct);
             return Ok(new
             {
                 generatedAtUtc = DateTime.UtcNow,
                 currentPeriod = new { from = from.Date, to = to.Date },
                 comparativePeriod = new { from = compareFrom.Date, to = compareTo.Date },
+                currentReportingContext,
+                comparativeReportingContext,
                 current,
                 comparative
             });
