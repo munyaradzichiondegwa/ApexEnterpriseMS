@@ -15,6 +15,10 @@ public sealed class OperationalReportingServiceIntegrationTests
         var companyId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
         var cogsAccountId = Guid.NewGuid();
+        var usdBankGlId = Guid.NewGuid();
+        var eurBankGlId = Guid.NewGuid();
+        var usdBankId = Guid.NewGuid();
+        var eurBankId = Guid.NewGuid();
         var avcoItemId = Guid.NewGuid();
         var fifoItemId = Guid.NewGuid();
         var vendorId = Guid.NewGuid();
@@ -30,7 +34,9 @@ public sealed class OperationalReportingServiceIntegrationTests
             });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset },
-                new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of Sales", Type = GlAccountType.Expense });
+                new GlAccount { Id = cogsAccountId, CompanyId = companyId, Code = "5100", Name = "Cost of Sales", Type = GlAccountType.Expense },
+                new GlAccount { Id = usdBankGlId, CompanyId = companyId, Code = "1010", Name = "USD Bank", Type = GlAccountType.Asset, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
+                new GlAccount { Id = eurBankGlId, CompanyId = companyId, Code = "1020", Name = "EUR Bank", Type = GlAccountType.Asset, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents });
             seed.InventoryItems.AddRange(
                 new InventoryItem
                 {
@@ -47,6 +53,12 @@ public sealed class OperationalReportingServiceIntegrationTests
                     ReorderLevel = 2m, IsActive = true
                 });
             seed.Vendors.Add(new Vendor { Id = vendorId, CompanyId = companyId, Code = "V-001", Name = "Test Supplier", Currency = "USD" });
+            seed.BankAccounts.AddRange(
+                new BankAccount { Id = usdBankId, CompanyId = companyId, Name = "USD Bank", AccountNo = "USD-001", BankName = "Test Bank", Currency = "USD", GlAccountId = usdBankGlId },
+                new BankAccount { Id = eurBankId, CompanyId = companyId, Name = "EUR Bank", AccountNo = "EUR-001", BankName = "Test Bank", Currency = "EUR", GlAccountId = eurBankGlId });
+            seed.BankReconciliations.AddRange(
+                new BankReconciliation { CompanyId = companyId, BankAccountId = usdBankId, StatementDate = new DateTime(2026, 3, 31), Difference = 10m, Status = "Draft" },
+                new BankReconciliation { CompanyId = companyId, BankAccountId = eurBankId, StatementDate = new DateTime(2026, 3, 31), Difference = -5m, Status = "Draft" });
 
             seed.PurchaseOrders.AddRange(
                 new PurchaseOrder
@@ -92,6 +104,9 @@ public sealed class OperationalReportingServiceIntegrationTests
         Assert.Equal(60m, result.ApprovedProcurementCommitments.Single(x => x.Currency == "USD").ApprovedCommitments);
         Assert.Equal(100m, result.ApprovedProcurementCommitments.Single(x => x.Currency == "EUR").ApprovedCommitments);
         Assert.Equal(25m, result.ApprovedProcurementCommitments.Single(x => x.Currency == "UNRECONCILED").ApprovedCommitments);
+        Assert.Equal(2, result.BankAccountsAwaitingCertification);
+        Assert.Equal(10m, result.LatestBankReconciliationDifferencesByCurrency.Single(x => x.Currency == "USD").Amount);
+        Assert.Equal(-5m, result.LatestBankReconciliationDifferencesByCurrency.Single(x => x.Currency == "EUR").Amount);
 
         var coverage = await service.GetDataCoverageAsync(companyId);
         var inventoryCoverage = coverage.Single(x => x.Module == "Inventory" && x.Source == "Inventory items");
