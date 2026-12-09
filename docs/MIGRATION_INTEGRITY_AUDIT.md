@@ -1,0 +1,56 @@
+# Migration integrity and tenant-filter audit
+
+**Audit baseline:** `main` commit `bb6de3db12a4b91c48e1d3e5089df4df360926ff`  
+**Scope:** EF Core migration review, PostgreSQL trigger handling, payroll currency defaults, and the JournalEntry/JournalLine query-filter relationship.
+
+## Findings and disposition
+
+### IPSAS 24 budget actuals FX provenance backfill
+
+The FX provenance migration backfills `SourceAmount`, `ExchangeRateDate`, `ExchangeRateSource`, and `ExchangeRateSourceReference` on existing `PublicSectorBudgetExecutionActuals` rows. That table has an immutability trigger named `trg_budget_execution_actual_immutable`.
+
+The migration now disables only that named trigger, performs the backfill, and re-enables the same trigger inside one PostgreSQL `DO` statement. A nested PL/pgSQL exception block makes the update atomic; if it fails, the exception propagates and the enclosing `DO` statement rolls back its trigger DDL as well. This avoids disabling unrelated user triggers and avoids leaving the immutability guard disabled when the statement is run without an outer migration transaction.
+
+The migration still requires generated-SQL review and a PostgreSQL migration test on the proposed branch. No production or existing local database migration was applied as part of this source change.
+
+### Payroll currency default and follow-up migration
+
+`20261127220000_AddPayrollRunCurrency` adds `PayrollRuns.Currency` as non-nullable with a `USD` default. On a database containing historical payroll rows, PostgreSQL assigns that default to existing rows. This is a business-data assumption and must not be treated as proof that historical payroll was denominated in USD.
+
+The local development database was checked read-only: `PayrollRuns` exists and contains **0 rows**. Therefore, this local database has no existing payroll records to mislabel through that default. This result says nothing about staging or production; those environments require their own read-only row-count and currency/schema checks before applying the migration.
+
+`20261127260000_RequirePayrollRunCurrency` appears redundant in a fresh migration sequence after the preceding migration has already created a non-null text column with the same default. Its migration ID is deliberately retained pending comparison of applied migration history and actual column definitions in every persistent environment. Do not delete or rename it based only on a fresh-database script.
+
+### Duplicate migration timestamps
+
+The audit identified multiple migrations sharing timestamp prefixes. Their complete migration IDs remain distinct. EF Core orders complete IDs, so duplicate timestamp prefixes alone do not prove a collision. Existing migration IDs are retained to avoid breaking environments that may already have recorded them.
+
+### JournalEntry / JournalLine query filters
+
+`JournalEntry` is company-filtered through `ApplyTenantFilter<JournalEntry>`. `JournalLine` is not independently tenant-owned; it has a required `JournalEntryId` relationship. The model now applies a fail-closed company query filter to JournalLine through its required JournalEntry navigation. This aligns child visibility with parent visibility while preserving the required financial relationship.
+
+A PostgreSQL integration regression test has been added to verify that:
+- a context with no company sees no journal lines or entries;
+- company A sees only its journal lines and headers;
+- company B sees only its journal lines and headers; and
+- eager-loading either company's journal entries does not expose the other company's lines.
+
+The regression test and full migration chain must pass CI before this correction is considered verified.
+
+## Deployment controls
+
+- Do not apply pending migrations to a persistent database until the generated SQL has been reviewed and an appropriate backup/recovery path has been verified.
+- Do not infer staging or production payroll contents from the local zero-row result.
+- Do not edit, delete, or rename an existing migration ID without checking all environment migration histories and schema states.
+- Do not treat CI migration tests as production backup, restore, or deployment acceptance evidence.
+
+## Current status
+
+| Item | Status |
+|---|---|
+| Local PayrollRuns row count | Verified: 0 |
+| FX trigger bypass narrowed to the named trigger | Implemented on this branch; test pending |
+| JournalLine company filter | Implemented on this branch; PostgreSQL regression test added |
+| Payroll migration history across environments | Outstanding |
+| Generated SQL and complete migration-chain CI | Outstanding |
+| Persistent database migration | Not performed |
