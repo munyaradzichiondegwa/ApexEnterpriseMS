@@ -6,7 +6,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import { downloadCsv } from "@/lib/exports";
 
-type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations";
+type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage";
 type DateRange = { from: string; to: string };
 const dateRangeKey = (value: DateRange) => `${value.from}|${value.to}`;
 
@@ -19,6 +19,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "tb", label: "Trial Balance" },
   { key: "comparative", label: "Comparative Pack" },
   { key: "operations", label: "Operational Analytics" },
+  { key: "coverage", label: "Data Coverage" },
 ];
 
 export default function ReportsPage() {
@@ -32,6 +33,7 @@ export default function ReportsPage() {
   const [reportContext, setReportContext] = useState<any>(null);
   const [comparative, setComparative] = useState<any>(null);
   const [operational, setOperational] = useState<any>(null);
+  const [dataCoverage, setDataCoverage] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +74,7 @@ export default function ReportsPage() {
     setNotes(null);
     setComparative(null);
     setOperational(null);
+    setDataCoverage([]);
     setLoadedKey(null);
     setError(null);
   }
@@ -133,6 +136,11 @@ export default function ReportsPage() {
       notes.relatedPartyTransactions.forEach((line: any) => rows.push({ section: "Related Party Transactions", name: line.counterpartyCompanyName, amount: line.amount, details: `Direction ${line.direction}; status ${line.status}` }));
       notes.segmentReporting.forEach((line: any) => rows.push({ section: "Segment Reporting", name: line.segmentName, amount: line.result, details: `Revenue ${line.revenue}; expense ${line.expense}` }));
       notes.otherDisclosures.forEach((line: any) => rows.push({ section: "Other Disclosures", name: line.noteTitle, details: line.noteBody }));
+    } else if (tab === "coverage" && dataCoverage.length > 0) {
+      dataCoverage.forEach((item: any) => rows.push({
+        section: item.module, name: item.source, amount: item.recordCount,
+        details: `${item.availabilityStatus}; ${item.reconciliationStatus}`
+      }));
     } else if (tab === "operations" && operational) {
       [
         ["Active inventory items", operational.activeInventoryItems],
@@ -196,7 +204,7 @@ export default function ReportsPage() {
     (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
     (tab === "bs" && !!balanceSheet) || (tab === "equity" && !!equity) ||
     (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes) ||
-    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational)
+    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0)
   );
 
   async function selectTab(t: Tab) {
@@ -212,6 +220,7 @@ export default function ReportsPage() {
     if (t === "notes") setNotes(null);
     if (t === "comparative") setComparative(null);
     if (t === "operations") setOperational(null);
+    if (t === "coverage") setDataCoverage([]);
     try {
       if (t === "tb") setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data);
       if (t === "is") setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data);
@@ -224,6 +233,9 @@ export default function ReportsPage() {
       }
       if (t === "operations") {
         setOperational((await api.get("/reports/operational-summary")).data);
+      }
+      if (t === "coverage") {
+        setDataCoverage((await api.get("/reports/data-coverage")).data);
       }
       setLoadedKey(t === "comparative" ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}` : dateRangeKey(range));
     } catch (e) {
@@ -269,6 +281,28 @@ export default function ReportsPage() {
       </div>
 
 
+
+
+      {tab === "coverage" && dataCoverage.length > 0 && (
+        <div className="card overflow-x-auto">
+          <h2 className="font-semibold mb-2">ERP reporting data-source coverage</h2>
+          <p className="text-xs text-slate-500 mb-4">This inventory shows whether each major module contains records and identifies the reconciliation bridge that must be checked. "Records present" does not mean complete, reconciled or compliant.</p>
+          <table className="table-base">
+            <thead><tr><th>Module</th><th>Source</th><th className="text-right">Records</th><th>Availability</th><th>Reconciliation / control required</th></tr></thead>
+            <tbody>
+              {dataCoverage.map((item: any, i: number) => (
+                <tr key={i}>
+                  <td className="font-medium">{item.module}</td>
+                  <td>{item.source}</td>
+                  <td className="text-right tabular-nums">{item.recordCount}</td>
+                  <td><span className={item.recordCount === 0 ? "text-amber-700" : "text-emerald-700"}>{item.availabilityStatus}</span></td>
+                  <td className="text-xs">{item.reconciliationStatus}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {tab === "operations" && operational && (
         <div className="space-y-5">
