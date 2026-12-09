@@ -31,12 +31,6 @@ public sealed record ReportingFrameworkProfileDocument(
 public sealed class ReportingFrameworkProfileService
 {
     private const string KeyPrefix = "reporting.framework:";
-    private static readonly HashSet<string> FrameworkCodes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "IFRS", "IFRS_FOR_SME", "US_GAAP", "IPSAS", "IPSAS_ACCRUAL", "IPSAS_CASH",
-        "UK_GAAP_FRS102", "LOCAL_GAAP"
-    };
-
     private readonly ApexErpDbContext _db;
     private readonly AuditService _audit;
 
@@ -272,7 +266,8 @@ public sealed class ReportingFrameworkProfileService
         if (code == "IFRS_FOR_SMES") code = "IFRS_FOR_SME";
         if (code == "UK_GAAP_FRS_102") code = "UK_GAAP_FRS102";
         if (code == "IFRS_FULL") code = "IFRS";
-        if (!FrameworkCodes.Contains(code)) throw new InvalidOperationException($"Unsupported framework code '{code}'. Register the framework and its authoritative sources before use.");
+        if (!Regex.IsMatch(code, "^[A-Z][A-Z0-9_]{1,31}$"))
+            throw new InvalidOperationException("Framework code must contain 2–32 uppercase letters, numbers or underscores.");
         return code;
     }
 
