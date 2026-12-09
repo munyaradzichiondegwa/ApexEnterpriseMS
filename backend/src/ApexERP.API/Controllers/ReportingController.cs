@@ -168,7 +168,17 @@ namespace ApexERP.API.Controllers
             if (!IsValidPeriod(from, to))
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             var pack = await BuildStatementPackAsync(from, to, ct);
-            return Ok(new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, pack });
+            return Ok(new
+            {
+                periodStart = from.Date,
+                periodEnd = to.Date,
+                generatedAtUtc = DateTime.UtcNow,
+                balanceSheet = pack.BalanceSheet,
+                incomeStatement = pack.IncomeStatement,
+                statementOfChangesInEquity = pack.StatementOfChangesInEquity,
+                cashFlowStatement = pack.CashFlowStatement,
+                notes = pack.Notes
+            });
         }
 
         /// <summary>
@@ -197,15 +207,22 @@ namespace ApexERP.API.Controllers
             });
         }
 
-        private async Task<object> BuildStatementPackAsync(DateTime from, DateTime to, CancellationToken ct)
+        private async Task<StatementPack> BuildStatementPackAsync(DateTime from, DateTime to, CancellationToken ct)
         {
             var balanceSheet = await _reports.GetBalanceSheetAsync(CompanyId, to, ct);
             var incomeStatement = await _reports.GetIncomeStatementAsync(CompanyId, from, to, ct);
             var equity = await _equity.GetStatementAsync(CompanyId, from, to, ct);
             var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct);
             var notes = await _notes.GetNotesAsync(CompanyId, from, to, ct);
-            return new { balanceSheet, incomeStatement, statementOfChangesInEquity = equity, cashFlowStatement = cashFlow, notes };
+            return new StatementPack(balanceSheet, incomeStatement, equity, cashFlow, notes);
         }
+
+        private sealed record StatementPack(
+            ReportingService.BalanceSheetResult BalanceSheet,
+            ReportingService.IncomeStatementResult IncomeStatement,
+            StatementOfChangesInEquityResult StatementOfChangesInEquity,
+            CashFlowStatementResult CashFlowStatement,
+            NotesToFinancialStatementsResult Notes);
 
         private static bool IsValidPeriod(DateTime from, DateTime to) =>
             from != default && to != default && from.Date <= to.Date &&
