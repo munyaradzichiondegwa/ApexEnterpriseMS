@@ -18,6 +18,7 @@ public sealed class CashFlowStatementIntegrationTests
         var ppeId = Guid.NewGuid();
         var ppePayableId = Guid.NewGuid();
         var equityId = Guid.NewGuid();
+        var fxIncomeId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -41,7 +42,8 @@ public sealed class CashFlowStatementIntegrationTests
                 new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Bank", Type = GlAccountType.Asset, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
                 new GlAccount { Id = ppeId, CompanyId = companyId, Code = "1600", Name = "Property, plant and equipment", Type = GlAccountType.Asset, CashFlowCategory = CashFlowCategory.Investing },
                 new GlAccount { Id = ppePayableId, CompanyId = companyId, Code = "2105", Name = "Capital asset payable", Type = GlAccountType.Liability, CashFlowCategory = CashFlowCategory.Investing },
-                new GlAccount { Id = equityId, CompanyId = companyId, Code = "3000", Name = "Opening equity", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.Financing });
+                new GlAccount { Id = equityId, CompanyId = companyId, Code = "3000", Name = "Opening equity", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.Financing },
+                new GlAccount { Id = fxIncomeId, CompanyId = companyId, Code = "4900", Name = "Unrealised FX gain", Type = GlAccountType.Income });
             seed.BankAccounts.Add(new BankAccount
             {
                 CompanyId = companyId,
@@ -70,14 +72,22 @@ public sealed class CashFlowStatementIntegrationTests
                 EntryDate = new DateTime(2026, 3, 18), Source = JournalSource.Manual, Status = JournalStatus.Posted,
                 Reference = "ASSET-PURCHASE-CREDIT"
             };
-            seed.JournalEntries.AddRange(opening, paidAcquisition, creditAcquisition);
+            var fxRevaluation = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "FX-001",
+                EntryDate = new DateTime(2026, 3, 25), Source = JournalSource.FxRevaluation, Status = JournalStatus.Posted,
+                Reference = "CASH-FX-REVALUATION"
+            };
+            seed.JournalEntries.AddRange(opening, paidAcquisition, creditAcquisition, fxRevaluation);
             seed.JournalLines.AddRange(
                 new JournalLine { JournalEntryId = opening.Id, GlAccountId = cashId, Debit = 1000m, BaseDebit = 1000m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = opening.Id, GlAccountId = equityId, Credit = 1000m, BaseCredit = 1000m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = paidAcquisition.Id, GlAccountId = ppeId, Debit = 400m, BaseDebit = 400m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = paidAcquisition.Id, GlAccountId = cashId, Credit = 400m, BaseCredit = 400m, Currency = "USD", ExchangeRate = 1m },
                 new JournalLine { JournalEntryId = creditAcquisition.Id, GlAccountId = ppeId, Debit = 250m, BaseDebit = 250m, Currency = "USD", ExchangeRate = 1m },
-                new JournalLine { JournalEntryId = creditAcquisition.Id, GlAccountId = ppePayableId, Credit = 250m, BaseCredit = 250m, Currency = "USD", ExchangeRate = 1m });
+                new JournalLine { JournalEntryId = creditAcquisition.Id, GlAccountId = ppePayableId, Credit = 250m, BaseCredit = 250m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = fxRevaluation.Id, GlAccountId = cashId, Debit = 50m, BaseDebit = 50m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = fxRevaluation.Id, GlAccountId = fxIncomeId, Credit = 50m, BaseCredit = 50m, Currency = "USD", ExchangeRate = 1m });
             await seed.SaveChangesAsync();
         }
 
@@ -87,7 +97,10 @@ public sealed class CashFlowStatementIntegrationTests
 
         Assert.Equal(-400m, result.NetCashFromInvesting);
         Assert.Equal(1000m, result.CashAtStart);
-        Assert.Equal(600m, result.CashAtEnd);
+        Assert.Equal(650m, result.CashAtEnd);
+        Assert.Equal(50m, result.FxEffectOnCash);
+        Assert.Equal(0m, result.NetCashFromOperating);
+        Assert.Equal(-350m, result.NetIncreaseInCash);
         Assert.Equal(0m, result.ReconciliationDifference);
         Assert.Empty(result.ClassificationExceptions);
         var nonCash = Assert.Single(result.NonCashInvestingAndFinancing);
