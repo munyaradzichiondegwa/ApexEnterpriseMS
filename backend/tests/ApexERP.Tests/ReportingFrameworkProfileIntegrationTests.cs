@@ -131,4 +131,68 @@ public sealed class ReportingFrameworkProfileIntegrationTests
             new DateTime(2026, 1, 1), null, "Accrual", "baseline-only", "not-assessed",
             standards, sources, Guid.NewGuid()));
     }
+
+    [PostgresFact]
+    public async Task Effective_standard_register_selects_IFRS_18_only_for_periods_beginning_in_2027()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var publisher = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId, tenantId: tenantId))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "IFRS 18 Effective Date Tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "IFRS 18 Effective Date Company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.TenantJurisdictions.Add(new TenantJurisdiction
+            {
+                TenantId = tenantId, CompanyId = companyId, CountryCode = "ZW",
+                FunctionalCurrency = "USD", FiscalYearStartMonth = 1,
+                ReportingFramework = "IFRS", IsPrimary = true, ConfigurationStatus = "PendingReview"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ReportingFrameworkProfileService(ctx, new AuditService(ctx));
+        var standards = new List<ReportingFrameworkStandardReference>
+        {
+            new("IAS 1", "Presentation of Financial Statements", null,
+                new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+                "https://www.ifrs.org/issued-standards/list-of-standards/ias-1-presentation-of-financial-statements/"),
+            new("IFRS 18", "Presentation and Disclosure in Financial Statements", new DateTime(2024, 4, 9),
+                new DateTime(2027, 1, 1), null,
+                "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-18-presentation-and-disclosure-in-financial-statements/")
+        };
+        var sources = new List<ReportingFrameworkSource>
+        {
+            new("IFRS Foundation", "Issued IFRS Accounting Standards",
+                "https://www.ifrs.org/issued-standards/", null, new DateTime(2026, 1, 1))
+        };
+
+        await service.CreateDraftAsync(companyId, "IFRS", "IFRS Accounting Standards", "ZW",
+            1, "2026 issued standards with 2027 effective-date watchlist", new DateTime(2026, 1, 1), null,
+            "Accrual", "partial", "pending", standards, sources, preparer);
+        await service.ReviewAsync(companyId, "ZW", "IFRS", 1, reviewer);
+        await service.ApproveAsync(companyId, "ZW", "IFRS", 1, approver);
+        await service.PublishAsync(companyId, "ZW", "IFRS", 1, publisher);
+
+        var standardsFor2026 = await service.GetEffectiveStandardsAsync(
+            companyId, "ZW", "IFRS", new DateTime(2026, 12, 31));
+        var standardsFor2027 = await service.GetEffectiveStandardsAsync(
+            companyId, "ZW", "IFRS", new DateTime(2027, 1, 1));
+
+        Assert.Contains(standardsFor2026, x => x.Code == "IAS 1");
+        Assert.DoesNotContain(standardsFor2026, x => x.Code == "IFRS 18");
+        Assert.Contains(standardsFor2027, x => x.Code == "IFRS 18");
+        Assert.DoesNotContain(standardsFor2027, x => x.Code == "IAS 1");
+    }
+
 }
