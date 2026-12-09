@@ -290,7 +290,10 @@ public sealed class OperationalReportingService
             _db.Grants.CountAsync(x => x.CompanyId == companyId, ct),
             "Reconcile donor restrictions, award balances, eligible expenditure and grant liabilities.");
         await Add("Grants & NGOs", "Grant budget lines",
-            _db.GrantBudgetLines.CountAsync(x => x.CompanyId == companyId, ct),
+            (from line in _db.GrantBudgetLines
+             join grant in _db.Grants on line.GrantId equals grant.Id
+             where grant.CompanyId == companyId
+             select line.Id).CountAsync(ct),
             "Compare approved grant budgets with posted eligible expenditure and commitments.");
         await Add("Grants & NGOs", "Grant closeout checklists",
             _db.GrantCloseoutChecklists.CountAsync(x => x.CompanyId == companyId, ct),
@@ -320,7 +323,10 @@ public sealed class OperationalReportingService
             _db.RevenueContracts.CountAsync(x => x.CompanyId == companyId, ct),
             "Review performance obligations, contract assets/liabilities and IFRS 15/ASC 606 policy.");
         await Add("Revenue Recognition", "Performance obligations",
-            _db.PerformanceObligations.CountAsync(x => x.CompanyId == companyId, ct),
+            (from obligation in _db.PerformanceObligations
+             join contract in _db.RevenueContracts on obligation.RevenueContractId equals contract.Id
+             where contract.CompanyId == companyId
+             select obligation.Id).CountAsync(ct),
             "Reconcile satisfaction schedules and recognised revenue to GL.");
 
         await Add("Impairment & Credit Risk", "Impairment assessments",
