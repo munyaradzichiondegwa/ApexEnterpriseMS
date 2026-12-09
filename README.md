@@ -799,3 +799,35 @@ Render application logs showed PostgreSQL SQLSTATE 42703 for `GlAccounts.IsMonet
 The exact additive migration operation was applied to Neon production in a transaction: add `GlAccounts.IsMonetary boolean NOT NULL DEFAULT false`, then record the actual migration ID with EF product version `8.0.10`. Postflight confirms the column is present, non-null, defaults to false, and the exact migration ID is recorded. No GL account, journal, company, tenant, user, password, token, or other business data was updated. This is a targeted compatibility repair, not completion of the outstanding production migration backlog.
 
 The dashboard endpoint response has not yet been independently verified using an authenticated browser session. The earlier Render log entries for `GlAccounts.IsMonetary` pre-date the postflight check and are not evidence of a post-repair failure. Recheck the balance-sheet and income-statement endpoints after a fresh authenticated dashboard load. Separate missing-column errors for `FundCentreId` and `TaxCodeId` remain under investigation and must not be represented as fixed by this repair.
+
+
+## Production module API compatibility and transient-failure remediation — 9 December 2026
+
+### Production schema compatibility patch
+
+The live Render application logs showed PostgreSQL SQLSTATE 42703 failures while the affected module pages loaded their initial data. The affected source-model properties were missing from the production schema. Before applying the repair, a read-only production preflight confirmed zero rows in `PayrollRuns`, `Vendors`, `ArInvoices`, `ArInvoiceLines`, `ApInvoiceLines`, `Departments`, `JournalLines`, and `PurchaseOrders`. The additive DDL was first rehearsed on a temporary Neon branch cloned from production. Post-rehearsal checks confirmed the column defaults/nullability, foreign keys and indexes, and the Purchase Order currency guard.
+
+The rehearsed additive schema patch was then applied to Neon production. It adds:
+
+- `JournalLines.TaxCodeId` (nullable UUID).
+- `ArInvoices.FundCentreId` (nullable UUID, index and restrictive FK to `FundCentres`).
+- `ArInvoiceLines.CostCentreId` and `ApInvoiceLines.CostCentreId` (nullable UUIDs, indexes and restrictive FKs to `CostCentres`).
+- `TaxCodes.EffectiveTo` (nullable timestamp).
+- Vendor eligibility fields: `IsBlacklisted NOT NULL DEFAULT false`, `BlacklistedReason`, `TaxClearanceValidTo`, and `RegistrationValidTo`.
+- `Departments.IsActive NOT NULL DEFAULT true`.
+- `PayrollRuns.Currency NOT NULL DEFAULT 'USD'`; the preflight confirmed there were no existing payroll runs to classify.
+- `PurchaseOrders.Currency varchar(3) NULL`, preserving the rule that historical purchase-order denomination must not be inferred from current vendor master data. The matching database trigger validates uppercase three-letter currency codes and prevents changing a currency once recorded.
+
+The Purchase Order currency column is intentionally nullable and has no default. No existing purchase-order records existed at the time of the preflight. No financial, payroll, vendor, invoice, journal, department, tenant, company, user, password, token, or credential data was rewritten. These were targeted additive compatibility repairs only. **No EF migration-history rows were inserted for this batch**, because the production migration backlog remains out of sequence and must be reconciled operation-by-operation before migration history can safely be advanced. The manual DDL must be reconciled with its source migrations before a future automated migration run; production automatic migrations remain prohibited.
+
+### API reliability changes in this PR
+
+- The API now emits a structured warning for each rate-limit rejection and, when the limiter provides it, returns the exact `Retry-After` response header. This identifies whether the Grants/Exceptions 429s are caused by the API limiter without exposing user data or weakening the configured 600-request authenticated-user limit.
+- The browser API client retries only idempotent GET requests after 429/503 responses. It honours `Retry-After` for 429, uses bounded backoff for transient 503 warm-up failures, and never automatically replays POST/PUT mutations.
+- The executive dashboard now displays the actual API error instead of conflating a 403 permission denial with a 500/database failure.
+
+### Availability limitation and verification status
+
+Neon reports the production compute endpoint's scale-to-zero timeout as 0 seconds. An attempt to change the timeout to 300 seconds was rejected by the current account with HTTP 412 (suspend-interval modification is not permitted); no compute setting, plan, or billing configuration was changed. The bounded GET retry mitigates cold-start 503s, but the account restriction means the first request after suspension can still encounter a transient delay. Continuous warm availability requires a Neon account/plan setting that permits a non-zero suspend interval.
+
+The live schema patch is applied and its catalog objects were verified on the rehearsal branch. Authenticated end-to-end module-page verification and the new PR code's CI results are still pending. Do not claim the 429 root cause is proven until the new rate-limit rejection log is observed after the updated API is deployed. PR #58 remains draft. Production RLS, complete migration-history/schema reconciliation, and target-specific recovery acceptance remain release blockers; this patch does not waive those gates.
