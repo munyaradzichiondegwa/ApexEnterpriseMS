@@ -47,9 +47,6 @@ export default function ReportsPage() {
 
   useEffect(() => {
     let active = true;
-    api.get("/reports/context")
-      .then(response => { if (active) setReportContext(response.data); })
-      .catch(() => { if (active) setReportContext(null); });
     api.get(`/reports/balance-sheet?asOf=${range.to}`)
       .then(response => {
         if (active) {
@@ -62,6 +59,14 @@ export default function ReportsPage() {
     // Initial report is intentionally loaded once; later date changes use the explicit Refresh action.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    api.get(`/reports/context?asOf=${range.to}`)
+      .then(response => { if (active) setReportContext(response.data); })
+      .catch(() => { if (active) setReportContext(null); });
+    return () => { active = false; };
+  }, [range.to]);
 
   const fmt = (n: number) => (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   type ExportRow = { section: string; code?: string; name?: string; amount?: number; debit?: number; credit?: number; details?: string };
@@ -167,6 +172,16 @@ export default function ReportsPage() {
       operational.grantBudgetsByCurrency.forEach((line: any) => rows.push({ section: "Grant Budgets", name: line.currency, amount: line.amount }));
       operational.latestBankReconciliationDifferencesByCurrency.forEach((line: any) => rows.push({ section: "Latest Bank Reconciliation Difference", name: line.currency, amount: line.amount }));
     } else if (tab === "comparative" && comparative) {
+      const currentContext = comparative.currentReportingContext;
+      const comparativeContext = comparative.comparativeReportingContext;
+      rows.push(
+        { section: "Current Period Framework", name: "Framework", details: currentContext?.reportingFramework ?? "Not configured" },
+        { section: "Current Period Framework", name: "Standard set", details: currentContext?.standardSetEdition ?? "Not versioned" },
+        { section: "Current Period Framework", name: "Profile coverage", details: currentContext?.frameworkCoverageStatus ?? "not-versioned" },
+        { section: "Comparative Period Framework", name: "Framework", details: comparativeContext?.reportingFramework ?? "Not configured" },
+        { section: "Comparative Period Framework", name: "Standard set", details: comparativeContext?.standardSetEdition ?? "Not versioned" },
+        { section: "Comparative Period Framework", name: "Profile coverage", details: comparativeContext?.frameworkCoverageStatus ?? "not-versioned" }
+      );
       const current = comparative.current;
       const prior = comparative.comparative;
       const metrics = [
