@@ -64,4 +64,4 @@ Release/change reference:
 
 ## Extended recovery and approval procedure
 
-Complete the [persistent-environment release evidence gate](persistent-environment-release-gate.md) for every persistent database. It defines the authoritative source hierarchy and per-run reconciliation, backup and WAL evidence, isolated PITR restore validation, measured RPO/RTO, independent witness, segregation of duties, and final release approvals. Keep completed sensitive records in the approved restricted evidence store, not in Git.
+Complete the [persistent-environment release evidence gate](persistent-environment-release-gate.md) for every persistent database and use the [persistent-target recovery drill record](persistent-target-recovery-drill-record.md) to document each target's restore test. It defines the authoritative source hierarchy and per-run reconciliation, backup and WAL evidence, isolated PITR restore validation, measured RPO/RTO, independent witness, segregation of duties, and final release approvals. Keep completed sensitive records in the approved restricted evidence store, not in Git.
