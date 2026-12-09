@@ -105,5 +105,14 @@ public sealed class ReportingFrameworkProfileIntegrationTests
             companyId, "IPSAS_CASH", "Cash Basis IPSAS", "ZW", 1, "2026 edition",
             new DateTime(2026, 1, 1), null, "Accrual", "baseline-only", "not-assessed",
             standards, sources, Guid.NewGuid()));
+
+        var invalidUrlStandards = new List<ReportingFrameworkStandardReference>
+        {
+            new("IAS 1", "Presentation of Financial Statements", null, new DateTime(2026, 1, 1), null, "http://example.org/ias-1")
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateDraftAsync(
+            companyId, "IFRS", "IFRS Accounting Standards", "ZW", 2, "2026 edition",
+            new DateTime(2026, 1, 1), null, "Accrual", "baseline-only", "not-assessed",
+            invalidUrlStandards, sources, Guid.NewGuid()));
     }
 }
