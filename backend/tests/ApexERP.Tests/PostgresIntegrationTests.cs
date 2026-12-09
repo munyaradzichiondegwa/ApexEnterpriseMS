@@ -1387,6 +1387,22 @@ namespace ApexERP.Tests
                     ('{smith}', 'Smith Holdings ', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), NULL),
                     ('{starnet}', 'Starnet', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), NULL);
                 """);
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."Roles" ("Id","Name","PermissionsJson","IsSystemRole","CreatedAt","CompanyId")
+                VALUES
+                    ('10000000-0000-4000-8000-000000000001','Administrator','["*"]',TRUE,NOW(),'{nevtech}'),
+                    ('10000000-0000-4000-8000-000000000002','Administrator','["*"]',TRUE,NOW(),'{rmz}'),
+                    ('10000000-0000-4000-8000-000000000003','Administrator','["*"]',TRUE,NOW(),'{smith}'),
+                    ('10000000-0000-4000-8000-000000000004','Administrator','["*"]',TRUE,NOW(),'{starnet}');
+
+                INSERT INTO public."Users"
+                    ("Id","Email","PasswordHash","RoleId","IsActive","TotpEnabled","FirstName","LastName","CreatedAt","CompanyId")
+                VALUES
+                    ('20000000-0000-4000-8000-000000000001','nevtech-admin@example.invalid','synthetic-hash-1','10000000-0000-4000-8000-000000000001',TRUE,FALSE,'Test','Admin',NOW(),'{nevtech}'),
+                    ('20000000-0000-4000-8000-000000000002','rmz-admin@example.invalid','synthetic-hash-2','10000000-0000-4000-8000-000000000002',TRUE,FALSE,'Test','Admin',NOW(),'{rmz}'),
+                    ('20000000-0000-4000-8000-000000000003','smith-admin@example.invalid','synthetic-hash-3','10000000-0000-4000-8000-000000000003',TRUE,FALSE,'Test','Admin',NOW(),'{smith}'),
+                    ('20000000-0000-4000-8000-000000000004','starnet-admin@example.invalid','synthetic-hash-4','10000000-0000-4000-8000-000000000004',TRUE,FALSE,'Test','Admin',NOW(),'{starnet}');
+                """);
 
             await using (var migrate = db.NewContext(null))
                 await migrate.Database.MigrateAsync();
@@ -1409,6 +1425,34 @@ namespace ApexERP.Tests
             Assert.Equal("Smith Holdings ", companies.Single(c => c.Id == smith).Name);
             Assert.Equal(new[] { "NevTech Technology", "RMZ", "Smith Holdings", "Starnet" },
                 tenants.Select(t => t.Name).ToArray());
+
+            var memberships = await verify.CompanyMemberships.IgnoreQueryFilters().ToListAsync();
+            Assert.Equal(4, memberships.Count);
+            Assert.All(memberships, m => Assert.True(m.IsActive && m.IsDefault));
+            Assert.Equal(4, memberships.Select(m => m.CompanyId).Distinct().Count());
+
+            var subscriptions = await verify.TenantSubscriptions.IgnoreQueryFilters().ToListAsync();
+            Assert.Equal(4, subscriptions.Count);
+            Assert.All(subscriptions, s =>
+            {
+                Assert.Equal("Trial", s.Status);
+                Assert.True(s.TrialEndsAt > DateTime.UtcNow);
+                Assert.True(s.CurrentPeriodEndsAt > DateTime.UtcNow);
+                Assert.Equal(0, s.SeatOverride);
+                Assert.Equal(0, s.CompanyOverride);
+            });
+            var trialPlan = await verify.SubscriptionPlans.IgnoreQueryFilters().SingleAsync(p => p.Code == "TRIAL");
+            Assert.Equal(5, trialPlan.MaxSeats);
+            Assert.Equal(1, trialPlan.MaxCompanies);
+            Assert.Equal("[\"*\"]", trialPlan.ModuleCodesJson);
+
+            var onboardings = await verify.TenantOnboardings.IgnoreQueryFilters().ToListAsync();
+            Assert.Equal(4, onboardings.Count);
+            Assert.All(onboardings, o => Assert.Equal("AdministratorCreated", o.Status));
+
+            var preservedHashes = await verify.Users.IgnoreQueryFilters().OrderBy(u => u.CompanyId)
+                .Select(u => u.PasswordHash).ToArrayAsync();
+            Assert.Equal(new[] { "synthetic-hash-1", "synthetic-hash-2", "synthetic-hash-3", "synthetic-hash-4" }, preservedHashes);
         }
 
 
