@@ -8,6 +8,7 @@ namespace ApexERP.Application.Services;
 public sealed record OperationalCurrencyTotal(string Currency, decimal Amount);
 public sealed record ProcurementCurrencySummary(string Currency, int PurchaseOrders, decimal ApprovedCommitments);
 public sealed record PayrollCurrencySummary(string Currency, int PostedRuns, int EmployeesPaid, decimal GrossPay, decimal NetPay);
+public sealed record ReportDataCoverageItem(string Module, string Source, int RecordCount, string AvailabilityStatus, string ReconciliationStatus);
 
 public sealed record OperationalReportingSummary(
     DateTime AsOfDate,
@@ -202,4 +203,144 @@ public sealed class OperationalReportingService
             latestBankReconciliations.Count(r => !string.Equals(r.Status, "Certified", StringComparison.OrdinalIgnoreCase)),
             latestBankReconciliations.Sum(r => r.Difference));
     }
+    /// <summary>
+    /// Shows whether major ERP reporting sources contain records. This is a coverage inventory,
+    /// not a reconciliation assertion: each source explicitly reports the reconciliation bridge
+    /// that still needs to be run or reviewed.
+    /// </summary>
+    public async Task<IReadOnlyList<ReportDataCoverageItem>> GetDataCoverageAsync(Guid companyId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty) throw new ArgumentException("A reporting company is required.", nameof(companyId));
+        var items = new List<ReportDataCoverageItem>();
+
+        async Task Add(string module, string source, Task<int> countTask, string reconciliation)
+        {
+            var count = await countTask;
+            items.Add(new ReportDataCoverageItem(module, source, count,
+                count == 0 ? "No records" : "Records present", reconciliation));
+        }
+
+        await Add("General Ledger", "Posted/reversed journal entries",
+            _db.JournalEntries.CountAsync(x => x.CompanyId == companyId &&
+                (x.Status == JournalStatus.Posted || x.Status == JournalStatus.Reversed), ct),
+            "Run Trial Balance and Integrity Check; confirm the accounting equation and subledger control accounts.");
+
+        await Add("Accounts Receivable", "AR invoices",
+            _db.ArInvoices.CountAsync(x => x.CompanyId == companyId, ct),
+            "AR-to-GL control-account reconciliation is not evaluated by this coverage check.");
+        await Add("Accounts Payable", "AP invoices",
+            _db.ApInvoices.CountAsync(x => x.CompanyId == companyId, ct),
+            "AP-to-GL control-account reconciliation is not evaluated by this coverage check.");
+        await Add("Cash & Banking", "Bank accounts",
+            _db.BankAccounts.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile each bank account to statements and certify the latest reconciliation.");
+        await Add("Cash & Banking", "Bank reconciliations",
+            _db.BankReconciliations.CountAsync(x => x.CompanyId == companyId, ct),
+            "Review unreconciled items, outstanding lodgements/payments and certification status.");
+
+        await Add("Inventory", "Inventory items",
+            _db.InventoryItems.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile inventory valuation and movements to GL; inspect FIFO/AVCO valuation exceptions.");
+        await Add("Inventory", "Inventory cost layers",
+            _db.InventoryCostLayers.CountAsync(x => x.CompanyId == companyId, ct),
+            "Confirm remaining layer quantities and cost-layer valuation agree to inventory quantities.");
+        await Add("Inventory", "NRV assessments",
+            _db.InventoryNrvAssessments.CountAsync(x => x.CompanyId == companyId, ct),
+            "Review lower-of-cost-and-NRV assessments and write-down postings.");
+
+        await Add("Fixed Assets", "Fixed asset register",
+            _db.FixedAssets.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile cost, accumulated depreciation, impairment and net book value to GL.");
+        await Add("Fixed Assets", "Asset revaluations",
+            _db.AssetRevaluations.CountAsync(x => x.CompanyId == companyId, ct),
+            "Review valuation evidence, reserve movements and GL postings.");
+
+        await Add("Procurement", "Purchase orders",
+            _db.PurchaseOrders.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile approved commitments, receipts, accruals and supplier invoices.");
+        await Add("Procurement", "Commitment ledger entries",
+            _db.CommitmentLedgerEntries.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile open commitments and releases to approved procurement records.");
+        await Add("Procurement", "Tender notices",
+            _db.TenderNotices.CountAsync(x => x.CompanyId == companyId, ct),
+            "Review tender lifecycle, award approvals and contract-to-PO traceability.");
+
+        await Add("Payroll & HR", "Payroll runs",
+            _db.PayrollRuns.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile posted payroll expense, net pay and statutory liabilities to GL.");
+        await Add("Payroll & HR", "Employees",
+            _db.Employees.CountAsync(x => x.CompanyId == companyId, ct),
+            "Use permission-scoped headcount and employee-benefit reports; do not expose personal records in aggregate BI.");
+
+        await Add("Projects", "Projects",
+            _db.Projects.CountAsync(x => x.CompanyId == companyId, ct),
+            "Project actual-cost attribution requires a unique project dimension and GL reconciliation.");
+        await Add("Projects", "Timesheets",
+            _db.Timesheets.CountAsync(x => x.CompanyId == companyId, ct),
+            "Review approved hours, labour costing and project cost postings.");
+
+        await Add("Manufacturing", "Work orders",
+            _db.WorkOrders.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile WIP, material/labour/overhead absorption and production variances to GL.");
+        await Add("Manufacturing", "Bills of materials",
+            _db.BomHeaders.CountAsync(x => x.CompanyId == companyId, ct),
+            "Validate effective BOM versions, standard costs and engineering changes.");
+
+        await Add("Grants & NGOs", "Grants",
+            _db.Grants.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile donor restrictions, award balances, eligible expenditure and grant liabilities.");
+        await Add("Grants & NGOs", "Grant budget lines",
+            _db.GrantBudgetLines.CountAsync(x => x.CompanyId == companyId, ct),
+            "Compare approved grant budgets with posted eligible expenditure and commitments.");
+        await Add("Grants & NGOs", "Grant closeout checklists",
+            _db.GrantCloseoutChecklists.CountAsync(x => x.CompanyId == companyId, ct),
+            "Confirm final financial reports, asset disposition and donor closeout evidence.");
+
+        await Add("Public Sector", "Public-sector budget versions",
+            _db.PublicSectorBudgetVersions.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile original/final budget, actuals, commitments and cash/accrual basis.");
+        await Add("Public Sector", "Budget execution actuals",
+            _db.PublicSectorBudgetExecutionActuals.CountAsync(x => x.CompanyId == companyId, ct),
+            "Validate budget-to-actual basis, source evidence and Treasury classifications.");
+        await Add("Public Sector", "Cash period attestations",
+            _db.PublicSectorCashPeriodAttestations.CountAsync(x => x.CompanyId == companyId, ct),
+            "Review source completeness, certification and cash-to-budget reconciliation.");
+
+        await Add("Tax", "Tax codes",
+            _db.TaxCodes.CountAsync(x => x.CompanyId == companyId, ct),
+            "Confirm tax code effective dates and reconcile tax control accounts to returns.");
+        await Add("Tax", "Zimbabwe DSWT filings",
+            _db.ZimbabweDswtFilings.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile withholding declarations, payments and ZIMRA submission receipts.");
+        await Add("Tax", "Electronic commerce filings",
+            _db.ZimbabweElectronicCommerceFilings.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile declared e-commerce revenue, tax and filing evidence.");
+
+        await Add("Revenue Recognition", "Revenue contracts",
+            _db.RevenueContracts.CountAsync(x => x.CompanyId == companyId, ct),
+            "Review performance obligations, contract assets/liabilities and IFRS 15/ASC 606 policy.");
+        await Add("Revenue Recognition", "Performance obligations",
+            _db.PerformanceObligations.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile satisfaction schedules and recognised revenue to GL.");
+
+        await Add("Impairment & Credit Risk", "Impairment assessments",
+            _db.ImpairmentAssessments.CountAsync(x => x.CompanyId == companyId, ct),
+            "Review impairment indicators, recoverable amounts and posted adjustments.");
+        await Add("Impairment & Credit Risk", "ECL provision runs",
+            _db.EclProvisionRuns.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile IFRS 9/ASC 326 expected-credit-loss models, staging and provisions.");
+
+        await Add("Group Reporting", "Intercompany transactions",
+            _db.IntercompanyTransactions.CountAsync(x => x.CompanyId == companyId, ct),
+            "Match counterparties and eliminate balances/transactions in the approved consolidation scope.");
+        await Add("Accounting Governance", "Accounting policy versions",
+            _db.AccountingPolicyVersions.CountAsync(x => x.CompanyId == companyId, ct),
+            "Confirm policy applicability, framework references, effective dates and approvals.");
+        await Add("Accounting Governance", "Materiality configurations",
+            _db.MaterialityConfigurations.CountAsync(x => x.CompanyId == companyId, ct),
+            "Confirm materiality thresholds and disclosure judgements are approved for the reporting entity.");
+
+        return items;
+    }
+
 }
