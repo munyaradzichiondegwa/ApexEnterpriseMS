@@ -1,4 +1,5 @@
 using ApexERP.Application.Services;
+using ApexERP.Application.Security;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -1407,6 +1408,61 @@ namespace ApexERP.Tests
             Assert.Equal("Smith Holdings ", companies.Single(c => c.Id == smith).Name);
             Assert.Equal(new[] { "NevTech Technology", "RMZ", "Smith Holdings", "Starnet" },
                 tenants.Select(t => t.Name).ToArray());
+        }
+
+
+        [PostgresFact]
+        public async Task Login_issues_tenant_claims_and_preserves_the_existing_password_hash()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var tenantId = Guid.NewGuid();
+            var companyId = Guid.NewGuid();
+            var roleId = Guid.NewGuid();
+            var userId = Guid.NewGuid();
+            const string password = "Integration-Test-Password-2026!";
+            const string email = "legacy-admin@tenant-test.invalid";
+            var originalHash = AuthService.HashPassword(password);
+
+            await using (var seed = db.NewContext(null))
+            {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation
+                {
+                    Id = tenantId, Name = "Tenant Login Test", IsActive = true
+                });
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, TenantId = tenantId, Name = "Tenant Login Test Company",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                });
+                seed.Roles.Add(new Role
+                {
+                    Id = roleId, CompanyId = companyId, Name = "Administrator",
+                    IsSystemRole = true, PermissionsJson = "[]"
+                });
+                seed.Users.Add(new User
+                {
+                    Id = userId, CompanyId = companyId, RoleId = roleId, Email = email,
+                    PasswordHash = originalHash, FirstName = "Integration", LastName = "Administrator",
+                    IsActive = true
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            const string jwtSecret = "integration-test-signing-secret-at-least-32-bytes";
+            await using (var loginContext = db.NewContext(null))
+            {
+                var auth = new AuthService(loginContext, jwtSecret, "ApexERP.IntegrationTests");
+                var result = await auth.LoginAsync(email, password);
+                var token = new JwtSecurityTokenHandler().ReadJwtToken(result.AccessToken);
+
+                Assert.Equal(userId.ToString(), token.Claims.Single(c => c.Type == "sub").Value);
+                Assert.Equal(companyId.ToString(), token.Claims.Single(c => c.Type == "company_id").Value);
+                Assert.Equal(tenantId.ToString(), token.Claims.Single(c => c.Type == "tenant_id").Value);
+            }
+
+            await using var verify = db.NewContext(null);
+            var stored = await verify.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == userId);
+            Assert.Equal(originalHash, stored.PasswordHash);
         }
 
     }
