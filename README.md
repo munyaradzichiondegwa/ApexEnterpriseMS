@@ -7,7 +7,7 @@
 <h3 align="center">Integrate. Optimize. Scale.</h3>
 
 <p align="center">
-  The multi-tenant, IFRS-compliant ERP platform for businesses, NGOs, and public sector institutions across Zimbabwe and the region.
+  The multi-tenant ERP platform for businesses, NGOs, and public-sector institutions, with a ledger-derived financial reporting foundation and a framework-aware roadmap for IFRS, IFRS for SMEs, US GAAP, IPSAS and jurisdictional requirements. Framework compliance is only asserted for a selected, effective, approved and independently validated profile.
 </p>
 
 <p align="center">
@@ -183,13 +183,13 @@ Bank-origin cryptographic signature/API verification remains disabled pending a 
 
 ## Financial Reporting
 
-Every statement below is computed live from posted ledger data, not templated. All five are available individually or in a single call via `GET /api/v1/reports/full-statement-pack`.
+ApexERP has a ledger-derived foundation for the five primary financial statements and supporting schedules. Reports are computed from posted ledger data rather than static templates. The current implementation is not yet a complete standard-by-standard IFRS/US GAAP/IPSAS reporting engine; see the [Reporting & BI and accounting-framework completion audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md) for the verified baseline, gaps, framework strategy and acceptance criteria.
 
 1. **Statement of Financial Position** (Balance Sheet)
 2. **Statement of Profit or Loss and Other Comprehensive Income**, including a real OCI section (asset revaluation surplus and foreign operation translation reserve)
 3. **Statement of Changes in Equity**, reconciling opening balance, profit transfer, OCI movement, dividends, and share capital movements to the Balance Sheet
 4. **Statement of Cash Flows** (indirect method), with working-capital movements derived from `GlAccount.CashFlowCategory` tagging rather than hardcoded account codes
-5. **Notes to the Financial Statements**: accounting policies, PPE movement schedule, inventory breakdown, AR/AP ageing, share capital movements, related-party disclosures, and IFRS 8 segment reporting
+5. **Notes to the Financial Statements**: current schedules include accounting policies, PPE movements, inventory, AR/AP ageing, share capital, related parties, optional segment data and manually prepared disclosures. The applicable framework determines which notes are required; segment reporting is not assumed to apply to every entity.
 
 ---
 
@@ -235,6 +235,7 @@ ApexERP/
 │   ├── lib/                         API client, auth context, session storage, permissions, config
 │   └── tests/                       Vitest unit tests
 ├── docs/
+│   ├── REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md  Reporting gaps, framework strategy and acceptance criteria
 │   ├── images/apexerp-hero.png      README hero image
 │   ├── AUDIT_REMEDIATION.md         What the security/accounting audit found and what was done about it
 │   ├── OPERATIONS.md                Upgrades, configuration, backups, monitoring, runbooks
