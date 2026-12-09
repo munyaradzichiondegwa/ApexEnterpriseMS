@@ -17,16 +17,19 @@ namespace ApexERP.API.Controllers
         private readonly NotesToFinancialStatementsService _notes;
         private readonly ApexErpDbContext _db;
         private readonly OperationalReportingService _operational;
+        private readonly ReportingFrameworkProfileService _frameworkProfiles;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
-            OperationalReportingService operational, ApexErpDbContext db)
+            OperationalReportingService operational, ReportingFrameworkProfileService frameworkProfiles,
+            ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
             _cashFlow = cashFlow;
             _notes = notes;
             _operational = operational;
+            _frameworkProfiles = frameworkProfiles;
             _db = db;
         }
 
@@ -51,6 +54,12 @@ namespace ApexERP.API.Controllers
                     .FirstOrDefaultAsync(ct)
                 : null;
 
+            var effectiveFrameworkProfile = jurisdiction != null &&
+                !string.IsNullOrWhiteSpace(jurisdiction.ReportingFramework)
+                ? await _frameworkProfiles.GetEffectiveAsync(company.Id, jurisdiction.CountryCode,
+                    jurisdiction.ReportingFramework, DateTime.UtcNow, ct)
+                : null;
+
             return Ok(new
             {
                 companyId = company.Id,
@@ -61,6 +70,11 @@ namespace ApexERP.API.Controllers
                     ? "Not configured"
                     : jurisdiction.ReportingFramework,
                 frameworkConfigurationStatus = jurisdiction?.ConfigurationStatus ?? "Not configured",
+                frameworkProfileVersion = effectiveFrameworkProfile?.Version,
+                standardSetEdition = effectiveFrameworkProfile?.StandardSetEdition ?? "Not versioned",
+                frameworkCoverageStatus = effectiveFrameworkProfile?.CoverageStatus ?? "not-versioned",
+                frameworkLicensingStatus = effectiveFrameworkProfile?.LicensingStatus ?? "not-assessed",
+                frameworkComplianceStatus = "Not certified",
                 functionalCurrency = company.FunctionalCurrency,
                 baseCurrency = company.BaseCurrency,
                 fiscalYearStartMonth = company.FiscalYearStartMonth,
