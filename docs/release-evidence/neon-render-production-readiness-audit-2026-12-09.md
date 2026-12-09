@@ -82,3 +82,23 @@ ApexERP remains on the existing Render Free web-service plan. The Render Bluepri
 Render Free instances have ephemeral filesystems. Accordingly, the application must not configure a local filesystem key-ring path that assumes durability across instance replacement. The temporary paid-disk implementation has been removed from `Program.cs` and `render.yaml`. The API currently authenticates requests with bearer JWTs; before release, verify that no enabled feature depends on durable ASP.NET Core Data Protection state (for example, authentication cookies, antiforgery tokens, or protected persistent payloads). If such a consumer is introduced, select a free-compatible external key store and document its encryption, access control, backup and recovery properties before enabling it. Do not persist unencrypted key material in PostgreSQL, reuse the JWT signing secret, or disable security protections merely to suppress the ephemeral-key warning.
 
 The Render service remains on Free. Data Protection key-ring durability is not claimed. This is acceptable only while the API remains stateless with respect to Data Protection; the code and feature audit must verify that condition and CI must pass before release.
+
+
+## Production migration-history and RLS recheck — 9 December 2026
+
+A new read-only catalog query was run against the Neon production branch after the tenant provisioning and invoice-schema compatibility changes. It made no schema or data changes.
+
+| Check | Observed result |
+|---|---:|
+| Public-schema base tables | 131 |
+| EF Core migration-history records | 7 |
+| EF migration source files in PR #58 | 59 |
+| Source migrations absent from production history | 52 |
+| Applied history IDs absent from source | 0 |
+| Public tables with RLS enabled | 0 |
+| Public tables with FORCE ROW LEVEL SECURITY | 0 |
+| Critical tables present (Companies, CustomerOrganisations, Employees, JournalEntries, JournalLines, PayrollRuns) | 6 of 6 |
+
+The seven recorded migrations are 20260709065443_InitialCreate, 20261024120000_AuditHardeningPhase1And2, 20261105120000_AppendOnlyDatabaseGuards, 20261124084104_ControlsAndAutomation, 20261126165020_AddCustomerOrganisationTenantFoundation, 20261127120000_AddEnterprisePlatformFoundation, and 20261127130000_BackfillApprovedLegacyTenantProvisioning. The 52 unrecorded source migrations are **not** asserted to be wholly unapplied at the schema-object level: production already contains 131 public tables and the additive AP/AR tax-column repair was intentionally not given an out-of-order EF history entry. This is precisely why the history cannot be repaired by blindly inserting migration IDs or replaying all pending migrations.
+
+**Release consequence:** migration-history/schema reconciliation remains a hard blocker. The next safe step is a reviewed, read-only comparison of each migration's expected operations against the live catalog, followed by a rehearsed, idempotent reconciliation plan on an isolated production clone. Only operations proven absent and safe may be proposed for application; no history rows may be synthesized merely to make EF report a clean state. RLS remains disabled on all 131 public tables; do not enable it until tenant backfill, policy coverage, non-owner runtime-role behavior, and positive/negative cross-tenant tests are proven on the target. This recheck did not alter production.
