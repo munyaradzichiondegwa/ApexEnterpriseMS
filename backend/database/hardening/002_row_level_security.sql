@@ -158,7 +158,7 @@ CREATE POLICY apex_user_membership_access ON "Users"
 -- Child tables without a direct CompanyId inherit visibility from their required
 -- parent. This closes direct-table SELECT/INSERT paths that EF navigation filters
 -- alone cannot protect. Parent tables above already enforce company + tenant scope.
-DO $
+DO $apex$
 DECLARE r record;
 BEGIN
     FOR r IN
@@ -192,11 +192,11 @@ BEGIN
             r.child_table, r.parent_table, r.parent_key,
             r.parent_table, r.parent_key);
     END LOOP;
-END $;
+END $apex$;
 
 -- Platform reference catalogues are readable by tenants but writable only by
 -- the separately controlled platform/database owner.
-DO $
+DO $apex$
 DECLARE table_name text;
 BEGIN
     FOREACH table_name IN ARRAY ARRAY['DeploymentProfiles','JurisdictionProfiles','SubscriptionPlans']
@@ -206,7 +206,7 @@ BEGIN
         EXECUTE format('DROP POLICY IF EXISTS apex_global_read_only ON %I', table_name);
         EXECUTE format('CREATE POLICY apex_global_read_only ON %I FOR SELECT USING (true)', table_name);
     END LOOP;
-END $;
+END $apex$;
 
 -- Migration history is control-plane metadata. Runtime application roles must
 -- not read or mutate it; migration tooling connects with the dedicated owner role.
