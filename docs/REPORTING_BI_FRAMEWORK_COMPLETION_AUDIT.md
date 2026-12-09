@@ -151,7 +151,7 @@ The following changes have been committed on `feature/reporting-bi-framework-com
 - Added bounded date-range validation to income statement, equity, cash-flow, notes and full-pack endpoints.
 - Updated the report screen to load reporting context, show the framework context, refresh selected reports, invalidate old report data when dates change, disable export until the selected range is loaded, and display a comparative financial summary.
 - Expanded CSV output to include related-party, segment and other disclosures, plus cash-flow non-cash items and classification exceptions.
-- Corrected IAS 7 investing/financing treatment: cash amounts now come from posted journal cash/bank lines paired with classified activity accounts. Fixed-asset register acquisition cost/disposal proceeds are no longer presumed to be cash. Non-cash transactions and ambiguous/unclassified journal/account movements are returned as report exceptions.
+- Corrected IAS 7 cash-flow treatment: investing/financing amounts come from posted cash/bank journal lines paired with classified activity accounts; non-cash transactions and ambiguous/unclassified movements are returned as exceptions. Fixed-asset register cost/proceeds are not presumed cash. Foreign-exchange revaluation entries are excluded from operating working-capital movements and investing/financing cash flows; non-cash FX gains/losses are adjusted out of profit, and the separate FX effect on cash and cash equivalents is presented and included in the reconciliation.
 - Added a PostgreSQL integration test for a paid fixed-asset purchase versus a credit-financed acquisition and cash reconciliation.
 
 **Verification state:** source changes and a PostgreSQL integration test have been added, but no local build or CI result is claimed yet. CI must pass before the batch is treated as verified. The cash-flow test uses a disposable PostgreSQL database; it does not validate production data.
@@ -211,7 +211,7 @@ A versioned framework profile register has now been added without introducing a 
 - Publication requires an existing company/tenant/jurisdiction record; it updates the selected reporting framework and the company's accrual/cash accounting basis.
 - Effective profile lookup is date-aware. Reporting context now displays the profile version, edition, coverage, licensing and resolution status; unresolved profiles do not prevent the financial report page from loading.
 - The application always reports **Not certified**. Publishing a metadata profile—even one marked complete by its preparers—does not constitute an audit opinion, legal adoption, standards certification or independent accounting validation.
-- The profile lifecycle has PostgreSQL integration tests for separation of duties, effective profile selection, accounting basis, jurisdiction selection, HTTPS source validation and cash-basis framework consistency.
+- The profile lifecycle has PostgreSQL integration tests for separation of duties, effective profile selection, accounting basis, jurisdiction selection, HTTPS source validation and cash-basis framework consistency. The registry accepts additional national/sector frameworks when their standard identifiers and authoritative sources are registered.
 
 API routes:
 - `GET /api/v1/reports/framework-profiles`
@@ -222,3 +222,6 @@ API routes:
 - `POST /api/v1/reports/framework-profiles/{jurisdictionCode}/{frameworkCode}/{version}/publish`
 
 **Still outstanding:** framework-specific accounting rules, statement-line mappings, recognition/measurement adjustments, tax/deferred tax, full disclosure matrices, IFRS 18 presentation and MPMs, IFRS for SMEs 2025 third-edition transition, FASB ASC mappings, IPSAS updates, dual-GAAP adjustment journals and independent validation. The profile register is the governance/configuration prerequisite, not proof those accounting rules are implemented.
+
+
+The cash-flow integration test also includes a posted FX revaluation of cash: the FX gain is removed from operating profit, the cash revaluation is shown separately, and the closing cash reconciliation remains zero.
