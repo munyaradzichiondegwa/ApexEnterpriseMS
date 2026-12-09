@@ -470,6 +470,12 @@ Each integration is isolated behind a service boundary, so a production credenti
 
 The payroll currency migration and production release require per-environment read-only database audits, authoritative historical payroll-currency reconciliation, target-specific backup/WAL/PITR restore evidence with measured RPO/RTO, and independent Finance/Payroll, DBA, application, security, and change-authority approvals. Follow the [persistent-environment release evidence gate](docs/release-evidence/persistent-environment-release-gate.md) and complete the [payroll currency audit record](docs/release-evidence/payroll-currency-audit-record.md) separately for every persistent target. CI and local database results do not substitute for staging or production evidence. Do not commit completed sensitive evidence records to this repository.
 
+
+
+### Live Neon production audit — 9 December 2026
+
+A read-only audit of the connected Neon production branch found material schema and security gaps: the database has only four recorded EF migrations (latest `20261124084104_ControlsAndAutomation`), four legacy companies without a `TenantId` column, no `CustomerOrganisations` table, no PostgreSQL RLS policies, and no RLS enabled on key business tables. `PayrollRuns` is empty but has no `Currency` column. The live schema already contains many application tables, so the migration-history mismatch must be reconciled before applying migrations. A manual pre-change Neon snapshot was created; automated snapshot scheduling and branch protection are unavailable on the current plan. **Production release remains NO-GO.** See [the live Neon production audit](docs/release-evidence/neon-production-readiness-audit-2026-12-09.md) and [persistent-environment release gate](docs/release-evidence/persistent-environment-release-gate.md).
+
 ## Development Status
 
 The core is functionally complete across all 16 modules, and the financial core has been hardened against a source-level audit. See [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md) for details.
