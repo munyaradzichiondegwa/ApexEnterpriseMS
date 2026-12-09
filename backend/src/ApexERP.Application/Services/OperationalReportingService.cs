@@ -38,7 +38,7 @@ public sealed record OperationalReportingSummary(
     int OpenFundCentres,
     decimal OpenAppropriations,
     int BankAccountsAwaitingCertification,
-    decimal LatestBankReconciliationDifference);
+    IReadOnlyList<OperationalCurrencyTotal> LatestBankReconciliationDifferencesByCurrency);
 
 /// <summary>
 /// Read-only, company-scoped operating metrics spanning the main ERP subledgers. Monetary
@@ -172,6 +172,16 @@ public sealed class OperationalReportingService
             .GroupBy(r => r.BankAccountId)
             .Select(g => g.First())
             .ToList();
+        var reconciledBankAccountIds = latestBankReconciliations.Select(r => r.BankAccountId).Distinct().ToList();
+        var bankAccountCurrencies = reconciledBankAccountIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await _db.BankAccounts.Where(a => a.CompanyId == companyId && reconciledBankAccountIds.Contains(a.Id))
+                .ToDictionaryAsync(a => a.Id, a => a.Currency, ct);
+        var bankReconciliationDifferences = latestBankReconciliations
+            .GroupBy(r => bankAccountCurrencies.GetValueOrDefault(r.BankAccountId, "UNRECONCILED"))
+            .Select(g => new OperationalCurrencyTotal(g.Key, g.Sum(x => x.Difference)))
+            .OrderBy(x => x.Currency)
+            .ToList();
 
         return new OperationalReportingSummary(
             asOf,
@@ -201,7 +211,7 @@ public sealed class OperationalReportingService
             openFundCentres.Count,
             openFundCentres.Sum(),
             latestBankReconciliations.Count(r => !string.Equals(r.Status, "Certified", StringComparison.OrdinalIgnoreCase)),
-            latestBankReconciliations.Sum(r => r.Difference));
+            bankReconciliationDifferences);
     }
     /// <summary>
     /// Shows whether major ERP reporting sources contain records. This is a coverage inventory,
