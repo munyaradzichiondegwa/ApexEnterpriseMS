@@ -21,6 +21,25 @@ The local development database was checked read-only: `PayrollRuns` exists and c
 
 `20261127260000_RequirePayrollRunCurrency` appears redundant in a fresh migration sequence after the preceding migration has already created a non-null text column with the same default. Its migration ID is deliberately retained pending comparison of applied migration history and actual column definitions in every persistent environment. Do not delete or rename it based only on a fresh-database script.
 
+### Repeatable read-only environment audit
+
+A repeatable PostgreSQL audit is provided at [`docs/sql/audit-payroll-currency-readiness.sql`](sql/audit-payroll-currency-readiness.sql). Run it independently against every persistent target (staging, production, and any other database that may receive the migration) using an authorised read-only database role and the environment's existing secret-management mechanism.
+
+The script:
+- starts a read-only transaction and makes no schema or data changes;
+- reports whether `PayrollRuns` and its `Currency` column exist, including the column's nullability and default;
+- reports total payroll rows, NULL/blank currency counts, and aggregate currency buckets only;
+- reports whether each of the two payroll migration IDs is recorded in `__EFMigrationsHistory`; and
+- does not print payroll-line, employee, bank, or other personal records.
+
+From the repository root in PowerShell, with `psql` already configured to connect to the intended target without placing credentials in the command line:
+
+```powershell
+psql --set=ON_ERROR_STOP=1 --file docs/sql/audit-payroll-currency-readiness.sql
+```
+
+Capture the output securely for the release record. Do not paste connection strings, passwords, or secret-bearing environment values into chat, logs, or repository files. If a target has existing payroll rows with a USD default but no authoritative evidence of their historical currency, stop and resolve the currency from approved source records before migration approval. Do not infer historical currency from current employee settings.
+
 ### Duplicate migration timestamps
 
 The audit identified multiple migrations sharing timestamp prefixes. Their complete migration IDs remain distinct. EF Core orders complete IDs, so duplicate timestamp prefixes alone do not prove a collision. Existing migration IDs are retained to avoid breaking environments that may already have recorded them.
