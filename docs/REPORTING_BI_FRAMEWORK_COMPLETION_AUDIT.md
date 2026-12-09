@@ -278,3 +278,8 @@ The Reporting API now exposes the existing company-scoped short-term cash foreca
 
 
 The Reporting & BI workspace now exposes this forecast as a dedicated tab with weekly inflow, outflow, net movement and closing-cash presentation and CSV export. The UI repeats the source-model limitations rather than presenting the output as a complete liquidity or budget forecast. The generic actual-versus-budget and scenario-based actual-versus-forecast layer remains outstanding outside the existing government-specific IPSAS 24 budget-comparison workflows.
+
+
+### Cross-framework accounting-policy note correction
+
+The generated accounting-policies note previously hard-coded revenue, inventory, IAS 16 PPE and FX treatment while also allowing the company to be configured for cash accounting. Those assertions were not safe to reuse across IFRS, IFRS for SMEs, US GAAP and IPSAS. The note now states only the configured accounting basis and functional currency, makes policy choices subject to the effective approved framework, and explicitly records that generated schedules do not certify compliance. Management must complete and approve material policy, judgement, estimate, restriction, commitment, contingency and subsequent-event disclosures. This is a correctness guard, not a replacement for the missing framework-specific accounting engines and note matrices.
