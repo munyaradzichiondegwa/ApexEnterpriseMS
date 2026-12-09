@@ -655,3 +655,9 @@ The PostgreSQL 17 restore target resolved the earlier PostgreSQL 16 transaction_
 The corrective workflow change uses the Debian-based PostgreSQL 17/PostGIS 3.5 image and installs the upstream-compatible pg_session_jwt 0.5.0 PostgreSQL 17 package from the signed Pigsty APT repository before restoring. The extension is portable to PostgreSQL deployments; the restore must still prove that the actual dump restores its extension objects and tenant policies. The extension install step and a new live run remain unverified until CI and the main-only Neon workflow complete.
 
 Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48111585978). Encrypted backup, checksum/HMAC sidecars and artifact upload passed. Restore failed at CREATE EXTENSION pg_session_jwt; no recovery-evidence artifact was emitted. Production recovery acceptance remains open.
+
+
+
+### Reporting permissions and accounting-framework acceptance
+
+Financial-statement reads use `reports.financial.read`; creating financial-statement disclosure notes requires the separate `reports.disclosures.manage` permission. Reporting framework profiles and standard references are effective-dated configuration, not accounting-rule engines or compliance certification. The [Reporting & BI completion audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md) records the implemented foundations and outstanding acceptance work across IFRS 18, IFRS for SMEs, US GAAP, IPSAS, Zimbabwe statutory/PAAB reporting, disclosures, budgets/forecasts, consolidation, statutory exports and report permissions.
