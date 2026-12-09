@@ -262,3 +262,11 @@ Currency integrity was extended to bank reconciliation analytics: the latest dif
 
 
 **Accounting-basis limitation:** the current company-level accounting-basis model supports Accrual and Cash. US governmental GAAP under GASB requires fund-level modified-accrual reporting alongside government-wide accrual reporting. The profile service explicitly rejects a single-basis GASB profile rather than silently configuring it as accrual. Fund-level basis accounting and reconciliation remain a required future implementation before GASB can be claimed as supported.
+
+## Consolidated reporting delivery — 9 December 2026
+
+The current implementation cycle closes a reporting authorisation gap: creating a financial-statement disclosure is now governed by the explicit `reports.disclosures.manage` permission, separate from read-only `reports.financial.read`. The permission is registered in the role catalogue so administrators can grant it deliberately. Existing read endpoints remain read-scoped.
+
+The nine requested domains are tracked as one integrated acceptance scope, but they are not all complete in this delivery. Effective-dated standard references, comparative framework context, IPSAS 24 budget comparison, statutory issue governance, consolidation/FX/intercompany foundations and existing note schedules are present. Full IFRS 18 presentation and transition rules, separate recognition/measurement engines for IFRS for SMEs and US GAAP, IPSAS cash/accrual statement engines, PAAB requirement mapping, complete framework-driven disclosures, budget forecasting, full statutory PDF/XLSX workbooks, and granular export controls still require implementation and domain validation. CSV output is not represented as PDF/XLSX. No framework profile is treated as compliance certification.
+
+**Acceptance status:** the disclosure-write permission change is implemented in this cycle. The broader accounting and statutory workstreams remain partial/not certified until their rule engines, source reconciliations, output formats, jurisdictional mappings and regression suites are implemented and independently reviewed. Do not merge or release on the strength of metadata or documentation alone.
