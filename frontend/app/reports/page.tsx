@@ -7,7 +7,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import { downloadCsv } from "@/lib/exports";
 
-type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage";
+type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage" | "forecast";
 type DateRange = { from: string; to: string };
 const dateRangeKey = (value: DateRange) => `${value.from}|${value.to}`;
 
@@ -21,6 +21,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "comparative", label: "Comparative Pack" },
   { key: "operations", label: "Operational Analytics" },
   { key: "coverage", label: "Data Coverage" },
+  { key: "forecast", label: "Cash Forecast" },
 ];
 
 export default function ReportsPage() {
@@ -35,6 +36,7 @@ export default function ReportsPage() {
   const [comparative, setComparative] = useState<any>(null);
   const [operational, setOperational] = useState<any>(null);
   const [dataCoverage, setDataCoverage] = useState<any[]>([]);
+  const [cashForecast, setCashForecast] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +83,7 @@ export default function ReportsPage() {
     setComparative(null);
     setOperational(null);
     setDataCoverage([]);
+    setCashForecast(null);
     setLoadedKey(null);
     setError(null);
   }
@@ -171,6 +174,12 @@ export default function ReportsPage() {
       operational.grantAwardsByCurrency.forEach((line: any) => rows.push({ section: "Grant Awards", name: line.currency, amount: line.amount }));
       operational.grantBudgetsByCurrency.forEach((line: any) => rows.push({ section: "Grant Budgets", name: line.currency, amount: line.amount }));
       operational.latestBankReconciliationDifferencesByCurrency.forEach((line: any) => rows.push({ section: "Latest Bank Reconciliation Difference", name: line.currency, amount: line.amount }));
+    } else if (tab === "forecast" && cashForecast) {
+      rows.push({ section: "Cash Forecast Metadata", name: "As of", details: cashForecast.asOf });
+      rows.push({ section: "Cash Forecast Metadata", name: "Basis", details: cashForecast.basis });
+      rows.push({ section: "Cash Forecast Metadata", name: "Opening cash", amount: cashForecast.openingCash });
+      cashForecast.weeks.forEach((week: any) => rows.push({ section: "Week " + week.week, name: "Cash forecast", amount: week.closing, details: "Inflow " + week.inflow + "; outflow " + week.outflow + "; net " + week.net }));
+      rows.push({ section: "Cash Forecast Summary", name: "Lowest projected closing cash", amount: cashForecast.lowestClosing });
     } else if (tab === "comparative" && comparative) {
       const currentContext = comparative.currentReportingContext;
       const comparativeContext = comparative.comparativeReportingContext;
@@ -220,7 +229,7 @@ export default function ReportsPage() {
     (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
     (tab === "bs" && !!balanceSheet) || (tab === "equity" && !!equity) ||
     (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes) ||
-    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0)
+    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0) || (tab === "forecast" && !!cashForecast)
   );
 
   async function selectTab(t: Tab) {
@@ -237,6 +246,7 @@ export default function ReportsPage() {
     if (t === "comparative") setComparative(null);
     if (t === "operations") setOperational(null);
     if (t === "coverage") setDataCoverage([]);
+    if (t === "forecast") setCashForecast(null);
     try {
       if (t === "tb") setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data);
       if (t === "is") setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data);
@@ -252,6 +262,9 @@ export default function ReportsPage() {
       }
       if (t === "coverage") {
         setDataCoverage((await api.get("/reports/data-coverage")).data);
+      }
+      if (t === "forecast") {
+        setCashForecast((await api.get("/reports/cash-forecast?asOf=" + range.to + "&weeks=13")).data);
       }
       setLoadedKey(t === "comparative" ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}` : dateRangeKey(range));
     } catch (e) {
@@ -303,6 +316,24 @@ export default function ReportsPage() {
 
 
 
+
+      {tab === "forecast" && cashForecast && (
+        <div className="space-y-4">
+          <div className="text-xs text-slate-500">13-week operational cash forecast as of {cashForecast.asOf}. This model uses current bank balances and outstanding AR/AP by due date. It excludes payroll, tax and other unscheduled cash flows; it is not a complete liquidity forecast.</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="card"><div className="text-xs text-slate-500">Opening cash</div><div className="text-xl font-semibold mt-1">{fmt(cashForecast.openingCash)}</div></div>
+            <div className="card"><div className="text-xs text-slate-500">Lowest projected closing cash</div><div className="text-xl font-semibold mt-1">{fmt(cashForecast.lowestClosing)}</div></div>
+            <div className="card"><div className="text-xs text-slate-500">Forecast horizon</div><div className="text-xl font-semibold mt-1">{cashForecast.weeks.length} weeks</div></div>
+          </div>
+          <div className="card overflow-x-auto">
+            <h2 className="font-semibold mb-3">Weekly cash forecast</h2>
+            <table className="table-base"><thead><tr><th>Week</th><th className="text-right">Inflows</th><th className="text-right">Outflows</th><th className="text-right">Net movement</th><th className="text-right">Closing cash</th></tr></thead>
+              <tbody>{cashForecast.weeks.map((week: any) => <tr key={week.week}><td>{week.week}</td><td className="text-right">{fmt(week.inflow)}</td><td className="text-right">{fmt(week.outflow)}</td><td className="text-right">{fmt(week.net)}</td><td className="text-right font-medium">{fmt(week.closing)}</td></tr>)}</tbody>
+            </table>
+          </div>
+          <div className="card text-sm"><strong>Forecast basis:</strong> {cashForecast.basis}</div>
+        </div>
+      )}
 
       {tab === "coverage" && dataCoverage.length > 0 && (
         <div className="card overflow-x-auto">
