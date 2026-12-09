@@ -15,7 +15,7 @@ namespace ApexERP.API.Controllers
         DateTime PeriodStart, DateTime PeriodEnd,
         IReadOnlyList<ManagementPerformanceMeasureAdjustment> Reconciliation, decimal MeasureAmount);
 
-    public sealed record SaveIfrs18PresentationMappingsRequest(IReadOnlyDictionary<Guid, string> Mappings);
+    public sealed record SaveIfrs18PresentationMappingsRequest(IReadOnlyDictionary<Guid, string> Mappings, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);\n    public sealed record ApproveIfrs18PresentationMappingRequest(Guid MappingId);
 
     public sealed record ApproveManagementPerformanceMeasureRequest(
         string MeasureName, DateTime PeriodStart, DateTime PeriodEnd);
@@ -55,8 +55,8 @@ namespace ApexERP.API.Controllers
         /// <summary>Lists company income/expense accounts and their explicit IFRS 18 presentation classifications.</summary>
         [HttpGet("ifrs18/presentation-mappings")]
         [HasPermission(Permissions.ReportsFinancialRead)]
-        public async Task<IActionResult> GetIfrs18PresentationMappings(CancellationToken ct) =>
-            Ok(await _ifrs18Presentation.GetMappingsAsync(CompanyId, ct));
+        public async Task<IActionResult> GetIfrs18PresentationMappings([FromQuery] DateTime? asOf, CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.GetMappingsAsync(CompanyId, asOf, ct));
 
         /// <summary>Updates explicit IFRS 18 account classifications; no account category is inferred.</summary>
         [HttpPut("ifrs18/presentation-mappings")]
@@ -64,9 +64,17 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> SaveIfrs18PresentationMappings(
             [FromBody] SaveIfrs18PresentationMappingsRequest request, CancellationToken ct)
         {
-            var result = await _ifrs18Presentation.SaveMappingsAsync(CompanyId, UserId, request.Mappings, ct);
+            var result = await _ifrs18Presentation.CreateDraftsAsync(CompanyId, UserId, request.Mappings,
+                request.EffectiveFrom, request.EffectiveTo, request.Rationale, ct);
             return Ok(result);
         }
+
+        /// <summary>Independently approves a prepared IFRS 18 account classification.</summary>
+        [HttpPost("ifrs18/presentation-mappings/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveIfrs18PresentationMapping(
+            [FromBody] ApproveIfrs18PresentationMappingRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.ApproveDraftAsync(CompanyId, request.MappingId, UserId, ct));
 
         /// <summary>Returns IFRS 18 category totals and required subtotal calculations for posted GL activity.</summary>
         [HttpGet("ifrs18/profit-or-loss-presentation")]
