@@ -54,3 +54,10 @@ GitHub Actions [#48279808154](https://github.com/munyaradzichiondegwa/ApexEnterp
 ## Change control
 
 No production schema, business data, user credential, secret, Render configuration or deployment state was changed during this audit. The manual snapshot was created before proposed schema work.
+
+
+## Render health-check approval and post-deploy verification — 9 December 2026
+
+The Render Blueprint sync was approved and applied to the existing `ApexEnterpriseMS` service. The health-check path is now `/health/ready`; the service remains on the existing `main` deployment branch and existing environment configuration. Render deployment `dep-dcck7qtbedkc73egqc20` completed with status `live` at 12:05:34Z on 9 December 2026. Startup logs show the API started successfully. Readiness initially returned transient 503 responses while database readiness was being established, then returned repeated 200 responses. The service's post-deploy log query showed no subsequent `CustomerOrganisations` missing-relation errors, no `ScheduledJobRunner` errors, and no application error-level events in the inspected window. This is runtime health evidence, not a completed authenticated end-user login test.
+
+Two non-blocking runtime warnings were observed: ASP.NET Data Protection keys are currently held in the container filesystem and may not survive container replacement; and the deployed `main` commit emits EF Core's required-navigation/global-filter warning for `JournalEntry` / `JournalLine`. The current PR branch already contains the matching fail-closed `JournalLine` query filter to address that EF warning, but it is not yet deployed because Render remains on `main`. Durable Data Protection key-ring storage remains a separate hardening item; do not disable data protection or persist keys unencrypted. No secrets or environment-variable values were read or changed.
