@@ -664,3 +664,5 @@ Financial-statement reads use `reports.financial.read`; creating financial-state
 
 
 The Reporting & BI API also exposes `GET /api/v1/reports/cash-forecast` (1–26 weeks; 13 by default), reusing the existing company-scoped cash forecast rather than duplicating calculations. The forecast is limited to current bank balances and outstanding AR/AP by due date; payroll, tax and other unscheduled cash flows are excluded and it is not a complete liquidity forecast.
+
+The Reporting & BI workspace now includes a dedicated **Cash Forecast** tab that displays and exports the existing 13-week AR/AP-and-bank-balance forecast, including weekly inflows, outflows, net movement and projected closing cash. Its explicit exclusions remain visible in the UI and export; it must not be treated as a complete budget or liquidity forecast.
