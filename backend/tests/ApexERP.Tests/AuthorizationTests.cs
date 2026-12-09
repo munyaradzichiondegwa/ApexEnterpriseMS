@@ -87,15 +87,19 @@ namespace ApexERP.Tests
         {
             var read = typeof(ReportingController).GetMethod("GetIfrs18PresentationMappings");
             var save = typeof(ReportingController).GetMethod("SaveIfrs18PresentationMappings");
+            var approve = typeof(ReportingController).GetMethod("ApproveIfrs18PresentationMapping");
             var presentation = typeof(ReportingController).GetMethod("GetIfrs18ProfitOrLossPresentation");
 
             Assert.NotNull(read);
             Assert.NotNull(save);
+            Assert.NotNull(approve);
             Assert.NotNull(presentation);
             Assert.Equal(Permissions.ReportsFinancialRead,
                 read!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
             Assert.Equal(Permissions.ReportsDisclosuresManage,
                 save!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                approve!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
             Assert.Equal(Permissions.ReportsFinancialRead,
                 presentation!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
         }
