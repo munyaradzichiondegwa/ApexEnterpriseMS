@@ -19,6 +19,9 @@ namespace ApexERP.Application.Services
 
         /// <summary>Transactions or account movements that cannot be safely classified into the indirect cash-flow statement.</summary>
         public List<string> ClassificationExceptions { get; init; } = new();
+
+        /// <summary>IAS 7 separate effect of exchange-rate changes on cash and cash equivalents.</summary>
+        public decimal FxEffectOnCash { get; init; }
     }
 
     /// <summary>
@@ -69,12 +72,29 @@ namespace ApexERP.Application.Services
             if (depreciationCharge != 0m)
                 operatingAdjustments.Add(new CashFlowLine("Depreciation (non-cash add-back)", depreciationCharge));
 
+            var operatingMovements = await _db.JournalLines
+                .Where(line => line.JournalEntry!.CompanyId == companyId
+                    && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
+                    && line.JournalEntry.Source != JournalSource.FxRevaluation
+                    && line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
+                .GroupBy(line => line.GlAccountId)
+                .Select(group => new { AccountId = group.Key, Movement = group.Sum(line => line.BaseDebit - line.BaseCredit) })
+                .ToDictionaryAsync(x => x.AccountId, x => x.Movement, ct);
+
+            var fxProfitLossEffect = await (
+                from line in _db.JournalLines
+                join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId && journal.Source == JournalSource.FxRevaluation
+                    && (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                    && journal.EntryDate >= start && journal.EntryDate < endExclusive
+                    && (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+                select line.BaseCredit - line.BaseDebit).SumAsync(ct);
+
             decimal workingCapitalMovement = 0m;
             foreach (var account in accounts.Where(a => a.CashFlowCategory == CashFlowCategory.Operating && !cashAccountIds.Contains(a.Id)))
             {
-                var opening = openingTb.GetValueOrDefault(account.Code);
-                var closing = closingTb.GetValueOrDefault(account.Code);
-                var change = closing - opening;
+                var change = operatingMovements.GetValueOrDefault(account.Id);
                 var cashImpact = -change;
                 if (cashImpact == 0m) continue;
 
@@ -85,7 +105,10 @@ namespace ApexERP.Application.Services
                 workingCapitalMovement += cashImpact;
             }
 
-            var netCashFromOperating = netProfit + depreciationCharge + workingCapitalMovement;
+            var nonCashFxAdjustment = -fxProfitLossEffect;
+            if (nonCashFxAdjustment != 0m)
+                operatingAdjustments.Add(new CashFlowLine("Remove non-cash foreign exchange gains / add back losses", nonCashFxAdjustment));
+            var netCashFromOperating = netProfit + depreciationCharge + workingCapitalMovement + nonCashFxAdjustment;
 
             // ---- Investing and financing activities ----
             // A register event is not proof of cash paid/received. Pair activity-classified
@@ -96,6 +119,7 @@ namespace ApexERP.Application.Services
                 join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                 where journal.CompanyId == companyId
                     && (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                    && journal.Source != JournalSource.FxRevaluation
                     && journal.EntryDate >= start && journal.EntryDate < endExclusive
                     && (account.CashFlowCategory == CashFlowCategory.Operating
                         || account.CashFlowCategory == CashFlowCategory.Investing
@@ -115,6 +139,7 @@ namespace ApexERP.Application.Services
                 .Where(line => cashAccountIds.Contains(line.GlAccountId)
                     && line.JournalEntry!.CompanyId == companyId
                     && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
+                    && line.JournalEntry.Source != JournalSource.FxRevaluation
                     && line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
                 .GroupBy(line => line.JournalEntryId)
                 .Select(group => new { JournalEntryId = group.Key, CashMovement = group.Sum(line => line.BaseDebit - line.BaseCredit) })
@@ -174,9 +199,17 @@ namespace ApexERP.Application.Services
                     classificationExceptions.Add($"Account {account.Code} — {account.Name} has a balance movement but no cash-flow classification.");
             }
 
+            var fxEffectOnCash = await _db.JournalLines
+                .Where(line => cashAccountIds.Contains(line.GlAccountId)
+                    && line.JournalEntry!.CompanyId == companyId
+                    && line.JournalEntry.Source == JournalSource.FxRevaluation
+                    && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
+                    && line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
+                .SumAsync(line => line.BaseDebit - line.BaseCredit, ct);
+
             var netCashFromInvesting = investing.Sum(x => x.Amount);
             var netCashFromFinancing = financing.Sum(x => x.Amount);
-            var netIncrease = netCashFromOperating + netCashFromInvesting + netCashFromFinancing;
+            var netIncrease = netCashFromOperating + netCashFromInvesting + netCashFromFinancing + fxEffectOnCash;
 
             var cashAtStart = cashAccounts.Sum(a => openingTb.GetValueOrDefault(a.Code));
             var cashAtEnd = cashAccounts.Sum(a => closingTb.GetValueOrDefault(a.Code));
@@ -186,7 +219,8 @@ namespace ApexERP.Application.Services
                 investing, netCashFromInvesting, financing, netCashFromFinancing, netIncrease, cashAtStart, cashAtEnd, reconciliationDifference)
             {
                 NonCashInvestingAndFinancing = nonCash,
-                ClassificationExceptions = classificationExceptions
+                ClassificationExceptions = classificationExceptions,
+                FxEffectOnCash = fxEffectOnCash
             };
         }
     }
