@@ -130,6 +130,11 @@ public sealed class ReportingFrameworkProfileIntegrationTests
             companyId, "GASB", "US Governmental GAAP", "US", 1, "GASB Codification",
             new DateTime(2026, 1, 1), null, "Accrual", "baseline-only", "not-assessed",
             standards, sources, Guid.NewGuid()));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateDraftAsync(
+            companyId, "IFRS", "IFRS Accounting Standards", "ZW", 3, "2026 edition",
+            new DateTime(2026, 1, 1), null, "Accrual", "complete", "licensed",
+            standards, sources, Guid.NewGuid()));
     }
 
     [PostgresFact]
