@@ -176,3 +176,26 @@ The standards watchlist must not treat a handbook publication as a frozen list o
 - **US GAAP:** the FASB Accounting Standards Codification is the authoritative source of nongovernmental US GAAP (subject to SEC rules for registrants); Accounting Standards Updates communicate Codification amendments and are not themselves authoritative standards.
 
 These updates are part of the required framework versioning and effective-date control. Sources: IFRS Foundation IFRS for SMEs and December 2026 update; IPSASB current standards/pronouncements; FASB Standards; IFRS Foundation Accounting Licensing.
+
+
+## Implementation progress — cross-module operational analytics batch
+
+The current main-targeted PR also adds a company-scoped `GET /api/v1/reports/operational-summary` endpoint and an Operational Analytics tab. It now aggregates:
+- Inventory quantity, below-reorder/out-of-stock counts and valuation split (FIFO from remaining cost layers; AVCO from maintained moving average), with quantity/cost-layer exceptions.
+- Active/disposed fixed-asset counts and active net book value.
+- Approved/partially received purchase-order commitments calculated from outstanding quantities, not full PO totals; values remain grouped by currency and legacy/undetermined currency is explicitly shown as `UNRECONCILED`.
+- Posted payroll totals and employee counts grouped by payroll currency.
+- Active grant awards/budgets by grant currency and posted grant-tagged expense in the company's functional currency.
+- Active project budgets, open work-order cost, open fund-centre appropriations and latest bank-reconciliation certification/difference indicators.
+
+This is a **current operational snapshot**, not a historical as-at report. It does not pretend that current stock balances, current open commitments or cumulative payroll are historical values for the selected financial statement period. The user interface labels it as a current snapshot.
+
+A second PostgreSQL integration test covers AVCO valuation, missing FIFO layers, outstanding quantities on partially received purchase orders, multiple currencies and legacy purchase orders with unreconciled currency.
+
+### Remaining operational-reporting work
+
+- Add transaction-level paginated drill-through and detailed subledger schedules for each module.
+- Add period-aware snapshots for inventory, procurement commitments, payroll and grants where historical reporting is required.
+- Add reconciliation bridges from each subledger to GL and quantified exceptions; summary KPIs are not a substitute.
+- Add project actual cost attribution only where a unique project dimension exists; do not allocate a shared cost centre to multiple projects.
+- Add foreign-currency translation to the reporting entity's functional/presentation currency only with approved effective-dated rates and explicit translation policy.
