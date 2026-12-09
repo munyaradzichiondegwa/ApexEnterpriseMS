@@ -12,6 +12,22 @@ public sealed class AddPayrollRunCurrency : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        // A NOT NULL DEFAULT would silently label every pre-existing payroll run
+        // as USD. Fail closed until historical currency has been reconciled and
+        // the operator has applied an explicitly reviewed remediation.
+        migrationBuilder.Sql(
+            """
+            DO $payroll_currency_preflight$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM public."PayrollRuns" LIMIT 1) THEN
+                    RAISE EXCEPTION USING
+                        ERRCODE = 'P0001',
+                        MESSAGE = 'Payroll currency migration blocked: PayrollRuns contains existing rows. Reconcile historical currency from authoritative records and apply an approved environment-specific remediation before retrying.';
+                END IF;
+            END
+            $payroll_currency_preflight$;
+            """);
+
         migrationBuilder.AddColumn<string>(
             name: "Currency",
             table: "PayrollRuns",
