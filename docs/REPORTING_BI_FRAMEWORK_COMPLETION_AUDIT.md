@@ -227,7 +227,7 @@ API routes:
 The cash-flow integration test also includes a posted FX revaluation of cash: the FX gain is removed from operating profit, the cash revaluation is shown separately, and the closing cash reconciliation remains zero.
 
 
-The Reporting & BI UI now includes a **Data Coverage** view backed by `GET /api/v1/reports/data-coverage`. It inventories record availability across GL, AR/AP, cash/bank, inventory, fixed assets, procurement, payroll/HR, projects, manufacturing, grants, public sector, tax, revenue recognition, impairment/ECL, group reporting and accounting governance. Each source shows a record count and the reconciliation/control work that remains. The view explicitly does not equate record presence with completeness or reconciliation.
+The Reporting & BI UI now includes a **Data Coverage** view backed by `GET /api/v1/reports/data-coverage`. It inventories record availability across GL, AR/AP, sales/CRM, cash/bank, FX rates, inventory, fixed assets, procurement, payroll/HR, projects, manufacturing, grants, public sector, tax, revenue recognition, impairment/ECL, group reporting, financial-statement disclosures and accounting governance. Each source shows a record count and the reconciliation/control work that remains. The view explicitly does not equate record presence with completeness or reconciliation.
 
 
 ### Zimbabwe S.I. 137 of 2026 — full prescribed scope
