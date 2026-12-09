@@ -11,7 +11,7 @@ The FX provenance migration backfills `SourceAmount`, `ExchangeRateDate`, `Excha
 
 The migration now disables only that named trigger, performs the backfill, and re-enables the same trigger inside one PostgreSQL `DO` statement. A nested PL/pgSQL exception block makes the update atomic; if it fails, the exception propagates and the enclosing `DO` statement rolls back its trigger DDL as well. This avoids disabling unrelated user triggers and avoids leaving the immutability guard disabled when the statement is run without an outer migration transaction.
 
-The migration still requires generated-SQL review and a PostgreSQL migration test on the proposed branch. No production or existing local database migration was applied as part of this source change.
+The branch CI migration job completed successfully: EF model/migration drift check passed and the complete migration chain applied to a clean PostgreSQL database. The backend CI job, including PostgreSQL integration tests, also passed. Generated SQL still requires a separate operator review before any persistent database migration. No production or existing local database migration was applied as part of this source change.
 
 ### Payroll currency default and follow-up migration
 
@@ -35,7 +35,7 @@ A PostgreSQL integration regression test has been added to verify that:
 - company B sees only its journal lines and headers; and
 - eager-loading either company's journal entries does not expose the other company's lines.
 
-The regression test and full migration chain must pass CI before this correction is considered verified.
+The JournalLine PostgreSQL regression test passed in the branch's backend CI job. The full migration-chain CI job also passed. The operator's local test run skipped PostgreSQL tests because `APEX_TEST_DB` was not configured; this is a local environment limitation, not a CI failure.
 
 ## Deployment controls
 
@@ -49,8 +49,9 @@ The regression test and full migration chain must pass CI before this correction
 | Item | Status |
 |---|---|
 | Local PayrollRuns row count | Verified: 0 |
-| FX trigger bypass narrowed to the named trigger | Implemented on this branch; test pending |
-| JournalLine company filter | Implemented on this branch; PostgreSQL regression test added |
+| FX trigger bypass narrowed to the named trigger | Implemented; clean PostgreSQL migration-chain CI passed |
+| JournalLine company filter | Implemented; PostgreSQL integration regression passed in CI |
 | Payroll migration history across environments | Outstanding |
-| Generated SQL and complete migration-chain CI | Outstanding |
+| Complete migration-chain CI | Passed |
+| Generated SQL operator review | Outstanding |
 | Persistent database migration | Not performed |
