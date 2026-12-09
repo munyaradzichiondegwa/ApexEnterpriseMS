@@ -1,3 +1,4 @@
+using ApexERP.Domain.Common;
 using System.Text.Json;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
