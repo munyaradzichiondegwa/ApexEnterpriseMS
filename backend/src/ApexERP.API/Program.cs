@@ -272,7 +272,7 @@ builder.Services.AddRateLimiter(limiter =>
         ctx.User.Identity?.IsAuthenticated == true
             ? "u:" + (ctx.User.FindFirst("sub")?.Value ?? "?")
             : "ip:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 1200, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 
     // Return an explicit retry window and log the rejected route. This lets the browser
     // recover from a real rate-limit response without treating it as an API outage.
