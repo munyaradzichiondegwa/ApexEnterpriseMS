@@ -474,6 +474,9 @@ The payroll currency migration and production release require per-environment re
 
 ### Live Neon production audit — 9 December 2026
 
+**Latest production migration-history recheck:** 131 public tables; 7 EF history records versus 59 migration source files on PR #58; 52 migration IDs are absent from history; no history IDs are orphaned from source; RLS is disabled on all 131 public tables. This is schema/history drift, not a safe-to-replay migration queue. No production DDL/DML was performed. See the [detailed read-only migration-history and RLS recheck](docs/release-evidence/neon-render-production-readiness-audit-2026-12-09.md#production-migration-history-and-rls-recheck--9-december-2026).
+
+
 A read-only audit of the connected Neon production branch found material schema and security gaps: the database has only four recorded EF migrations (latest `20261124084104_ControlsAndAutomation`), four legacy companies without a `TenantId` column, no `CustomerOrganisations` table, no PostgreSQL RLS policies, and no RLS enabled on key business tables. `PayrollRuns` is empty but has no `Currency` column. The live schema already contains many application tables, so the migration-history mismatch must be reconciled before applying migrations. A manual pre-change Neon snapshot was created; automated snapshot scheduling and branch protection are unavailable on the current plan. **Production release remains NO-GO.** See [the live Neon production audit](docs/release-evidence/neon-production-readiness-audit-2026-12-09.md) and [persistent-environment release gate](docs/release-evidence/persistent-environment-release-gate.md).
 
 ## Development Status
