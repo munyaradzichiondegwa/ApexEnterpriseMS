@@ -100,6 +100,12 @@ namespace ApexERP.API.Controllers
         }
 
         /// <summary>Company-scoped operational KPIs across inventory, assets, procurement, payroll, grants, projects, manufacturing and treasury.</summary>
+        /// <summary>Shows record availability and required reconciliation work across reporting source modules.</summary>
+        [HttpGet("data-coverage")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetDataCoverage(CancellationToken ct) =>
+            Ok(await _operational.GetDataCoverageAsync(CompanyId, ct));
+
         [HttpGet("operational-summary")]
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetOperationalSummary(CancellationToken ct) =>
