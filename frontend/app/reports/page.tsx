@@ -214,7 +214,7 @@ export default function ReportsPage() {
         setComparative((await api.get(`/reports/comparative-statement-pack?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}`)).data);
       }
       if (t === "operations") {
-        setOperational((await api.get(`/reports/operational-summary?asOf=${range.to}`)).data);
+        setOperational((await api.get("/reports/operational-summary")).data);
       }
       setLoadedKey(t === "comparative" ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}` : dateRangeKey(range));
     } catch (e) {
@@ -261,19 +261,20 @@ export default function ReportsPage() {
 
       {tab === "operations" && operational && (
         <div className="space-y-5">
-          <div className="text-xs text-slate-500">As at {String(operational.asOfDate).slice(0, 10)} · Monetary totals labelled {operational.functionalCurrency} are in the company's functional currency. Procurement, payroll and grant awards remain grouped by their own currencies.</div>
+          <div className="text-xs text-slate-500">Current snapshot generated {new Date(operational.generatedAtUtc).toLocaleString()} · Monetary totals labelled {operational.functionalCurrency} are in the company's functional currency. Procurement, payroll and grant awards remain grouped by their own currencies.</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
               ["Inventory value", operational.inventoryValue],
               ["Fixed asset NBV", operational.fixedAssetNetBookValue],
               ["Active project budgets", operational.activeProjectBudgets],
               ["Open work-order cost", operational.openWorkOrderCost],
-              ["Grant expenditure", operational.grantExpenseInFunctionalCurrency],
+              ["Active grant expenditure", operational.grantExpenseInFunctionalCurrency],
               ["Open appropriations", operational.openAppropriations]
             ].map(([label, value]: any) => <div className="card" key={label}><div className="text-xs text-slate-500">{label}</div><div className="text-xl font-semibold mt-1">{fmt(value)}</div><div className="text-xs text-slate-400">{operational.functionalCurrency}</div></div>)}
             {[
               ["Inventory items", operational.activeInventoryItems],
               ["Below reorder", operational.belowReorderItems],
+              ["Inventory valuation exceptions", operational.inventoryValuationExceptions],
               ["Out of stock", operational.outOfStockItems],
               ["Active fixed assets", operational.activeFixedAssets],
               ["Pending PO approvals", operational.pendingPurchaseOrderApprovals],
@@ -285,21 +286,21 @@ export default function ReportsPage() {
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="card overflow-x-auto">
-              <h3 className="font-semibold mb-2">Approved procurement commitments</h3>
+              <h3 className="font-semibold mb-2">Outstanding approved procurement commitments</h3>
               <table className="table-base"><thead><tr><th>Currency</th><th>Purchase orders</th><th className="text-right">Commitment</th></tr></thead><tbody>
                 {operational.approvedProcurementCommitments.map((line: any) => <tr key={line.currency}><td>{line.currency}</td><td>{line.purchaseOrders}</td><td className="text-right">{fmt(line.approvedCommitments)}</td></tr>)}
                 {operational.approvedProcurementCommitments.length === 0 && <tr><td colSpan={3}>No approved commitments.</td></tr>}
               </tbody></table>
             </div>
             <div className="card overflow-x-auto">
-              <h3 className="font-semibold mb-2">Posted payroll</h3>
+              <h3 className="font-semibold mb-2">Cumulative posted payroll</h3>
               <table className="table-base"><thead><tr><th>Currency</th><th>Runs</th><th>Employees</th><th className="text-right">Gross</th><th className="text-right">Net</th></tr></thead><tbody>
                 {operational.postedPayroll.map((line: any) => <tr key={line.currency}><td>{line.currency}</td><td>{line.postedRuns}</td><td>{line.employeesPaid}</td><td className="text-right">{fmt(line.grossPay)}</td><td className="text-right">{fmt(line.netPay)}</td></tr>)}
                 {operational.postedPayroll.length === 0 && <tr><td colSpan={5}>No posted payroll runs.</td></tr>}
               </tbody></table>
             </div>
             <div className="card overflow-x-auto">
-              <h3 className="font-semibold mb-2">Grant funding and budgets</h3>
+              <h3 className="font-semibold mb-2">Active grant funding and budgets</h3>
               <table className="table-base"><thead><tr><th>Currency</th><th className="text-right">Awards</th><th className="text-right">Budgets</th></tr></thead><tbody>
                 {[...new Set([...operational.grantAwardsByCurrency.map((x: any) => x.currency), ...operational.grantBudgetsByCurrency.map((x: any) => x.currency)])].map((currency: any) => {
                   const award = operational.grantAwardsByCurrency.find((x: any) => x.currency === currency)?.amount ?? 0;
@@ -310,6 +311,7 @@ export default function ReportsPage() {
             </div>
             <div className="card">
               <h3 className="font-semibold mb-2">Inventory valuation split</h3>
+              <p className="text-xs text-slate-500 mb-2">{operational.inventoryValuationExceptions} item(s) have FIFO layer quantity mismatches or missing AVCO costs.</p>
               <div className="flex justify-between text-sm py-1"><span>FIFO cost layers</span><span>{fmt(operational.fifoInventoryValue)}</span></div>
               <div className="flex justify-between text-sm py-1"><span>AVCO moving average</span><span>{fmt(operational.avcoInventoryValue)}</span></div>
               <div className="border-t mt-2 pt-2 flex justify-between font-semibold"><span>Total inventory</span><span>{fmt(operational.inventoryValue)}</span></div>
