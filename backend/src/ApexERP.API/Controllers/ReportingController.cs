@@ -16,14 +16,17 @@ namespace ApexERP.API.Controllers
         private readonly CashFlowStatementService _cashFlow;
         private readonly NotesToFinancialStatementsService _notes;
         private readonly ApexErpDbContext _db;
+        private readonly OperationalReportingService _operational;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
-            CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes, ApexErpDbContext db)
+            CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
+            OperationalReportingService operational, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
             _cashFlow = cashFlow;
             _notes = notes;
+            _operational = operational;
             _db = db;
         }
 
@@ -67,6 +70,12 @@ namespace ApexERP.API.Controllers
                 generatedAtUtc = DateTime.UtcNow
             });
         }
+
+        /// <summary>Company-scoped operational KPIs across inventory, assets, procurement, payroll, grants, projects, manufacturing and treasury.</summary>
+        [HttpGet("operational-summary")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetOperationalSummary([FromQuery] DateTime? asOf, CancellationToken ct) =>
+            Ok(await _operational.GetSummaryAsync(CompanyId, asOf ?? DateTime.UtcNow, ct));
 
         [HttpGet("trial-balance")]
         [HasPermission(Permissions.ReportsFinancialRead)]
