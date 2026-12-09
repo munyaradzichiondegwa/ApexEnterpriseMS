@@ -8,6 +8,7 @@ using ApexERP.Application.Security;
 using ApexERP.Application.Services;
 using ApexERP.Infrastructure.Data;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.RateLimiting;
@@ -15,6 +16,16 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Render's paid persistent disk is mounted at /var/data. Keep ASP.NET Core
+// Data Protection keys beneath that mount so authentication cookies and other
+// protected payloads survive container replacement. Render encrypts disks at rest.
+if (!builder.Environment.IsDevelopment())
+{
+    builder.Services.AddDataProtection()
+        .PersistKeysToFileSystem(new DirectoryInfo("/var/data/aspnet-dp-keys"))
+        .SetApplicationName("ApexERP");
+}
 
 // ---- Security-critical configuration: validated up front, with NO fallback values in code. ----
 // A missing, weak or placeholder JWT secret (or an unset production origin / database) stops the
