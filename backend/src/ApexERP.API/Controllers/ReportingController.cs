@@ -41,18 +41,23 @@ namespace ApexERP.API.Controllers
         /// </summary>
         [HttpGet("context")]
         [HasPermission(Permissions.ReportsFinancialRead)]
-        public async Task<IActionResult> GetReportingContext([FromQuery] DateTime? asOf, CancellationToken ct) =>
-            Ok(await BuildReportingContextAsync(asOf?.Date ?? DateTime.UtcNow.Date, ct));
+        public async Task<IActionResult> GetReportingContext([FromQuery] DateTime? asOf, CancellationToken ct)
+        {
+            var context = await BuildReportingContextAsync(asOf?.Date ?? DateTime.UtcNow.Date, ct);
+            return context == null
+                ? NotFound(new { error = "The selected reporting company was not found in the current tenant." })
+                : Ok(context);
+        }
 
         /// <summary>
         /// Resolves the accounting framework and its effective standards at the report's
         /// reporting date. This is deliberately period-end based: a 2026 comparative must not
         /// inherit a 2027 standard merely because the report is generated in 2027.
         /// </summary>
-        private async Task<object> BuildReportingContextAsync(DateTime asOfDate, CancellationToken ct)
+        private async Task<object?> BuildReportingContextAsync(DateTime asOfDate, CancellationToken ct)
         {
             var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == CompanyId, ct);
-            if (company == null) throw new InvalidOperationException("The selected reporting company was not found in the current tenant.");
+            if (company == null) return null;
 
             var jurisdiction = company.TenantId.HasValue
                 ? await _db.TenantJurisdictions
@@ -81,11 +86,10 @@ namespace ApexERP.API.Controllers
                 }
             }
 
-            var effectiveStandards = effectiveFrameworkProfile?.Standards
-                .Where(x => x.EffectiveFrom.Date <= asOfDate.Date &&
-                    (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= asOfDate.Date))
-                .OrderBy(x => x.Code)
-                .ToArray() ?? Array.Empty<ReportingFrameworkStandardReference>();
+            var effectiveStandards = jurisdiction != null && !string.IsNullOrWhiteSpace(jurisdiction.ReportingFramework)
+                ? await _frameworkProfiles.GetEffectiveStandardsAsync(company.Id, jurisdiction.CountryCode,
+                    jurisdiction.ReportingFramework, asOfDate, ct)
+                : Array.Empty<ReportingFrameworkStandardReference>();
 
             return new
             {
