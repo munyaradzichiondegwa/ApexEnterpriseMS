@@ -110,3 +110,48 @@ This successful run supersedes the previous CI run cited above for the current P
 ### Follow-up CI on documentation-updated PR head — 9 December 2026
 
 Workflow [#48278003068](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48278003068) passed all three jobs on head `752e2033c0d88fa986f04eb8cc19c973f10bcd71`. Backend/PostgreSQL: **535 passed, 0 failed, 0 skipped**. Frontend checks/build, migration drift, clean install, payroll audit, hardening/RLS, least-privilege runtime-role boot, CI physical backup/PITR and logical restore checks passed. The CI physical recovery fixture reported RPO 4 seconds and RTO 4 seconds; logical restore validated 162 tables and took 1 second. These are disposable CI measurements only. No vulnerable NuGet packages were reported. Persistent-target evidence and approvals remain outstanding; PR #58 remains draft.
+
+
+## Live Neon production audit — 9 December 2026
+
+A read-only audit was performed against the Neon project’s default branch named `production` (database `neondb`, PostgreSQL **18.7**). A manual Neon snapshot named **ApexERP pre-release audit checkpoint 2026-12-09** was successfully created before any schema changes. No production schema or business data was modified.
+
+### Verified target state
+
+| Check | Observed result |
+|---|---|
+| Recorded EF migrations | **4**; latest recorded ID `20261124084104_ControlsAndAutomation` |
+| Current repository migration set | More than 50 migration files exist after that recorded ID; production history is therefore not aligned with the current branch history and requires a controlled drift investigation |
+| `Companies` | 4 rows; `TenantId` column absent |
+| `CustomerOrganisations` | Table absent |
+| `PayrollRuns` | 0 rows; `Currency` column absent |
+| `JournalEntries` / `JournalLines` | 0 rows in each table |
+| PostgreSQL RLS | Disabled on `Companies`, `Employees`, `JournalEntries`, `JournalLines`, and `PayrollRuns`; no public-schema RLS policies returned |
+| Existing database guards | Journal entry/line guard triggers and their functions are present |
+| Neon automated snapshot schedule | No schedule configured; schedule creation is not enabled for this project/plan |
+| Neon branch protection | Not available on the current plan; the protection request was rejected by Neon |
+
+### Release consequence — NO-GO
+
+This is a material production readiness finding, not a documentation-only issue. The live database does not yet have the tenant foundation required by the repository’s RLS enablement script. The four existing companies have no tenant assignment column, and no authoritative organisation-to-company mapping was available in the database audit. It would be unsafe to invent a one-company-per-tenant or shared-tenant mapping. The RLS script explicitly requires the tenant identity migration and approved legacy tenant backfill first; enabling it now would be premature.
+
+The migration-history table is also behind the repository migration sequence while the live schema already contains numerous application tables. This is a schema/history drift condition. Do not run the complete EF migration chain or insert synthetic migration-history rows on production until every existing table/column/constraint is reconciled against the exact migration baseline and a reviewed, idempotent repair plan is tested on an isolated clone.
+
+The payroll-currency preflight would not be blocked by existing payroll rows (the audited count is zero), but the missing column and migration-history drift mean this is not approval to apply that migration independently. Preserve the fail-closed migration guard.
+
+### Actions and limits
+
+- Created a manual pre-change Neon snapshot; it is a checkpoint, not a demonstrated restore or WAL/PITR drill.
+- Attempted to enable Neon branch protection; the current plan does not support it.
+- Attempted to configure daily snapshots; Neon reports that automatic backup schedule creation is not enabled for this project.
+- No production migrations, RLS scripts, data updates, password changes, or deployment triggers were run.
+- GitHub Actions workflow [#48279808154](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48279808154) passed all three jobs on `c420d0ed993c7c63abc718792a520934eb684023`; backend/PostgreSQL tests **535 passed, 0 failed, 0 skipped**. Frontend and migration jobs passed. These are disposable CI results, not production recovery or tenant-isolation evidence.
+
+### Required closure work
+
+1. Obtain an authoritative tenant assignment for each of the four legacy companies, approved by the application/business owner; preserve evidence and prepare a backfill with rollback.
+2. Reconcile every recorded migration ID and the live schema against the exact production baseline. Resolve drift on an isolated Neon clone before applying any schema change to production.
+3. Apply and verify the tenant foundation, backfill, company/tenant integrity constraints, and RLS policies only after independent review. Verify using the least-privilege runtime role and positive/negative cross-tenant tests.
+4. Configure a supported backup/WAL/PITR service or plan, then perform an isolated restore with measured target RPO/RTO and an independent witness.
+5. Verify Render service configuration and deployment health in the confirmed workspace; verify Vercel deployment separately. The Vercel connector is not installed in this ChatGPT session, and the Render workspace must be explicitly confirmed before inspecting or changing its resources.
+6. Keep PR #58 draft and release decision NO-GO until the above evidence and independent approvals are recorded.
