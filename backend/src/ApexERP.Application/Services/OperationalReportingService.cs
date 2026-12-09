@@ -234,9 +234,15 @@ public sealed class OperationalReportingService
         await Add("Cash & Banking", "Bank accounts",
             _db.BankAccounts.CountAsync(x => x.CompanyId == companyId, ct),
             "Reconcile each bank account to statements and certify the latest reconciliation.");
+        await Add("Cash & Banking", "Bank transactions",
+            _db.BankTransactions.CountAsync(x => x.CompanyId == companyId, ct),
+            "Match imported statement lines to cashbook entries and posted bank journals.");
         await Add("Cash & Banking", "Bank reconciliations",
             _db.BankReconciliations.CountAsync(x => x.CompanyId == companyId, ct),
             "Review unreconciled items, outstanding lodgements/payments and certification status.");
+        await Add("Foreign Currency", "Exchange rates",
+            _db.ExchangeRates.CountAsync(x => x.CompanyId == companyId, ct),
+            "Validate rate source, rate type, effective date and translation/revaluation policy.");
 
         await Add("Inventory", "Inventory items",
             _db.InventoryItems.CountAsync(x => x.CompanyId == companyId, ct),
@@ -251,6 +257,9 @@ public sealed class OperationalReportingService
         await Add("Fixed Assets", "Fixed asset register",
             _db.FixedAssets.CountAsync(x => x.CompanyId == companyId, ct),
             "Reconcile cost, accumulated depreciation, impairment and net book value to GL.");
+        await Add("Fixed Assets", "Depreciation entries",
+            _db.DepreciationEntries.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile depreciation runs and accumulated depreciation to GL.");
         await Add("Fixed Assets", "Asset revaluations",
             _db.AssetRevaluations.CountAsync(x => x.CompanyId == companyId, ct),
             "Review valuation evidence, reserve movements and GL postings.");
@@ -272,6 +281,12 @@ public sealed class OperationalReportingService
             _db.Employees.CountAsync(x => x.CompanyId == companyId, ct),
             "Use permission-scoped headcount and employee-benefit reports; do not expose personal records in aggregate BI.");
 
+        await Add("Sales & CRM", "Customers",
+            _db.Customers.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile customer master data, credit limits and receivables control accounts.");
+        await Add("Sales & CRM", "Sales orders",
+            _db.SalesOrders.CountAsync(x => x.CompanyId == companyId, ct),
+            "Reconcile order fulfilment, invoicing, revenue recognition and contract liabilities.");
         await Add("Projects", "Projects",
             _db.Projects.CountAsync(x => x.CompanyId == companyId, ct),
             "Project actual-cost attribution requires a unique project dimension and GL reconciliation.");
@@ -339,9 +354,18 @@ public sealed class OperationalReportingService
         await Add("Group Reporting", "Intercompany transactions",
             _db.IntercompanyTransactions.CountAsync(x => x.CompanyId == companyId, ct),
             "Match counterparties and eliminate balances/transactions in the approved consolidation scope.");
+        await Add("Financial Statements", "Financial statement disclosures",
+            _db.FinancialStatementNotes.CountAsync(x => x.CompanyId == companyId, ct),
+            "Review framework-required notes, evidence, comparatives and approval status.");
         await Add("Accounting Governance", "Accounting policy versions",
             _db.AccountingPolicyVersions.CountAsync(x => x.CompanyId == companyId, ct),
             "Confirm policy applicability, framework references, effective dates and approvals.");
+        await Add("Accounting Governance", "Published statutory packs",
+            _db.CompanySettings.CountAsync(x => x.CompanyId == companyId && x.Key.StartsWith("statutory-pack:"), ct),
+            "Verify local statutory pack version, adoption basis, review and approval.");
+        await Add("Accounting Governance", "Reporting framework profiles",
+            _db.CompanySettings.CountAsync(x => x.CompanyId == companyId && x.Key.StartsWith("reporting.framework:"), ct),
+            "Verify effective profile, standard-set edition, local endorsement, coverage and licensing.");
         await Add("Accounting Governance", "Materiality configurations",
             _db.MaterialityConfigurations.CountAsync(x => x.CompanyId == companyId, ct),
             "Confirm materiality thresholds and disclosure judgements are approved for the reporting entity.");
