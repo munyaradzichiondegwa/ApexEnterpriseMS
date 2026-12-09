@@ -507,6 +507,49 @@ namespace ApexERP.Tests
                 Assert.Equal(4, await everything.GlAccounts.IgnoreQueryFilters().CountAsync());   // only an explicit opt-in sees all tenants
         }
 
+        [PostgresFact]
+        public async Task Journal_lines_are_scoped_through_their_required_journal_entry()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyA = Guid.NewGuid();
+            var companyB = Guid.NewGuid();
+            var (cashA, revenueA) = await SeedAccountsAsync(db, companyA);
+            var (cashB, revenueB) = await SeedAccountsAsync(db, companyB);
+
+            var entryA = await PostAsync(db, companyA, Oct15, Dr(cashA, 25m), Cr(revenueA, 25m));
+            var entryB = await PostAsync(db, companyB, Oct15, Dr(cashB, 40m), Cr(revenueB, 40m));
+
+            await using (var noCompany = db.NewContext(null))
+            {
+                Assert.Empty(await noCompany.JournalLines.ToListAsync());
+                Assert.Empty(await noCompany.JournalEntries.Include(x => x.Lines).ToListAsync());
+            }
+
+            await using (var asA = db.NewContext(companyA))
+            {
+                var lines = await asA.JournalLines.Include(x => x.JournalEntry).ToListAsync();
+                Assert.Equal(2, lines.Count);
+                Assert.All(lines, line => Assert.Equal(companyA, line.JournalEntry!.CompanyId));
+                var entries = await asA.JournalEntries.Include(x => x.Lines).ToListAsync();
+                Assert.Single(entries);
+                Assert.Equal(entryA.Id, entries[0].Id);
+                Assert.Equal(2, entries[0].Lines.Count);
+                Assert.DoesNotContain(lines, line => line.JournalEntryId == entryB.Id);
+            }
+
+            await using (var asB = db.NewContext(companyB))
+            {
+                var lines = await asB.JournalLines.Include(x => x.JournalEntry).ToListAsync();
+                Assert.Equal(2, lines.Count);
+                Assert.All(lines, line => Assert.Equal(companyB, line.JournalEntry!.CompanyId));
+                var entries = await asB.JournalEntries.Include(x => x.Lines).ToListAsync();
+                Assert.Single(entries);
+                Assert.Equal(entryB.Id, entries[0].Id);
+                Assert.Equal(2, entries[0].Lines.Count);
+                Assert.DoesNotContain(lines, line => line.JournalEntryId == entryA.Id);
+            }
+        }
+
         // ---- audit finding 5: concurrency-safe numbering ---------------------------------------------------------------
 
         [PostgresFact]
