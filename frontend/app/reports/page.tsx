@@ -117,6 +117,7 @@ export default function ReportsPage() {
       cashFlow.operatingAdjustments.forEach((line: any) => rows.push({ section: "Operating Activities", name: line.label, amount: line.amount }));
       cashFlow.investingActivities.forEach((line: any) => rows.push({ section: "Investing Activities", name: line.label, amount: line.amount }));
       cashFlow.financingActivities.forEach((line: any) => rows.push({ section: "Financing Activities", name: line.label, amount: line.amount }));
+      rows.push({ section: "Effect of Exchange Rate Changes on Cash", amount: cashFlow.fxEffectOnCash });
       rows.push({ section: "Net Increase in Cash", amount: cashFlow.netIncreaseInCash });
       rows.push({ section: "Cash at Start", amount: cashFlow.cashAtStart });
       rows.push({ section: "Cash at End", amount: cashFlow.cashAtEnd });
