@@ -205,11 +205,11 @@ A second PostgreSQL integration test covers AVCO valuation, missing FIFO layers,
 
 A versioned framework profile register has now been added without introducing a new database table or migration. It stores metadata and official references in the existing company-settings store; it does **not** copy or redistribute copyrighted standard text or taxonomies.
 
-- Framework identifiers are normalised for IFRS, IFRS for SMEs, US GAAP, IPSAS accrual/cash, UK FRS 102 and jurisdictional local GAAP profiles.
+- Framework identifiers are normalised for IFRS, IFRS for SMEs, US GAAP, IPSAS accrual/cash, UK FRS 102 and jurisdictional local GAAP profiles; the registry accepts additional national or sector-specific framework codes when accompanied by standard references and authoritative sources, rather than hard-coding a closed global whitelist.
 - Each profile records jurisdiction, standard-set edition/cut-off, effective dates, accounting basis, coverage status, licensing status, standard references and authoritative HTTPS sources.
 - Draft → Reviewed → Approved → Published lifecycle enforces separate preparer, reviewer, approver and publisher identities.
 - Publication requires an existing company/tenant/jurisdiction record; it updates the selected reporting framework and the company's accrual/cash accounting basis.
-- Effective profile lookup is date-aware. Reporting context now displays the profile version, edition, coverage and licensing status.
+- Effective profile lookup is date-aware. Reporting context now displays the profile version, edition, coverage, licensing and resolution status; unresolved profiles do not prevent the financial report page from loading.
 - The application always reports **Not certified**. Publishing a metadata profile—even one marked complete by its preparers—does not constitute an audit opinion, legal adoption, standards certification or independent accounting validation.
 - The profile lifecycle has PostgreSQL integration tests for separation of duties, effective profile selection, accounting basis, jurisdiction selection, HTTPS source validation and cash-basis framework consistency.
 
