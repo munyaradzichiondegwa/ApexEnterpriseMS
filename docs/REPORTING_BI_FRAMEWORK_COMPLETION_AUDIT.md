@@ -13,13 +13,13 @@ This is a period-selection and metadata control, not the IFRS 18 accounting impl
 
 The existing repository already contains IPSAS 24 budget-comparison workflows, statutory-pack governance, consolidation FX translation and intercompany reconciliation services, plus PostgreSQL integration tests for several of those paths. Their existence does not establish completion of all applicable legal reporting requirements or a successful current-branch acceptance run.
 
-**Current implementation status:** period-end framework resolution implemented; IFRS 18 effective-date reference registered; full framework accounting engines, complete disclosures, forecast reporting, PDF/XLSX statutory packs and end-to-end independent framework validation remain open. Do not mark the work complete or assert statutory/GAAP compliance until those acceptance items pass.
+**Current implementation status:** period-end framework resolution and the IFRS 18 effective-date reference are implemented. A limited short-term cash forecast and basic PDF/XLSX statement-pack export foundation are implemented. Full framework accounting engines, complete disclosures, budget/scenario forecasting, statutory filing templates, report issuance controls and end-to-end independent framework validation remain open. Do not mark the work complete or assert statutory/GAAP compliance until those acceptance items pass.
 
 ## Executive conclusion
 
 ApexERP has a meaningful ledger-derived reporting foundation: trial balance, income statement with OCI, statement of financial position, statement of changes in equity, indirect cash-flow statement, notes schedules, financial trends, a control dashboard, consolidation and IPSAS 24 budget comparison. The platform also has linked accounting services for revenue recognition, impairment/ECL, inventory valuation/NRV, fixed assets, payroll, tax, grants, projects, procurement commitments, FX revaluation and close controls.
 
-The reporting layer is not yet complete for an international enterprise ERP. It currently exposes only a subset of those sources, lacks a first-class framework/effective-date reporting context, lacks a complete comparative statement pack, has an export/UI stale-period risk, and does not yet demonstrate a complete disclosure catalogue or standards-specific recognition/measurement/presentation engine. Some existing calculations also need stronger source reconciliation before they can be treated as authoritative.
+The reporting layer is not yet complete for an international enterprise ERP. It exposes only a subset of the available source modules and does not yet demonstrate complete framework-specific recognition, measurement, presentation or disclosure coverage. Comparative framework context and date-change invalidation have been implemented, but complete comparative statements and notes, dimension-aware budget/forecast analysis, report issuance controls and independent source reconciliation remain incomplete.
 
 **No blanket claim of IFRS, US GAAP, IPSAS or statutory compliance is justified by the current code.** The application must identify the selected framework and version, apply the effective standards and jurisdictional endorsement, and disclose unimplemented requirements rather than silently presenting an incomplete pack as compliant.
 
@@ -51,7 +51,7 @@ The reporting layer is not yet complete for an international enterprise ERP. It 
 - Preserve explicit comparison dates; do not infer a prior period when fiscal calendars differ or the user has selected a different comparative basis.
 
 ### 3. Export and UI correctness
-- Changing dates must invalidate previously loaded figures and disable export until the selected report has been reloaded for the current date range.
+- Changing dates must invalidate previously loaded figures and disable export until the selected report has been reloaded for the current date range. The reporting UI now implements this control; regression acceptance must continue to cover every report tab and export action.
 - Add loading, validation, empty-state and report-generation error states.
 - CSV must include every displayed note section, including related parties, segments and other disclosures.
 - Provide controlled PDF and multi-sheet Excel statutory/management packs with metadata and reconciliation status; exports must match the rendered report data exactly.
@@ -294,7 +294,7 @@ The Reporting API now provides two additional company-scoped, permission-protect
 - `GET /api/v1/reports/full-statement-pack.pdf?from=YYYY-MM-DD&to=YYYY-MM-DD` returns a generated PDF document.
 - `GET /api/v1/reports/full-statement-pack.xlsx?from=YYYY-MM-DD&to=YYYY-MM-DD` returns a genuine Office Open XML workbook with separate worksheets for financial position, profit or loss, changes in equity, cash flows, notes and report metadata.
 
-Both endpoints reuse the existing statement-pack services and reporting context for the requested period; they do not calculate a second set of accounting figures. The date-range validation and `reports.financial.read` permission apply to both exports. The UI exposes these full-pack downloads alongside the existing selected-tab CSV export. Regression tests verify the XLSX ZIP/package structure and multiple worksheets, the PDF header/trailer and nested data flattening.
+Both endpoints reuse the existing statement-pack services and reporting context for the requested period; they do not calculate a second set of accounting figures. Date-range validation applies to both exports, and both now require the separate `reports.export` permission; `reports.financial.read` alone is insufficient. The UI exposes these full-pack downloads alongside the existing selected-tab CSV export. Regression tests verify the XLSX ZIP/package structure and multiple worksheets, the PDF header/trailer and nested data flattening. Frontend permission tests also verify that read-only financial-report access does not imply export access.
 
 **Boundary:** this closes the document-format export foundation only. It does not supply framework-specific statutory templates, PAAB mappings, full legal disclosure matrices, filing validation, electronic signatures or independent accounting certification. The existing report schedules and their reconciliation limitations remain applicable to every output format.
 
