@@ -275,3 +275,6 @@ The nine requested domains are tracked as one integrated acceptance scope, but t
 ### Cash forecast exposure through Reporting & BI
 
 The Reporting API now exposes the existing company-scoped short-term cash forecast at `GET /api/v1/reports/cash-forecast`, with a validated 1–26 week horizon and a 13-week default. It reuses the established reconciliation service; it does not duplicate or alter forecast calculations. The underlying model uses current bank balances and outstanding AR/AP due dates. It excludes payroll, tax and other unscheduled cash flows, so it is not a complete liquidity forecast and is not a substitute for budget-based scenario forecasting. A complete actual-versus-budget/forecast reporting layer still requires approved budget/forecast versions, dimension mappings, scenario assumptions, period-aligned actuals and quantified variance explanations.
+
+
+The Reporting & BI workspace now exposes this forecast as a dedicated tab with weekly inflow, outflow, net movement and closing-cash presentation and CSV export. The UI repeats the source-model limitations rather than presenting the output as a complete liquidity or budget forecast. The generic actual-versus-budget and scenario-based actual-versus-forecast layer remains outstanding outside the existing government-specific IPSAS 24 budget-comparison workflows.
