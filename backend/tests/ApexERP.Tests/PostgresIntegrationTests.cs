@@ -1466,5 +1466,45 @@ namespace ApexERP.Tests
             Assert.Equal(originalHash, stored.PasswordHash);
         }
 
+
+        [PostgresFact]
+        public async Task Legacy_customer_organisation_migration_fails_closed_for_a_partial_legacy_company_set()
+        {
+            await using var db = await TestDb.CreateAsync(
+                "20261124084104_ControlsAndAutomation");
+
+            var companyId = Guid.Parse("af4b0522-e4cb-4e34-bfdc-dcdc270d22ac");
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."Companies"
+                    ("Id", "Name", "BaseCurrency", "FunctionalCurrency", "FiscalYearStartMonth",
+                     "Timezone", "IsActive", "AccountingBasis", "IsPublicSectorEntity",
+                     "IsNgoEntity", "CreatedAt", "ParentCompanyId")
+                VALUES
+                    ('{companyId}', 'NevTech Technology', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), '{companyId}');
+                """);
+
+            await using (var migrate = db.NewContext(null))
+            {
+                var exception = await Assert.ThrowsAsync<PostgresException>(
+                    () => migrate.Database.MigrateAsync());
+                Assert.Equal("22012", exception.SqlState);
+            }
+
+            await using var verify = new NpgsqlConnection(db.ConnectionString);
+            await verify.OpenAsync();
+            await using var command = verify.CreateCommand();
+            command.CommandText = """
+                SELECT
+                    (SELECT COUNT(*) FROM information_schema.tables
+                     WHERE table_schema = 'public' AND table_name = 'CustomerOrganisations') AS tenant_table_count,
+                    (SELECT COUNT(*) FROM information_schema.columns
+                     WHERE table_schema = 'public' AND table_name = 'Companies' AND column_name = 'TenantId') AS tenant_column_count;
+                """;
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(0L, reader.GetInt64(0));
+            Assert.Equal(0L, reader.GetInt64(1));
+        }
+
     }
 }
