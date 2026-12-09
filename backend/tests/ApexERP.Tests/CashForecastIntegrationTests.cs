@@ -21,7 +21,7 @@ public sealed class CashForecastIntegrationTests
         var usdBankId = Guid.NewGuid();
         var eurBankId = Guid.NewGuid();
 
-        await using (var seed = db.NewContext(companyId))
+        await using (var seed = db.NewContext(null))
         {
             seed.Companies.Add(new Company
             {
