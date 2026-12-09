@@ -279,13 +279,36 @@ namespace ApexERP.Application.Services
         public async Task<object> ForecastAsync(Guid companyId, DateTime asOf, int weeks, CancellationToken ct = default)
         {
             weeks = Math.Clamp(weeks, 1, 26);
-            var opening = await _db.BankAccounts.Where(b => b.CompanyId == companyId).SumAsync(b => (decimal?)b.CurrentBalance, ct) ?? 0m;
+            var company = await _db.Companies
+                .Where(c => c.Id == companyId)
+                .Select(c => new { c.BaseCurrency })
+                .FirstOrDefaultAsync(ct)
+                ?? throw new InvalidOperationException("The forecast company was not found in the current tenant.");
+
+            // BankAccount.CurrentBalance is denominated in each account's own currency. Adding
+            // USD, EUR, ZWG, etc. directly produces a meaningless total. Use posted GL base
+            // amounts across the company's bank-control accounts so every opening balance is
+            // expressed in the same company base currency as invoice ExchangeRate conversions.
+            var bankGlAccountIds = await (
+                from bank in _db.BankAccounts
+                join account in _db.GlAccounts on bank.GlAccountId equals account.Id
+                where bank.CompanyId == companyId && account.CompanyId == companyId
+                select account.Id).Distinct().ToListAsync(ct);
+            var opening = bankGlAccountIds.Count == 0
+                ? 0m
+                : await _db.JournalLines
+                    .Where(line => bankGlAccountIds.Contains(line.GlAccountId)
+                        && line.JournalEntry!.CompanyId == companyId
+                        && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
+                        && line.JournalEntry.EntryDate <= asOf.Date)
+                    .SumAsync(line => (decimal?)(line.BaseDebit - line.BaseCredit), ct) ?? 0m;
+
             var rec = (await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
             var pay = (await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Draft).ToListAsync(ct)).Select(i => (i.DueDate, i.Outstanding * i.ExchangeRate)).ToList();
             var rows = ValuationRules.CashForecast(opening, asOf, rec, pay, weeks);
             return new
             {
-                AsOf = asOf.Date, OpeningCash = opening, Basis = "Open receivables and payables by due date; overdue items fall in week 1; excludes payroll, tax and other unscheduled flows.",
+                AsOf = asOf.Date, Currency = company.BaseCurrency, OpeningCash = opening, Basis = "Posted bank-control GL balances and open receivables/payables converted to company base currency by invoice exchange rate; overdue items fall in week 1; excludes payroll, tax and other unscheduled flows.",
                 Weeks = rows.Select(r => new { r.Week, r.Inflow, r.Outflow, r.Net, r.Closing }), LowestClosing = rows.Min(r => r.Closing)
             };
         }
