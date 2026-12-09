@@ -240,6 +240,8 @@ export default function ReportsPage() {
         <div className="text-xs text-slate-500 mb-5">
           <strong>{reportContext.companyName}</strong> · {reportContext.jurisdictionCode ?? "Jurisdiction not configured"} ·
           {reportContext.reportingFramework ?? "Framework not configured"} ({reportContext.frameworkConfigurationStatus ?? "Status unknown"}) ·
+          {reportContext.standardSetEdition ?? "Standard set not versioned"} · profile {reportContext.frameworkProfileVersion ?? "—"} ·
+          coverage {reportContext.frameworkCoverageStatus ?? "not-versioned"} · {reportContext.frameworkComplianceStatus ?? "Not certified"} ·
           {reportContext.accountingBasis} · {reportContext.functionalCurrency} functional currency · FY starts month {reportContext.fiscalYearStartMonth}
         </div>
       )}
