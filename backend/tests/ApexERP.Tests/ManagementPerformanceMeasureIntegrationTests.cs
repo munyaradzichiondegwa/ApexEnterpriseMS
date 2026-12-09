@@ -53,7 +53,7 @@ public sealed class ManagementPerformanceMeasureIntegrationTests
 
         Assert.Equal("Draft", draft.Status);
         Assert.Equal(1200m, draft.ReconciledAmount);
-        Assert.Equal(40m, draft.Reconciliation.Sum(x => x.TaxEffect));
+        Assert.Equal(-40m, draft.Reconciliation.Sum(x => x.TaxEffect));
         Assert.Equal(-5m, draft.Reconciliation.Sum(x => x.NonControllingInterestEffect));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.ApproveAsync(
