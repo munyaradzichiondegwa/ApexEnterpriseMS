@@ -1,0 +1,97 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class CashFlowStatementIntegrationTests
+{
+    [PostgresFact]
+    public async Task Investing_cash_flow_uses_posted_cash_movement_and_discloses_non_cash_asset_acquisitions()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var ppeId = Guid.NewGuid();
+        var ppePayableId = Guid.NewGuid();
+        var equityId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId,
+                Name = "Cash Flow Test Entity",
+                BaseCurrency = "USD",
+                FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId,
+                CompanyId = companyId,
+                Year = 2026,
+                PeriodNo = 3,
+                StartDate = new DateTime(2026, 3, 1),
+                EndDate = new DateTime(2026, 3, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Bank", Type = GlAccountType.Asset, IsBankAccount = true, CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
+                new GlAccount { Id = ppeId, CompanyId = companyId, Code = "1600", Name = "Property, plant and equipment", Type = GlAccountType.Asset, CashFlowCategory = CashFlowCategory.Investing },
+                new GlAccount { Id = ppePayableId, CompanyId = companyId, Code = "2105", Name = "Capital asset payable", Type = GlAccountType.Liability, CashFlowCategory = CashFlowCategory.Investing },
+                new GlAccount { Id = equityId, CompanyId = companyId, Code = "3000", Name = "Opening equity", Type = GlAccountType.Equity, CashFlowCategory = CashFlowCategory.Financing });
+            seed.BankAccounts.Add(new BankAccount
+            {
+                CompanyId = companyId,
+                Name = "Operating Bank",
+                AccountNo = "TEST-001",
+                BankName = "Test Bank",
+                Currency = "USD",
+                GlAccountId = cashId,
+                CurrentBalance = 600m
+            });
+
+            var opening = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "OPEN-001",
+                EntryDate = new DateTime(2026, 2, 28), Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            var paidAcquisition = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "INV-001",
+                EntryDate = new DateTime(2026, 3, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted,
+                Reference = "ASSET-PURCHASE-PAID"
+            };
+            var creditAcquisition = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "INV-002",
+                EntryDate = new DateTime(2026, 3, 18), Source = JournalSource.Manual, Status = JournalStatus.Posted,
+                Reference = "ASSET-PURCHASE-CREDIT"
+            };
+            seed.JournalEntries.AddRange(opening, paidAcquisition, creditAcquisition);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = opening.Id, GlAccountId = cashId, Debit = 1000m, BaseDebit = 1000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = opening.Id, GlAccountId = equityId, Credit = 1000m, BaseCredit = 1000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = paidAcquisition.Id, GlAccountId = ppeId, Debit = 400m, BaseDebit = 400m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = paidAcquisition.Id, GlAccountId = cashId, Credit = 400m, BaseCredit = 400m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = creditAcquisition.Id, GlAccountId = ppeId, Debit = 250m, BaseDebit = 250m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = creditAcquisition.Id, GlAccountId = ppePayableId, Credit = 250m, BaseCredit = 250m, Currency = "USD", ExchangeRate = 1m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var companyContext = db.NewContext(companyId);
+        var service = new CashFlowStatementService(companyContext, new ReportingService(companyContext));
+        var result = await service.GetStatementAsync(companyId, new DateTime(2026, 3, 1), new DateTime(2026, 3, 31));
+
+        Assert.Equal(-400m, result.NetCashFromInvesting);
+        Assert.Equal(1000m, result.CashAtStart);
+        Assert.Equal(600m, result.CashAtEnd);
+        Assert.Equal(0m, result.ReconciliationDifference);
+        Assert.Empty(result.ClassificationExceptions);
+        var nonCash = Assert.Single(result.NonCashInvestingAndFinancing);
+        Assert.Equal(250m, nonCash.Amount);
+        Assert.Contains("ASSET-PURCHASE-CREDIT", nonCash.Label);
+    }
+}
