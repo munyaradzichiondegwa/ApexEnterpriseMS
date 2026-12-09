@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import { downloadCsv } from "@/lib/exports";
 
-type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes";
+type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative";
+type DateRange = { from: string; to: string };
+const dateRangeKey = (value: DateRange) => `${value.from}|${value.to}`;
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "bs", label: "1. Financial Position" },
@@ -15,6 +17,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "cashflow", label: "4. Cash Flows" },
   { key: "notes", label: "5. Notes" },
   { key: "tb", label: "Trial Balance" },
+  { key: "comparative", label: "Comparative Pack" },
 ];
 
 export default function ReportsPage() {
@@ -25,15 +28,72 @@ export default function ReportsPage() {
   const [equity, setEquity] = useState<any>(null);
   const [cashFlow, setCashFlow] = useState<any>(null);
   const [notes, setNotes] = useState<any>(null);
+  const [reportContext, setReportContext] = useState<any>(null);
+  const [comparative, setComparative] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const now = new Date();
-  const [range, setRange] = useState({ from: new Date(now.getFullYear(), 0, 1).toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) });
+  const [range, setRange] = useState<DateRange>({ from: new Date(now.getFullYear(), 0, 1).toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) });
+  const [compareRange, setCompareRange] = useState<DateRange>({
+    from: new Date(now.getFullYear() - 1, 0, 1).toISOString().slice(0, 10),
+    to: new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()).toISOString().slice(0, 10)
+  });
+
+  useEffect(() => {
+    let active = true;
+    api.get("/reports/context")
+      .then(response => { if (active) setReportContext(response.data); })
+      .catch(() => { if (active) setReportContext(null); });
+    api.get(`/reports/balance-sheet?asOf=${range.to}`)
+      .then(response => {
+        if (active) {
+          setBalanceSheet(response.data);
+          setLoadedKey(dateRangeKey(range));
+        }
+      })
+      .catch(e => { if (active) setError(extractErrorMessage(e)); });
+    return () => { active = false; };
+    // Initial report is intentionally loaded once; later date changes use the explicit Refresh action.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const fmt = (n: number) => (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   type ExportRow = { section: string; code?: string; name?: string; amount?: number; debit?: number; credit?: number; details?: string };
 
+  function clearLoadedReports() {
+    setTrialBalance(null);
+    setIncomeStatement(null);
+    setBalanceSheet(null);
+    setEquity(null);
+    setCashFlow(null);
+    setNotes(null);
+    setComparative(null);
+    setLoadedKey(null);
+    setError(null);
+  }
+
+  function changeRange(next: DateRange) {
+    setRange(next);
+    clearLoadedReports();
+  }
+
+  function changeCompareRange(next: DateRange) {
+    setCompareRange(next);
+    setComparative(null);
+    setLoadedKey(null);
+  }
+
   function exportCurrentReport() {
-    const rows: ExportRow[] = [];
+    if (!currentReportLoaded) return;
+    const rows: ExportRow[] = [
+      { section: "Report Metadata", name: "Reporting entity", details: reportContext?.companyName ?? "Not available" },
+      { section: "Report Metadata", name: "Framework", details: reportContext?.reportingFramework ?? "Not configured" },
+      { section: "Report Metadata", name: "Jurisdiction", details: reportContext?.jurisdictionCode ?? "Not configured" },
+      { section: "Report Metadata", name: "Accounting basis", details: reportContext?.accountingBasis ?? "Not available" },
+      { section: "Report Metadata", name: "Functional currency", details: reportContext?.functionalCurrency ?? "Not available" },
+      { section: "Report Metadata", name: "Period", details: `${range.from} to ${range.to}` }
+    ];
     if (tab === "tb" && trialBalance) {
       trialBalance.lines.forEach((line: any) => rows.push({ section: "Trial Balance", code: line.code, name: line.name, debit: line.debit, credit: line.credit }));
     } else if (tab === "is" && incomeStatement) {
@@ -62,6 +122,28 @@ export default function ReportsPage() {
       notes.inventory.forEach((line: any) => rows.push({ section: "Inventory", name: line.itemName, amount: line.totalValue, details: `Method ${line.valuationMethod}; quantity ${line.quantityOnHand}; average cost ${line.averageCost}` }));
       notes.tradeReceivablesAgeing.forEach((line: any) => rows.push({ section: "Trade Receivables Ageing", name: line.customerName, details: `Current ${line.current}; 30d ${line.days30}; 60d ${line.days60}; 90d+ ${line.days90Plus}` }));
       notes.tradePayablesAgeing.forEach((line: any) => rows.push({ section: "Trade Payables Ageing", name: line.supplierName, details: `Current ${line.current}; 30d ${line.days30}; 60d ${line.days60}; 90d+ ${line.days90Plus}` }));
+      notes.relatedPartyTransactions.forEach((line: any) => rows.push({ section: "Related Party Transactions", name: line.counterpartyCompanyName, amount: line.amount, details: `Direction ${line.direction}; status ${line.status}` }));
+      notes.segmentReporting.forEach((line: any) => rows.push({ section: "Segment Reporting", name: line.segmentName, amount: line.result, details: `Revenue ${line.revenue}; expense ${line.expense}` }));
+      notes.otherDisclosures.forEach((line: any) => rows.push({ section: "Other Disclosures", name: line.noteTitle, details: line.noteBody }));
+    } else if (tab === "comparative" && comparative) {
+      const current = comparative.current;
+      const prior = comparative.comparative;
+      const metrics = [
+        ["Revenue", current.incomeStatement.totalIncome, prior.incomeStatement.totalIncome],
+        ["Expenses", current.incomeStatement.totalExpense, prior.incomeStatement.totalExpense],
+        ["Net profit", current.incomeStatement.netProfit, prior.incomeStatement.netProfit],
+        ["Total assets", current.balanceSheet.totalAssets, prior.balanceSheet.totalAssets],
+        ["Total liabilities", current.balanceSheet.totalLiabilities, prior.balanceSheet.totalLiabilities],
+        ["Total equity", current.balanceSheet.totalEquity, prior.balanceSheet.totalEquity],
+        ["Operating cash flow", current.cashFlowStatement.netCashFromOperating, prior.cashFlowStatement.netCashFromOperating],
+        ["Investing cash flow", current.cashFlowStatement.netCashFromInvesting, prior.cashFlowStatement.netCashFromInvesting],
+        ["Financing cash flow", current.cashFlowStatement.netCashFromFinancing, prior.cashFlowStatement.netCashFromFinancing],
+        ["Cash at end", current.cashFlowStatement.cashAtEnd, prior.cashFlowStatement.cashAtEnd]
+      ] as [string, number, number][];
+      metrics.forEach(([name, currentValue, priorValue]) => rows.push({
+        section: "Comparative Statement Pack", name, amount: currentValue - priorValue,
+        details: `Current ${currentValue}; comparative ${priorValue}; variance ${currentValue - priorValue}`
+      }));
     }
     if (rows.length === 0) return;
     downloadCsv(`apexerp-${tab}-${range.from}-${range.to}`, rows, [
@@ -75,49 +157,107 @@ export default function ReportsPage() {
     ]);
   }
 
-  const currentReportLoaded = (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
+  const expectedLoadedKey = tab === "comparative"
+    ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}`
+    : dateRangeKey(range);
+  const currentReportLoaded = loadedKey === expectedLoadedKey && (
+    (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
     (tab === "bs" && !!balanceSheet) || (tab === "equity" && !!equity) ||
-    (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes);
+    (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes) ||
+    (tab === "comparative" && !!comparative)
+  );
 
-
-  async function loadTb() { try { setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-  async function loadIs() { try { setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-  async function loadBs() { try { setBalanceSheet((await api.get(`/reports/balance-sheet?asOf=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-  async function loadEquity() { try { setEquity((await api.get(`/reports/statement-of-changes-in-equity?from=${range.from}&to=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-  async function loadCashFlow() { try { setCashFlow((await api.get(`/reports/cash-flow-statement?from=${range.from}&to=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-  async function loadNotes() { try { setNotes((await api.get(`/reports/notes?from=${range.from}&to=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-
-  function selectTab(t: Tab) {
+  async function selectTab(t: Tab) {
     setTab(t);
     setError(null);
-    if (t === "tb") loadTb();
-    if (t === "is") loadIs();
-    if (t === "bs") loadBs();
-    if (t === "equity") loadEquity();
-    if (t === "cashflow") loadCashFlow();
-    if (t === "notes") loadNotes();
+    setLoading(true);
+    setLoadedKey(null);
+    try {
+      if (t === "tb") setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data);
+      if (t === "is") setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data);
+      if (t === "bs") setBalanceSheet((await api.get(`/reports/balance-sheet?asOf=${range.to}`)).data);
+      if (t === "equity") setEquity((await api.get(`/reports/statement-of-changes-in-equity?from=${range.from}&to=${range.to}`)).data);
+      if (t === "cashflow") setCashFlow((await api.get(`/reports/cash-flow-statement?from=${range.from}&to=${range.to}`)).data);
+      if (t === "notes") setNotes((await api.get(`/reports/notes?from=${range.from}&to=${range.to}`)).data);
+      if (t === "comparative") {
+        setComparative((await api.get(`/reports/comparative-statement-pack?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}`)).data);
+      }
+      setLoadedKey(t === "comparative" ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}` : dateRangeKey(range));
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">Reporting & BI</h1>
-      <p className="text-slate-500 mb-6">The five Necessary Financial Reports, computed live from posted journals — not templates.</p>
+      <p className="text-slate-500 mb-2">Financial statements, management analysis and comparative reporting from posted ledger data and connected ERP modules.</p>
+      {reportContext && (
+        <div className="text-xs text-slate-500 mb-5">
+          <strong>{reportContext.companyName}</strong> · {reportContext.jurisdictionCode ?? "Jurisdiction not configured"} ·
+          {reportContext.reportingFramework ?? "Framework not configured"} ({reportContext.frameworkConfigurationStatus ?? "Status unknown"}) ·
+          {reportContext.accountingBasis} · {reportContext.functionalCurrency} functional currency · FY starts month {reportContext.fiscalYearStartMonth}
+        </div>
+      )}
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
       <div className="card mb-6 flex flex-wrap items-end gap-3">
-        <div><label className="label">From</label><input className="input" type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></div>
-        <div><label className="label">To / As Of</label><input className="input" type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></div>
-        <button className="btn-primary" onClick={() => selectTab(tab)}>Refresh</button>
-        <button className="btn-secondary" onClick={exportCurrentReport} disabled={!currentReportLoaded}>Export CSV</button>
+        <div><label className="label">From</label><input className="input" type="date" value={range.from} onChange={(e) => changeRange({ ...range, from: e.target.value })} /></div>
+        <div><label className="label">To / As Of</label><input className="input" type="date" value={range.to} onChange={(e) => changeRange({ ...range, to: e.target.value })} /></div>
+        {tab === "comparative" && <>
+          <div><label className="label">Compare from</label><input className="input" type="date" value={compareRange.from} onChange={(e) => changeCompareRange({ ...compareRange, from: e.target.value })} /></div>
+          <div><label className="label">Compare to</label><input className="input" type="date" value={compareRange.to} onChange={(e) => changeCompareRange({ ...compareRange, to: e.target.value })} /></div>
+        </>}
+        <button className="btn-primary" onClick={() => void selectTab(tab)} disabled={loading || !range.from || !range.to || range.from > range.to || (tab === "comparative" && (!compareRange.from || !compareRange.to || compareRange.from > compareRange.to))}>{loading ? "Loading…" : "Refresh"}</button>
+        <button className="btn-secondary" onClick={exportCurrentReport} disabled={!currentReportLoaded || loading}>Export CSV</button>
       </div>
+      {loading && <p className="text-sm text-slate-500 mb-3" role="status">Generating report from the selected reporting period…</p>}
 
       <FinancialTrendPanel from={range.from} to={range.to} />
 
       <div className="flex flex-wrap gap-2 mb-6">
         {TABS.map((t) => (
-          <button key={t.key} className={tab === t.key ? "btn-primary" : "btn-secondary"} onClick={() => selectTab(t.key)}>{t.label}</button>
+          <button key={t.key} className={tab === t.key ? "btn-primary" : "btn-secondary"} onClick={() => void selectTab(t.key)}>{t.label}</button>
         ))}
       </div>
+
+
+      {tab === "comparative" && comparative && (
+        <div className="card overflow-x-auto">
+          <h2 className="font-semibold mb-1">Comparative financial statement summary</h2>
+          <p className="text-xs text-slate-500 mb-4">
+            Current: {comparative.currentPeriod.from.slice(0, 10)} to {comparative.currentPeriod.to.slice(0, 10)} ·
+            Comparative: {comparative.comparativePeriod.from.slice(0, 10)} to {comparative.comparativePeriod.to.slice(0, 10)}
+          </p>
+          <table className="table-base">
+            <thead><tr><th>Measure</th><th className="text-right">Current</th><th className="text-right">Comparative</th><th className="text-right">Variance</th><th className="text-right">Variance %</th></tr></thead>
+            <tbody>
+              {[
+                ["Revenue", comparative.current.incomeStatement.totalIncome, comparative.comparative.incomeStatement.totalIncome],
+                ["Expenses", comparative.current.incomeStatement.totalExpense, comparative.comparative.incomeStatement.totalExpense],
+                ["Net profit/(loss)", comparative.current.incomeStatement.netProfit, comparative.comparative.incomeStatement.netProfit],
+                ["Other comprehensive income", comparative.current.incomeStatement.totalOci, comparative.comparative.incomeStatement.totalOci],
+                ["Total comprehensive income", comparative.current.incomeStatement.totalComprehensiveIncome, comparative.comparative.incomeStatement.totalComprehensiveIncome],
+                ["Total assets", comparative.current.balanceSheet.totalAssets, comparative.comparative.balanceSheet.totalAssets],
+                ["Total liabilities", comparative.current.balanceSheet.totalLiabilities, comparative.comparative.balanceSheet.totalLiabilities],
+                ["Total equity", comparative.current.balanceSheet.totalEquity, comparative.comparative.balanceSheet.totalEquity],
+                ["Operating cash flow", comparative.current.cashFlowStatement.netCashFromOperating, comparative.comparative.cashFlowStatement.netCashFromOperating],
+                ["Investing cash flow", comparative.current.cashFlowStatement.netCashFromInvesting, comparative.comparative.cashFlowStatement.netCashFromInvesting],
+                ["Financing cash flow", comparative.current.cashFlowStatement.netCashFromFinancing, comparative.comparative.cashFlowStatement.netCashFromFinancing],
+                ["Cash at end of period", comparative.current.cashFlowStatement.cashAtEnd, comparative.comparative.cashFlowStatement.cashAtEnd],
+                ["Closing equity", comparative.current.statementOfChangesInEquity.totalClosing, comparative.comparative.statementOfChangesInEquity.totalClosing]
+              ].map(([label, current, prior]: any) => {
+                const variance = current - prior;
+                const percentage = prior === 0 ? null : (variance / Math.abs(prior)) * 100;
+                return <tr key={label}><td>{label}</td><td className="text-right">{fmt(current)}</td><td className="text-right">{fmt(prior)}</td><td className="text-right">{fmt(variance)}</td><td className="text-right">{percentage === null ? "—" : `${percentage.toFixed(2)}%`}</td></tr>;
+              })}
+            </tbody>
+          </table>
+          <p className="text-xs text-slate-500 mt-3">Notes are included in both packs and are available through the Notes tab for each period. This summary does not replace framework-required line-by-line comparative disclosures.</p>
+        </div>
+      )}
 
       {tab === "tb" && trialBalance && (
         <div className="card overflow-x-auto">
