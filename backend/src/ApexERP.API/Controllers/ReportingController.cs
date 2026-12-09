@@ -9,6 +9,15 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
+    public sealed record CreateManagementPerformanceMeasureRequest(
+        string MeasureName, string Description, string ManagementUse, string ExternalCommunication,
+        string ComparableSubtotal, decimal ComparableSubtotalAmount, string Currency,
+        DateTime PeriodStart, DateTime PeriodEnd,
+        IReadOnlyList<ManagementPerformanceMeasureAdjustment> Reconciliation, decimal MeasureAmount);
+
+    public sealed record ApproveManagementPerformanceMeasureRequest(
+        string MeasureName, DateTime PeriodStart, DateTime PeriodEnd);
+
     [Route("api/v1/reports")]
     public class ReportingController : ApiControllerBase
     {
@@ -19,12 +28,12 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly OperationalReportingService _operational;
         private readonly ReportingFrameworkProfileService _frameworkProfiles;
-        private readonly ReconciliationService _reconciliation;
+        private readonly ReconciliationService _reconciliation;\n        private readonly ManagementPerformanceMeasureService _managementPerformanceMeasures;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
             OperationalReportingService operational, ReportingFrameworkProfileService frameworkProfiles,
-            ReconciliationService reconciliation, ApexErpDbContext db)
+            ReconciliationService reconciliation, ManagementPerformanceMeasureService managementPerformanceMeasures, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
@@ -36,6 +45,43 @@ namespace ApexERP.API.Controllers
             _db = db;
         }
 
+
+        /// <summary>Lists IFRS 18 management-defined performance measures for an explicitly selected period.</summary>
+        [HttpGet("ifrs18/management-performance-measures")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetManagementPerformanceMeasures(
+            [FromQuery] DateTime periodStart, [FromQuery] DateTime periodEnd, CancellationToken ct)
+        {
+            if (!IsValidPeriod(periodStart, periodEnd))
+                return BadRequest(new { error = "A valid reporting period is required." });
+            return Ok(await _managementPerformanceMeasures.ListAsync(CompanyId, periodStart, periodEnd, ct));
+        }
+
+        /// <summary>Prepares an MPM reconciliation; preparation is distinct from independent approval.</summary>
+        [HttpPost("ifrs18/management-performance-measures")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> CreateManagementPerformanceMeasure(
+            [FromBody] CreateManagementPerformanceMeasureRequest request, CancellationToken ct)
+        {
+            var document = await _managementPerformanceMeasures.CreateDraftAsync(
+                CompanyId, request.MeasureName, request.Description, request.ManagementUse,
+                request.ExternalCommunication, request.ComparableSubtotal, request.ComparableSubtotalAmount,
+                request.Currency, request.PeriodStart, request.PeriodEnd, request.Reconciliation,
+                request.MeasureAmount, UserId, ct);
+            return CreatedAtAction(nameof(GetManagementPerformanceMeasures),
+                new { periodStart = request.PeriodStart, periodEnd = request.PeriodEnd }, document);
+        }
+
+        /// <summary>Approves an MPM reconciliation prepared by a different user.</summary>
+        [HttpPost("ifrs18/management-performance-measures/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveManagementPerformanceMeasure(
+            [FromBody] ApproveManagementPerformanceMeasureRequest request, CancellationToken ct)
+        {
+            var document = await _managementPerformanceMeasures.ApproveAsync(
+                CompanyId, request.MeasureName, request.PeriodStart, request.PeriodEnd, UserId, ct);
+            return Ok(document);
+        }
 
         /// <summary>
         /// Effective reporting identity for the selected legal entity. Framework is resolved from
