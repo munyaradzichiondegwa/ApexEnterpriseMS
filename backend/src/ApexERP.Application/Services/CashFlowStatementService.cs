@@ -143,7 +143,7 @@ namespace ApexERP.Application.Services
                 var counterpartAmount = journalGroup.Sum(line => line.BaseDebit - line.BaseCredit);
                 if (!cashMovements.TryGetValue(journalGroup.Key, out var cashMovement) || cashMovement == 0m)
                 {
-                    nonCash.Add(new CashFlowLine($"{category} non-cash transaction — {reference}", Math.Abs(counterpartAmount)));
+                    nonCash.Add(new CashFlowLine($"{category} non-cash transaction — {reference}", Math.Max(journalGroup.Sum(line => line.BaseDebit), journalGroup.Sum(line => line.BaseCredit))));
                     continue;
                 }
 
