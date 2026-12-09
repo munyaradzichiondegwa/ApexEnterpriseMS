@@ -68,7 +68,7 @@ public static class ReportingDocumentExportService
         foreach (var (field, value) in lines)
         {
             var line = $"{field}: {value}";
-            foreach (var wrapped in Wrap(Ascii(line), 105))
+            foreach (var wrapped in Wrap(AsciiText(line), 105))
             {
                 if (page.Count >= 48) { pageLines.Add(page); page = new List<string>(); }
                 page.Add(wrapped);
