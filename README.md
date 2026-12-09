@@ -668,3 +668,8 @@ The Reporting & BI API also exposes `GET /api/v1/reports/cash-forecast` (1–26 
 The Reporting & BI workspace now includes a dedicated **Cash Forecast** tab that displays and exports the existing 13-week AR/AP-and-bank-balance forecast, including weekly inflows, outflows, net movement and projected closing cash. Its explicit exclusions remain visible in the UI and export; it must not be treated as a complete budget or liquidity forecast.
 
 The generated accounting-policies note no longer asserts IFRS-specific revenue, inventory, IAS 16 or FX treatments for every entity. It now states the configured accounting basis, requires policy choices to follow the effective approved framework, and flags management's responsibility for completing material disclosures. This prevents a generic note from implying US GAAP or IPSAS compliance.
+
+
+### PDF and Excel financial statement pack exports — 9 December 2026
+
+The Reporting & BI workspace now offers authenticated **Full Pack PDF** and **Full Pack Excel** exports for the selected reporting period, alongside the existing tab-level CSV export. Both document endpoints rebuild the same company-scoped financial statement pack used by the reporting API and include separate worksheets/sections for financial position, profit or loss, changes in equity, cash flows, notes and reporting metadata. Excel output is a genuine Office Open XML `.xlsx` ZIP package with multiple worksheets; PDF output is a generated PDF document. Both endpoints require `reports.financial.read` and validate the requested date range. These are document-format exports of the existing schedules, not evidence that all framework-specific statutory disclosures, PAAB mappings or legal filing templates are complete.
