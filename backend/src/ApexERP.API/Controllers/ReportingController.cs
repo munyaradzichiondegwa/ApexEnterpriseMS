@@ -294,6 +294,61 @@ namespace ApexERP.API.Controllers
             });
         }
 
+        /// <summary>Exports the selected company-scoped financial statement pack as a genuine Office Open XML workbook.</summary>
+        [HttpGet("full-statement-pack.xlsx")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> ExportFullStatementPackXlsx([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+            var pack = await BuildStatementPackAsync(from, to, ct);
+            var context = await BuildReportingContextAsync(to.Date, ct);
+            var sheets = new List<ReportingExportSheet>
+            {
+                ToSheet("Financial Position", pack.BalanceSheet),
+                ToSheet("Profit or Loss", pack.IncomeStatement),
+                ToSheet("Changes in Equity", pack.StatementOfChangesInEquity),
+                ToSheet("Cash Flows", pack.CashFlowStatement),
+                ToSheet("Notes", pack.Notes),
+                ToSheet("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
+            };
+            var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
+            return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                $"ApexERP-Financial-Statements-{to:yyyyMMdd}.xlsx");
+        }
+
+        /// <summary>Exports the same company-scoped financial statement pack as a readable PDF document.</summary>
+        [HttpGet("full-statement-pack.pdf")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> ExportFullStatementPackPdf([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+            var pack = await BuildStatementPackAsync(from, to, ct);
+            var context = await BuildReportingContextAsync(to.Date, ct);
+            var sections = new[]
+            {
+                ("Financial Position", (object)pack.BalanceSheet),
+                ("Profit or Loss", pack.IncomeStatement),
+                ("Changes in Equity", pack.StatementOfChangesInEquity),
+                ("Cash Flows", pack.CashFlowStatement),
+                ("Notes", pack.Notes),
+                ("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
+            };
+            var lines = new List<(string Field, string Value)>();
+            foreach (var (name, data) in sections)
+            {
+                lines.Add((name, ""));
+                foreach (var row in ReportingDocumentExportService.Flatten(System.Text.Json.JsonSerializer.SerializeToElement(data)))
+                    lines.Add((row.Field, row.Value));
+            }
+            var bytes = ReportingDocumentExportService.CreatePdf($"ApexERP Financial Statements | {from:yyyy-MM-dd} to {to:yyyy-MM-dd}", lines);
+            return File(bytes, "application/pdf", $"ApexERP-Financial-Statements-{to:yyyyMMdd}.pdf");
+        }
+
+        private static ReportingExportSheet ToSheet<T>(string name, T data) =>
+            new(name, ReportingDocumentExportService.Flatten(System.Text.Json.JsonSerializer.SerializeToElement(data)));
+
         private async Task<StatementPack> BuildStatementPackAsync(DateTime from, DateTime to, CancellationToken ct)
         {
             var balanceSheet = await _reports.GetBalanceSheetAsync(CompanyId, to, ct);
