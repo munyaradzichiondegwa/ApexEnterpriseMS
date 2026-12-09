@@ -47,7 +47,7 @@ The Finance/Payroll owner must establish the original transaction currency for e
 3. Posted payroll journal and ledger support, including source batch reference and currency, as corroborating accounting evidence.
 4. Statutory submissions or bank settlement evidence only as corroboration where they explicitly identify the payroll transaction currency.
 
-For each run, reconcile a stable payroll-run identifier (or restricted cross-reference), period, authoritative currency, source-document reference, recorded database currency, and outcome. Keep employee names, identifiers, payslips, account numbers, gross/net amounts, and other personal or financial details out of repository records.
+For each run, reconcile a stable payroll-run identifier (or restricted cross-reference), period, authoritative currency, source-document reference, recorded database currency, and outcome. Use the [historical payroll currency reconciliation CSV template](historical-payroll-currency-reconciliation-template.csv) in the restricted evidence store; its headers deliberately exclude employee identities and payroll amounts. Keep employee names, identifiers, payslips, account numbers, gross/net amounts, and other personal or financial details out of repository records.
 
 **Evidence rules**
 - A source must refer to the same payroll run and period; a current employee or company currency setting is not historical proof.
@@ -92,7 +92,7 @@ No person should approve their own reconciliation or independently attest their 
 
 ## 6. Per-environment evidence supplement
 
-Create one copy per persistent environment in the restricted evidence store. Use the companion [payroll currency audit record](payroll-currency-audit-record.md) for SQL results and reconciliation summary, and attach this supplement:
+Create one copy per persistent environment in the restricted evidence store. Use the [persistent-target recovery drill record](persistent-target-recovery-drill-record.md) to capture backup, WAL, isolated restore, integrity, RPO/RTO, witness, and approval evidence. Use the companion [payroll currency audit record](payroll-currency-audit-record.md) for SQL results and reconciliation summary, and attach this supplement:
 
 | Field | Evidence / value |
 |---|---|
