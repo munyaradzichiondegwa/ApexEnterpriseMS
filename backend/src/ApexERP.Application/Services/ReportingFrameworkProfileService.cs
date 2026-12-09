@@ -49,6 +49,8 @@ public sealed class ReportingFrameworkProfileService
     {
         var framework = NormalizeFrameworkCode(frameworkCode);
         var jurisdiction = NormalizeJurisdictionCode(jurisdictionCode);
+        if (framework is "GASB" or "US_GAAP_GASB" or "US_GOVERNMENTAL_GAAP")
+            throw new InvalidOperationException("GASB requires fund-level modified-accrual reporting and government-wide accrual reporting; the current company-level Accrual/Cash selector cannot represent that basis safely.");
         if (companyId == Guid.Empty || actorId == Guid.Empty) throw new InvalidOperationException("A company and preparer are required.");
         if (string.IsNullOrWhiteSpace(frameworkName)) throw new InvalidOperationException("Framework name is required.");
         if (version < 1) throw new InvalidOperationException("Framework profile version must be a positive integer.");
