@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: ApexEnterpriseMS
+    runtime: docker
+    repo: https://github.com/munyaradzichiondegwa/ApexEnterpriseMS
+    branch: main
+    rootDir: backend
+    dockerfilePath: src/ApexERP.API/Dockerfile
+    dockerContext: .
+    plan: free
+    region: oregon
+    autoDeployTrigger: commit
+    healthCheckPath: /health/ready
