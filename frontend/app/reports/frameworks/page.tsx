@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
 
@@ -78,7 +78,7 @@ export default function ReportingFrameworksPage() {
     setDraft(current => ({ ...current, [key]: value }));
   }
 
-  async function createDraft(event: React.FormEvent<HTMLFormElement>) {
+  async function createDraft(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoading(true);
     setError(null);
@@ -99,7 +99,7 @@ export default function ReportingFrameworksPage() {
       setMessage("Framework profile draft created. It must be reviewed, approved and published by separate authorised users.");
       await loadProfiles();
     } catch (e: any) {
-      setError(e instanceof SyntaxError ? "Standards or sources JSON is invalid." : (e?.message || extractErrorMessage(e)));
+      setError(e instanceof SyntaxError ? "Standards or sources JSON is invalid." : extractErrorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -150,7 +150,7 @@ export default function ReportingFrameworksPage() {
             <div><label className="label">Effective from</label><input className="input" type="date" value={draft.effectiveFrom} onChange={e => updateDraft("effectiveFrom", e.target.value)} required /></div>
             <div><label className="label">Effective to (optional)</label><input className="input" type="date" value={draft.effectiveTo} onChange={e => updateDraft("effectiveTo", e.target.value)} /></div>
             <div><label className="label">Accounting basis</label><select className="input" value={draft.accountingBasis} onChange={e => updateDraft("accountingBasis", e.target.value)}><option value="Accrual">Accrual</option><option value="Cash">Cash</option></select></div>
-            <div><label className="label">Coverage status</label><select className="input" value={draft.coverageStatus} onChange={e => updateDraft("coverageStatus", e.target.value)}><option value="baseline-only">Baseline only</option><option value="partial">Partial</option><option value="complete">Complete (evidence required)</option></select></div>
+            <div><label className="label">Coverage status</label><select className="input" value={draft.coverageStatus} onChange={e => updateDraft("coverageStatus", e.target.value)}><option value="baseline-only">Baseline only</option><option value="partial">Partial</option><option value="complete">Complete (requires independent validation)</option></select></div>
             <div className="sm:col-span-2"><label className="label">Licensing status</label><select className="input" value={draft.licensingStatus} onChange={e => updateDraft("licensingStatus", e.target.value)}><option value="not-assessed">Not assessed</option><option value="pending">Pending</option><option value="licensed">Licensed</option><option value="not-required">Not required (document basis)</option></select></div>
           </div>
           <div><label className="label">Standards references (JSON array)</label><textarea className="input font-mono text-xs min-h-40" rows={8} value={standardsJson} onChange={e => setStandardsJson(e.target.value)} required /></div>
