@@ -83,6 +83,7 @@ builder.Services.AddScoped<ZimbabweElectronicCommerceFilingWorkflowService>();
 builder.Services.AddScoped<ModifiedCashGoodsReceiptAcceptanceService>();
 builder.Services.AddScoped<BankStatementOriginVerifierRegistry>();
 builder.Services.AddScoped<ReportingService>();
+builder.Services.AddScoped<OperationalReportingService>();
 builder.Services.AddScoped<ManufacturingService>();
 builder.Services.AddScoped<SupplyChainService>();
 builder.Services.AddScoped<CrmService>();
