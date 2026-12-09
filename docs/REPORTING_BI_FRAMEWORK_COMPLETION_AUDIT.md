@@ -3,6 +3,16 @@
 **Audit baseline:** repository `main` at `bb6de3db12a4b91c48e1d3e5089df4df360926ff`, with the tenant/journal-line hardening changes from PR #58 as the stacked engineering base for this remediation.
 **Purpose:** establish what exists, identify missing or unsafe reporting behavior, and define the implementation and acceptance boundary. This is an engineering audit, not an audit opinion, statutory certification, or assertion that the product already complies with every framework.
 
+## Implementation update — 9 December 2026
+
+The reporting branch now resolves framework profiles and individual standard references using each statement pack's own reporting-period end date. The comparative pack carries separate current-period and comparative-period framework contexts. This prevents a report generated in 2027 from incorrectly applying a 2027-effective standard to a 2026 comparative period. The framework-profile starter also registers IFRS 18 as effective for annual periods beginning on or after 1 January 2027.
+
+This is a period-selection and metadata control, not the IFRS 18 accounting implementation. Defined profit-or-loss subtotals, management-defined performance measure disclosures, retrospective comparative presentation, transition disclosures and full IFRS 18 validation remain outstanding. The same boundary applies to IFRS for SMEs, US GAAP and IPSAS: a published framework profile is not a recognition/measurement engine.
+
+The existing repository already contains IPSAS 24 budget-comparison workflows, statutory-pack governance, consolidation FX translation and intercompany reconciliation services, plus PostgreSQL integration tests for several of those paths. Their existence does not establish completion of all applicable legal reporting requirements or a successful current-branch acceptance run.
+
+**Current implementation status:** period-end framework resolution implemented; IFRS 18 effective-date reference registered; full framework accounting engines, complete disclosures, forecast reporting, PDF/XLSX statutory packs and end-to-end independent framework validation remain open. Do not mark the work complete or assert statutory/GAAP compliance until those acceptance items pass.
+
 ## Executive conclusion
 
 ApexERP has a meaningful ledger-derived reporting foundation: trial balance, income statement with OCI, statement of financial position, statement of changes in equity, indirect cash-flow statement, notes schedules, financial trends, a control dashboard, consolidation and IPSAS 24 budget comparison. The platform also has linked accounting services for revenue recognition, impairment/ECL, inventory valuation/NRV, fixed assets, payroll, tax, grants, projects, procurement commitments, FX revaluation and close controls.
