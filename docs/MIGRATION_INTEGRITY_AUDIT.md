@@ -38,7 +38,7 @@ From the repository root in PowerShell, with `psql` already configured to connec
 psql --set=ON_ERROR_STOP=1 --file docs/sql/audit-payroll-currency-readiness.sql
 ```
 
-Capture the output securely for the release record. Do not paste connection strings, passwords, or secret-bearing environment values into chat, logs, or repository files. If a target has existing payroll rows with a USD default but no authoritative evidence of their historical currency, stop and resolve the currency from approved source records before migration approval. Do not infer historical currency from current employee settings.
+Capture the output securely for the release record. Do not paste connection strings, passwords, or secret-bearing environment values into chat, logs, or repository files. Use [the payroll-currency release evidence record](release-evidence/payroll-currency-audit-record.md) to document the aggregate results, authoritative historical-currency reconciliation, backup/restore evidence, and named approvals separately for each persistent environment. Store completed records only in the organisation's approved restricted evidence store; do not commit populated records to this repository. If a target has existing payroll rows with a USD default but no authoritative evidence of their historical currency, stop and resolve the currency from approved source records before migration approval. Do not infer historical currency from current employee settings.
 
 ### Duplicate migration timestamps
 
