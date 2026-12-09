@@ -322,7 +322,7 @@ When you change an entity class under `ApexERP.Domain/Entities` (or the model co
 
 The `AuditHardeningPhase1And2` migration adds the exception queue and the unique and check constraints that protect the ledger. It is documented in [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md). **Before applying any migration to a database that already holds data**, review its preconditions and prepare any required data backfill. The tenant-foundation migration deliberately leaves `Companies.TenantId` nullable and does not assign existing companies to tenants.
 
-The current migration/tenant-filter review and its environment-specific preconditions are tracked in [docs/MIGRATION_INTEGRITY_AUDIT.md](docs/MIGRATION_INTEGRITY_AUDIT.md). In particular, verify historical payroll currency before applying the USD-default migration to a populated environment, and review the FX provenance backfill's immutability-trigger handling.
+The current migration/tenant-filter review and its environment-specific preconditions are tracked in [docs/MIGRATION_INTEGRITY_AUDIT.md](docs/MIGRATION_INTEGRITY_AUDIT.md). Before applying the payroll-currency migrations to a persistent environment, run the [read-only payroll currency audit](docs/sql/audit-payroll-currency-readiness.sql) against that target; do not infer historical payroll currency from current employee settings. Also review the FX provenance backfill's immutability-trigger handling.
 
 ---
 
