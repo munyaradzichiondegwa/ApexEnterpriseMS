@@ -214,7 +214,7 @@ The Purchase Order currency column is intentionally nullable and has no default.
 
 ### API reliability changes in this PR
 
-- The API now emits a structured warning for each rate-limit rejection and, when the limiter provides it, returns the exact `Retry-After` response header. This identifies whether the Grants/Exceptions 429s are caused by the API limiter without exposing user data or weakening the configured 600-request authenticated-user limit.
+- The API now emits a structured warning for each rate-limit rejection and, when the limiter provides it, returns the exact `Retry-After` response header. This identifies whether the Grants/Exceptions 429s are caused by the API limiter without exposing user data or weakening the configured 1,200-request authenticated-user limit.
 - The browser API client retries only idempotent GET requests after 429/503 responses. It honours `Retry-After` for 429, uses bounded backoff for transient 503 warm-up failures, and never automatically replays POST/PUT mutations.
 - The executive dashboard now displays the actual API error instead of conflating a 403 permission denial with a 500/database failure.
 
