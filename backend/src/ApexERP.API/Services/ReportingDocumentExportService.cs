@@ -149,6 +149,19 @@ public static class ReportingDocumentExportService
     }
     private static void AddXml(ZipArchive archive, string path, XDocument document)
     {
+        // Convert the declared default namespace into the actual XName namespace before
+        // serialization. An xmlns attribute on an otherwise unqualified XElement causes
+        // XmlWriter to reject the default-namespace redefinition on the root element.
+        var root = document.Root ?? throw new InvalidOperationException("XML document has no root element.");
+        var namespaceDeclaration = root.Attribute("xmlns");
+        if (namespaceDeclaration is not null)
+        {
+            var defaultNamespace = XNamespace.Get(namespaceDeclaration.Value);
+            foreach (var element in root.DescendantsAndSelf().Where(element => element.Name.Namespace == XNamespace.None))
+                element.Name = defaultNamespace + element.Name.LocalName;
+            namespaceDeclaration.Remove();
+        }
+
         var entry = archive.CreateEntry(path, CompressionLevel.Optimal);
         using var stream = entry.Open();
         document.Save(stream, SaveOptions.DisableFormatting);
