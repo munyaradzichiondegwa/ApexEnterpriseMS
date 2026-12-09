@@ -142,3 +142,24 @@ The connected Neon integration is now available and a read-only audit of the pro
 A manual pre-change Neon snapshot was created. Neon does not permit protected branches or automatic snapshot scheduling on the current project plan. The snapshot has not been restored, and it is not WAL/PITR evidence. No migrations or RLS scripts were applied. Because no authoritative mapping for the four legacy companies to customer organisations was available, tenant backfill and RLS activation remain blocked. **Production release remains NO-GO.** Do not run the full migration chain or insert migration-history rows until a complete diff and isolated rehearsal have been reviewed.
 
 GitHub Actions [#48279808154](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48279808154) passed all three jobs on head `c420d0ed993c7c63abc718792a520934eb684023`; backend/PostgreSQL tests were 535 passed, 0 failed, 0 skipped. This is disposable CI evidence only.
+
+
+## Render production service inspection — 9 December 2026
+
+The user confirmed inspection of Render workspace **My Workspace**. The ApexERP service `ApexEnterpriseMS` is configured as a Docker web service from `munyaradzichiondegwa/ApexEnterpriseMS`, root directory `backend`, branch `main`, automatic deploy on commit, Oregon region, Free plan, one instance, and public Render subdomain `https://apexenterprisems.onrender.com`. Its latest deploy is **live** on commit `c3b0eba9b71c6be257edc3cc1504bc62c213ef02` (merged PR #53); deployment/build succeeded on 8 December 2026. No custom health-check path is configured. Environment-variable names were inspected without reading values; no secret values were accessed or changed.
+
+### Runtime defect found
+
+Render application logs repeatedly show PostgreSQL SQLSTATE `42P01`: relation `CustomerOrganisations` does not exist, raised by `ApexERP.API.Jobs.ScheduledJobRunner` at `ScheduledJobRunner.cs:line 35`. The error recurs on scheduled job ticks. Render reports the service as live, but this background scheduled-job path is failing against the production schema. The Neon audit independently confirms that `CustomerOrganisations` and `Companies.TenantId` are absent.
+
+The current authentication implementation verifies the existing email/password first, then issues a JWT only after resolving an active `Companies.TenantId` and active `CustomerOrganisations` row. If either is absent, token issuance throws “The customer's tenant is missing or inactive.” Existing credentials do not need to change, but authoritative tenant records and company assignments must exist before those accounts can complete login. Preserve each existing `Users.Id`, `Email`, `PasswordHash`, `CompanyId`, `RoleId`, MFA fields, lockout state and refresh-token history. Only add the approved customer-organisation records and company-to-tenant assignments; do not reset passwords or recreate users.
+
+### Legacy company inventory (restricted operational evidence)
+
+The live database contains four active company records. Each currently has one active user with the Administrator role. Company names and identifiers are deliberately not copied into this repository's public documentation. One company has a self-referencing `ParentCompanyId`; the other three have no parent-company relationship recorded. This does not establish whether these are four independent customer organisations or legal entities under one shared customer organisation.
+
+### Release decision
+
+Do not deploy PR #58 or apply the tenant migration/RLS until the authoritative company-to-customer-organisation mapping is confirmed and schema-history drift is reconciled. The current Render deployment is live but has a verified runtime database-schema error. No Render configuration, environment variables, credentials, database records, or deployment state were changed during this inspection.
+
+Vercel plugin discovery found the Vercel connector available but **not installed/connected** in this session, so its deployment could not be inspected.
