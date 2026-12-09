@@ -218,8 +218,8 @@ namespace ApexERP.API.Controllers
         }
 
         private sealed record StatementPack(
-            ReportingService.BalanceSheetResult BalanceSheet,
-            ReportingService.IncomeStatementResult IncomeStatement,
+            BalanceSheetResult BalanceSheet,
+            IncomeStatementResult IncomeStatement,
             StatementOfChangesInEquityResult StatementOfChangesInEquity,
             CashFlowStatementResult CashFlowStatement,
             NotesToFinancialStatementsResult Notes);
