@@ -155,3 +155,12 @@ The payroll-currency preflight would not be blocked by existing payroll rows (th
 4. Configure a supported backup/WAL/PITR service or plan, then perform an isolated restore with measured target RPO/RTO and an independent witness.
 5. Verify Render service configuration and deployment health in the confirmed workspace; verify Vercel deployment separately. The Vercel connector is not installed in this ChatGPT session, and the Render workspace must be explicitly confirmed before inspecting or changing its resources.
 6. Keep PR #58 draft and release decision NO-GO until the above evidence and independent approvals are recorded.
+
+
+## Consolidated production reconciliation and tenant-isolation update — 9 December 2026
+
+Production Neon currently records 7 EF migration IDs while the source branch contains 59 migration files (52 IDs absent from history). No applied ID is missing from source. A targeted source-to-catalog comparison of the first 30 pending migrations found 73 expected tables/columns absent. This is not a complete comparison of every pending migration's constraints, indexes, raw SQL, or data operations. The AP/AR compatibility hotfix columns exist without an EF history row, and the existing GL account requires Finance classification before the monetary-account migration default is applied. PayrollRuns is empty but has no Currency column. Do not replay the 52 pending IDs or synthesize history rows.
+
+The updated RLS script has been rehearsed on a fresh isolated Neon branch. It enabled and forced RLS on all 131 public tables, with explicit policies on 130 and default-deny migration-history access on the remaining table. Nineteen child tables inherit parent scope; three global catalogues are read-only. A NOLOGIN/NOBYPASSRLS test role passed tenant-specific Companies/CustomerOrganisations visibility and no-context fail-closed tests. Production RLS remains disabled because the production application role `apex_app` is absent and the current Neon owner has BYPASSRLS. See [the tenant-isolation rehearsal](release-evidence/tenant-isolation-rehearsal-2026-12-09.md).
+
+A manual snapshot was restored to an isolated branch, but no persistent-target WAL/PITR exercise, independent witness, or measured production RPO/RTO was completed. Production release remains NO-GO. The updated RLS script requires a fresh PR CI run; the prior passing run predates that change.
