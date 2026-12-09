@@ -92,7 +92,7 @@ namespace ApexERP.Application.Services
                 select line.BaseCredit - line.BaseDebit).SumAsync(ct);
 
             decimal workingCapitalMovement = 0m;
-            foreach (var account in accounts.Where(a => a.CashFlowCategory == CashFlowCategory.Operating && !cashAccountIds.Contains(a.Id)))
+            foreach (var account in accounts.Where(a => (a.Type == GlAccountType.Asset || a.Type == GlAccountType.Liability) && a.CashFlowCategory == CashFlowCategory.Operating && !cashAccountIds.Contains(a.Id)))
             {
                 var change = operatingMovements.GetValueOrDefault(account.Id);
                 var cashImpact = -change;
@@ -165,7 +165,6 @@ namespace ApexERP.Application.Services
                 var category = categories[0];
                 if (category == CashFlowCategory.Operating) continue;
 
-                var counterpartAmount = journalGroup.Sum(line => line.BaseDebit - line.BaseCredit);
                 if (!cashMovements.TryGetValue(journalGroup.Key, out var cashMovement) || cashMovement == 0m)
                 {
                     nonCash.Add(new CashFlowLine($"{category} non-cash transaction — {reference}", Math.Max(journalGroup.Sum(line => line.BaseDebit), journalGroup.Sum(line => line.BaseCredit))));
