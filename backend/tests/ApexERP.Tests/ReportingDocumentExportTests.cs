@@ -25,10 +25,38 @@ public sealed class ReportingDocumentExportTests
         Assert.NotNull(archive.GetEntry("xl/workbook.xml"));
         Assert.NotNull(archive.GetEntry("xl/worksheets/sheet1.xml"));
         Assert.NotNull(archive.GetEntry("xl/worksheets/sheet2.xml"));
-        using var reader = new StreamReader(archive.GetEntry("xl/workbook.xml")!.Open());
-        var workbook = reader.ReadToEnd();
-        Assert.Contains("Financial Position", workbook);
-        Assert.Contains("Profit or Loss", workbook);
+        XNamespace spreadsheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        XNamespace contentTypes = "http://schemas.openxmlformats.org/package/2006/content-types";
+        XNamespace packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
+        XNamespace officeRelationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+        using var contentTypesReader = new StreamReader(archive.GetEntry("[Content_Types].xml")!.Open());
+        var contentTypeDocument = System.Xml.Linq.XDocument.Parse(contentTypesReader.ReadToEnd());
+        Assert.Equal(contentTypes + "Types", contentTypeDocument.Root!.Name);
+        Assert.NotEmpty(contentTypeDocument.Root.Elements(contentTypes + "Override"));
+
+        using var workbookReader = new StreamReader(archive.GetEntry("xl/workbook.xml")!.Open());
+        var workbook = System.Xml.Linq.XDocument.Parse(workbookReader.ReadToEnd());
+        Assert.Equal(spreadsheet + "workbook", workbook.Root!.Name);
+        var sheetNames = workbook.Root.Element(spreadsheet + "sheets")!.Elements(spreadsheet + "sheet")
+            .Select(sheet => (string?)sheet.Attribute("name")).ToArray();
+        Assert.Contains("Financial Position", sheetNames);
+        Assert.Contains("Profit or Loss", sheetNames);
+        Assert.All(workbook.Root.Element(spreadsheet + "sheets")!.Elements(spreadsheet + "sheet"),
+            sheet => Assert.NotNull(sheet.Attribute(officeRelationships + "id")));
+
+        using var relationshipsReader = new StreamReader(archive.GetEntry("xl/_rels/workbook.xml.rels")!.Open());
+        var relationships = System.Xml.Linq.XDocument.Parse(relationshipsReader.ReadToEnd());
+        Assert.Equal(packageRelationships + "Relationships", relationships.Root!.Name);
+        Assert.Equal(2, relationships.Root.Elements(packageRelationships + "Relationship").Count());
+
+        foreach (var worksheetPath in new[] { "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml" })
+        {
+            using var worksheetReader = new StreamReader(archive.GetEntry(worksheetPath)!.Open());
+            var worksheet = System.Xml.Linq.XDocument.Parse(worksheetReader.ReadToEnd());
+            Assert.Equal(spreadsheet + "worksheet", worksheet.Root!.Name);
+            Assert.NotEmpty(worksheet.Root.Element(spreadsheet + "sheetData")!.Elements(spreadsheet + "row"));
+        }
     }
 
     [Fact]
