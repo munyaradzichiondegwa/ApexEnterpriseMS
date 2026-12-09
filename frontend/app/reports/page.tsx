@@ -160,12 +160,12 @@ export default function ReportsPage() {
         ["Open fund centres", operational.openFundCentres],
         ["Open appropriations", operational.openAppropriations],
         ["Bank reconciliations awaiting certification", operational.bankAccountsAwaitingCertification],
-        ["Latest bank reconciliation difference", operational.latestBankReconciliationDifference]
       ].forEach(([name, amount]: any) => rows.push({ section: "Operational Analytics", name, amount, details: operational.functionalCurrency }));
       operational.approvedProcurementCommitments.forEach((line: any) => rows.push({ section: "Approved Procurement Commitments", name: line.currency, amount: line.approvedCommitments, details: `${line.purchaseOrders} purchase orders` }));
       operational.postedPayroll.forEach((line: any) => rows.push({ section: "Posted Payroll", name: line.currency, amount: line.grossPay, details: `${line.postedRuns} runs; ${line.employeesPaid} employees; net ${line.netPay}` }));
       operational.grantAwardsByCurrency.forEach((line: any) => rows.push({ section: "Grant Awards", name: line.currency, amount: line.amount }));
       operational.grantBudgetsByCurrency.forEach((line: any) => rows.push({ section: "Grant Budgets", name: line.currency, amount: line.amount }));
+      operational.latestBankReconciliationDifferencesByCurrency.forEach((line: any) => rows.push({ section: "Latest Bank Reconciliation Difference", name: line.currency, amount: line.amount }));
     } else if (tab === "comparative" && comparative) {
       const current = comparative.current;
       const prior = comparative.comparative;
@@ -370,8 +370,12 @@ export default function ReportsPage() {
           </div>
           <div className="card">
             <h3 className="font-semibold mb-2">Treasury and control indicators</h3>
-            <div className="flex justify-between text-sm py-1"><span>Latest bank reconciliation difference</span><span>{fmt(operational.latestBankReconciliationDifference)} {operational.functionalCurrency}</span></div>
-            <div className="text-xs text-slate-500 mt-2">These are aggregated operational indicators. They do not replace transaction-level reports, reconciliations, approvals or framework-specific statutory disclosures.</div>
+            <div className="text-sm font-medium mb-2">Latest bank reconciliation differences by bank-account currency</div>
+            {operational.latestBankReconciliationDifferencesByCurrency.map((line: any) => (
+              <div key={line.currency} className="flex justify-between text-sm py-1"><span>{line.currency}</span><span>{fmt(line.amount)}</span></div>
+            ))}
+            {operational.latestBankReconciliationDifferencesByCurrency.length === 0 && <div className="text-sm text-slate-500">No bank reconciliation snapshots available.</div>}
+            <div className="text-xs text-slate-500 mt-2">Differences are grouped by bank-account currency and are not added across currencies. These are aggregated indicators; they do not replace transaction-level reports, reconciliations, approvals or framework-specific statutory disclosures.</div>
           </div>
         </div>
       )}
