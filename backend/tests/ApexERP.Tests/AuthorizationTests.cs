@@ -77,9 +77,9 @@ namespace ApexERP.Tests
         [Fact]
         public void Financial_report_read_does_not_imply_export_access()
         {
-            Assert.False(PermissionEvaluator.Has("[\\"reports.financial.read\\"]", Permissions.ReportsExport));
-            Assert.True(PermissionEvaluator.Has("[\\"reports.export\\"]", Permissions.ReportsExport));
-            Assert.True(PermissionEvaluator.Has("[\\"reports.*\\"]", Permissions.ReportsExport));
+            Assert.False(PermissionEvaluator.Has("[\"reports.financial.read\"]", Permissions.ReportsExport));
+            Assert.True(PermissionEvaluator.Has("[\"reports.export\"]", Permissions.ReportsExport));
+            Assert.True(PermissionEvaluator.Has("[\"reports.*\"]", Permissions.ReportsExport));
         }
     }
 
