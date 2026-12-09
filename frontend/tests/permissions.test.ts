@@ -38,6 +38,14 @@ describe("hasPermission (mirrors the API's evaluator)", () => {
       expect(hasPermission(readOnly, p)).toBe(false);
     }
   });
+
+  it("financial report read access does not grant statement-pack export access", () => {
+    const readOnly = ["reports.financial.read"];
+    expect(hasPermission(readOnly, "reports.financial.read")).toBe(true);
+    expect(hasPermission(readOnly, "reports.export")).toBe(false);
+    expect(hasPermission(["reports.export"], "reports.export")).toBe(true);
+    expect(hasPermission(["reports.*"], "reports.export")).toBe(true);
+  });
 });
 
 describe("module navigation", () => {
