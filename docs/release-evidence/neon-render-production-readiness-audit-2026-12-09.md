@@ -4,7 +4,7 @@
 **Method:** read-only Neon catalog/aggregate/migration queries; manual pre-change snapshot; read-only Render service, deployment, environment-variable-name, event and application-log inspection.
 **Decision:** **NO-GO — do not apply migrations, enable RLS, merge PR #58 for release, or deploy tenant changes yet.**
 
-## Neon evidence
+## Neon evidence — initial pre-remediation baseline (historical; superseded by the post-change evidence below)
 
 - PostgreSQL 18.7.
 - EF migration history contains 4 records; latest `20261124084104_ControlsAndAutomation`.
@@ -24,7 +24,7 @@ The four active company records each have one active Administrator user. Company
 
 The login code in `AuthService.LoginAsync` looks up the existing user by normalized email and verifies the stored password hash. Token issuance then requires the user's company to resolve to an active `CustomerOrganisations` record through `Companies.TenantId`. Thus existing email/password credentials can be retained; the missing prerequisite is the company-to-tenant relationship and tenant record. Preserve existing user IDs, emails, password hashes, CompanyId, RoleId, MFA settings, lockout state and refresh-token history. Do not recreate users or reset credentials.
 
-## Render evidence
+## Render evidence — initial pre-remediation baseline (historical; superseded by the post-deploy evidence below)
 
 - Service `ApexEnterpriseMS` is a Docker web service from `munyaradzichiondegwa/ApexEnterpriseMS`, root `backend`, branch `main`, auto-deploy on commit, Oregon region, Free plan, one instance.
 - Render service URL: `https://apexenterprisems.onrender.com`; no custom health-check path configured.
@@ -41,26 +41,25 @@ Vercel plugin discovery reports the connector available but not installed/connec
 
 GitHub Actions [#48279808154](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48279808154) passed all three jobs on commit `c420d0ed993c7c63abc718792a520934eb684023`; backend/PostgreSQL tests: 535 passed, 0 failed, 0 skipped. Frontend checks/build and migration clean-install/hardening checks passed. These are disposable CI results, not proof of production migration, RLS or recovery state.
 
-## Closure sequence
+## Current closure sequence
 
-1. Confirm the authoritative relationship of each legacy company to its customer organisation. If each is an independent customer, create one tenant per company; if several companies belong to one customer organisation, assign them the same tenant. Do not infer this from names or parent IDs alone.
-2. Reconcile the production migration history and existing schema against the exact production baseline; rehearse a reviewed, idempotent repair on an isolated clone.
-3. Create approved customer-organisation records and backfill `Companies.TenantId` while preserving every existing user credential and identity field. Validate active tenant records and company mappings before enforcing non-null constraints.
-4. Enable RLS only after backfill and verify with the least-privilege runtime role and positive/negative cross-tenant tests.
-5. Configure supported backup/WAL/PITR capability and complete an isolated restore drill with measured RPO/RTO and independent witness.
-6. Resolve the Render scheduled-job schema error and verify application health. Inspect Vercel after the connector is installed.
-7. Keep PR #58 draft and production release NO-GO until the target evidence and independent approvals are complete.
+1. Reconcile the 59 source migrations against the live 131-table production catalog and seven recorded EF history rows. Rehearse the exact safe repair on an isolated clone; do not replay the 52 history-absent migrations blindly or synthesize history rows.
+2. Complete a target-specific Neon recovery exercise with independent witness, measured RPO/RTO, restore validation and monitoring/alert evidence. Current project metadata reports a 21,600-second (six-hour) history-retention window, one manual snapshot, and no automatic snapshot schedule. The snapshot was restored successfully to an isolated branch, but this does not establish measured production RPO/RTO.
+3. Keep RLS disabled until every tenant-scoped table has verified policy coverage and tenant backfill, and the non-owner runtime role passes positive/negative cross-tenant tests. The latest read-only catalog query found RLS disabled on all 131 public tables.
+4. Complete a safe authenticated end-user login/refresh workflow test without changing existing credentials. The readiness endpoint is not a substitute.
+5. Inspect Vercel deployment state when the connector is available; it is not part of the Neon/Render checks completed here.
+6. Keep PR #58 draft and production release NO-GO until migration reconciliation, target recovery evidence, security validation and independent approvals are complete.
 
 ## Change control
 
-No production schema, business data, user credential, secret, Render configuration or deployment state was changed during this audit. The manual snapshot was created before proposed schema work.
+The initial baseline audit itself made no production schema, business-data, credential or secret changes; it created only the named manual snapshot. Subsequent explicitly approved operations provisioned the four customer-organisation mappings and applied the three-column AP/AR compatibility hotfix. Those operations are documented in the later sections below. No existing password, login identifier, role, MFA, lockout or refresh-token record was changed.
 
 
 ## Render health-check approval and post-deploy verification — 9 December 2026
 
 The Render Blueprint sync was approved and applied to the existing `ApexEnterpriseMS` service. The health-check path is now `/health/ready`; the service remains on the existing `main` deployment branch and existing environment configuration. Render deployment `dep-dcck7qtbedkc73egqc20` completed with status `live` at 12:05:34Z on 9 December 2026. Startup logs show the API started successfully. Readiness initially returned transient 503 responses while database readiness was being established, then returned repeated 200 responses. The service's post-deploy log query showed no subsequent `CustomerOrganisations` missing-relation errors, no `ScheduledJobRunner` errors, and no application error-level events in the inspected window. This is runtime health evidence, not a completed authenticated end-user login test.
 
-Two non-blocking runtime warnings were observed: The default ASP.NET Core Data Protection key ring is ephemeral on Render Free; however, the PR #58 source audit found no active application consumer requiring durable Data Protection keys; and the deployed `main` commit emits EF Core's required-navigation/global-filter warning for `JournalEntry` / `JournalLine`. The current PR branch already contains the matching fail-closed `JournalLine` query filter to address that EF warning, but it is not yet deployed because Render remains on `main`. Durable Data Protection key-ring storage remains a separate hardening item; do not disable data protection or persist keys unencrypted. No secrets or environment-variable values were read or changed.
+Two non-blocking runtime warnings were observed: The default ASP.NET Core Data Protection key ring is ephemeral on Render Free; however, the PR #58 source audit found no active application consumer requiring durable Data Protection keys; and the deployed `main` commit emits EF Core's required-navigation/global-filter warning for `JournalEntry` / `JournalLine`. The current PR branch already contains the matching fail-closed `JournalLine` query filter to address that EF warning, but it is not yet deployed because Render remains on `main`. The framework warning may remain because the default key ring is ephemeral, but no active application consumer requiring durable keys was identified in the audited PR branch. Do not disable Data Protection or persist keys unencrypted. No secrets or environment-variable values were read or changed.
 
 
 ## Production invoice-schema compatibility repair
@@ -77,12 +76,11 @@ The preflight rehearsal confirmed `ApInvoices` and `ArInvoices` exist and both c
 
 ## Render Free-tier Data Protection strategy
 
-ApexERP remains on the existing Render Free web-service plan. The Render Blueprint explicitly retains `plan: free` and does not declare a persistent disk. No billing profile, paid compute plan, disk, or service secret is required or changed by this decision.
+ApexERP remains on the existing Render Free web-service plan. The Blueprint retains `plan: free` and declares no persistent disk. No billing profile, paid compute plan, disk, or service secret is required or changed.
 
-Render Free instances have ephemeral filesystems. Accordingly, the application must not configure a local filesystem key-ring path that assumes durability across instance replacement. The temporary paid-disk implementation has been removed from `Program.cs` and `render.yaml`. The API currently authenticates requests with bearer JWTs; before release, verify that no enabled feature depends on durable ASP.NET Core Data Protection state (for example, authentication cookies, antiforgery tokens, or protected persistent payloads). If such a consumer is introduced, select a free-compatible external key store and document its encryption, access control, backup and recovery properties before enabling it. Do not persist unencrypted key material in PostgreSQL, reuse the JWT signing secret, or disable security protections merely to suppress the ephemeral-key warning.
+The PR #58 source audit checked the API and application security code for `IDataProtector`, `IDataProtectionProvider`, `AddDataProtection`, cookie authentication, session, antiforgery and TempData. No application-level Data Protection consumer was found. The refresh-token cookie in `AuthController` is appended/read directly with `HttpOnly`, `Secure` outside Development, and `SameSite=Strict` by default; refresh/logout require the `X-Requested-With: apexerp` header. Tokens are handled by the existing signed refresh-token service. MFA seeds use the separate AES-256-GCM `SecretProtector`. These mechanisms do not depend on the ASP.NET Core Data Protection key ring.
 
-The Render service remains on Free. Data Protection key-ring durability is not claimed. This is acceptable only while the API remains stateless with respect to Data Protection; the code and feature audit must verify that condition and CI must pass before release.
-
+Render Free's filesystem is ephemeral, so the default ASP.NET Core key ring may be lost on replacement and its framework warning may remain. On the audited code, no durable Data Protection consumer was identified; therefore a persistent key store is not currently a release dependency. Re-audit before enabling cookie authentication middleware, antiforgery, session, TempData, or protected persistent payloads. Do not persist unencrypted key material in PostgreSQL, reuse the JWT signing secret as a Data Protection key, or disable security protections to suppress a warning.
 
 ## Production migration-history and RLS recheck — 9 December 2026
 
@@ -102,3 +100,8 @@ A new read-only catalog query was run against the Neon production branch after t
 The seven recorded migrations are 20260709065443_InitialCreate, 20261024120000_AuditHardeningPhase1And2, 20261105120000_AppendOnlyDatabaseGuards, 20261124084104_ControlsAndAutomation, 20261126165020_AddCustomerOrganisationTenantFoundation, 20261127120000_AddEnterprisePlatformFoundation, and 20261127130000_BackfillApprovedLegacyTenantProvisioning. The 52 unrecorded source migrations are **not** asserted to be wholly unapplied at the schema-object level: production already contains 131 public tables and the additive AP/AR tax-column repair was intentionally not given an out-of-order EF history entry. This is precisely why the history cannot be repaired by blindly inserting migration IDs or replaying all pending migrations.
 
 **Release consequence:** migration-history/schema reconciliation remains a hard blocker. The next safe step is a reviewed, read-only comparison of each migration's expected operations against the live catalog, followed by a rehearsed, idempotent reconciliation plan on an isolated production clone. Only operations proven absent and safe may be proposed for application; no history rows may be synthesized merely to make EF report a clean state. RLS remains disabled on all 131 public tables; do not enable it until tenant backfill, policy coverage, non-owner runtime-role behavior, and positive/negative cross-tenant tests are proven on the target. This recheck did not alter production.
+
+
+## Neon managed recovery configuration recheck — 9 December 2026
+
+Read-only project metadata reports a configured history-retention window of 21,600 seconds (six hours). The production branch has no automatic snapshot schedule. The snapshot inventory contains one manual snapshot, `ApexERP pre-release audit checkpoint 2026-12-09`, created at 10:25:08Z. Neon metadata confirms it was restored into the isolated branch `apexerp-snapshot-restore-drill-20261209`, which reached `ready` with restore status `restored`. This confirms a snapshot restore to an isolated branch, not a measured production RPO/RTO, an independent witness, or a tested alerting path. No production branch swap or destructive restore was performed.
