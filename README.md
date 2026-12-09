@@ -661,3 +661,6 @@ Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichi
 ### Reporting permissions and accounting-framework acceptance
 
 Financial-statement reads use `reports.financial.read`; creating financial-statement disclosure notes requires the separate `reports.disclosures.manage` permission. Reporting framework profiles and standard references are effective-dated configuration, not accounting-rule engines or compliance certification. The [Reporting & BI completion audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md) records the implemented foundations and outstanding acceptance work across IFRS 18, IFRS for SMEs, US GAAP, IPSAS, Zimbabwe statutory/PAAB reporting, disclosures, budgets/forecasts, consolidation, statutory exports and report permissions.
+
+
+The Reporting & BI API also exposes `GET /api/v1/reports/cash-forecast` (1–26 weeks; 13 by default), reusing the existing company-scoped cash forecast rather than duplicating calculations. The forecast is limited to current bank balances and outstanding AR/AP by due date; payroll, tax and other unscheduled cash flows are excluded and it is not a complete liquidity forecast.
