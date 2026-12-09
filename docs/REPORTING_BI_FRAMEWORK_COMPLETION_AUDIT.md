@@ -164,3 +164,15 @@ The following changes have been committed on `feature/reporting-bi-framework-com
 4. Complete framework-specific disclosure checklists and missing-evidence controls.
 5. PDF/XLSX issue packs, report approval/publication history, immutable snapshots and output hashes.
 6. Tenant/company/group isolation, export permissions, query performance and end-to-end acceptance tests.
+
+
+### Additional 2026 standards updates verified after the first audit draft
+
+The standards watchlist must not treat a handbook publication as a frozen list of all later pronouncements:
+
+- **IFRS for SMEs:** the third edition issued in February 2025 is effective for annual periods beginning on or after 1 January 2027. The IASB issued the *Consolidation Exception* amendments on 30 November 2026, also effective from 1 January 2027 (early application where the third edition is applied early). The profile must distinguish the 2015 second edition from the 2025 third edition and include the new transition and consolidation-exception disclosure rules.
+- **IPSAS:** the 2026 Handbook includes pronouncements published through 31 January 2026, but the IPSASB subsequently issued *Improvements to IPSAS Accounting Standards—Volume 10* and amendments to IPSAS 40 on 11 November 2026, and amendments to IPSAS 22 on 18 November 2026. The IPSASB also published amendments to IPSAS 31 on 1 December 2026. The standards register must incorporate post-handbook pronouncements and their individual effective dates rather than treating the handbook as the sole source.
+- **IFRS licensing:** the IFRS Foundation expressly requires a licence for commercial integration of IFRS Standards or IFRS digital taxonomies into software/products/services supplied to customers, even where the customer uses the product only to prepare its own reports. Professional use for preparing/advising on reports is treated differently. ApexERP must secure the appropriate commercial licence before embedding IFRS text or taxonomy content; a public link or user subscription is not a product-integration licence.
+- **US GAAP:** the FASB Accounting Standards Codification is the authoritative source of nongovernmental US GAAP (subject to SEC rules for registrants); Accounting Standards Updates communicate Codification amendments and are not themselves authoritative standards.
+
+These updates are part of the required framework versioning and effective-date control. Sources: IFRS Foundation IFRS for SMEs and December 2026 update; IPSASB current standards/pronouncements; FASB Standards; IFRS Foundation Accounting Licensing.
