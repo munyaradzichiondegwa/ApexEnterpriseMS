@@ -26,8 +26,16 @@ const initialStandards = [
     title: "Presentation of Financial Statements",
     issuedOn: null,
     effectiveFrom: "2026-01-01",
-    effectiveTo: null,
+    effectiveTo: "2026-12-31",
     sourceUrl: "https://www.ifrs.org/issued-standards/list-of-standards/ias-1-presentation-of-financial-statements/"
+  },
+  {
+    code: "IFRS 18",
+    title: "Presentation and Disclosure in Financial Statements",
+    issuedOn: "2024-04-09",
+    effectiveFrom: "2027-01-01",
+    effectiveTo: null,
+    sourceUrl: "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-18-presentation-and-disclosure-in-financial-statements/"
   }
 ];
 
