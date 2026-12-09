@@ -208,6 +208,37 @@ VALUES
  (gen_random_uuid(),'TRIAL','ApexERP Trial','Default 30-day evaluation plan',5,1,'["*"]'::jsonb,NULL,'USD',true,true,now())
 ON CONFLICT ("Code") DO NOTHING;
 
+-- Legacy tenants receive the same standard 30-day evaluation entitlement as new self-service registrations.
+-- Scope this backfill to the four platform-owner-approved legacy tenant IDs only.
+INSERT INTO "TenantSubscriptions"
+ ("Id","TenantId","PlanId","Status","StartsAt","TrialEndsAt","CurrentPeriodEndsAt",
+  "SuspendedAt","CancelledAt","ExternalBillingReference","SeatOverride","CompanyOverride","CreatedAt")
+SELECT gen_random_uuid(), t."Id", p."Id", 'Trial', now(), now() + interval '30 days',
+       now() + interval '30 days', NULL, NULL, NULL, 0, 0, now()
+FROM "CustomerOrganisations" t
+CROSS JOIN "SubscriptionPlans" p
+WHERE p."Code" = 'TRIAL'
+  AND t."Id" IN (
+    '8e6a1d1a-1a1a-4e1a-8a1a-000000000001',
+    '8e6a1d1a-1a1a-4e1a-8a1a-000000000002',
+    '8e6a1d1a-1a1a-4e1a-8a1a-000000000003',
+    '8e6a1d1a-1a1a-4e1a-8a1a-000000000004'
+  )
+  AND NOT EXISTS (SELECT 1 FROM "TenantSubscriptions" ts WHERE ts."TenantId" = t."Id");
+
+INSERT INTO "TenantOnboardings"
+ ("Id","TenantId","Status","CompletedStepsJson","DeploymentProfileId","CompletedAt","BlockedReason","CreatedAt")
+SELECT gen_random_uuid(), t."Id", 'AdministratorCreated',
+       '["organisation","companies","members"]'::jsonb, NULL, NULL, NULL, now()
+FROM "CustomerOrganisations" t
+WHERE t."Id" IN (
+  '8e6a1d1a-1a1a-4e1a-8a1a-000000000001',
+  '8e6a1d1a-1a1a-4e1a-8a1a-000000000002',
+  '8e6a1d1a-1a1a-4e1a-8a1a-000000000003',
+  '8e6a1d1a-1a1a-4e1a-8a1a-000000000004'
+)
+AND NOT EXISTS (SELECT 1 FROM "TenantOnboardings" o WHERE o."TenantId" = t."Id");
+
 -- Sector templates are starting configurations, not separate product editions or legal/statutory packs.
 INSERT INTO "DeploymentProfiles"
  ("Id","Code","Name","Sector","ConfigurationJson","IsActive","CreatedAt")
