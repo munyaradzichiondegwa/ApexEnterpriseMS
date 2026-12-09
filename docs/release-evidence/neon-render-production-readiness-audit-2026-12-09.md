@@ -105,3 +105,12 @@ The seven recorded migrations are 20260709065443_InitialCreate, 20261024120000_A
 ## Neon managed recovery configuration recheck — 9 December 2026
 
 Read-only project metadata reports a configured history-retention window of 21,600 seconds (six hours). The production branch has no automatic snapshot schedule. The snapshot inventory contains one manual snapshot, `ApexERP pre-release audit checkpoint 2026-12-09`, created at 10:25:08Z. Neon metadata confirms it was restored into the isolated branch `apexerp-snapshot-restore-drill-20261209`, which reached `ready` with restore status `restored`. This confirms a snapshot restore to an isolated branch, not a measured production RPO/RTO, an independent witness, or a tested alerting path. No production branch swap or destructive restore was performed.
+
+
+### Targeted migration-to-catalog comparison
+
+A read-only source-to-catalog probe examined the expected schema operations from the first 30 migration files absent from the production history. It identified **73 expected tables/columns absent** from the live catalog across the inspected operations. Examples include `Commitments.RealisedAmount`, `Departments.IsActive`, `GlAccounts.IsMonetary`, `PayrollRuns.Currency`, `WorkflowApprovals.CompanyId`, IPSAS 24 budget/reconciliation/source-register tables and fields, modified-cash-recognition tables, bank-statement import tables, tax-allocation tables, and Zimbabwe DSWT register fields. This is a targeted sample, not a complete diff of all 52 migrations.
+
+The three AP/AR tax-posting columns (`ApInvoices.VatInputAccountId`, `ApInvoices.WhtPayableAccountId`, `ArInvoices.VatOutputAccountId`) are present because the separately rehearsed compatibility hotfix was applied, but the corresponding migration ID remains absent from EF history. That is an explicit schema/history divergence that must be reconciled before replaying that migration. The first ten pending migrations also showed `GlAccounts` has one existing row while `IsMonetary` is absent; the migration's default `false` must not be accepted as a semantic account classification without Finance review. `PayrollRuns` currently has zero rows, so its migration preflight would pass, but that does not authorize out-of-order application.
+
+These results confirm that the live database is neither a clean baseline nor safely reconstructable from the EF history alone. No DDL/DML, migration-history inserts, RLS changes, or production data updates were made by this probe.
