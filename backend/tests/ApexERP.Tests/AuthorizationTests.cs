@@ -80,6 +80,27 @@ namespace ApexERP.Tests
         }
     }
 
+    public class ReportingMpmPermissionTests
+    {
+        [Fact]
+        public void Mpm_read_is_financial_report_read_but_preparation_and_approval_require_disclosure_management()
+        {
+            var read = typeof(ReportingController).GetMethod("GetManagementPerformanceMeasures");
+            var create = typeof(ReportingController).GetMethod("CreateManagementPerformanceMeasure");
+            var approve = typeof(ReportingController).GetMethod("ApproveManagementPerformanceMeasure");
+
+            Assert.NotNull(read);
+            Assert.NotNull(create);
+            Assert.NotNull(approve);
+            Assert.Equal(Permissions.ReportsFinancialRead,
+                read!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                create!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                approve!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+        }
+    }
+
     public class ReportingExportPermissionTests
     {
         [Theory]
