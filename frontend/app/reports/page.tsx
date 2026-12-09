@@ -222,6 +222,29 @@ export default function ReportsPage() {
     ]);
   }
 
+  async function downloadStatementDocument(format: "pdf" | "xlsx") {
+    if (!range.from || !range.to || range.from > range.to) return;
+    setError(null);
+    try {
+      const response = await api.get(
+        `/reports/full-statement-pack.${format}?from=${range.from}&to=${range.to}`,
+        { responseType: "blob" }
+      );
+      const mime = format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+      const blob = new Blob([response.data], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `ApexERP-Financial-Statements-${range.to.replaceAll("-", "")}.${format}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    }
+  }
+
   const expectedLoadedKey = tab === "comparative"
     ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}`
     : dateRangeKey(range);
@@ -303,6 +326,8 @@ export default function ReportsPage() {
         </>}
         <button className="btn-primary" onClick={() => void selectTab(tab)} disabled={loading || !range.from || !range.to || range.from > range.to || (tab === "comparative" && (!compareRange.from || !compareRange.to || compareRange.from > compareRange.to))}>{loading ? "Loading…" : "Refresh"}</button>
         <button className="btn-secondary" onClick={exportCurrentReport} disabled={!currentReportLoaded || loading}>Export CSV</button>
+        <button className="btn-secondary" onClick={() => void downloadStatementDocument("pdf")} disabled={loading || !range.from || !range.to || range.from > range.to}>Full Pack PDF</button>
+        <button className="btn-secondary" onClick={() => void downloadStatementDocument("xlsx")} disabled={loading || !range.from || !range.to || range.from > range.to}>Full Pack Excel</button>
       </div>
       {loading && <p className="text-sm text-slate-500 mb-3" role="status">Generating report from the selected reporting period…</p>}
 
