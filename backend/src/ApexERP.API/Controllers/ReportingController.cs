@@ -55,6 +55,7 @@ namespace ApexERP.API.Controllers
                 : null;
 
             var effectiveFrameworkProfile = jurisdiction != null &&
+                !string.IsNullOrWhiteSpace(jurisdiction.CountryCode) &&
                 !string.IsNullOrWhiteSpace(jurisdiction.ReportingFramework)
                 ? await _frameworkProfiles.GetEffectiveAsync(company.Id, jurisdiction.CountryCode,
                     jurisdiction.ReportingFramework, DateTime.UtcNow, ct)
