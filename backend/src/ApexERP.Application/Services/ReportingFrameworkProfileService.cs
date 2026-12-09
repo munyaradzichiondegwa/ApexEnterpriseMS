@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ApexERP.Domain.Entities;
+using ApexERP.Domain.Common;
 using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -62,6 +63,12 @@ public sealed class ReportingFrameworkProfileService
             throw new InvalidOperationException("Effective-to date cannot be earlier than effective-from date.");
         if (!new[] { "Accrual", "Cash" }.Contains(accountingBasis, StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("Accounting basis must be Accrual or Cash.");
+        if (framework == "IPSAS_CASH" && !string.Equals(accountingBasis, "Cash", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The IPSAS cash-basis profile must use the Cash accounting basis.");
+        if ((framework == "IFRS" || framework == "IFRS_FOR_SME" || framework == "US_GAAP" ||
+             framework == "UK_GAAP_FRS102" || framework == "IPSAS_ACCRUAL") &&
+            !string.Equals(accountingBasis, "Accrual", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("This reporting framework profile requires the Accrual accounting basis.");
         if (!new[] { "baseline-only", "partial", "complete" }.Contains(coverageStatus, StringComparer.OrdinalIgnoreCase))
             throw new InvalidOperationException("Coverage status must be baseline-only, partial or complete.");
         if (!new[] { "not-assessed", "pending", "licensed", "not-required" }.Contains(licensingStatus, StringComparer.OrdinalIgnoreCase))
@@ -153,15 +160,19 @@ public sealed class ReportingFrameworkProfileService
             if (conflicts.Any())
                 throw new InvalidOperationException("A published version already covers part of this framework's effective date range.");
 
-            var tenantId = await _db.Companies.Where(c => c.Id == companyId).Select(c => c.TenantId).FirstOrDefaultAsync(token);
-            if (!tenantId.HasValue)
+            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
+                ?? throw new InvalidOperationException("The reporting company was not found in the current tenant.");
+            if (!company.TenantId.HasValue)
                 throw new InvalidOperationException("The reporting company has no authoritative tenant assignment; framework selection cannot be published.");
 
             var jurisdiction = await _db.TenantJurisdictions.FirstOrDefaultAsync(
-                x => x.TenantId == tenantId.Value && x.CompanyId == companyId && x.CountryCode == jurisdictionCodeNormalized, token)
+                x => x.TenantId == company.TenantId.Value && x.CompanyId == companyId && x.CountryCode == jurisdictionCodeNormalized, token)
                 ?? throw new InvalidOperationException("Create and verify the company's jurisdiction profile before publishing an accounting framework.");
             jurisdiction.ReportingFramework = frameworkCodeNormalized;
             jurisdiction.ConfigurationStatus = "Configured";
+            company.AccountingBasis = string.Equals(document.AccountingBasis, "Cash", StringComparison.OrdinalIgnoreCase)
+                ? AccountingBasis.Cash
+                : AccountingBasis.Accrual;
 
             var published = document with { Status = "Published", PublishedAt = DateTime.UtcNow };
             setting.Value = JsonSerializer.Serialize(published);
@@ -256,7 +267,11 @@ public sealed class ReportingFrameworkProfileService
 
     private static string NormalizeFrameworkCode(string value)
     {
-        var code = (value ?? "").Trim().ToUpperInvariant();
+        var raw = (value ?? "").Trim().ToUpperInvariant();
+        var code = Regex.Replace(raw, "[^A-Z0-9]+", "_").Trim('_');
+        if (code == "IFRS_FOR_SMES") code = "IFRS_FOR_SME";
+        if (code == "UK_GAAP_FRS_102") code = "UK_GAAP_FRS102";
+        if (code == "IFRS_FULL") code = "IFRS";
         if (!FrameworkCodes.Contains(code)) throw new InvalidOperationException($"Unsupported framework code '{code}'. Register the framework and its authoritative sources before use.");
         return code;
     }
