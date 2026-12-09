@@ -228,3 +228,18 @@ The cash-flow integration test also includes a posted FX revaluation of cash: th
 
 
 The Reporting & BI UI now includes a **Data Coverage** view backed by `GET /api/v1/reports/data-coverage`. It inventories record availability across GL, AR/AP, cash/bank, inventory, fixed assets, procurement, payroll/HR, projects, manufacturing, grants, public sector, tax, revenue recognition, impairment/ECL, group reporting and accounting governance. Each source shows a record count and the reconciliation/control work that remains. The view explicitly does not equate record presence with completeness or reconciliation.
+
+
+### Zimbabwe S.I. 137 of 2026 — full prescribed scope
+
+The official PAAB Gazette instrument is broader than an accounting-framework selector. Its First Schedule prescribes:
+- IASB: IFRS Accounting Standards and IFRS for SMEs.
+- ISSB: IFRS Sustainability Disclosure Standards and other standards formally adopted by the ISSB.
+- IPSASB: International Public Sector Accounting Standards.
+- IAESB: International Education Standards.
+- IAASB: International Standards on Auditing, quality control, review and other assurance/related-services pronouncements.
+- IESBA: International Code of Ethics for Professional Accountants, including independence standards.
+
+The instrument also gives PAAB power to adopt, adapt or revise standards by Gazette notice and states that a conflicting local PAAB pronouncement takes precedence to the extent of the inconsistency. The product therefore needs a **separate local adoption/endorsement register and precedence mechanism**. Do not treat an IFRS/IPSAS standard-set edition as automatically effective in Zimbabwe merely because the international board has issued it.
+
+The current framework-profile register is for the accounting basis selected for financial statements. ISSB sustainability disclosures, ISA/ISQM assurance obligations, IESBA ethics and IAESB education standards are related compliance domains and must be represented in their own control/disclosure registers rather than mislabelled as accounting bases.
