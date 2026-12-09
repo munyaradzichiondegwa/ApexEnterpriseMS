@@ -465,6 +465,11 @@ Each integration is isolated behind a service boundary, so a production credenti
 
 ---
 
+
+### Persistent-environment release evidence
+
+The payroll currency migration and production release require per-environment read-only database audits, authoritative historical payroll-currency reconciliation, target-specific backup/WAL/PITR restore evidence with measured RPO/RTO, and independent Finance/Payroll, DBA, application, security, and change-authority approvals. Follow the [persistent-environment release evidence gate](docs/release-evidence/persistent-environment-release-gate.md) and complete the [payroll currency audit record](docs/release-evidence/payroll-currency-audit-record.md) separately for every persistent target. CI and local database results do not substitute for staging or production evidence. Do not commit completed sensitive evidence records to this repository.
+
 ## Development Status
 
 The core is functionally complete across all 16 modules, and the financial core has been hardened against a source-level audit. See [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md) for details.
