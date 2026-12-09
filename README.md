@@ -654,3 +654,10 @@ The PostgreSQL 17 restore target resolved the earlier PostgreSQL 16 transaction_
 The corrective workflow change uses the Debian-based PostgreSQL 17/PostGIS 3.5 image and installs the upstream-compatible pg_session_jwt 0.5.0 PostgreSQL 17 package from the signed Pigsty APT repository before restoring. The extension is portable to PostgreSQL deployments; the restore must still prove that the actual dump restores its extension objects and tenant policies. The extension install step and a new live run remain unverified until CI and the main-only Neon workflow complete.
 
 Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48111585978). Encrypted backup, checksum/HMAC sidecars and artifact upload passed. Restore failed at CREATE EXTENSION pg_session_jwt; no recovery-evidence artifact was emitted. Production recovery acceptance remains open.
+
+
+## Payroll migration integrity — PR #58 verification, 9 December 2026
+
+The payroll-currency migration now fails closed before adding a USD-defaulted column when `PayrollRuns` already contains rows. A disposable-PostgreSQL regression test verifies the explicit exception and transactional rollback. The corrected GitHub Actions run [#48274349403](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48274349403) passed all three jobs on commit `ed95a58759d1c109f41a2fe4943a6c62f96806a5`: backend/PostgreSQL **535 passed, 0 failed, 0 skipped**; frontend checks/build/dependency audits; migration drift and clean install; RLS/runtime-role boot; and CI backup/PITR/restore checks.
+
+This does not establish persistent-environment payroll currency or production recovery readiness. Before applying migrations or merging PR #58, audit each persistent target using [`docs/sql/audit-payroll-currency-readiness.sql`](docs/sql/audit-payroll-currency-readiness.sql), reconcile historical currency from authoritative records, and record environment-specific recovery evidence and approvals in the restricted release evidence store. Do not infer historical currency from current employee settings. No persistent database was changed by this PR.
