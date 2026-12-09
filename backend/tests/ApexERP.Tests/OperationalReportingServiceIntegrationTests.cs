@@ -92,5 +92,14 @@ public sealed class OperationalReportingServiceIntegrationTests
         Assert.Equal(60m, result.ApprovedProcurementCommitments.Single(x => x.Currency == "USD").ApprovedCommitments);
         Assert.Equal(100m, result.ApprovedProcurementCommitments.Single(x => x.Currency == "EUR").ApprovedCommitments);
         Assert.Equal(25m, result.ApprovedProcurementCommitments.Single(x => x.Currency == "UNRECONCILED").ApprovedCommitments);
+
+        var coverage = await service.GetDataCoverageAsync(companyId);
+        var inventoryCoverage = coverage.Single(x => x.Module == "Inventory" && x.Source == "Inventory items");
+        Assert.Equal(2, inventoryCoverage.RecordCount);
+        Assert.Equal("Records present", inventoryCoverage.AvailabilityStatus);
+        var arCoverage = coverage.Single(x => x.Module == "Accounts Receivable" && x.Source == "AR invoices");
+        Assert.Equal(0, arCoverage.RecordCount);
+        Assert.Equal("No records", arCoverage.AvailabilityStatus);
+        Assert.Contains("not evaluated", arCoverage.ReconciliationStatus, StringComparison.OrdinalIgnoreCase);
     }
 }
