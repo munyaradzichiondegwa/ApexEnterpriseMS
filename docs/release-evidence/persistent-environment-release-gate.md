@@ -261,3 +261,10 @@ The two exact migration IDs and ProductVersion 8.0.10 were recorded in `__EFMigr
 After the production DDL, Render log searches from 13:53Z onward returned no recurrence of either missing-object signature and no application error-level events in the inspected interval. This is targeted log evidence, not full authenticated user/workflow acceptance. No Render deployment, environment variable, application-user password, or existing secret was changed.
 
 These two compatibility repairs do **not** complete the 52-source-migration reconciliation. The production EF history remains incomplete, the payroll currency migration remains pending, the GL monetary-account classification still requires Finance review, and the full operation-level schema comparison remains outstanding. Do not treat the two targeted migration-history rows as a general permission to insert more history rows or replay the remaining migration chain.
+
+
+## Migration-ID inventory correction — 9 December 2026
+
+A source-file count is not the same as an EF migration-ID count. The 59 migration source files contain **60 distinct EF `[Migration]` IDs** because `20261128320000_AddZimbabweTaxpayerTin.cs` contains two migration classes, including `20261128330000_AddZimbabweDswtFilingWorkflow`. The production history now contains **9** IDs: the original seven plus the two exact compatibility migrations applied in this run. Therefore **51 source migration IDs remain unrecorded**. Earlier references to 52 pending IDs were based on file count and are superseded by this corrected class-level inventory.
+
+The 73 missing expected table/column objects remain the result of a targeted probe of the first 30 pending migration files, not an exhaustive comparison of all 51 pending migration IDs, constraints, indexes, raw SQL and data transformations. The full schema/history reconciliation remains open.
