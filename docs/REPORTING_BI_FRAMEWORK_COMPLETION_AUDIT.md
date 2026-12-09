@@ -249,3 +249,6 @@ The framework profile register now has an application screen at `/reports/framew
 
 
 Currency integrity was extended to bank reconciliation analytics: the latest difference per bank account is grouped by that account's currency, never summed across USD/EUR or other currencies. The PostgreSQL test now asserts separate currency totals.
+
+
+**Accounting-basis limitation:** the current company-level accounting-basis model supports Accrual and Cash. US governmental GAAP under GASB requires fund-level modified-accrual reporting alongside government-wide accrual reporting. The profile service explicitly rejects a single-basis GASB profile rather than silently configuring it as accrual. Fund-level basis accounting and reconciliation remain a required future implementation before GASB can be claimed as supported.
