@@ -11,7 +11,7 @@ The FX provenance migration backfills `SourceAmount`, `ExchangeRateDate`, `Excha
 
 The migration now disables only that named trigger, performs the backfill, and re-enables the same trigger inside one PostgreSQL `DO` statement. A nested PL/pgSQL exception block makes the update atomic; if it fails, the exception propagates and the enclosing `DO` statement rolls back its trigger DDL as well. This avoids disabling unrelated user triggers and avoids leaving the immutability guard disabled when the statement is run without an outer migration transaction.
 
-The branch CI migration job completed successfully: EF model/migration drift check passed and the complete migration chain applied to a clean PostgreSQL database. The backend CI job, including PostgreSQL integration tests, also passed. Generated SQL still requires a separate operator review before any persistent database migration. No production or existing local database migration was applied as part of this source change.
+The branch CI migration job completed successfully: EF model/migration drift check passed and the complete migration chain applied to a clean PostgreSQL database. The backend CI job, including PostgreSQL integration tests, also passed. The operator generated the EF SQL script from `20261124084104_ControlsAndAutomation` through `20261202210000_AddCommitmentLedgerEntries` and inspected the payroll and FX sections. The script confirms that the first payroll migration adds `Currency` as `NOT NULL DEFAULT 'USD'`, and the follow-up executes `UPDATE "PayrollRuns" SET "Currency" = 'USD' WHERE "Currency" IS NULL` before enforcing `NOT NULL`. This is not approved for blind application to populated databases. The FX section disables and re-enables only `trg_budget_execution_actual_immutable` around the provenance update. No production or existing local database migration was applied as part of this source change.
 
 ### Payroll currency default and follow-up migration
 
@@ -53,5 +53,5 @@ The JournalLine PostgreSQL regression test passed in the branch's backend CI job
 | JournalLine company filter | Implemented; PostgreSQL integration regression passed in CI |
 | Payroll migration history across environments | Outstanding |
 | Complete migration-chain CI | Passed |
-| Generated SQL operator review | Outstanding |
+| Generated SQL operator review | Completed: payroll USD default/backfill risk confirmed; FX trigger scope reviewed |
 | Persistent database migration | Not performed |
