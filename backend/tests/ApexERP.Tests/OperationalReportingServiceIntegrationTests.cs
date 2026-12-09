@@ -13,6 +13,7 @@ public sealed class OperationalReportingServiceIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
         var cogsAccountId = Guid.NewGuid();
         var usdBankGlId = Guid.NewGuid();
@@ -25,9 +26,11 @@ public sealed class OperationalReportingServiceIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Operational Reporting Test Tenant" });
             seed.Companies.Add(new Company
             {
                 Id = companyId,
+                TenantId = tenantId,
                 Name = "Operational Reporting Test Entity",
                 BaseCurrency = "USD",
                 FunctionalCurrency = "USD"
@@ -87,7 +90,7 @@ public sealed class OperationalReportingServiceIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var companyContext = db.NewContext(companyId);
+        await using var companyContext = db.NewContext(companyId, tenantId: tenantId);
         var service = new OperationalReportingService(companyContext);
         var result = await service.GetSummaryAsync(companyId);
 
