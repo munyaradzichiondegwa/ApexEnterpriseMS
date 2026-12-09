@@ -6,20 +6,27 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexERP.Application.Services
 {
     public record CashFlowLine(string Label, decimal Amount);
+
     public record CashFlowStatementResult(
         DateTime PeriodStart, DateTime PeriodEnd,
         decimal NetProfit, List<CashFlowLine> OperatingAdjustments, decimal NetCashFromOperating,
         List<CashFlowLine> InvestingActivities, decimal NetCashFromInvesting,
         List<CashFlowLine> FinancingActivities, decimal NetCashFromFinancing,
-        decimal NetIncreaseInCash, decimal CashAtStart, decimal CashAtEnd, decimal ReconciliationDifference);
+        decimal NetIncreaseInCash, decimal CashAtStart, decimal CashAtEnd, decimal ReconciliationDifference)
+    {
+        /// <summary>Investing/financing transactions recorded without a cash movement. These are disclosed separately and excluded from cash totals.</summary>
+        public List<CashFlowLine> NonCashInvestingAndFinancing { get; init; } = new();
+
+        /// <summary>Transactions or account movements that cannot be safely classified into the indirect cash-flow statement.</summary>
+        public List<string> ClassificationExceptions { get; init; } = new();
+    }
 
     /// <summary>
-    /// Necessary Financial Report #4 (IAS 7): Statement of Cash Flows, indirect method. Generic
-    /// over any chart of accounts -- classification comes from GlAccount.CashFlowCategory (set at
-    /// CoA setup time), not hardcoded account codes, so it works for any company's custom accounts.
-    /// Investing activity purchases/proceeds are taken directly from the Fixed Asset register for
-    /// precision (a gross-movement read of the GL asset account alone can't cleanly separate a
-    /// period's purchases from its disposals).
+    /// IAS 7 indirect-method statement. Operating cash flow starts with profit and adjusts for
+    /// non-cash charges and classified working-capital balances. Investing and financing cash
+    /// movements are derived only from posted journals that contain both a cash-equivalent GL
+    /// line and a counterpart account explicitly classified to the relevant activity. Fixed-asset
+    /// register acquisition cost and disposal proceeds are not treated as cash by themselves.
     /// </summary>
     public class CashFlowStatementService
     {
@@ -34,81 +41,153 @@ namespace ApexERP.Application.Services
 
         public async Task<CashFlowStatementResult> GetStatementAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
-            var incomeStatement = await _reporting.GetIncomeStatementAsync(companyId, periodStart, periodEnd, ct);
+            if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date)
+                throw new ArgumentException("A valid cash-flow reporting period is required.");
+
+            var start = ReportingDates.StartInclusive(periodStart);
+            var endExclusive = ReportingDates.EndExclusive(periodEnd);
+            var startAsOf = start.AddDays(-1);
+            var incomeStatement = await _reporting.GetIncomeStatementAsync(companyId, start, periodEnd.Date, ct);
             var netProfit = incomeStatement.NetProfit;
 
             var accounts = await _db.GlAccounts.Where(a => a.CompanyId == companyId).ToListAsync(ct);
-            var openingTb = (await _reporting.GetTrialBalanceAsync(companyId, periodStart.AddDays(-1), ct))
-                .ToDictionary(l => l.Code, l => l.Debit - l.Credit); // net debit balance
-            var closingTb = (await _reporting.GetTrialBalanceAsync(companyId, periodEnd, ct))
+            var cashAccounts = accounts
+                .Where(a => a.IsBankAccount || a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
+                .ToList();
+            var cashAccountIds = cashAccounts.Select(a => a.Id).ToHashSet();
+
+            var openingTb = (await _reporting.GetTrialBalanceAsync(companyId, startAsOf, ct))
+                .ToDictionary(l => l.Code, l => l.Debit - l.Credit);
+            var closingTb = (await _reporting.GetTrialBalanceAsync(companyId, periodEnd.Date, ct))
                 .ToDictionary(l => l.Code, l => l.Debit - l.Credit);
 
-            // ---- Operating activities ----
+            // ---- Operating activities (indirect method) ----
             var operatingAdjustments = new List<CashFlowLine>();
-
             var depreciationCharge = await _db.DepreciationEntries
-                .Where(d => d.CompanyId == companyId && d.PeriodDate >= periodStart && d.PeriodDate <= periodEnd)
+                .Where(d => d.CompanyId == companyId && d.PeriodDate >= start && d.PeriodDate < endExclusive)
                 .SumAsync(d => d.Amount, ct);
-            if (depreciationCharge != 0) operatingAdjustments.Add(new CashFlowLine("Depreciation (non-cash add-back)", depreciationCharge));
+            if (depreciationCharge != 0m)
+                operatingAdjustments.Add(new CashFlowLine("Depreciation (non-cash add-back)", depreciationCharge));
 
-            decimal workingCapitalMovement = 0;
-            foreach (var acc in accounts.Where(a => a.CashFlowCategory == CashFlowCategory.Operating))
+            decimal workingCapitalMovement = 0m;
+            foreach (var account in accounts.Where(a => a.CashFlowCategory == CashFlowCategory.Operating && !cashAccountIds.Contains(a.Id)))
             {
-                var opening = openingTb.TryGetValue(acc.Code, out var ob) ? ob : 0m;
-                var closing = closingTb.TryGetValue(acc.Code, out var cb) ? cb : 0m;
-                var change = closing - opening; // net debit-balance change
-
-                // Asset increase = cash used (outflow); liability "debit balance" is presented as
-                // negative in our net-debit convention, so its increase (more negative) already
-                // correctly flips sign below.
+                var opening = openingTb.GetValueOrDefault(account.Code);
+                var closing = closingTb.GetValueOrDefault(account.Code);
+                var change = closing - opening;
                 var cashImpact = -change;
-                if (cashImpact == 0) continue;
+                if (cashImpact == 0m) continue;
 
-                var label = acc.Type == GlAccountType.Asset
-                    ? $"{(cashImpact < 0 ? "Increase" : "Decrease")} in {acc.Name}"
-                    : $"{(cashImpact > 0 ? "Increase" : "Decrease")} in {acc.Name}";
+                var label = account.Type == GlAccountType.Asset
+                    ? $"{(cashImpact < 0 ? "Increase" : "Decrease")} in {account.Name}"
+                    : $"{(cashImpact > 0 ? "Increase" : "Decrease")} in {account.Name}";
                 operatingAdjustments.Add(new CashFlowLine(label, cashImpact));
                 workingCapitalMovement += cashImpact;
             }
 
-            var netCashFromOperating = netProfit + depreciationCharge + (workingCapitalMovement);
+            var netCashFromOperating = netProfit + depreciationCharge + workingCapitalMovement;
 
-            // ---- Investing activities: precise figures straight from the Fixed Asset register ----
+            // ---- Investing and financing activities ----
+            // A register event is not proof of cash paid/received. Pair activity-classified
+            // counterpart journal lines with the cash/bank lines in the same posted journal.
+            var activityLines = await (
+                from line in _db.JournalLines
+                join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                where journal.CompanyId == companyId
+                    && (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                    && journal.EntryDate >= start && journal.EntryDate < endExclusive
+                    && (account.CashFlowCategory == CashFlowCategory.Operating
+                        || account.CashFlowCategory == CashFlowCategory.Investing
+                        || account.CashFlowCategory == CashFlowCategory.Financing)
+                select new
+                {
+                    line.JournalEntryId,
+                    account.CashFlowCategory,
+                    line.BaseDebit,
+                    line.BaseCredit,
+                    journal.EntryNo,
+                    journal.Reference,
+                    journal.Description
+                }).ToListAsync(ct);
+
+            var cashMovements = await _db.JournalLines
+                .Where(line => cashAccountIds.Contains(line.GlAccountId)
+                    && line.JournalEntry!.CompanyId == companyId
+                    && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
+                    && line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
+                .GroupBy(line => line.JournalEntryId)
+                .Select(group => new { JournalEntryId = group.Key, CashMovement = group.Sum(line => line.BaseDebit - line.BaseCredit) })
+                .ToDictionaryAsync(x => x.JournalEntryId, x => x.CashMovement, ct);
+
             var investing = new List<CashFlowLine>();
-            var purchases = await _db.FixedAssets
-                .Where(a => a.CompanyId == companyId && a.AcquisitionDate >= periodStart && a.AcquisitionDate <= periodEnd)
-                .SumAsync(a => a.AcquisitionCost, ct);
-            if (purchases != 0) investing.Add(new CashFlowLine("Purchase of property, plant & equipment", -purchases));
-
-            var disposalProceeds = await _db.FixedAssets
-                .Where(a => a.CompanyId == companyId && a.DisposalDate != null && a.DisposalDate >= periodStart && a.DisposalDate <= periodEnd)
-                .SumAsync(a => a.DisposalProceeds ?? 0, ct);
-            if (disposalProceeds != 0) investing.Add(new CashFlowLine("Proceeds from disposal of property, plant & equipment", disposalProceeds));
-
-            var netCashFromInvesting = investing.Sum(i => i.Amount);
-
-            // ---- Financing activities: accounts tagged Financing (share capital, loans, dividends payable) ----
             var financing = new List<CashFlowLine>();
-            foreach (var acc in accounts.Where(a => a.CashFlowCategory == CashFlowCategory.Financing))
-            {
-                var opening = openingTb.TryGetValue(acc.Code, out var ob) ? ob : 0m;
-                var closing = closingTb.TryGetValue(acc.Code, out var cb) ? cb : 0m;
-                var change = closing - opening;
-                var cashImpact = -change; // liability/equity increase (more negative net-debit) = cash inflow
-                if (cashImpact == 0) continue;
-                financing.Add(new CashFlowLine(acc.Name, cashImpact));
-            }
-            var netCashFromFinancing = financing.Sum(f => f.Amount);
+            var nonCash = new List<CashFlowLine>();
+            var classificationExceptions = new List<string>();
 
+            foreach (var journalGroup in activityLines.GroupBy(line => line.JournalEntryId))
+            {
+                var categories = journalGroup.Select(line => line.CashFlowCategory).Distinct().ToList();
+                var journal = journalGroup.First();
+                var reference = journal.Reference ?? journal.Description ?? journal.EntryNo;
+
+                if (categories.Count > 1)
+                {
+                    classificationExceptions.Add($"Journal {journal.EntryNo} ({reference}) mixes operating, investing or financing classifications; cash movement was not allocated.");
+                    continue;
+                }
+
+                var category = categories[0];
+                if (category == CashFlowCategory.Operating) continue;
+
+                var counterpartAmount = journalGroup.Sum(line => line.BaseDebit - line.BaseCredit);
+                if (!cashMovements.TryGetValue(journalGroup.Key, out var cashMovement) || cashMovement == 0m)
+                {
+                    nonCash.Add(new CashFlowLine($"{category} non-cash transaction — {reference}", Math.Max(journalGroup.Sum(line => line.BaseDebit), journalGroup.Sum(line => line.BaseCredit))));
+                    continue;
+                }
+
+                var line = new CashFlowLine(reference, cashMovement);
+                if (category == CashFlowCategory.Investing) investing.Add(line);
+                else if (category == CashFlowCategory.Financing) financing.Add(line);
+            }
+
+            // A non-zero cash movement without an activity-classified counterpart cannot be
+            // silently omitted from the statement.
+            var classifiedJournalIds = activityLines.Select(x => x.JournalEntryId).ToHashSet();
+            var unclassifiedCash = cashMovements
+                .Where(x => x.Value != 0m && !classifiedJournalIds.Contains(x.Key))
+                .Select(x => x.Key)
+                .ToList();
+            if (unclassifiedCash.Count > 0)
+                classificationExceptions.Add($"{unclassifiedCash.Count} posted journal(s) contain cash movements without an operating, investing or financing classification.");
+
+            // Balance-sheet movements that changed but have no cash-flow classification also
+            // require review; otherwise the indirect-method reconciliation can be misleading.
+            foreach (var account in accounts.Where(a =>
+                (a.Type == GlAccountType.Asset || a.Type == GlAccountType.Liability || a.Type == GlAccountType.Equity)
+                && a.CashFlowCategory == CashFlowCategory.NotApplicable
+                && !cashAccountIds.Contains(a.Id)))
+            {
+                var movement = closingTb.GetValueOrDefault(account.Code) - openingTb.GetValueOrDefault(account.Code);
+                if (movement != 0m)
+                    classificationExceptions.Add($"Account {account.Code} — {account.Name} has a balance movement but no cash-flow classification.");
+            }
+
+            var netCashFromInvesting = investing.Sum(x => x.Amount);
+            var netCashFromFinancing = financing.Sum(x => x.Amount);
             var netIncrease = netCashFromOperating + netCashFromInvesting + netCashFromFinancing;
 
-            var cashAccounts = accounts.Where(a => a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents || a.IsBankAccount).ToList();
-            var cashAtStart = cashAccounts.Sum(a => openingTb.TryGetValue(a.Code, out var ob) ? ob : 0m);
-            var cashAtEnd = cashAccounts.Sum(a => closingTb.TryGetValue(a.Code, out var cb) ? cb : 0m);
+            var cashAtStart = cashAccounts.Sum(a => openingTb.GetValueOrDefault(a.Code));
+            var cashAtEnd = cashAccounts.Sum(a => closingTb.GetValueOrDefault(a.Code));
             var reconciliationDifference = Math.Round((cashAtStart + netIncrease) - cashAtEnd, 2);
 
-            return new CashFlowStatementResult(periodStart, periodEnd, netProfit, operatingAdjustments, netCashFromOperating,
-                investing, netCashFromInvesting, financing, netCashFromFinancing, netIncrease, cashAtStart, cashAtEnd, reconciliationDifference);
+            return new CashFlowStatementResult(periodStart.Date, periodEnd.Date, netProfit, operatingAdjustments, netCashFromOperating,
+                investing, netCashFromInvesting, financing, netCashFromFinancing, netIncrease, cashAtStart, cashAtEnd, reconciliationDifference)
+            {
+                NonCashInvestingAndFinancing = nonCash,
+                ClassificationExceptions = classificationExceptions
+            };
         }
     }
 }
