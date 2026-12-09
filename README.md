@@ -698,3 +698,24 @@ The four existing production companies have now been explicitly confirmed as fou
 The tenant foundation migration is fail-closed for legacy data: it provisions the four approved tenants only when all four known legacy companies are present; a partial set or any pre-existing tenant assignment aborts the migration transaction. A clean database with none of these legacy company IDs is unaffected. The PostgreSQL integration suite now rehearses the migration from the immediately preceding migration and asserts four distinct active tenants and unchanged company identity metadata. The controlled mapping and rehearsal evidence are recorded in [legacy-tenant-assignment-2026-12-09.md](docs/release-evidence/legacy-tenant-assignment-2026-12-09.md).
 
 The migration has been rehearsed on an isolated Neon branch cloned from production. The rehearsal verified the foreign-key relationships, four distinct tenant IDs, and exact matching account-state fingerprints before and after; no password, login ID, role, MFA, lockout, or password-change data changed. This rehearsal is not a production migration or a login acceptance test. Production remains unchanged pending CI and the approved release sequence.
+
+
+## Production tenant provisioning — 9 December 2026
+
+The approved schema and provisioning migrations have now been applied to the Neon production branch after successful isolated-branch rehearsal and CI verification. The three applied migrations are:
+
+- `20261126165020_AddCustomerOrganisationTenantFoundation` — nullable `Companies.TenantId`, `CustomerOrganisations`, FK and indexes.
+- `20261127120000_AddEnterprisePlatformFoundation` — enterprise tenant, membership, subscription, onboarding, branch, jurisdiction, and operational schema plus standard platform reference data.
+- `20261127130000_BackfillApprovedLegacyTenantProvisioning` — explicit one-company/one-tenant mapping for the four owner-confirmed legacy companies, default primary-company memberships, standard 30-day TRIAL entitlements, and onboarding records.
+
+Production verification on 9 December 2026 confirmed four companies, four active customer organisations, four active memberships, four active trial subscriptions, four onboarding records, and one active TRIAL plan. Each tenant has five seats and one company under the existing standard trial policy. All four company-to-tenant foreign keys resolve. The exact aggregate account-state fingerprint (covering user IDs, login identifiers, password-hash fingerprints, company/role assignments, active state, MFA enabled state, failed-login counters, lockout timestamps, and password-change timestamps) matched the pre-migration production fingerprint. No passwords, login IDs, roles, MFA settings, lockout values, or refresh-token records were changed.
+
+Production RLS remains disabled and was not changed by these migrations. The remaining migration backlog is not applied; production schema/history drift must be reconciled before applying later migrations. The existing manual snapshot was restored successfully to an isolated Neon branch before this change, but that does not establish continuous WAL/PITR or measured production RPO/RTO.
+
+### CI evidence
+
+Workflow [#48296127699](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48296127699) passed all three jobs. Backend/PostgreSQL integration tests: **538 passed, 0 failed, 0 skipped**. Frontend type-check, tests, and build passed. Migration drift, clean install, payroll audit, hardening, least-privilege runtime-role boot, backup/PITR fixture, restore round-trip, and release-script checks passed. CI is disposable-environment evidence, not proof of production restore objectives or live end-user sign-in.
+
+### Render health check plan
+
+A Render Blueprint file now declares the existing `ApexEnterpriseMS` service's health-check path as `/health/ready`, which is already implemented by the API and returns database readiness. Render planning identified one update to the existing service's health-check path and no new services or environment-variable changes. The plan is awaiting explicit approval; it has not been applied. The existing service continues to deploy from `main`, and this PR remains draft.
