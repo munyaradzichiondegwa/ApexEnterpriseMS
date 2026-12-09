@@ -114,3 +114,41 @@ A read-only source-to-catalog probe examined the expected schema operations from
 The three AP/AR tax-posting columns (`ApInvoices.VatInputAccountId`, `ApInvoices.WhtPayableAccountId`, `ArInvoices.VatOutputAccountId`) are present because the separately rehearsed compatibility hotfix was applied, but the corresponding migration ID remains absent from EF history. That is an explicit schema/history divergence that must be reconciled before replaying that migration. The first ten pending migrations also showed `GlAccounts` has one existing row while `IsMonetary` is absent; the migration's default `false` must not be accepted as a semantic account classification without Finance review. `PayrollRuns` currently has zero rows, so its migration preflight would pass, but that does not authorize out-of-order application.
 
 These results confirm that the live database is neither a clean baseline nor safely reconstructable from the EF history alone. No DDL/DML, migration-history inserts, RLS changes, or production data updates were made by this probe.
+
+
+## Consolidated release verification — 9 December 2026, 13:47Z onward
+
+### Confirmed production state
+
+A fresh read-only check against Neon branch `production` (`br-broad-butterfly-adcwvczy`, database `neondb`) confirms:
+
+- Four Companies rows are assigned to four distinct active CustomerOrganisations; each tenant has exactly one company.
+- Seven EF migration IDs are recorded; 52 of the 59 source migration IDs are absent from EF history. No recorded ID is absent from the source set.
+- The AP/AR tax-posting compatibility columns are present but their migration ID is not recorded. This is a deliberate schema/history divergence, not proof that the complete migration is applied.
+- `PayrollRuns` has zero rows and no `Currency` column.
+- 131 public base tables; production RLS remains disabled on all 131, with no public policies.
+- Production role inventory did not contain `apex_app`; the connected role is `neondb_owner`, which has `BYPASSRLS`.
+
+The earlier targeted source-to-catalog probe covered operations from the first 30 pending migrations and found 73 expected table/column objects absent. It was not a full 52-migration schema diff. Therefore migration reconciliation is **not complete** and no pending migration should be replayed as a batch. The existing GL account row also needs Finance-approved monetary classification before the default in `AddMonetaryAccountClassification` can be applied.
+
+### Tenant-isolation rehearsal
+
+The updated `backend/database/hardening/002_row_level_security.sql` adds inherited parent-scope policies for 19 child tables, read-only policies for three global reference catalogues, and default-deny RLS on EF migration history. A fresh isolated branch cloned from production passed the expanded policy rehearsal:
+
+- 131/131 public tables had RLS enabled and forced.
+- 130 tables had explicit policies; `__EFMigrationsHistory` was intentionally policy-less/default-deny.
+- A NOLOGIN, NOSUPERUSER, NOBYPASSRLS test role saw only the NevTech company/tenant under tenant 1, only RMZ under tenant 2, and zero company/tenant rows with no context.
+- Direct child reads returned zero rows; the live child tables used for those checks were empty. Positive child-row isolation still requires seeded synthetic parent/child records in the integration test suite.
+- Re-running the added child/global policy block completed successfully.
+
+Full details: [tenant-isolation rehearsal](tenant-isolation-rehearsal-2026-12-09.md).
+
+**Production RLS remains disabled.** The production application role is not yet provisioned, the current database owner bypasses RLS, and schema/history reconciliation remains incomplete. Do not activate production policies until the application connection is switched to a non-owner, NOBYPASSRLS role and authenticated request context stamping is verified.
+
+### Recovery and release decision
+
+Neon confirms the manual pre-release snapshot was restored to an isolated branch and that branch reached `ready`. This is snapshot-to-branch restore evidence only. It is not a current-point restore, continuous WAL/PITR proof, measured production RPO/RTO, independent witness, or alerting test. The project has six-hour history retention and no automatic snapshot schedule.
+
+The latest PR #58 workflow [#48315138952](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48315138952) completed successfully on head `f35acdba1902c7590078ddb0929b055bdbda9b81` before the RLS-script update. The updated RLS script now triggers a new workflow on the changed PR head; that new run must pass before the code change is accepted. Earlier passing CI workflows use disposable PostgreSQL and recovery fixtures only.
+
+**Release decision: NO-GO.** Migration reconciliation, production RLS activation, production runtime-role verification, measured persistent-target recovery, independent approvals, and end-user authentication acceptance remain open. No production migration, RLS activation, password change, or secret rotation was performed in this cycle.
