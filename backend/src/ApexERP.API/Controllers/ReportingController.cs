@@ -18,11 +18,12 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly OperationalReportingService _operational;
         private readonly ReportingFrameworkProfileService _frameworkProfiles;
+        private readonly ReconciliationService _reconciliation;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
             OperationalReportingService operational, ReportingFrameworkProfileService frameworkProfiles,
-            ApexErpDbContext db)
+            ReconciliationService reconciliation, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
@@ -30,6 +31,7 @@ namespace ApexERP.API.Controllers
             _notes = notes;
             _operational = operational;
             _frameworkProfiles = frameworkProfiles;
+            _reconciliation = reconciliation;
             _db = db;
         }
 
@@ -130,6 +132,21 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetOperationalSummary(CancellationToken ct) =>
             Ok(await _operational.GetSummaryAsync(CompanyId, ct));
+
+        /// <summary>
+        /// Company-scoped short-term cash forecast sourced from outstanding AR/AP due dates and
+        /// current bank balances. It is deliberately labelled as a limited operational forecast:
+        /// payroll, tax and other unscheduled cash flows are not included by the underlying model.
+        /// </summary>
+        [HttpGet("cash-forecast")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetCashForecast([FromQuery] DateTime? asOf, [FromQuery] int weeks = 13, CancellationToken ct = default)
+        {
+            if (weeks < 1 || weeks > 26)
+                return BadRequest(new { error = "Forecast horizon must be between 1 and 26 weeks." });
+            var forecast = await _reconciliation.ForecastAsync(CompanyId, asOf?.Date ?? DateTime.UtcNow.Date, weeks, ct);
+            return Ok(forecast);
+        }
 
         [HttpGet("trial-balance")]
         [HasPermission(Permissions.ReportsFinancialRead)]
