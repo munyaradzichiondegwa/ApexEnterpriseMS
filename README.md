@@ -748,3 +748,15 @@ The preflight rehearsal confirmed `ApInvoices` and `ArInvoices` exist and both c
 ## Render Free-tier Data Protection strategy
 
 ApexERP remains on Render Free; the Blueprint has no persistent disk. The PR #58 source audit found no application-level Data Protection consumer (`IDataProtector`, `IDataProtectionProvider`, `AddDataProtection`, cookie-authentication middleware, session, antiforgery or TempData). The refresh-token cookie is managed directly by `AuthController`, and MFA seed encryption uses the separate AES-256-GCM `SecretProtector`. The framework key ring remains ephemeral and its warning may appear, but durable key storage is not an identified dependency for the audited feature set. Re-audit before adding any Data Protection consumer. Do not disable security protections or persist unencrypted keys.
+
+
+## Production migration, tenant-isolation and recovery evidence — 9 December 2026
+
+Current release status: **NO-GO**. The four legacy companies have four distinct tenant assignments. The expanded RLS hardening script now covers all 131 public tables and passed an isolated Neon branch rehearsal with a non-owner, NOBYPASSRLS test role; production RLS is not enabled because the production runtime role is not provisioned and migration/schema reconciliation remains incomplete.
+
+- [Production migration and recovery audit](docs/release-evidence/neon-render-production-readiness-audit-2026-12-09.md)
+- [Tenant-isolation rehearsal](docs/release-evidence/tenant-isolation-rehearsal-2026-12-09.md)
+- [Persistent-environment release gate](docs/release-evidence/persistent-environment-release-gate.md)
+- [Migration integrity audit](docs/MIGRATION_INTEGRITY_AUDIT.md)
+
+The production database has 7 recorded EF migrations against 59 source migration files; 52 source IDs are absent from history. A targeted comparison found 73 missing expected table/column objects in the first 30 pending migrations. This is not a complete schema reconciliation. A manual snapshot restore to an isolated branch succeeded, but production WAL/PITR continuity and measured RPO/RTO remain unproven. Do not replay pending migrations, enable production RLS, or release until the remaining gates are satisfied.
