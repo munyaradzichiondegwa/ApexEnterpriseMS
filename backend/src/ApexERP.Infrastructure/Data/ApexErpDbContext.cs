@@ -836,6 +836,12 @@ namespace ApexERP.Infrastructure.Data
             ApplyTenantFilter<CostCentre>(modelBuilder);
             ApplyTenantFilter<StatisticalAccount>(modelBuilder);
             ApplyTenantFilter<JournalEntry>(modelBuilder);
+            // JournalLine is not independently tenant-owned; scope it through its required
+            // JournalEntry so EF cannot materialize lines whose header is filtered out.
+            modelBuilder.Entity<JournalLine>().HasQueryFilter(line =>
+                CurrentCompanyId != null &&
+                line.JournalEntry != null &&
+                line.JournalEntry.CompanyId == CurrentCompanyId);
             ApplyTenantFilter<ExchangeRate>(modelBuilder);
             ApplyTenantFilter<TaxCode>(modelBuilder);
             ApplyTenantFilter<TaxAccountMapping>(modelBuilder);
