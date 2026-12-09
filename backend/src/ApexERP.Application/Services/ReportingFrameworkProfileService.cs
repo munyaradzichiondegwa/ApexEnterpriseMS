@@ -121,6 +121,23 @@ public sealed class ReportingFrameworkProfileService
             .FirstOrDefault();
     }
 
+    /// <summary>
+    /// Returns only standard references effective on the requested reporting date. The
+    /// profile's own effective period is checked first, then each standard's effective period.
+    /// </summary>
+    public async Task<IReadOnlyList<ReportingFrameworkStandardReference>> GetEffectiveStandardsAsync(
+        Guid companyId, string jurisdictionCode, string frameworkCode, DateTime asOfDate, CancellationToken ct = default)
+    {
+        var profile = await GetEffectiveAsync(companyId, jurisdictionCode, frameworkCode, asOfDate, ct);
+        if (profile == null) return Array.Empty<ReportingFrameworkStandardReference>();
+        var asOf = asOfDate.Date;
+        return profile.Standards
+            .Where(x => x.EffectiveFrom.Date <= asOf &&
+                (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= asOf))
+            .OrderBy(x => x.Code, StringComparer.Ordinal)
+            .ToArray();
+    }
+
     public Task<ReportingFrameworkProfileDocument> ReviewAsync(
         Guid companyId, string jurisdictionCode, string frameworkCode, int version, Guid reviewerId, CancellationToken ct = default) =>
         ChangeAsync(companyId, jurisdictionCode, frameworkCode, version, reviewerId, "Draft", "Reviewed",
