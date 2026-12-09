@@ -115,7 +115,11 @@ export default function ReportsPage() {
       cashFlow.investingActivities.forEach((line: any) => rows.push({ section: "Investing Activities", name: line.label, amount: line.amount }));
       cashFlow.financingActivities.forEach((line: any) => rows.push({ section: "Financing Activities", name: line.label, amount: line.amount }));
       rows.push({ section: "Net Increase in Cash", amount: cashFlow.netIncreaseInCash });
+      rows.push({ section: "Cash at Start", amount: cashFlow.cashAtStart });
       rows.push({ section: "Cash at End", amount: cashFlow.cashAtEnd });
+      rows.push({ section: "Cash Reconciliation Difference", amount: cashFlow.reconciliationDifference });
+      cashFlow.nonCashInvestingAndFinancing?.forEach((line: any) => rows.push({ section: "Non-cash Investing/Financing", name: line.label, amount: line.amount }));
+      cashFlow.classificationExceptions?.forEach((line: string) => rows.push({ section: "Cash-flow Classification Exception", details: line }));
     } else if (tab === "notes" && notes) {
       rows.push({ section: "Accounting Policies", details: notes.accountingPoliciesNote });
       notes.propertyPlantEquipment.forEach((line: any) => rows.push({ section: "Property, Plant & Equipment", name: line.categoryName, amount: line.closingNbv, details: `Opening cost ${line.openingCost}; additions ${line.additions}; disposals ${line.disposalsAtCost}; revaluations ${line.revaluations}; depreciation ${line.depreciationCharge}` }));
