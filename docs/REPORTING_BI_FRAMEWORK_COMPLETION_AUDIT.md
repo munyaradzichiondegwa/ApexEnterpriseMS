@@ -140,3 +140,27 @@ The IFRS Foundation states that use of IFRS materials in products/services requi
 - IFAC, [Zimbabwe jurisdiction profile](https://www.ifac.org/about-ifac/membership/profile/zimbabwe) (includes the 2026 statutory prescription context; verify any subsequent PAAB/Treasury notices before configuring a reporting year).
 
 **Status:** audit baseline recorded. The engineering implementation and tests must be tracked separately from statutory adoption, professional judgement, independent review and production acceptance.
+
+
+## Implementation progress — first remediation batch
+
+The following changes have been committed on `feature/reporting-bi-framework-completion-20261209` (stacked on PR #58's journal-line tenant-filter hardening; not merged or deployed):
+
+- Added `GET /api/v1/reports/context` to return the selected legal entity, jurisdiction, configured reporting framework/status, functional/base currencies, fiscal year start and accounting basis. The resolver explicitly returns **Not configured** when no jurisdiction profile exists; it does not silently label the entity IFRS.
+- Added `GET /api/v1/reports/comparative-statement-pack` with explicit current and comparative date ranges. The existing `full-statement-pack` response fields remain compatible.
+- Added bounded date-range validation to income statement, equity, cash-flow, notes and full-pack endpoints.
+- Updated the report screen to load reporting context, show the framework context, refresh selected reports, invalidate old report data when dates change, disable export until the selected range is loaded, and display a comparative financial summary.
+- Expanded CSV output to include related-party, segment and other disclosures, plus cash-flow non-cash items and classification exceptions.
+- Corrected IAS 7 investing/financing treatment: cash amounts now come from posted journal cash/bank lines paired with classified activity accounts. Fixed-asset register acquisition cost/disposal proceeds are no longer presumed to be cash. Non-cash transactions and ambiguous/unclassified journal/account movements are returned as report exceptions.
+- Added a PostgreSQL integration test for a paid fixed-asset purchase versus a credit-financed acquisition and cash reconciliation.
+
+**Verification state:** source changes and a PostgreSQL integration test have been added, but no local build or CI result is claimed yet. CI must pass before the batch is treated as verified. The cash-flow test uses a disposable PostgreSQL database; it does not validate production data.
+
+### Next implementation batches
+
+1. Framework profile/version register and effective-date selection; standards-specific mappings and transition disclosures.
+2. Comparative notes and line-by-line statement comparisons; budget/forecast and dimension-aware reports.
+3. Subledger report packs and reconciliation bridges for AR/AP, procurement, inventory, manufacturing, fixed assets, payroll, tax, projects/grants, cash/bank and public sector.
+4. Complete framework-specific disclosure checklists and missing-evidence controls.
+5. PDF/XLSX issue packs, report approval/publication history, immutable snapshots and output hashes.
+6. Tenant/company/group isolation, export permissions, query performance and end-to-end acceptance tests.
