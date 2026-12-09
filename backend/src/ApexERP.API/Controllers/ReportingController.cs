@@ -27,6 +27,47 @@ namespace ApexERP.API.Controllers
             _db = db;
         }
 
+
+        /// <summary>
+        /// Effective reporting identity for the selected legal entity. Framework is resolved from
+        /// the company's explicit jurisdiction configuration; absence is reported, never silently
+        /// defaulted to IFRS.
+        /// </summary>
+        [HttpGet("context")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetReportingContext(CancellationToken ct)
+        {
+            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == CompanyId, ct);
+            if (company == null) return NotFound(new { error = "The selected reporting company was not found in the current tenant." });
+
+            var jurisdiction = company.TenantId.HasValue
+                ? await _db.TenantJurisdictions
+                    .Where(x => x.CompanyId == company.Id && x.TenantId == company.TenantId.Value)
+                    .OrderByDescending(x => x.IsPrimary)
+                    .ThenBy(x => x.CountryCode)
+                    .FirstOrDefaultAsync(ct)
+                : null;
+
+            return Ok(new
+            {
+                companyId = company.Id,
+                companyName = company.Name,
+                tenantId = company.TenantId,
+                jurisdictionCode = jurisdiction?.CountryCode,
+                reportingFramework = string.IsNullOrWhiteSpace(jurisdiction?.ReportingFramework)
+                    ? "Not configured"
+                    : jurisdiction.ReportingFramework,
+                frameworkConfigurationStatus = jurisdiction?.ConfigurationStatus ?? "Not configured",
+                functionalCurrency = company.FunctionalCurrency,
+                baseCurrency = company.BaseCurrency,
+                fiscalYearStartMonth = company.FiscalYearStartMonth,
+                accountingBasis = company.AccountingBasis.ToString(),
+                isPublicSectorEntity = company.IsPublicSectorEntity,
+                isNgoEntity = company.IsNgoEntity,
+                generatedAtUtc = DateTime.UtcNow
+            });
+        }
+
         [HttpGet("trial-balance")]
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetTrialBalance([FromQuery] DateTime? asOf)
@@ -50,6 +91,8 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetIncomeStatement([FromQuery] DateTime from, [FromQuery] DateTime to)
         {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             var result = await _reports.GetIncomeStatementAsync(CompanyId, from, to);
             return Ok(result);
         }
@@ -68,6 +111,8 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetStatementOfChangesInEquity([FromQuery] DateTime from, [FromQuery] DateTime to)
         {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             var result = await _equity.GetStatementAsync(CompanyId, from, to);
             return Ok(result);
         }
@@ -77,6 +122,8 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetCashFlowStatement([FromQuery] DateTime from, [FromQuery] DateTime to)
         {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             var result = await _cashFlow.GetStatementAsync(CompanyId, from, to);
             return Ok(result);
         }
@@ -86,6 +133,8 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetNotes([FromQuery] DateTime from, [FromQuery] DateTime to)
         {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             var result = await _notes.GetNotesAsync(CompanyId, from, to);
             return Ok(result);
         }
@@ -111,17 +160,55 @@ namespace ApexERP.API.Controllers
             return Ok(await _reports.GetFinancialTrendAsync(CompanyId, from, to, ct));
         }
 
-        /// <summary>Full statutory pack in one call: all 5 necessary financial reports for a period.</summary>
+        /// <summary>Full financial statement pack for a selected reporting period.</summary>
         [HttpGet("full-statement-pack")]
         [HasPermission(Permissions.ReportsFinancialRead)]
-        public async Task<IActionResult> GetFullStatementPack([FromQuery] DateTime from, [FromQuery] DateTime to)
+        public async Task<IActionResult> GetFullStatementPack([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
         {
-            var balanceSheet = await _reports.GetBalanceSheetAsync(CompanyId, to);
-            var incomeStatement = await _reports.GetIncomeStatementAsync(CompanyId, from, to);
-            var equity = await _equity.GetStatementAsync(CompanyId, from, to);
-            var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to);
-            var notes = await _notes.GetNotesAsync(CompanyId, from, to);
-            return Ok(new { balanceSheet, incomeStatement, statementOfChangesInEquity = equity, cashFlowStatement = cashFlow, notes });
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+            var pack = await BuildStatementPackAsync(from, to, ct);
+            return Ok(new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, pack });
         }
+
+        /// <summary>
+        /// Current and explicitly selected comparative periods. No prior-period dates are
+        /// guessed: callers must supply both ranges so non-calendar fiscal years are handled safely.
+        /// </summary>
+        [HttpGet("comparative-statement-pack")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetComparativeStatementPack(
+            [FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
+                return BadRequest(new { error = "Both current and comparative periods must be valid date ranges of no more than ten years." });
+
+            var current = await BuildStatementPackAsync(from, to, ct);
+            var comparative = await BuildStatementPackAsync(compareFrom, compareTo, ct);
+            return Ok(new
+            {
+                generatedAtUtc = DateTime.UtcNow,
+                currentPeriod = new { from = from.Date, to = to.Date },
+                comparativePeriod = new { from = compareFrom.Date, to = compareTo.Date },
+                current,
+                comparative
+            });
+        }
+
+        private async Task<object> BuildStatementPackAsync(DateTime from, DateTime to, CancellationToken ct)
+        {
+            var balanceSheet = await _reports.GetBalanceSheetAsync(CompanyId, to, ct);
+            var incomeStatement = await _reports.GetIncomeStatementAsync(CompanyId, from, to, ct);
+            var equity = await _equity.GetStatementAsync(CompanyId, from, to, ct);
+            var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct);
+            var notes = await _notes.GetNotesAsync(CompanyId, from, to, ct);
+            return new { balanceSheet, incomeStatement, statementOfChangesInEquity = equity, cashFlowStatement = cashFlow, notes };
+        }
+
+        private static bool IsValidPeriod(DateTime from, DateTime to) =>
+            from != default && to != default && from.Date <= to.Date &&
+            (to.Date - from.Date).TotalDays <= 3660;
     }
 }
