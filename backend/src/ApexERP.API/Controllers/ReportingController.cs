@@ -309,7 +309,8 @@ namespace ApexERP.API.Controllers
                 incomeStatement = pack.IncomeStatement,
                 statementOfChangesInEquity = pack.StatementOfChangesInEquity,
                 cashFlowStatement = pack.CashFlowStatement,
-                notes = pack.Notes
+                notes = pack.Notes,
+                managementPerformanceMeasures = pack.ManagementPerformanceMeasures
             });
         }
 
@@ -359,6 +360,7 @@ namespace ApexERP.API.Controllers
                 ToSheet("Changes in Equity", pack.StatementOfChangesInEquity),
                 ToSheet("Cash Flows", pack.CashFlowStatement),
                 ToSheet("Notes", pack.Notes),
+                ToSheet("IFRS 18 MPMs", pack.ManagementPerformanceMeasures),
                 ToSheet("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
             };
             var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
@@ -382,6 +384,7 @@ namespace ApexERP.API.Controllers
                 ("Changes in Equity", pack.StatementOfChangesInEquity),
                 ("Cash Flows", pack.CashFlowStatement),
                 ("Notes", pack.Notes),
+                ("IFRS 18 MPMs", pack.ManagementPerformanceMeasures),
                 ("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
             };
             var lines = new List<(string Field, string Value)>();
@@ -405,7 +408,8 @@ namespace ApexERP.API.Controllers
             var equity = await _equity.GetStatementAsync(CompanyId, from, to, ct);
             var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct);
             var notes = await _notes.GetNotesAsync(CompanyId, from, to, ct);
-            return new StatementPack(balanceSheet, incomeStatement, equity, cashFlow, notes);
+            var managementPerformanceMeasures = await _managementPerformanceMeasures.ListAsync(CompanyId, from, to, ct);
+            return new StatementPack(balanceSheet, incomeStatement, equity, cashFlow, notes, managementPerformanceMeasures);
         }
 
         private sealed record StatementPack(
@@ -413,7 +417,8 @@ namespace ApexERP.API.Controllers
             IncomeStatementResult IncomeStatement,
             StatementOfChangesInEquityResult StatementOfChangesInEquity,
             CashFlowStatementResult CashFlowStatement,
-            NotesToFinancialStatementsResult Notes);
+            NotesToFinancialStatementsResult Notes,
+            IReadOnlyList<ManagementPerformanceMeasureDocument> ManagementPerformanceMeasures);
 
         private static bool IsValidPeriod(DateTime from, DateTime to) =>
             from != default && to != default && from.Date <= to.Date &&
