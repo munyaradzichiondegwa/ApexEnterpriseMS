@@ -760,3 +760,17 @@ Current release status: **NO-GO**. The four legacy companies have four distinct 
 - [Migration integrity audit](docs/MIGRATION_INTEGRITY_AUDIT.md)
 
 The production database has 7 recorded EF migrations against 59 source migration files; 52 source IDs are absent from history. A targeted comparison found 73 missing expected table/column objects in the first 30 pending migrations. This is not a complete schema reconciliation. A manual snapshot restore to an isolated branch succeeded, but production WAL/PITR continuity and measured RPO/RTO remain unproven. Do not replay pending migrations, enable production RLS, or release until the remaining gates are satisfied.
+
+
+## Production runtime-schema compatibility repair — 9 December 2026, 13:53Z
+
+Render application logs identified two additional live schema errors: SQLSTATE 42P01 for missing `ProcurementLifecycleEvents`, and SQLSTATE 42703 for missing `Companies.ZimbabweTaxpayerTin`. Both exact source migrations were inspected and rehearsed on a fresh Neon branch cloned from production before production application:
+
+- `20261128320000_AddZimbabweTaxpayerTin`: added nullable `Companies.ZimbabweTaxpayerTin text`; no company data was rewritten.
+- `20261202170000_ProcurementLifecycleEvents`: created the append-only lifecycle event table with the TenderNotices FK, sequence/identity checks, two unique indexes, lookup index, and UPDATE/DELETE rejection trigger/function.
+
+The two exact migration IDs and ProductVersion 8.0.10 were recorded in `__EFMigrationsHistory` only after the corresponding complete DDL succeeded in the production clone and then production. Production postflight confirmed the nullable TIN column, event table, four indexes including the primary key, and one append-only trigger. The table was new and empty; existing company and tender data were not rewritten.
+
+After the production DDL, Render log searches from 13:53Z onward returned no recurrence of either missing-object signature and no application error-level events in the inspected interval. This is targeted log evidence, not full authenticated user/workflow acceptance. No Render deployment, environment variable, application-user password, or existing secret was changed.
+
+These two compatibility repairs do **not** complete the 52-source-migration reconciliation. The production EF history remains incomplete, the payroll currency migration remains pending, the GL monetary-account classification still requires Finance review, and the full operation-level schema comparison remains outstanding. Do not treat the two targeted migration-history rows as a general permission to insert more history rows or replay the remaining migration chain.
