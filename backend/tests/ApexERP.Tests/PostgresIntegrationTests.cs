@@ -1436,8 +1436,8 @@ namespace ApexERP.Tests
             Assert.All(subscriptions, s =>
             {
                 Assert.Equal("Trial", s.Status);
-                Assert.True(s.TrialEndsAt > DateTime.UtcNow);
-                Assert.True(s.CurrentPeriodEndsAt > DateTime.UtcNow);
+                Assert.True(s.TrialEndsAt.HasValue && s.TrialEndsAt.Value > DateTime.UtcNow);
+                Assert.True(s.CurrentPeriodEndsAt.HasValue && s.CurrentPeriodEndsAt.Value > DateTime.UtcNow);
                 Assert.Equal(0, s.SeatOverride);
                 Assert.Equal(0, s.CompanyOverride);
             });
@@ -1450,7 +1450,7 @@ namespace ApexERP.Tests
             Assert.Equal(4, onboardings.Count);
             Assert.All(onboardings, o => Assert.Equal("AdministratorCreated", o.Status));
 
-            var preservedHashes = await verify.Users.IgnoreQueryFilters().OrderBy(u => u.CompanyId)
+            var preservedHashes = await verify.Users.IgnoreQueryFilters().OrderBy(u => u.Email)
                 .Select(u => u.PasswordHash).ToArrayAsync();
             Assert.Equal(new[] { "synthetic-hash-1", "synthetic-hash-2", "synthetic-hash-3", "synthetic-hash-4" }, preservedHashes);
         }
