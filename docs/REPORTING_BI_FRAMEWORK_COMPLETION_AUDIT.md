@@ -1,0 +1,142 @@
+# Reporting & BI and accounting-framework completion audit
+
+**Audit baseline:** repository `main` at `bb6de3db12a4b91c48e1d3e5089df4df360926ff`, with the tenant/journal-line hardening changes from PR #58 as the stacked engineering base for this remediation.
+**Purpose:** establish what exists, identify missing or unsafe reporting behavior, and define the implementation and acceptance boundary. This is an engineering audit, not an audit opinion, statutory certification, or assertion that the product already complies with every framework.
+
+## Executive conclusion
+
+ApexERP has a meaningful ledger-derived reporting foundation: trial balance, income statement with OCI, statement of financial position, statement of changes in equity, indirect cash-flow statement, notes schedules, financial trends, a control dashboard, consolidation and IPSAS 24 budget comparison. The platform also has linked accounting services for revenue recognition, impairment/ECL, inventory valuation/NRV, fixed assets, payroll, tax, grants, projects, procurement commitments, FX revaluation and close controls.
+
+The reporting layer is not yet complete for an international enterprise ERP. It currently exposes only a subset of those sources, lacks a first-class framework/effective-date reporting context, lacks a complete comparative statement pack, has an export/UI stale-period risk, and does not yet demonstrate a complete disclosure catalogue or standards-specific recognition/measurement/presentation engine. Some existing calculations also need stronger source reconciliation before they can be treated as authoritative.
+
+**No blanket claim of IFRS, US GAAP, IPSAS or statutory compliance is justified by the current code.** The application must identify the selected framework and version, apply the effective standards and jurisdictional endorsement, and disclose unimplemented requirements rather than silently presenting an incomplete pack as compliant.
+
+## Existing capabilities found
+
+| Area | Existing implementation | Assessment |
+|---|---|---|
+| Core statements | Trial balance, profit or loss/OCI, financial position, changes in equity, indirect cash flows | Implemented foundation; comparative, metadata, validation and disclosure coverage incomplete |
+| Notes | PPE, inventory, receivables/payables ageing, share capital, related parties, optional segments, free-form disclosures | Partial; not a complete framework-driven note checklist |
+| Integrity | Trial-balance balance, accounting equation, unbalanced posted journals, pending journals | Implemented; needs report-level status and subledger completeness |
+| Trend | Monthly income, expense and net profit from posted journal lines | Implemented; no dimensions or budget/forecast comparisons |
+| Executive dashboard | Cash, AR/AP ageing, working capital, control health, compliance and operational indicators | Partial; some operational sources are not represented |
+| Consolidation | Group structure, translation evidence, intercompany elimination and NCI controls | Service and endpoint exist; full consolidated statement presentation and exception experience need expansion |
+| Public sector | IPSAS 24 budget comparison, cash/accrual source controls, Treasury-oriented evidence | Substantial specialist implementation; not a complete IPSAS financial-statement suite or statutory certification |
+| Statutory packs | Versioned, reviewed, approved and published jurisdiction rule packs | Jurisdiction configuration mechanism; not a standards interpretation or accounting engine |
+| Accounting policies | Versioned policy records and governance approvals | Foundation exists; explicit framework/standard/version/effective-date linkage is not complete |
+| Data dimensions | Company, cost centre, segment, branch, fund centre, grant and project dimensions exist across parts of the model | Reporting dimensions are not consistently available in all reports |
+
+## Defects and gaps requiring remediation
+
+### 1. Reporting context and provenance
+- Display the legal reporting entity, tenant scope, jurisdiction, selected framework and edition, framework configuration status, accounting basis, functional/presentation currency, fiscal year, reporting period, generation timestamp and report status.
+- Resolve the framework from the selected legal entity's effective jurisdiction configuration. Do not silently assume IFRS when no approved framework profile exists.
+- Persist/report the standard-set version and effective date used for each published pack.
+
+### 2. Comparative statements and analysis
+- Provide a complete current/comparative period pack, including all five statements and notes where required.
+- Add actual-versus-budget and actual-versus-forecast reporting, month/year comparisons, variance amount and percentage, and dimension drill-down.
+- Preserve explicit comparison dates; do not infer a prior period when fiscal calendars differ or the user has selected a different comparative basis.
+
+### 3. Export and UI correctness
+- Changing dates must invalidate previously loaded figures and disable export until the selected report has been reloaded for the current date range.
+- Add loading, validation, empty-state and report-generation error states.
+- CSV must include every displayed note section, including related parties, segments and other disclosures.
+- Provide controlled PDF and multi-sheet Excel statutory/management packs with metadata and reconciliation status; exports must match the rendered report data exactly.
+
+### 4. Cash-flow correctness
+- Retain IAS 7 indirect-method support but validate the opening/closing cash reconciliation and every account classification.
+- Do not treat fixed-asset acquisition cost as cash paid or disposal proceeds as cash received without matching cash/bank evidence; reconcile non-cash acquisitions, disposals on credit, and proceeds actually collected.
+- Separate non-cash investing/financing transactions, FX effects on cash and cash equivalents, restricted cash/cash equivalents, tax paid, and the selected policy for interest/dividends.
+- Identify missing or conflicting cash-flow classifications as report exceptions; never silently substitute zero or force a reconciliation.
+
+### 5. Financial statement presentation and disclosures
+- Add framework-specific line-item mappings, current/non-current classification, operating/investing/financing categories, materiality and disclosure checklists.
+- Complete note schedules for financial instruments/credit risk/ECL, revenue, leases, income tax, employee benefits, provisions/contingencies, commitments, related parties, events after reporting period, going concern, accounting judgements/estimates, fair value, impairment, grants, segment disclosures and relevant sector-specific matters.
+- Add accounting-policy and estimate-change disclosures with effective-dated approvals and audit trails.
+- Segment reporting must be governed by the selected framework's applicability and operating-segment rules; it must not be labelled IFRS 8 for every entity by default.
+
+### 6. Operational module coverage
+Build controlled reports and reconciliation bridges for:
+- AR: invoicing, receipts, credit notes, contract assets/liabilities, revenue recognition and ECL.
+- AP/procurement: invoices, payments, commitments, purchase orders, contract changes, three-way match, accruals and supplier balances.
+- Cash/bank: cashbook, bank reconciliation, restricted cash, liquidity and cash forecasts.
+- Inventory/manufacturing: quantity/value roll-forward, FIFO/AVCO, NRV, WIP, standard/actual cost, variances, obsolete/slow-moving stock.
+- Fixed assets: additions, disposals, depreciation, impairment, revaluation, leases/right-of-use assets and roll-forward.
+- Payroll/HR: payroll expense, statutory liabilities, employee benefits, leave and headcount; protect employee-level sensitive data with permission-scoped aggregation.
+- Projects/grants/NGO: project budgets, donor restrictions, fund utilisation, eligible expenditure, sub-awards and donor reporting.
+- Public sector: appropriation, original/final budget, actual on comparable basis, commitments, cash/accrual basis reconciliations, funds and Treasury classifications.
+- Tax: VAT, withholding, income tax, deferred tax where configured, statutory returns and GL reconciliations.
+- Group: entity trial balances, FX translation, intercompany balances/transactions, eliminations, NCI and consolidation exceptions.
+
+### 7. Security, integrity and performance
+- All reports must scope by authenticated tenant and selected legal company; group reports require explicit authorised group scope.
+- Test positive and negative tenant/company cases at database and API layers, including every dimension and drill-through endpoint.
+- Enforce report permissions separately for reading, preparing, reviewing, approving, publishing and exporting sensitive details.
+- Use bounded queries, paging for detail reports, aggregation in SQL, cancellation tokens and appropriate indexes.
+- Record report generation parameters, source data cutoff, user, company, framework version, output hash and approval/publishing events for issued packs.
+
+## Framework coverage strategy
+
+Frameworks are separate rule sets, not interchangeable labels. A legal entity selects one primary framework for statutory accounts and may have additional management/consolidation reporting bases only where permitted and properly reconciled.
+
+| Framework/profile | Intended scope | Engineering requirement |
+|---|---|---|
+| IFRS Accounting Standards (IAS/IFRS/IFRIC/SIC) | Publicly accountable and other eligible entities | Versioned standard catalogue, effective dates, accounting policy elections, presentation, measurement, disclosures and transition controls |
+| IFRS for SMEs | Eligible SMEs | Separate recognition/measurement and disclosure profile; never reuse full-IFRS rules by merely hiding notes |
+| US GAAP (FASB ASC; SEC rules where applicable) | US reporting entities/subsidiaries | Separate US GAAP mapping, accounting treatments, disclosures and SEC extensions; FASB Codification is authoritative |
+| IPSAS accrual | Government/public-sector entities | Separate IPSAS standards, fund and budget presentation, public-sector disclosures and transition controls |
+| IPSAS cash basis / modified cash configuration | Only where lawfully selected | Distinct accounting basis and cash reporting rules; do not blend with accrual financial statements |
+| Jurisdictional/local statutory overlays | Zimbabwe and future jurisdictions | Effective-dated adoption/endorsement, local law, regulator/Treasury templates and statutory reporting rules |
+| Other national GAAP profiles | Future supported markets (e.g. UK FRS 102) | Add only after authoritative source, effective date, licence/usage terms, mappings, tests and acceptance evidence are registered |
+
+### Zimbabwe regulatory profile
+
+The framework resolver must account for the current Zimbabwe prescription/adoption position, including the Public Accountants and Auditors (Prescription of International Standards) Regulations, 2026 (S.I. 137 of 2026), and current PAAB/ZAPB adoption/endorsement, Treasury and sector-specific requirements. Publicly accountable entities, eligible SMEs and public-sector entities may not all use the same framework. The product must not treat an old Treasury circular or a generic ZW pack as proof of current statutory compliance.
+
+### Standards and effective-date watchlist
+
+- IFRS 18 replaces IAS 1 for annual periods beginning on or after 1 January 2027 (early application permitted). It introduces defined profit-or-loss subtotals and management-defined performance measure disclosures and requires retrospective comparative presentation. The reporting engine needs a 2027 transition profile and prior-period restatement support.
+- IFRS 19 and amendments effective from 1 January 2027 must be represented in the effective-date catalogue where applicable.
+- The IFRS Foundation's 2026 required/issued material and the IPSASB's 2026 Handbook/standards updates must be versioned by issue and effective date.
+- FASB Accounting Standards Codification updates must be tracked by applicable effective date; an ASU is an update vehicle, not itself the authoritative codification.
+- PAAB/ZAPB and Treasury local adoption, amendments and circulars must be separately tracked and approved.
+
+### Licensing and authority boundary
+
+The IFRS Foundation states that use of IFRS materials in products/services requires a licence for commercial integration (non-commercial disclosure use is treated differently). ApexERP must not copy licensed standard text, taxonomy content or proprietary implementation guidance into its distributable product without confirming the appropriate licence. The product can store standard identifiers, effective dates, controlled mappings, customer-owned policy choices and links to authoritative sources, subject to applicable terms. US GAAP and other standards content must follow their own access and licence terms.
+
+## Required target architecture
+
+1. **Framework profile**: framework code, jurisdiction, standard-set edition, effective-from/to, transition status, accounting basis, functional/presentation currency and approval state.
+2. **Standards catalogue**: standard/interpretation identifiers, amendments, issue dates, effective dates, supersession, applicability and authoritative source/licence metadata.
+3. **Accounting policy register**: framework + standard references, policy choice, rationale, estimate/judgement, effective period, preparer/reviewer/approver and immutable version history.
+4. **Chart-of-accounts and dimension mappings**: effective-dated mapping from operational/GL accounts to framework statement line items, cash-flow categories, disclosure tags, fund/programme and tax classifications.
+5. **Reporting adjustment layer**: controlled, auditable framework-specific adjustments and parallel reporting ledgers where recognition/measurement differs. Never overwrite the source operational/GL ledger to simulate another GAAP.
+6. **Statement and disclosure engine**: framework-driven presentation, comparative periods, notes, materiality, cross-casting, reconciliations and missing-data exceptions.
+7. **Report issuance**: draft → prepared → reviewed → approved → published, with frozen parameters, data cutoff, source references, hashes and reproducible exports.
+8. **Analytics layer**: dimension-aware actual/budget/forecast/consolidated reporting with permission-safe drill-through.
+
+## Acceptance criteria
+
+- A report cannot assert a framework or compliance status without an effective, approved framework profile and standard-set version.
+- Every statement and disclosure can be traced to posted GL, controlled framework adjustments, subledger evidence or a documented manual disclosure.
+- All five statements cross-cast and reconcile; cash reconciles to cash equivalents with explicit FX/non-cash treatment.
+- Comparative amounts and note comparatives follow the selected framework and transition rules.
+- AR, AP, inventory, fixed assets, payroll, tax, projects/grants, procurement, cash/bank and public-sector balances reconcile to GL or expose quantified exceptions.
+- Company, tenant, group and user permissions are tested for every report and drill-through.
+- CSV/PDF/XLSX output matches the on-screen report and carries report metadata.
+- Standards changes are tested against effective dates, transition rules and approved local adoption.
+- CI tests run against disposable PostgreSQL with no skipped reporting integration tests; persistent production evidence remains separately required.
+- A framework is labelled “supported” only after standard-by-standard requirements mapping, functional tests, independent accounting review and any required licensing/adoption confirmation.
+
+## Authoritative references reviewed
+
+- IFRS Foundation, [Issued IFRS Standards](https://www.ifrs.org/issued-standards/) and [IFRS Standards Navigator](https://www.ifrs.org/issued-standards/list-of-standards/).
+- IFRS Foundation, [IFRS 18](https://www.ifrs.org/issued-standards/list-of-standards/ifrs-18-presentation-and-disclosure-in-financial-statements/), effective for annual periods beginning on or after 1 January 2027.
+- FASB, [Standards and Accounting Standards Codification](https://www.fasb.org/standards).
+- IPSASB, [Standards and Pronouncements](https://www.ipsasb.org/standards-pronouncements) and [2026 Handbook](https://www.ipsasb.org/publications/2026-handbook-international-public-sector-accounting-standards-board-pronouncements).
+- PAAB, [Accounting Standards](https://paab.org.zw/accounting-standards/) and [ZAPB](https://paab.org.zw/zapb/).
+- IFAC, [Zimbabwe jurisdiction profile](https://www.ifac.org/about-ifac/membership/profile/zimbabwe) (includes the 2026 statutory prescription context; verify any subsequent PAAB/Treasury notices before configuring a reporting year).
+
+**Status:** audit baseline recorded. The engineering implementation and tests must be tracked separately from statutory adoption, professional judgement, independent review and production acceptance.
