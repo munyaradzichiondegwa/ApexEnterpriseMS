@@ -188,8 +188,10 @@ ApexERP has a ledger-derived foundation for the five primary financial statement
 1. **Statement of Financial Position** (Balance Sheet)
 2. **Statement of Profit or Loss and Other Comprehensive Income**, including a real OCI section (asset revaluation surplus and foreign operation translation reserve)
 3. **Statement of Changes in Equity**, reconciling opening balance, profit transfer, OCI movement, dividends, and share capital movements to the Balance Sheet
-4. **Statement of Cash Flows** (indirect method), with working-capital movements derived from `GlAccount.CashFlowCategory` tagging rather than hardcoded account codes
+4. **Statement of Cash Flows** (indirect method), with working-capital movements derived from `GlAccount.CashFlowCategory`; investing/financing flows require posted cash/bank journal evidence, and non-cash transactions and classification exceptions are separately disclosed
 5. **Notes to the Financial Statements**: current schedules include accounting policies, PPE movements, inventory, AR/AP ageing, share capital, related parties, optional segment data and manually prepared disclosures. The applicable framework determines which notes are required; segment reporting is not assumed to apply to every entity.
+
+Reporting APIs also expose the selected company's reporting context (`GET /api/v1/reports/context`), explicit current/comparative five-statement packs (`GET /api/v1/reports/comparative-statement-pack`) and cross-module operational KPIs (`GET /api/v1/reports/operational-summary`). Operational analytics are a current snapshot; they do not represent historical balances for the selected financial-statement period.
 
 ---
 
