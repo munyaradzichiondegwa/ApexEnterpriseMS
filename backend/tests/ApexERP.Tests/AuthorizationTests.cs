@@ -80,6 +80,27 @@ namespace ApexERP.Tests
         }
     }
 
+    public class Ifrs18PresentationPermissionTests
+    {
+        [Fact]
+        public void Ifrs18_mapping_read_is_separate_from_mapping_maintenance()
+        {
+            var read = typeof(ReportingController).GetMethod("GetIfrs18PresentationMappings");
+            var save = typeof(ReportingController).GetMethod("SaveIfrs18PresentationMappings");
+            var presentation = typeof(ReportingController).GetMethod("GetIfrs18ProfitOrLossPresentation");
+
+            Assert.NotNull(read);
+            Assert.NotNull(save);
+            Assert.NotNull(presentation);
+            Assert.Equal(Permissions.ReportsFinancialRead,
+                read!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                save!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsFinancialRead,
+                presentation!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+        }
+    }
+
     public class ReportingMpmPermissionTests
     {
         [Fact]
