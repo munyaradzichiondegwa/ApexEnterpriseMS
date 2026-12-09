@@ -15,6 +15,8 @@ namespace ApexERP.API.Controllers
         DateTime PeriodStart, DateTime PeriodEnd,
         IReadOnlyList<ManagementPerformanceMeasureAdjustment> Reconciliation, decimal MeasureAmount);
 
+    public sealed record SaveIfrs18PresentationMappingsRequest(IReadOnlyDictionary<Guid, string> Mappings);
+
     public sealed record ApproveManagementPerformanceMeasureRequest(
         string MeasureName, DateTime PeriodStart, DateTime PeriodEnd);
 
@@ -30,11 +32,12 @@ namespace ApexERP.API.Controllers
         private readonly ReportingFrameworkProfileService _frameworkProfiles;
         private readonly ReconciliationService _reconciliation;
         private readonly ManagementPerformanceMeasureService _managementPerformanceMeasures;
+        private readonly Ifrs18PresentationService _ifrs18Presentation;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
             OperationalReportingService operational, ReportingFrameworkProfileService frameworkProfiles,
-            ReconciliationService reconciliation, ManagementPerformanceMeasureService managementPerformanceMeasures, ApexErpDbContext db)
+            ReconciliationService reconciliation, ManagementPerformanceMeasureService managementPerformanceMeasures, Ifrs18PresentationService ifrs18Presentation, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
@@ -44,9 +47,37 @@ namespace ApexERP.API.Controllers
             _frameworkProfiles = frameworkProfiles;
             _reconciliation = reconciliation;
             _managementPerformanceMeasures = managementPerformanceMeasures;
+            _ifrs18Presentation = ifrs18Presentation;
             _db = db;
         }
 
+
+        /// <summary>Lists company income/expense accounts and their explicit IFRS 18 presentation classifications.</summary>
+        [HttpGet("ifrs18/presentation-mappings")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18PresentationMappings(CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.GetMappingsAsync(CompanyId, ct));
+
+        /// <summary>Updates explicit IFRS 18 account classifications; no account category is inferred.</summary>
+        [HttpPut("ifrs18/presentation-mappings")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> SaveIfrs18PresentationMappings(
+            [FromBody] SaveIfrs18PresentationMappingsRequest request, CancellationToken ct)
+        {
+            var result = await _ifrs18Presentation.SaveMappingsAsync(CompanyId, UserId, request.Mappings, ct);
+            return Ok(result);
+        }
+
+        /// <summary>Returns IFRS 18 category totals and required subtotal calculations for posted GL activity.</summary>
+        [HttpGet("ifrs18/profit-or-loss-presentation")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18ProfitOrLossPresentation(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+            return Ok(await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct));
+        }
 
         /// <summary>Lists IFRS 18 management-defined performance measures for an explicitly selected period.</summary>
         [HttpGet("ifrs18/management-performance-measures")]
