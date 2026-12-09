@@ -40,7 +40,7 @@ namespace ApexERP.Tests
             ConnectionString = new NpgsqlConnectionStringBuilder(serverConnection) { Database = name }.ConnectionString;
         }
 
-        public static async Task<TestDb> CreateAsync()
+        public static async Task<TestDb> CreateAsync(string? targetMigration = null)
         {
             var server = Environment.GetEnvironmentVariable(PostgresFactAttribute.EnvironmentVariable)!;
             var name = "apex_it_" + Guid.NewGuid().ToString("N");
@@ -50,7 +50,7 @@ namespace ApexERP.Tests
             try
             {
                 await using var ctx = db.NewContext(null);
-                await ctx.Database.MigrateAsync();  // the real migrations, exactly as production applies them
+                await ctx.Database.MigrateAsync(targetMigration);  // the real migrations, exactly as production applies them
                 return db;
             }
             catch
@@ -127,6 +127,47 @@ namespace ApexERP.Tests
         {
             await using var ctx = db.NewContext(company);
             return await Gl(ctx).PostAsync(company, date, JournalSource.Manual, "test", null, lines);
+        }
+
+        [PostgresFact]
+        public async Task Payroll_currency_migration_fails_closed_when_existing_payroll_rows_are_present()
+        {
+            // Stop immediately before the payroll-currency migration, then create a
+            // historical row to prove the migration refuses to infer USD.
+            await using var db = await TestDb.CreateAsync(
+                "20261127210000_AddWorkflowApprovalAmountAndFundCentre");
+
+            var payrollId = Guid.NewGuid();
+            var companyId = Guid.NewGuid();
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."PayrollRuns"
+                    ("Id", "PeriodMonth", "PeriodYear", "Status", "CreatedAt", "CompanyId")
+                VALUES
+                    ('{payrollId}', 1, 2026, 0, NOW(), '{companyId}');
+                """);
+
+            await using (var ctx = db.NewContext(null))
+            {
+                var exception = await Assert.ThrowsAsync<PostgresException>(
+                    () => ctx.Database.MigrateAsync());
+
+                Assert.Equal("P0001", exception.SqlState);
+                Assert.Contains("PayrollRuns contains existing rows", exception.MessageText);
+            }
+
+            // The failed migration must not leave the Currency column behind.
+            await using var connection = new NpgsqlConnection(db.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT COUNT(*)
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'PayrollRuns'
+                  AND column_name = 'Currency';
+                """;
+            var columnCount = Convert.ToInt64(await command.ExecuteScalarAsync());
+            Assert.Equal(0L, columnCount);
         }
 
         // ---- Customer organisation isolation: a tenant can see its companies, never another customer's -------------------------------
