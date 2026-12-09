@@ -223,3 +223,27 @@ The PR #58 source audit checked the API and application security code for `IData
 Render Free's filesystem is ephemeral, so the default ASP.NET Core key ring may be lost on replacement and its framework warning may remain. On the audited code, no durable Data Protection consumer was identified; therefore a persistent key store is not currently a release dependency. This conclusion is limited to the audited branch and features. Re-audit before enabling cookie authentication middleware, antiforgery, session, TempData, or protected persistent payloads. Do not persist unencrypted key material in PostgreSQL, reuse the JWT signing secret as a Data Protection key, or disable security protections to suppress a warning.
 
 CI run [#48301342960](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48301342960) passed all three jobs on commit `a2966b379b002590e818d3ae9cd4b6748098ef55` (frontend, backend/PostgreSQL, and migration/recovery fixtures). CI fixture recovery timings are not production RPO/RTO evidence.
+
+## Consolidated verification update — 9 December 2026
+
+### Tenant identity and RLS
+
+Production confirms four approved companies mapped one-to-one to four active customer organisations. The expanded RLS implementation is rehearsed on an isolated Neon branch, not production. It covers all 131 public base tables: 130 have explicit policies, while `__EFMigrationsHistory` is forced under RLS with no application policy (default deny). Nineteen child tables inherit parent-row scope; three global reference catalogues are read-only. A NOLOGIN/NOBYPASSRLS test role passed positive tenant 1 / tenant 2 visibility checks and the no-context fail-closed check.
+
+Evidence: [tenant-isolation rehearsal](tenant-isolation-rehearsal-2026-12-09.md).
+
+Production RLS remains disabled because the `apex_app` role is absent, the current Neon owner has `BYPASSRLS`, and the full migration/schema reconciliation is not complete. Do not use the owner role as the application runtime identity or enable production RLS before that role and transaction-local context stamping are verified.
+
+### Migration reconciliation
+
+Production has 7 recorded migration IDs against 59 source migration files (52 IDs absent from history). A targeted comparison of the first 30 pending migrations identified 73 missing expected table/column objects. The three AP/AR tax-posting columns are present from an additive compatibility repair, but that migration ID is not recorded. The migration-to-catalog comparison is not yet exhaustive across all pending operations, constraints, indexes, raw SQL and data transformations. The existing GL account monetary classification needs Finance sign-off; payroll currency is still absent (zero PayrollRuns rows).
+
+Do not run the remaining migration chain, insert synthetic history rows, or infer a migration as applied solely because a table exists. A complete operation-level comparison and isolated replay/repair rehearsal remain required.
+
+### Recovery acceptance
+
+The manual Neon snapshot was restored to an isolated branch that reached ready. This does not establish latest-state recovery, WAL/PITR continuity, measured production RPO/RTO, independent witness, or alert delivery. Neon reports six-hour history retention and no automatic snapshot schedule. Persistent recovery acceptance remains **NOT ACCEPTED**.
+
+### Release decision
+
+PR #58 remains draft. Workflow #48315138952 passed all three jobs before the latest RLS script update; the new head's CI result is pending. Production release remains **NO-GO** until exhaustive migration reconciliation, non-owner runtime-role verification, production RLS rollout tests, measured persistent recovery, authenticated user acceptance, and independent approvals are complete.
