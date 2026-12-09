@@ -13,7 +13,7 @@ This is a period-selection and metadata control, not the complete IFRS 18 accoun
 
 The existing repository already contains IPSAS 24 budget-comparison workflows, statutory-pack governance, consolidation FX translation and intercompany reconciliation services, plus PostgreSQL integration tests for several of those paths. Their existence does not establish completion of all applicable legal reporting requirements or a successful current-branch acceptance run.
 
-**Current implementation status:** period-end framework resolution and the IFRS 18 effective-date reference are implemented. A limited short-term cash forecast and basic PDF/XLSX statement-pack export foundation are implemented. Full framework accounting engines, complete disclosures, budget/scenario forecasting, statutory filing templates, report issuance controls and end-to-end independent framework validation remain open. Do not mark the work complete or assert statutory/GAAP compliance until those acceptance items pass.
+**Current implementation status:** period-end framework resolution and the IFRS 18 effective-date reference are implemented. IFRS 18 MPM reconciliation/approval and explicit profit-or-loss category mapping/subtotal foundations are implemented, with company scoping and regression tests. A limited short-term cash forecast and basic PDF/XLSX statement-pack export foundation are implemented. Full framework accounting engines, complete disclosures, budget/scenario forecasting, statutory filing templates, report issuance controls and end-to-end independent framework validation remain open. Do not mark the work complete or assert statutory/GAAP compliance until those acceptance items pass.
 
 ## Executive conclusion
 
