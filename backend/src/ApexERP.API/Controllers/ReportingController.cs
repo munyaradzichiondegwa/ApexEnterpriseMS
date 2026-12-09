@@ -28,7 +28,8 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly OperationalReportingService _operational;
         private readonly ReportingFrameworkProfileService _frameworkProfiles;
-        private readonly ReconciliationService _reconciliation;\n        private readonly ManagementPerformanceMeasureService _managementPerformanceMeasures;
+        private readonly ReconciliationService _reconciliation;
+        private readonly ManagementPerformanceMeasureService _managementPerformanceMeasures;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
@@ -42,6 +43,7 @@ namespace ApexERP.API.Controllers
             _operational = operational;
             _frameworkProfiles = frameworkProfiles;
             _reconciliation = reconciliation;
+            _managementPerformanceMeasures = managementPerformanceMeasures;
             _db = db;
         }
 
