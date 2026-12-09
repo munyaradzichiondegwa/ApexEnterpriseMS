@@ -1534,20 +1534,29 @@ namespace ApexERP.Tests
                 Assert.Equal("22012", exception.SqlState);
             }
 
+            // Earlier schema migrations remain applied; the failed data migration itself
+            // must leave no partial tenant rows or company assignments.
             await using var verify = new NpgsqlConnection(db.ConnectionString);
             await verify.OpenAsync();
             await using var command = verify.CreateCommand();
             command.CommandText = """
                 SELECT
-                    (SELECT COUNT(*) FROM information_schema.tables
-                     WHERE table_schema = 'public' AND table_name = 'CustomerOrganisations') AS tenant_table_count,
-                    (SELECT COUNT(*) FROM information_schema.columns
-                     WHERE table_schema = 'public' AND table_name = 'Companies' AND column_name = 'TenantId') AS tenant_column_count;
+                    (SELECT COUNT(*) FROM "CustomerOrganisations") AS tenant_count,
+                    (SELECT COUNT(*) FROM "Companies" WHERE "TenantId" IS NOT NULL) AS assigned_company_count,
+                    (SELECT COUNT(*) FROM "__EFMigrationsHistory"
+                     WHERE "MigrationId" = '20261126165020_AddCustomerOrganisationTenantFoundation') AS tenant_schema_migration_count,
+                    (SELECT COUNT(*) FROM "__EFMigrationsHistory"
+                     WHERE "MigrationId" = '20261127120000_AddEnterprisePlatformFoundation') AS enterprise_schema_migration_count,
+                    (SELECT COUNT(*) FROM "__EFMigrationsHistory"
+                     WHERE "MigrationId" = '20261127130000_BackfillApprovedLegacyTenantProvisioning') AS tenant_backfill_migration_count;
                 """;
             await using var reader = await command.ExecuteReaderAsync();
             Assert.True(await reader.ReadAsync());
             Assert.Equal(0L, reader.GetInt64(0));
             Assert.Equal(0L, reader.GetInt64(1));
+            Assert.Equal(1L, reader.GetInt64(2));
+            Assert.Equal(1L, reader.GetInt64(3));
+            Assert.Equal(0L, reader.GetInt64(4));
         }
 
     }
