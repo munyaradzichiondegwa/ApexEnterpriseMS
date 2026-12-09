@@ -74,14 +74,14 @@ The JournalLine PostgreSQL regression test passed in the branch's backend CI job
 | Payroll migration history across environments | Outstanding |
 | Complete migration-chain CI | Passed |
 | Payroll currency migration preflight | Implemented; CI clean-install chain passed on `7f3e60f`; non-empty target guard not yet verified against a persistent environment |
-| Latest CI run #48271964917 | Passed: 534 backend/PostgreSQL tests; frontend; migration/recovery checks; no vulnerable NuGet packages |
+| Latest complete CI run #48274349403 | Passed: 535 backend/PostgreSQL tests; frontend; migration/recovery checks; no vulnerable NuGet packages |
 | Generated SQL operator review | Completed: payroll USD default risk confirmed; FX trigger scope reviewed |
 | Persistent database migration | Not performed |
 
 
 ### Populated-payroll preflight regression coverage
 
-A PostgreSQL integration regression test now creates a disposable database, migrates it to the migration immediately before `20261127220000_AddPayrollRunCurrency`, inserts a historical payroll row, and attempts the remaining migration chain. It asserts that PostgreSQL returns the explicit `P0001` preflight exception and that the `Currency` column is not left behind. The test uses only the disposable integration-test database and is not run against a persistent environment. Its CI result is pending the workflow triggered by commit `f5aa6176a9cd38531536a70a24d90930c1d6db59`.
+A PostgreSQL integration regression test now creates a disposable database, migrates it to the migration immediately before `20261127220000_AddPayrollRunCurrency`, inserts a historical payroll row, and attempts the remaining migration chain. It asserts that PostgreSQL returns the explicit `P0001` preflight exception and that the `Currency` column is not left behind. The test uses only the disposable integration-test database and is not run against a persistent environment. Its corrected implementation and execution are verified by GitHub Actions run [#48274349403](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48274349403): 535 backend/PostgreSQL tests passed, with zero failures and zero skips.
 
 GitHub Actions run [#48272789346](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48272789346) completed successfully on the preceding source head `597d28e0ea8670a97b059d5b6145fa90b11418d1`: all three jobs passed, including frontend, backend/PostgreSQL integration, clean migration install, read-only payroll audit, RLS/runtime-role boot, and CI backup/restore checks. This remains clean CI evidence only; it does not establish persistent-environment payroll history or production recovery readiness.
 
