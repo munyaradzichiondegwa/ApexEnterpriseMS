@@ -133,3 +133,12 @@ Current PR head CI run [#48277148920](https://github.com/munyaradzichiondegwa/Ap
 ### Follow-up CI fixture result — 9 December 2026
 
 Workflow [#48278003068](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48278003068) passed all three jobs. The disposable CI physical PITR fixture reported RPO 4 seconds and RTO 4 seconds; the logical restore fixture validated 162 tables with a 1-second restore. These are test-fixture measurements only and must not be copied into staging/production evidence or treated as approved service objectives. Persistent-target audits, authoritative payroll currency reconciliation, target-specific isolated recovery and independent approvals remain required.
+
+
+## Live Neon production audit — 9 December 2026
+
+The connected Neon integration is now available and a read-only audit of the production branch has been completed. The detailed findings and evidence are recorded in [neon-production-readiness-audit-2026-12-09.md](neon-production-readiness-audit-2026-12-09.md). Key findings: only four EF migration IDs are recorded (latest `20261124084104_ControlsAndAutomation`); four Companies rows exist but `Companies.TenantId` and `CustomerOrganisations` are absent; `PayrollRuns` is empty but has no `Currency` column; no public RLS policies exist and RLS is disabled on key business tables. Existing schema objects make this a schema/history drift investigation, not a clean-install target.
+
+A manual pre-change Neon snapshot was created. Neon does not permit protected branches or automatic snapshot scheduling on the current project plan. The snapshot has not been restored, and it is not WAL/PITR evidence. No migrations or RLS scripts were applied. Because no authoritative mapping for the four legacy companies to customer organisations was available, tenant backfill and RLS activation remain blocked. **Production release remains NO-GO.** Do not run the full migration chain or insert migration-history rows until a complete diff and isolated rehearsal have been reviewed.
+
+GitHub Actions [#48279808154](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48279808154) passed all three jobs on head `c420d0ed993c7c63abc718792a520934eb684023`; backend/PostgreSQL tests were 535 passed, 0 failed, 0 skipped. This is disposable CI evidence only.
