@@ -49,6 +49,34 @@ namespace ApexERP.Tests
             Assert.True(await Evaluate("reports.financial.read", readOnly));
             Assert.False(await Evaluate(Permissions.ReportsDisclosuresManage, readOnly));
             Assert.True(await Evaluate(Permissions.ReportsDisclosuresManage, "[\"reports.disclosures.manage\"]"));
+            Assert.False(await Evaluate(Permissions.ReportsFrameworksManage, readOnly));
+            Assert.True(await Evaluate(Permissions.ReportsFrameworksManage, "[\"reports.frameworks.manage\"]"));
+        }
+    }
+
+    public class ReportingFrameworkPermissionTests
+    {
+        [Theory]
+        [InlineData("CreateDraft")]
+        [InlineData("Review")]
+        [InlineData("Approve")]
+        [InlineData("Publish")]
+        public void Framework_profile_lifecycle_requires_dedicated_governance_permission(string actionName)
+        {
+            var method = typeof(ReportingFrameworkProfilesController).GetMethod(actionName);
+            Assert.NotNull(method);
+            var permission = method!.GetCustomAttribute<HasPermissionAttribute>();
+            Assert.NotNull(permission);
+            Assert.Equal(Permissions.ReportsFrameworksManage, permission!.Permission);
+        }
+
+        [Fact]
+        public void Framework_governance_permission_is_registered_and_not_granted_by_report_read()
+        {
+            Assert.Contains(Permissions.ReportsFrameworksManage, Permissions.Catalogue);
+            Assert.True(Permissions.IsKnown(Permissions.ReportsFrameworksManage));
+            Assert.False(PermissionEvaluator.Has("[\"reports.financial.read\"]", Permissions.ReportsFrameworksManage));
+            Assert.True(PermissionEvaluator.Has("[\"reports.frameworks.manage\"]", Permissions.ReportsFrameworksManage));
         }
     }
 
