@@ -340,8 +340,26 @@ export default function ReportsPage() {
             <div className="flex justify-between font-semibold"><span>Net Increase/(Decrease) in Cash</span><span>{fmt(cashFlow.netIncreaseInCash)}</span></div>
             <div className="flex justify-between text-sm"><span>Cash at Start of Period</span><span>{fmt(cashFlow.cashAtStart)}</span></div>
             <div className="flex justify-between text-sm font-semibold"><span>Cash at End of Period</span><span>{fmt(cashFlow.cashAtEnd)}</span></div>
-            {Math.abs(cashFlow.reconciliationDifference) > 0.01 && (
-              <div className="text-xs text-amber-600 mt-2">Reconciliation difference: {fmt(cashFlow.reconciliationDifference)} — check for accounts not yet tagged with a CashFlowCategory.</div>
+            {Math.abs(cashFlow.reconciliationDifference) > 0.01 ? (
+              <div className="text-xs text-amber-700 mt-2">Cash reconciliation difference: {fmt(cashFlow.reconciliationDifference)}. Investigate the classification exceptions and cash-equivalent account mapping before relying on this statement.</div>
+            ) : (
+              <div className="text-xs text-emerald-700 mt-2">Cash movement reconciles to the reported closing cash balance.</div>
+            )}
+            {(cashFlow.nonCashInvestingAndFinancing?.length ?? 0) > 0 && (
+              <div className="mt-4">
+                <h3 className="font-semibold mb-2">Non-cash investing and financing transactions</h3>
+                {cashFlow.nonCashInvestingAndFinancing.map((line: any, i: number) => (
+                  <div key={i} className="flex justify-between text-sm py-1"><span>{line.label}</span><span>{fmt(line.amount)}</span></div>
+                ))}
+              </div>
+            )}
+            {(cashFlow.classificationExceptions?.length ?? 0) > 0 && (
+              <div className="mt-4 rounded border border-amber-300 bg-amber-50 p-3">
+                <h3 className="font-semibold text-amber-800 mb-2">Cash-flow classification exceptions</h3>
+                <ul className="list-disc pl-5 text-sm text-amber-800">
+                  {cashFlow.classificationExceptions.map((item: string, i: number) => <li key={i}>{item}</li>)}
+                </ul>
+              </div>
             )}
           </div>
         </div>
