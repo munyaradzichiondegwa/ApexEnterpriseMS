@@ -689,3 +689,12 @@ After the CI evidence update, workflow [#48278003068](https://github.com/munyara
 ### Render production inspection — 9 December 2026
 
 Render reports the ApexERP Docker service as live on `main`, but its application logs show recurring PostgreSQL `42P01` failures because `CustomerOrganisations` is absent from the production schema. The authentication flow requires an active company tenant assignment and tenant record before issuing a login token. Existing credentials can be preserved; the approved remediation is to add customer-organisation records and company tenant assignments without changing user IDs, email addresses, password hashes, MFA, or roles. The four company-to-tenant relationships still require owner confirmation. See [the Neon and Render production audit](docs/release-evidence/neon-render-production-readiness-audit-2026-12-09.md).
+
+
+## Legacy customer tenant assignment — 9 December 2026
+
+The four existing production companies have now been explicitly confirmed as four separate customer organisations: NevTech Technology, RMZ, Smith Holdings, and Starnet. The migration assigns one active tenant to each company by immutable company ID. The existing self-referencing NevTech parent-company value is not treated as shared-tenant evidence. Company names, parent links, user records, roles, password hashes, MFA state, lockout state, and refresh-token history are not rewritten by the tenant assignment.
+
+The tenant foundation migration is fail-closed for legacy data: it provisions the four approved tenants only when all four known legacy companies are present; a partial set or any pre-existing tenant assignment aborts the migration transaction. A clean database with none of these legacy company IDs is unaffected. The PostgreSQL integration suite now rehearses the migration from the immediately preceding migration and asserts four distinct active tenants and unchanged company identity metadata. The controlled mapping and rehearsal evidence are recorded in [legacy-tenant-assignment-2026-12-09.md](docs/release-evidence/legacy-tenant-assignment-2026-12-09.md).
+
+The migration has been rehearsed on an isolated Neon branch cloned from production. The rehearsal verified the foreign-key relationships, four distinct tenant IDs, and exact matching account-state fingerprints before and after; no password, login ID, role, MFA, lockout, or password-change data changed. This rehearsal is not a production migration or a login acceptance test. Production remains unchanged pending CI and the approved release sequence.
