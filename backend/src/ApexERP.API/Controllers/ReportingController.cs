@@ -203,6 +203,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("notes/disclosures")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
         public async Task<IActionResult> AddDisclosureNote([FromBody] FinancialStatementNote note)
         {
             note.CompanyId = CompanyId;
