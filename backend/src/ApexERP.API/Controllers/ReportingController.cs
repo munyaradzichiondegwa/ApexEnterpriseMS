@@ -54,12 +54,24 @@ namespace ApexERP.API.Controllers
                     .FirstOrDefaultAsync(ct)
                 : null;
 
-            var effectiveFrameworkProfile = jurisdiction != null &&
-                !string.IsNullOrWhiteSpace(jurisdiction.CountryCode) &&
-                !string.IsNullOrWhiteSpace(jurisdiction.ReportingFramework)
-                ? await _frameworkProfiles.GetEffectiveAsync(company.Id, jurisdiction.CountryCode,
-                    jurisdiction.ReportingFramework, DateTime.UtcNow, ct)
-                : null;
+            ReportingFrameworkProfileDocument? effectiveFrameworkProfile = null;
+            var frameworkProfileResolutionStatus = jurisdiction == null
+                ? "Jurisdiction not configured"
+                : "No effective published framework profile";
+            if (jurisdiction != null && !string.IsNullOrWhiteSpace(jurisdiction.CountryCode) &&
+                !string.IsNullOrWhiteSpace(jurisdiction.ReportingFramework))
+            {
+                try
+                {
+                    effectiveFrameworkProfile = await _frameworkProfiles.GetEffectiveAsync(company.Id,
+                        jurisdiction.CountryCode, jurisdiction.ReportingFramework, DateTime.UtcNow, ct);
+                    if (effectiveFrameworkProfile != null) frameworkProfileResolutionStatus = "Effective profile found";
+                }
+                catch (InvalidOperationException)
+                {
+                    frameworkProfileResolutionStatus = "Framework profile resolution failed; configuration requires review";
+                }
+            }
 
             return Ok(new
             {
@@ -71,6 +83,7 @@ namespace ApexERP.API.Controllers
                     ? "Not configured"
                     : jurisdiction.ReportingFramework,
                 frameworkConfigurationStatus = jurisdiction?.ConfigurationStatus ?? "Not configured",
+                frameworkProfileResolutionStatus,
                 frameworkProfileVersion = effectiveFrameworkProfile?.Version,
                 standardSetEdition = effectiveFrameworkProfile?.StandardSetEdition ?? "Not versioned",
                 frameworkCoverageStatus = effectiveFrameworkProfile?.CoverageStatus ?? "not-versioned",
