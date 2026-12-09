@@ -66,3 +66,18 @@ Do not enable production RLS, change the Render database connection identity, ro
 - [Production migration and recovery audit](neon-render-production-readiness-audit-2026-12-09.md)
 - [Persistent-environment release gate](persistent-environment-release-gate.md)
 - [Migration integrity audit](../MIGRATION_INTEGRITY_AUDIT.md)
+
+
+## Positive and negative child-row isolation test — 9 December 2026
+
+The isolated rehearsal branch was seeded with synthetic-only AccountingPeriods, a GL account, JournalEntries and JournalLines for NevTech and RMZ. No production data was used or changed. With the NOLOGIN/NOBYPASSRLS `apex_rls_test` role:
+
+| Context | Visible journal entries | Visible journal lines | Visible debit total |
+|---|---:|---:|---:|
+| NevTech tenant + NevTech company | 1 | 1 | 10.00 |
+| RMZ tenant + RMZ company | 1 | 1 | 20.00 |
+| No tenant/company context | 0 | 0 | 0.00 |
+
+Each tenant returned only its own parent journal and child journal line. The test also confirmed that the associated GL account was visible only in the matching company context. The synthetic rows exist only on the isolated rehearsal branch and are not production records.
+
+This closes the positive/negative database-policy test for the journal parent/child relationship on the rehearsal branch. It does not substitute for authenticated application requests using the actual Render runtime role; that role remains absent from production.
