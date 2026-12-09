@@ -72,19 +72,12 @@ namespace ApexERP.Application.Services
 
         private static string BuildAccountingPoliciesNote(Company company)
         {
-            return
-                $"Basis of preparation: these financial statements are prepared on the {(company.AccountingBasis == AccountingBasis.Accrual ? "accrual" : "cash")} " +
-                $"basis of accounting under the historical cost convention, on a going concern basis. " +
-                $"Functional and presentation currency: {company.FunctionalCurrency}. " +
-                "Revenue is recognised when control of goods or services transfers to the customer. " +
-                "Inventories are stated at the lower of cost (determined on a FIFO or weighted-average basis, " +
-                "per item as configured) and net realisable value. Property, plant and equipment is stated at cost " +
-                "(or, where an asset has been revalued under the IAS 16 revaluation model, at fair value) less " +
-                "accumulated depreciation; depreciation is charged on a straight-line or reducing-balance basis " +
-                "over each asset's estimated useful life. Foreign currency balances are translated at rates ruling " +
-                "at the reporting date; the resulting exchange differences are recognised in profit or loss, except " +
-                "for differences arising on translation of a foreign operation, which are recognised in other " +
-                "comprehensive income.";
+            var basis = company.AccountingBasis == AccountingBasis.Accrual ? "accrual" : "cash";
+            var preparation = company.AccountingBasis == AccountingBasis.Accrual
+                ? "The entity is configured for accrual-basis reporting. Recognition, measurement, presentation and disclosure policies must be selected and approved under the entity's effective reporting framework. This generated summary does not prescribe IFRS, IFRS for SMEs, US GAAP or IPSAS treatments and does not certify framework compliance."
+                : "The entity is configured for cash-basis reporting. The applicable cash-basis recognition and disclosure requirements must be confirmed under the entity's authorised framework and jurisdiction. This generated summary does not assert IPSAS Cash Basis compliance and does not convert accrual schedules into cash-basis statements.";
+            return $"Basis of preparation: {basis}. {preparation} Functional currency: {company.FunctionalCurrency}. " +
+                "The schedules presented in these notes are derived from records available in ApexERP at the reporting date. Management remains responsible for documenting material accounting policy choices, judgements, estimation uncertainty, restrictions on cash, commitments, contingencies and subsequent events where applicable. Missing policy or disclosure evidence must be completed and independently reviewed before financial statements are approved or issued.";
         }
 
         private async Task<List<PpeMovementLine>> BuildPpeMovementAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
