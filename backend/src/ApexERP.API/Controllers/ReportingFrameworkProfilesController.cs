@@ -48,6 +48,7 @@ public sealed class ReportingFrameworkProfilesController : ApiControllerBase
     }
 
     [HttpPost]
+    [HasPermission(Permissions.ReportsFrameworksManage)]
     public async Task<IActionResult> CreateDraft([FromBody] CreateReportingFrameworkProfileRequest request, CancellationToken ct)
     {
         var document = await _profiles.CreateDraftAsync(
@@ -59,14 +60,17 @@ public sealed class ReportingFrameworkProfilesController : ApiControllerBase
     }
 
     [HttpPost("{jurisdictionCode}/{frameworkCode}/{version:int}/review")]
+    [HasPermission(Permissions.ReportsFrameworksManage)]
     public async Task<IActionResult> Review(string jurisdictionCode, string frameworkCode, int version, CancellationToken ct) =>
         Ok(await _profiles.ReviewAsync(CompanyId, jurisdictionCode, frameworkCode, version, UserId, ct));
 
     [HttpPost("{jurisdictionCode}/{frameworkCode}/{version:int}/approve")]
+    [HasPermission(Permissions.ReportsFrameworksManage)]
     public async Task<IActionResult> Approve(string jurisdictionCode, string frameworkCode, int version, CancellationToken ct) =>
         Ok(await _profiles.ApproveAsync(CompanyId, jurisdictionCode, frameworkCode, version, UserId, ct));
 
     [HttpPost("{jurisdictionCode}/{frameworkCode}/{version:int}/publish")]
+    [HasPermission(Permissions.ReportsFrameworksManage)]
     public async Task<IActionResult> Publish(string jurisdictionCode, string frameworkCode, int version, CancellationToken ct) =>
         Ok(await _profiles.PublishAsync(CompanyId, jurisdictionCode, frameworkCode, version, UserId, ct));
 }
