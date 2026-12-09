@@ -199,3 +199,26 @@ A second PostgreSQL integration test covers AVCO valuation, missing FIFO layers,
 - Add reconciliation bridges from each subledger to GL and quantified exceptions; summary KPIs are not a substitute.
 - Add project actual cost attribution only where a unique project dimension exists; do not allocate a shared cost centre to multiple projects.
 - Add foreign-currency translation to the reporting entity's functional/presentation currency only with approved effective-dated rates and explicit translation policy.
+
+
+## Implementation progress — framework profile governance batch
+
+A versioned framework profile register has now been added without introducing a new database table or migration. It stores metadata and official references in the existing company-settings store; it does **not** copy or redistribute copyrighted standard text or taxonomies.
+
+- Framework identifiers are normalised for IFRS, IFRS for SMEs, US GAAP, IPSAS accrual/cash, UK FRS 102 and jurisdictional local GAAP profiles.
+- Each profile records jurisdiction, standard-set edition/cut-off, effective dates, accounting basis, coverage status, licensing status, standard references and authoritative HTTPS sources.
+- Draft → Reviewed → Approved → Published lifecycle enforces separate preparer, reviewer, approver and publisher identities.
+- Publication requires an existing company/tenant/jurisdiction record; it updates the selected reporting framework and the company's accrual/cash accounting basis.
+- Effective profile lookup is date-aware. Reporting context now displays the profile version, edition, coverage and licensing status.
+- The application always reports **Not certified**. Publishing a metadata profile—even one marked complete by its preparers—does not constitute an audit opinion, legal adoption, standards certification or independent accounting validation.
+- The profile lifecycle has PostgreSQL integration tests for separation of duties, effective profile selection, accounting basis, jurisdiction selection, HTTPS source validation and cash-basis framework consistency.
+
+API routes:
+- `GET /api/v1/reports/framework-profiles`
+- `GET /api/v1/reports/framework-profiles/effective`
+- `POST /api/v1/reports/framework-profiles`
+- `POST /api/v1/reports/framework-profiles/{jurisdictionCode}/{frameworkCode}/{version}/review`
+- `POST /api/v1/reports/framework-profiles/{jurisdictionCode}/{frameworkCode}/{version}/approve`
+- `POST /api/v1/reports/framework-profiles/{jurisdictionCode}/{frameworkCode}/{version}/publish`
+
+**Still outstanding:** framework-specific accounting rules, statement-line mappings, recognition/measurement adjustments, tax/deferred tax, full disclosure matrices, IFRS 18 presentation and MPMs, IFRS for SMEs 2025 third-edition transition, FASB ASC mappings, IPSAS updates, dual-GAAP adjustment journals and independent validation. The profile register is the governance/configuration prerequisite, not proof those accounting rules are implemented.
