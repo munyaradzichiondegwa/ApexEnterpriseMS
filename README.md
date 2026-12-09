@@ -684,3 +684,8 @@ These results are not persistent-target evidence. The run did not audit staging/
 ## Documentation-refresh CI confirmation — 9 December 2026
 
 After the CI evidence update, workflow [#48278003068](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48278003068) passed all three jobs on PR head `752e2033c0d88fa986f04eb8cc19c973f10bcd71`. Backend/PostgreSQL tests: **535 passed, 0 failed, 0 skipped**; frontend typecheck/tests/build and dependency audits passed; migration drift, clean install, payroll audit, hardening/RLS and least-privilege runtime-role checks passed. CI physical PITR fixture measured RPO 4 seconds and RTO 4 seconds; logical restore covered 162 tables with a 1-second fixture restore. All recovery figures are disposable CI measurements only, not production evidence. No vulnerable NuGet packages were reported.
+
+
+### Render production inspection — 9 December 2026
+
+Render reports the ApexERP Docker service as live on `main`, but its application logs show recurring PostgreSQL `42P01` failures because `CustomerOrganisations` is absent from the production schema. The authentication flow requires an active company tenant assignment and tenant record before issuing a login token. Existing credentials can be preserved; the approved remediation is to add customer-organisation records and company tenant assignments without changing user IDs, email addresses, password hashes, MFA, or roles. The four company-to-tenant relationships still require owner confirmation. See [the Neon and Render production audit](docs/release-evidence/neon-render-production-readiness-audit-2026-12-09.md).
