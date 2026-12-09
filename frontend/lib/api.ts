@@ -79,8 +79,30 @@ api.interceptors.response.use(
   (res) => res,
   async (error: AxiosError) => {
     const status = error?.response?.status;
-    const original = error?.config as (InternalAxiosRequestConfig & { _retried?: boolean }) | undefined;
+    const original = error?.config as (InternalAxiosRequestConfig & { _retried?: boolean; _transientRetries?: number }) | undefined;
     const url: string = original?.url ?? "";
+
+    // Only retry idempotent reads. A POST/PUT must never be replayed automatically.
+    // 503 covers transient Neon scale-from-zero/database warm-up; 429 honours the
+    // server's Retry-After window. Retries are bounded to avoid amplifying overload.
+    if (typeof window !== "undefined" && original && original.method?.toLowerCase() === "get" &&
+        !url.startsWith("/auth/") && (status === 429 || status === 503)) {
+      const attempts = original._transientRetries ?? 0;
+      const maxAttempts = status === 429 ? 1 : 2;
+      if (attempts < maxAttempts) {
+        original._transientRetries = attempts + 1;
+        const retryAfter = error.response?.headers?.["retry-after"];
+        const retrySeconds = Number(retryAfter);
+        const retryDate = typeof retryAfter === "string" ? Date.parse(retryAfter) : Number.NaN;
+        const serverDelay = Number.isFinite(retrySeconds) && retrySeconds > 0
+          ? retrySeconds * 1000
+          : Number.isFinite(retryDate) ? Math.max(0, retryDate - Date.now()) : null;
+        const delay = Math.min(60_000, serverDelay ?? (status === 429 ? 5_000 : 1_500 * (2 ** attempts)));
+        await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
+        return api(original);
+      }
+    }
+
     if (typeof window === "undefined" || status !== 401 || !original || original._retried || url.startsWith("/auth/")) return Promise.reject(error);
 
     original._retried = true;

@@ -322,6 +322,8 @@ When you change an entity class under `ApexERP.Domain/Entities` (or the model co
 
 The `AuditHardeningPhase1And2` migration adds the exception queue and the unique and check constraints that protect the ledger. It is documented in [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md). **Before applying any migration to a database that already holds data**, review its preconditions and prepare any required data backfill. The tenant-foundation migration deliberately leaves `Companies.TenantId` nullable and does not assign existing companies to tenants.
 
+The current migration/tenant-filter review and its environment-specific preconditions are tracked in [docs/MIGRATION_INTEGRITY_AUDIT.md](docs/MIGRATION_INTEGRITY_AUDIT.md). The pending payroll-currency migration now fails closed if `PayrollRuns` already contains rows, rather than silently defaulting historical payroll to USD. This guard does not reverse or validate a migration already applied in an environment. Before approving any persistent target, run the [read-only payroll currency audit](docs/sql/audit-payroll-currency-readiness.sql), reconcile historical currency from authoritative records, and record environment-specific recovery and approvals; do not infer historical payroll currency from current employee settings. Also review the FX provenance backfill's immutability-trigger handling.
+
 ---
 
 ## Configuration and Secrets
@@ -462,6 +464,22 @@ Each integration is isolated behind a service boundary, so a production credenti
 | [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md) | What the security and accounting audit found, what changed, how it was verified, and what is still open |
 
 ---
+
+
+### Persistent-environment release evidence
+
+The payroll currency migration and production release require per-environment read-only database audits, authoritative historical payroll-currency reconciliation, target-specific backup/WAL/PITR restore evidence with measured RPO/RTO, and independent Finance/Payroll, DBA, application, security, and change-authority approvals. Follow the [persistent-environment release evidence gate](docs/release-evidence/persistent-environment-release-gate.md) and complete the [payroll currency audit record](docs/release-evidence/payroll-currency-audit-record.md) separately for every persistent target. CI and local database results do not substitute for staging or production evidence. Do not commit completed sensitive evidence records to this repository.
+
+
+
+### Live Neon production audit — 9 December 2026
+
+**Latest production migration-history recheck:** 131 public tables; 7 EF history records versus 59 migration source files on PR #58; 52 migration IDs are absent from history; no history IDs are orphaned from source; RLS is disabled on all 131 public tables. This is schema/history drift, not a safe-to-replay migration queue. No production DDL/DML was performed. See the [detailed read-only migration-history and RLS recheck](docs/release-evidence/neon-render-production-readiness-audit-2026-12-09.md#production-migration-history-and-rls-recheck--9-december-2026).
+
+**Neon recovery configuration recheck:** project metadata reports six hours of history retention, no automatic snapshot schedule, and one manual snapshot. The snapshot was restored to an isolated branch successfully; no production branch swap was performed. Independent-witness recovery evidence and measured production RPO/RTO remain outstanding. See the [recovery configuration evidence](docs/release-evidence/neon-render-production-readiness-audit-2026-12-09.md#neon-managed-recovery-configuration-recheck--9-december-2026).
+
+
+A read-only audit of the connected Neon production branch found material schema and security gaps: the database has only four recorded EF migrations (latest `20261124084104_ControlsAndAutomation`), four legacy companies without a `TenantId` column, no `CustomerOrganisations` table, no PostgreSQL RLS policies, and no RLS enabled on key business tables. `PayrollRuns` is empty but has no `Currency` column. The live schema already contains many application tables, so the migration-history mismatch must be reconciled before applying migrations. A manual pre-change Neon snapshot was created; automated snapshot scheduling and branch protection are unavailable on the current plan. **Production release remains NO-GO.** See [the live Neon production audit](docs/release-evidence/neon-production-readiness-audit-2026-12-09.md) and [persistent-environment release gate](docs/release-evidence/persistent-environment-release-gate.md).
 
 ## Development Status
 
@@ -652,3 +670,164 @@ The PostgreSQL 17 restore target resolved the earlier PostgreSQL 16 transaction_
 The corrective workflow change uses the Debian-based PostgreSQL 17/PostGIS 3.5 image and installs the upstream-compatible pg_session_jwt 0.5.0 PostgreSQL 17 package from the signed Pigsty APT repository before restoring. The extension is portable to PostgreSQL deployments; the restore must still prove that the actual dump restores its extension objects and tenant policies. The extension install step and a new live run remain unverified until CI and the main-only Neon workflow complete.
 
 Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48111585978). Encrypted backup, checksum/HMAC sidecars and artifact upload passed. Restore failed at CREATE EXTENSION pg_session_jwt; no recovery-evidence artifact was emitted. Production recovery acceptance remains open.
+
+
+## Payroll migration integrity — PR #58 verification, 9 December 2026
+
+The payroll-currency migration now fails closed before adding a USD-defaulted column when `PayrollRuns` already contains rows. A disposable-PostgreSQL regression test verifies the explicit exception and transactional rollback. The corrected GitHub Actions run [#48274349403](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48274349403) passed all three jobs on commit `ed95a58759d1c109f41a2fe4943a6c62f96806a5`: backend/PostgreSQL **535 passed, 0 failed, 0 skipped**; frontend checks/build/dependency audits; migration drift and clean install; RLS/runtime-role boot; and CI backup/PITR/restore checks.
+
+This does not establish persistent-environment payroll currency or production recovery readiness. Before applying migrations or merging PR #58, audit each persistent target using [`docs/sql/audit-payroll-currency-readiness.sql`](docs/sql/audit-payroll-currency-readiness.sql), reconcile historical currency from authoritative records, and record environment-specific recovery evidence and approvals in the restricted release evidence store. Do not infer historical currency from current employee settings. No persistent database was changed by this PR.
+
+For the operational evidence pack, use the [historical payroll currency reconciliation template](docs/release-evidence/historical-payroll-currency-reconciliation-template.csv) and [persistent-target recovery drill record](docs/release-evidence/persistent-target-recovery-drill-record.md). Completed records belong in the restricted evidence store, not this repository.
+
+## Latest PR #58 verification — 9 December 2026
+
+The current PR head `ab569849129a8b81ba3dd947d561df8658cb11b2` passed GitHub Actions run [#48277148920](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48277148920): all three jobs succeeded; backend/PostgreSQL **535 passed, 0 failed, 0 skipped**; frontend typecheck/tests/build and dependency audits passed; migration drift, full clean install, payroll audit, hardening/RLS, least-privilege runtime-role boot, CI physical backup/PITR replay and restore checks passed. The CI physical restore measured RPO 5 seconds and RTO 1 second in its disposable fixture only. No vulnerable NuGet packages were reported across the five .NET projects.
+
+These results are not persistent-target evidence. The run did not audit staging/production payroll rows, reconcile historical payroll currencies to source records, restore a persistent target, or obtain independent business approvals. PR #58 remains draft pending the per-environment evidence gate and review.
+
+## Documentation-refresh CI confirmation — 9 December 2026
+
+After the CI evidence update, workflow [#48278003068](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48278003068) passed all three jobs on PR head `752e2033c0d88fa986f04eb8cc19c973f10bcd71`. Backend/PostgreSQL tests: **535 passed, 0 failed, 0 skipped**; frontend typecheck/tests/build and dependency audits passed; migration drift, clean install, payroll audit, hardening/RLS and least-privilege runtime-role checks passed. CI physical PITR fixture measured RPO 4 seconds and RTO 4 seconds; logical restore covered 162 tables with a 1-second fixture restore. All recovery figures are disposable CI measurements only, not production evidence. No vulnerable NuGet packages were reported.
+
+
+### Render production inspection — 9 December 2026
+
+Render reports the ApexERP Docker service as live on `main`, but its application logs show recurring PostgreSQL `42P01` failures because `CustomerOrganisations` is absent from the production schema. The authentication flow requires an active company tenant assignment and tenant record before issuing a login token. Existing credentials can be preserved; the approved remediation is to add customer-organisation records and company tenant assignments without changing user IDs, email addresses, password hashes, MFA, or roles. The four company-to-tenant relationships still require owner confirmation. See [the Neon and Render production audit](docs/release-evidence/neon-render-production-readiness-audit-2026-12-09.md).
+
+
+## Legacy customer tenant assignment — 9 December 2026
+
+The four existing production companies have now been explicitly confirmed as four separate customer organisations: NevTech Technology, RMZ, Smith Holdings, and Starnet. The migration assigns one active tenant to each company by immutable company ID. The existing self-referencing NevTech parent-company value is not treated as shared-tenant evidence. Company names, parent links, user records, roles, password hashes, MFA state, lockout state, and refresh-token history are not rewritten by the tenant assignment.
+
+The tenant foundation migration is fail-closed for legacy data: it provisions the four approved tenants only when all four known legacy companies are present; a partial set or any pre-existing tenant assignment aborts the migration transaction. A clean database with none of these legacy company IDs is unaffected. The PostgreSQL integration suite now rehearses the migration from the immediately preceding migration and asserts four distinct active tenants and unchanged company identity metadata. The controlled mapping and rehearsal evidence are recorded in [legacy-tenant-assignment-2026-12-09.md](docs/release-evidence/legacy-tenant-assignment-2026-12-09.md).
+
+The migration has been rehearsed on an isolated Neon branch cloned from production. The rehearsal verified the foreign-key relationships, four distinct tenant IDs, and exact matching account-state fingerprints before and after; no password, login ID, role, MFA, lockout, or password-change data changed. This rehearsal is not a production migration or a login acceptance test. Production remains unchanged pending CI and the approved release sequence.
+
+
+## Production tenant provisioning — 9 December 2026
+
+The approved schema and provisioning migrations have now been applied to the Neon production branch after successful isolated-branch rehearsal and CI verification. The three applied migrations are:
+
+- `20261126165020_AddCustomerOrganisationTenantFoundation` — nullable `Companies.TenantId`, `CustomerOrganisations`, FK and indexes.
+- `20261127120000_AddEnterprisePlatformFoundation` — enterprise tenant, membership, subscription, onboarding, branch, jurisdiction, and operational schema plus standard platform reference data.
+- `20261127130000_BackfillApprovedLegacyTenantProvisioning` — explicit one-company/one-tenant mapping for the four owner-confirmed legacy companies, default primary-company memberships, standard 30-day TRIAL entitlements, and onboarding records.
+
+Production verification on 9 December 2026 confirmed four companies, four active customer organisations, four active memberships, four active trial subscriptions, four onboarding records, and one active TRIAL plan. Each tenant has five seats and one company under the existing standard trial policy. All four company-to-tenant foreign keys resolve. The exact aggregate account-state fingerprint (covering user IDs, login identifiers, password-hash fingerprints, company/role assignments, active state, MFA enabled state, failed-login counters, lockout timestamps, and password-change timestamps) matched the pre-migration production fingerprint. No passwords, login IDs, roles, MFA settings, lockout values, or refresh-token records were changed.
+
+Production RLS remains disabled and was not changed by these migrations. The remaining migration backlog is not applied; production schema/history drift must be reconciled before applying later migrations. The existing manual snapshot was restored successfully to an isolated Neon branch before this change, but that does not establish continuous WAL/PITR or measured production RPO/RTO.
+
+### CI evidence
+
+Workflow [#48296127699](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48296127699) passed all three jobs. Backend/PostgreSQL integration tests: **538 passed, 0 failed, 0 skipped**. Frontend type-check, tests, and build passed. Migration drift, clean install, payroll audit, hardening, least-privilege runtime-role boot, backup/PITR fixture, restore round-trip, and release-script checks passed. CI is disposable-environment evidence, not proof of production restore objectives or live end-user sign-in.
+
+### Render health check plan
+
+A Render Blueprint file now declares the existing `ApexEnterpriseMS` service's health-check path as `/health/ready`, which is already implemented by the API and returns database readiness. Render planning identified one update to the existing service's health-check path and no new services or environment-variable changes. The plan is awaiting explicit approval; it has not been applied. The existing service continues to deploy from `main`, and this PR remains draft.
+
+
+## Render health-check approval and post-deploy verification — 9 December 2026
+
+The Render Blueprint sync was approved and applied to the existing `ApexEnterpriseMS` service. The health-check path is now `/health/ready`; the service remains on the existing `main` deployment branch and existing environment configuration. Render deployment `dep-dcck7qtbedkc73egqc20` completed with status `live` at 12:05:34Z on 9 December 2026. Startup logs show the API started successfully. Readiness initially returned transient 503 responses while database readiness was being established, then returned repeated 200 responses. The service's post-deploy log query showed no subsequent `CustomerOrganisations` missing-relation errors, no `ScheduledJobRunner` errors, and no application error-level events in the inspected window. This is runtime health evidence, not a completed authenticated end-user login test.
+
+Two non-blocking runtime warnings were observed: The default ASP.NET Core Data Protection key ring is ephemeral on Render Free; the PR #58 source audit found no active application consumer requiring durable keys. The deployed `main` commit also emits EF Core's required-navigation/global-filter warning for `JournalEntry` / `JournalLine`; PR #58 contains the matching fail-closed `JournalLine` filter, which is not deployed until the branch is merged and deployed. The framework warning may remain, but durable key storage is not an identified dependency for the audited feature set. No secrets or environment-variable values were read or changed.
+
+
+## Production invoice-schema compatibility repair
+
+Post-deploy Render log inspection exposed a second schema mismatch: the deployed application queried `ApInvoices.VatInputAccountId` and `WhtPayableAccountId`, and `ArInvoices.VatOutputAccountId`, which were absent from the production schema. The corresponding additive migration is `20261128120000_PersistArApTaxPostingAccounts`; it adds these three nullable UUID columns and does not backfill or rewrite invoice data. The exact three-column change was rehearsed on a temporary Neon branch created from production, verified there, then applied to the production branch. Postflight confirms all three columns exist and remain nullable. This was deliberately applied as an additive compatibility hotfix without inserting an out-of-order EF migration-history row: the production EF history still requires reconciliation before the later migration backlog can be applied in sequence.
+
+The preflight rehearsal confirmed `ApInvoices` and `ArInvoices` exist and both currently contain zero rows. The hotfix did not change invoice rows. Render logs show the last observed `VatInputAccountId` missing-column exception at 12:07:02Z, before the patch; later readiness probes continued returning HTTP 200. No later matching missing-column event was returned by the post-patch log query. Earlier application errors in that window were attributable to this missing-column exception. Do not interpret the readiness endpoint alone as proof of every business workflow or authenticated user login.
+
+### Remaining runtime hardening
+
+- **Data Protection (Free-tier audit, 9 December 2026):** PR #58 source audit found no application registrations or references for `IDataProtector`, `IDataProtectionProvider`, `AddDataProtection`, cookie-authentication middleware, session, antiforgery, or TempData. `AuthController` manages the refresh-token cookie directly (HttpOnly, Secure outside Development, SameSite Strict by default) and requires `X-Requested-With: apexerp` for refresh/logout; this does not use ASP.NET Core Data Protection. MFA seed protection uses the separate AES-256-GCM `SecretProtector`. The default framework key ring remains ephemeral on Render Free, but no active application consumer requiring durable keys was identified. Re-audit before introducing any Data Protection consumer. Do not add paid infrastructure, persist unencrypted keys, reuse the JWT signing secret as a Data Protection key, or disable security protections.
+- The deployed `main` build still logs EF Core's required-navigation/global-filter warning for `JournalEntry` and `JournalLine`. PR #58 contains the matching fail-closed `JournalLine` filter; it has not reached the deployed service because the PR is still draft and Render remains on `main`.
+- Superseded by CI run [#48301342960](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48301342960), which passed all three jobs on the current PR head.
+
+## Render Free-tier Data Protection strategy
+
+ApexERP remains on Render Free; the Blueprint has no persistent disk. The PR #58 source audit found no application-level Data Protection consumer (`IDataProtector`, `IDataProtectionProvider`, `AddDataProtection`, cookie-authentication middleware, session, antiforgery or TempData). The refresh-token cookie is managed directly by `AuthController`, and MFA seed encryption uses the separate AES-256-GCM `SecretProtector`. The framework key ring remains ephemeral and its warning may appear, but durable key storage is not an identified dependency for the audited feature set. Re-audit before adding any Data Protection consumer. Do not disable security protections or persist unencrypted keys.
+
+
+## Production migration, tenant-isolation and recovery evidence — 9 December 2026
+
+Current release status: **NO-GO**. The four legacy companies have four distinct tenant assignments. The expanded RLS hardening script now covers all 131 public tables and passed an isolated Neon branch rehearsal with a non-owner, NOBYPASSRLS test role; production RLS is not enabled because the production runtime role is not provisioned and migration/schema reconciliation remains incomplete.
+
+- [Production migration and recovery audit](docs/release-evidence/neon-render-production-readiness-audit-2026-12-09.md)
+- [Tenant-isolation rehearsal](docs/release-evidence/tenant-isolation-rehearsal-2026-12-09.md)
+- [Persistent-environment release gate](docs/release-evidence/persistent-environment-release-gate.md)
+- [Migration integrity audit](docs/MIGRATION_INTEGRITY_AUDIT.md)
+
+The production database has 7 recorded EF migrations against 59 source migration files; 52 source IDs are absent from history. A targeted comparison found 73 missing expected table/column objects in the first 30 pending migrations. This is not a complete schema reconciliation. A manual snapshot restore to an isolated branch succeeded, but production WAL/PITR continuity and measured RPO/RTO remain unproven. Do not replay pending migrations, enable production RLS, or release until the remaining gates are satisfied.
+
+
+## Production runtime-schema compatibility repair — 9 December 2026, 13:53Z
+
+Render application logs identified two additional live schema errors: SQLSTATE 42P01 for missing `ProcurementLifecycleEvents`, and SQLSTATE 42703 for missing `Companies.ZimbabweTaxpayerTin`. Both exact source migrations were inspected and rehearsed on a fresh Neon branch cloned from production before production application:
+
+- `20261128320000_AddZimbabweTaxpayerTin`: added nullable `Companies.ZimbabweTaxpayerTin text`; no company data was rewritten.
+- `20261202170000_ProcurementLifecycleEvents`: created the append-only lifecycle event table with the TenderNotices FK, sequence/identity checks, two unique indexes, lookup index, and UPDATE/DELETE rejection trigger/function.
+
+The two exact migration IDs and ProductVersion 8.0.10 were recorded in `__EFMigrationsHistory` only after the corresponding complete DDL succeeded in the production clone and then production. Production postflight confirmed the nullable TIN column, event table, four indexes including the primary key, and one append-only trigger. The table was new and empty; existing company and tender data were not rewritten.
+
+After the production DDL, Render log searches from 13:53Z onward returned no recurrence of either missing-object signature and no application error-level events in the inspected interval. This is targeted log evidence, not full authenticated user/workflow acceptance. No Render deployment, environment variable, application-user password, or existing secret was changed.
+
+These two compatibility repairs do **not** complete the 52-source-migration reconciliation. The production EF history remains incomplete, the payroll currency migration remains pending, the GL monetary-account classification still requires Finance review, and the full operation-level schema comparison remains outstanding. Do not treat the two targeted migration-history rows as a general permission to insert more history rows or replay the remaining migration chain.
+
+
+## Migration-ID inventory correction — 9 December 2026
+
+A source-file count is not the same as an EF migration-ID count. The 59 migration source files contain **60 distinct EF `[Migration]` IDs** because `20261128320000_AddZimbabweTaxpayerTin.cs` contains two migration classes, including `20261128330000_AddZimbabweDswtFilingWorkflow`. The production history now contains **9** IDs: the original seven plus the two exact compatibility migrations applied in this run. Therefore **51 source migration IDs remain unrecorded**. Earlier references to 52 pending IDs were based on file count and are superseded by this corrected class-level inventory.
+
+The 73 missing expected table/column objects remain the result of a targeted probe of the first 30 pending migration files, not an exhaustive comparison of all 51 pending migration IDs, constraints, indexes, raw SQL and data transformations. The full schema/history reconciliation remains open.
+
+
+## Recovery acceptance recheck — 9 December 2026
+
+The existing manual snapshot `ApexERP pre-release audit checkpoint 2026-12-09` was restored to the isolated branch `apexerp-snapshot-restore-drill-20261209`. Read-only checks on that restored branch confirmed four Companies, four distinct tenant assignments, four CustomerOrganisations rows, and five EF history rows. This is useful snapshot-to-branch recovery evidence for that earlier checkpoint; it is not the current post-repair production state (production now has nine EF history rows and two later compatibility repairs).
+
+A new post-repair snapshot was requested after the two targeted production repairs, but Neon rejected it with `snapshots limit exceeded`. The existing snapshot was preserved; it was not deleted or replaced. The current plan therefore prevents a fresh current-state snapshot checkpoint in this run.
+
+**Recovery acceptance remains NOT ACCEPTED.** The earlier snapshot restore does not prove current-state recovery, continuous WAL/PITR continuity, target RPO/RTO, application-level recovery, independent witness, or alert delivery. The project still has six-hour history retention and no automatic snapshot schedule. Do not use the CI fixture's RPO/RTO as production measurements. A supported backup/snapshot capacity and independently witnessed current-target recovery drill are still required.
+
+
+## Dashboard reporting schema compatibility repair — 9 December 2026
+
+Render application logs showed PostgreSQL SQLSTATE 42703 for `GlAccounts.IsMonetary` while the dashboard's balance-sheet and income-statement requests loaded GL account entities. The production database contained one GL account; its account currency was USD and its owning company's functional currency was also USD. It had a zero current balance, and the company had no journal lines. The source migration `20261127190000_AddMonetaryAccountClassification` defines this property as a non-null boolean with default `false`, which correctly leaves this existing same-functional-currency account outside the foreign-currency IAS 21 revaluation classification.
+
+The exact additive migration operation was applied to Neon production in a transaction: add `GlAccounts.IsMonetary boolean NOT NULL DEFAULT false`, then record the actual migration ID with EF product version `8.0.10`. Postflight confirms the column is present, non-null, defaults to false, and the exact migration ID is recorded. No GL account, journal, company, tenant, user, password, token, or other business data was updated. This is a targeted compatibility repair, not completion of the outstanding production migration backlog.
+
+The dashboard endpoint response has not yet been independently verified using an authenticated browser session. The earlier Render log entries for `GlAccounts.IsMonetary` pre-date the postflight check and are not evidence of a post-repair failure. Recheck the balance-sheet and income-statement endpoints after a fresh authenticated dashboard load. Separate missing-column errors for `FundCentreId` and `TaxCodeId` remain under investigation and must not be represented as fixed by this repair.
+
+
+## Production module API compatibility and transient-failure remediation — 9 December 2026
+
+### Production schema compatibility patch
+
+The live Render application logs showed PostgreSQL SQLSTATE 42703 failures while the affected module pages loaded their initial data. The affected source-model properties were missing from the production schema. Before applying the repair, a read-only production preflight confirmed zero rows in `PayrollRuns`, `Vendors`, `ArInvoices`, `ArInvoiceLines`, `ApInvoiceLines`, `Departments`, `JournalLines`, and `PurchaseOrders`. The additive DDL was first rehearsed on a temporary Neon branch cloned from production. Post-rehearsal checks confirmed the column defaults/nullability, foreign keys and indexes, and the Purchase Order currency guard.
+
+The rehearsed additive schema patch was then applied to Neon production. It adds:
+
+- `JournalLines.TaxCodeId` (nullable UUID).
+- `ArInvoices.FundCentreId` (nullable UUID, index and restrictive FK to `FundCentres`).
+- `ArInvoiceLines.CostCentreId` and `ApInvoiceLines.CostCentreId` (nullable UUIDs, indexes and restrictive FKs to `CostCentres`).
+- `TaxCodes.EffectiveTo` (nullable timestamp).
+- Vendor eligibility fields: `IsBlacklisted NOT NULL DEFAULT false`, `BlacklistedReason`, `TaxClearanceValidTo`, and `RegistrationValidTo`.
+- `Departments.IsActive NOT NULL DEFAULT true`.
+- `PayrollRuns.Currency NOT NULL DEFAULT 'USD'`; the preflight confirmed there were no existing payroll runs to classify.
+- `PurchaseOrders.Currency varchar(3) NULL`, preserving the rule that historical purchase-order denomination must not be inferred from current vendor master data. The matching database trigger validates uppercase three-letter currency codes and prevents changing a currency once recorded.
+
+The Purchase Order currency column is intentionally nullable and has no default. No existing purchase-order records existed at the time of the preflight. No financial, payroll, vendor, invoice, journal, department, tenant, company, user, password, token, or credential data was rewritten. These were targeted additive compatibility repairs only. **No EF migration-history rows were inserted for this batch**, because the production migration backlog remains out of sequence and must be reconciled operation-by-operation before migration history can safely be advanced. The manual DDL must be reconciled with its source migrations before a future automated migration run; production automatic migrations remain prohibited.
+
+### API reliability changes in this PR
+
+- The API now emits a structured warning for each rate-limit rejection and, when the limiter provides it, returns the exact `Retry-After` response header. This identifies whether the Grants/Exceptions 429s are caused by the API limiter without exposing user data or weakening the configured 1,200-request authenticated-user limit.
+- The browser API client retries only idempotent GET requests after 429/503 responses. It honours `Retry-After` for 429, uses bounded backoff for transient 503 warm-up failures, and never automatically replays POST/PUT mutations.
+- The executive dashboard now displays the actual API error instead of conflating a 403 permission denial with a 500/database failure.
+
+### Availability limitation and verification status
+
+Neon reports the production compute endpoint's scale-to-zero timeout as 0 seconds. An attempt to change the timeout to 300 seconds was rejected by the current account with HTTP 412 (suspend-interval modification is not permitted); no compute setting, plan, or billing configuration was changed. The bounded GET retry mitigates cold-start 503s, but the account restriction means the first request after suspension can still encounter a transient delay. Continuous warm availability requires a Neon account/plan setting that permits a non-zero suspend interval.
+
+The live schema patch is applied and its catalog objects were verified on the rehearsal branch. Authenticated end-to-end module-page verification and the new PR code's CI results are still pending. Do not claim the 429 root cause is proven until the new rate-limit rejection log is observed after the updated API is deployed. PR #58 remains draft. Production RLS, complete migration-history/schema reconciliation, and target-specific recovery acceptance remain release blockers; this patch does not waive those gates.

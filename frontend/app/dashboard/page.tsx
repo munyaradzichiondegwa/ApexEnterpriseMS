@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, extractErrorMessage } from "@/lib/api";
 import { Stat, Section, DataTable, Badge } from "@/components/ui";
 import { fmtMoney, fmtDate } from "@/lib/format";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
@@ -29,7 +29,7 @@ export default function DashboardPage() {
       api.get("/reports/dashboard"),
     ]).then(([bs, is, ls, ex]) => {
       if (ex.status === "fulfilled") setExec(ex.value.data);
-      else setExecError("The control and cash dashboard is not available to your role or could not be loaded.");
+      else setExecError(extractErrorMessage(ex.reason));
       if (bs.status === "fulfilled") setBalanceSheet(bs.value.data);
       if (is.status === "fulfilled") setIncomeStatement(is.value.data);
       if (ls.status === "fulfilled") setLowStock(ls.value.data);

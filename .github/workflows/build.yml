@@ -101,6 +101,8 @@ jobs:
           dotnet ef migrations remove -p src/ApexERP.Infrastructure -s src/ApexERP.API --force
       - name: Apply every migration to a clean database
         run: cd backend && dotnet ef database update -p src/ApexERP.Infrastructure -s src/ApexERP.API
+      - name: Verify read-only payroll currency environment audit
+        run: psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -f docs/sql/audit-payroll-currency-readiness.sql
       - name: Hardening scripts are idempotent (run twice)
         run: |
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/001_append_only_guards.sql; done

@@ -154,4 +154,63 @@ CREATE POLICY apex_user_membership_access ON "Users"
         coalesce(current_setting('app.rls_bypass', true), '') = 'on'
         OR apex_rls_allowed("CompanyId")
     );
+
+-- Child tables without a direct CompanyId inherit visibility from their required
+-- parent. This closes direct-table SELECT/INSERT paths that EF navigation filters
+-- alone cannot protect. Parent tables above already enforce company + tenant scope.
+DO $apex$
+DECLARE r record;
+BEGIN
+    FOR r IN
+        SELECT * FROM (VALUES
+            ('ApInvoiceLines','ApInvoices','ApInvoiceId'),
+            ('ApPaymentAllocations','ApPayments','ApPaymentId'),
+            ('ApPaymentRunItems','ApPaymentRuns','ApPaymentRunId'),
+            ('ApprovalChainTiers','ApprovalChains','ApprovalChainId'),
+            ('ArInvoiceLines','ArInvoices','ArInvoiceId'),
+            ('ArReceiptAllocations','ArReceipts','ArReceiptId'),
+            ('AssetVerificationScans','AssetVerificationBatches','AssetVerificationBatchId'),
+            ('BomLines','BomHeaders','BomHeaderId'),
+            ('GoodsReceiptLines','GoodsReceipts','GoodsReceiptId'),
+            ('GrantBudgetLines','Grants','GrantId'),
+            ('JournalLines','JournalEntries','JournalEntryId'),
+            ('PayrollLines','PayrollRuns','PayrollRunId'),
+            ('PerformanceObligations','RevenueContracts','RevenueContractId'),
+            ('PrepaymentScheduleLines','PrepaymentSchedules','PrepaymentScheduleId'),
+            ('PurchaseOrderLines','PurchaseOrders','PurchaseOrderId'),
+            ('RevenueScheduleLines','PerformanceObligations','PerformanceObligationId'),
+            ('SalesOrderLines','SalesOrders','SalesOrderId'),
+            ('SubAwardDisbursements','SubAwards','SubAwardId'),
+            ('WorkflowApprovals','WorkflowRequests','WorkflowRequestId')
+        ) AS x(child_table,parent_table,parent_key)
+    LOOP
+        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', r.child_table);
+        EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', r.child_table);
+        EXECUTE format('DROP POLICY IF EXISTS apex_tenant_isolation ON %I', r.child_table);
+        EXECUTE format(
+            'CREATE POLICY apex_tenant_isolation ON %I USING (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I)) WITH CHECK (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I))',
+            r.child_table, r.parent_table, r.parent_key,
+            r.parent_table, r.parent_key);
+    END LOOP;
+END $apex$;
+
+-- Platform reference catalogues are readable by tenants but writable only by
+-- the separately controlled platform/database owner.
+DO $apex$
+DECLARE table_name text;
+BEGIN
+    FOREACH table_name IN ARRAY ARRAY['DeploymentProfiles','JurisdictionProfiles','SubscriptionPlans']
+    LOOP
+        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', table_name);
+        EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', table_name);
+        EXECUTE format('DROP POLICY IF EXISTS apex_global_read_only ON %I', table_name);
+        EXECUTE format('CREATE POLICY apex_global_read_only ON %I FOR SELECT USING (true)', table_name);
+    END LOOP;
+END $apex$;
+
+-- Migration history is control-plane metadata. Runtime application roles must
+-- not read or mutate it; migration tooling connects with the dedicated owner role.
+ALTER TABLE "__EFMigrationsHistory" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "__EFMigrationsHistory" FORCE ROW LEVEL SECURITY;
+
 COMMIT;

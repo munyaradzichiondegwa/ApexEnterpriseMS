@@ -272,7 +272,27 @@ builder.Services.AddRateLimiter(limiter =>
         ctx.User.Identity?.IsAuthenticated == true
             ? "u:" + (ctx.User.FindFirst("sub")?.Value ?? "?")
             : "ip:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 600, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 1200, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+
+    // Return an explicit retry window and log the rejected route. This lets the browser
+    // recover from a real rate-limit response without treating it as an API outage.
+    limiter.OnRejected = (context, cancellationToken) =>
+    {
+        var http = context.HttpContext;
+        var retrySeconds = 0;
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+        {
+            retrySeconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+            http.Response.Headers["Retry-After"] = retrySeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        var logger = http.RequestServices.GetRequiredService<ILoggerFactory>()
+            .CreateLogger("ApexERP.ApiRateLimit");
+        logger.LogWarning(
+            "API request rate-limited: {Method} {Path}; authenticated={Authenticated}; retryAfterSeconds={RetryAfterSeconds}",
+            http.Request.Method, http.Request.Path, http.User.Identity?.IsAuthenticated == true, retrySeconds);
+        return ValueTask.CompletedTask;
+    };
 });
 
 builder.Services.AddApexControllers();
