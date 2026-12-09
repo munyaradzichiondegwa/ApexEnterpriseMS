@@ -1360,5 +1360,54 @@ namespace ApexERP.Tests
             Assert.Equal(0, summary.PaymentCount);
         }
 
+
+        [PostgresFact]
+        public async Task Legacy_customer_organisation_migration_assigns_four_confirmed_companies_to_distinct_tenants()
+        {
+            // Reproduce the real legacy state: stop immediately before the tenant foundation,
+            // insert the four pre-existing companies, then apply the repository migrations.
+            await using var db = await TestDb.CreateAsync(
+                "20261124084104_ControlsAndAutomation");
+
+            var nevtech = Guid.Parse("af4b0522-e4cb-4e34-bfdc-dcdc270d22ac");
+            var rmz = Guid.Parse("2c1eca55-a7cd-4436-aaea-873141e74b39");
+            var smith = Guid.Parse("2187ef65-1c47-4f65-8541-1b543e377b70");
+            var starnet = Guid.Parse("591c3f64-d2a7-40d0-8067-a06bd977667d");
+
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."Companies"
+                    ("Id", "Name", "BaseCurrency", "FunctionalCurrency", "FiscalYearStartMonth",
+                     "Timezone", "IsActive", "AccountingBasis", "IsPublicSectorEntity",
+                     "IsNgoEntity", "CreatedAt", "ParentCompanyId")
+                VALUES
+                    ('{nevtech}', 'NevTech Technology', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), '{nevtech}'),
+                    ('{rmz}', 'RMZ', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), NULL),
+                    ('{smith}', 'Smith Holdings ', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), NULL),
+                    ('{starnet}', 'Starnet', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), NULL);
+                """);
+
+            await using (var migrate = db.NewContext(null))
+                await migrate.Database.MigrateAsync();
+
+            await using var verify = db.NewContext(null);
+            var companies = await verify.Companies.IgnoreQueryFilters()
+                .OrderBy(c => c.Name)
+                .Select(c => new { c.Id, c.Name, c.TenantId, c.ParentCompanyId })
+                .ToListAsync();
+            var tenants = await verify.CustomerOrganisations.IgnoreQueryFilters()
+                .OrderBy(t => t.Name)
+                .Select(t => new { t.Id, t.Name, t.IsActive })
+                .ToListAsync();
+
+            Assert.Equal(4, companies.Count);
+            Assert.Equal(4, tenants.Count);
+            Assert.Equal(4, companies.Select(c => c.TenantId).Distinct().Count());
+            Assert.All(companies, c => Assert.Contains(tenants, t => t.Id == c.TenantId && t.IsActive));
+            Assert.Equal(nevtech, companies.Single(c => c.Id == nevtech).ParentCompanyId);
+            Assert.Equal("Smith Holdings ", companies.Single(c => c.Id == smith).Name);
+            Assert.Equal(new[] { "NevTech Technology", "RMZ", "Smith Holdings", "Starnet" },
+                tenants.Select(t => t.Name).ToArray());
+        }
+
     }
 }
