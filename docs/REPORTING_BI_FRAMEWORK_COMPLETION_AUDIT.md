@@ -246,3 +246,6 @@ The current framework-profile register is for the accounting basis selected for 
 
 
 The framework profile register now has an application screen at `/reports/frameworks`, linked from Reporting & BI. Authorised users can create a versioned draft with standard/source JSON references, list profiles, and submit them for review, approval and publication. The UI displays lifecycle, effective dates, coverage, licensing and the non-certification boundary.
+
+
+Currency integrity was extended to bank reconciliation analytics: the latest difference per bank account is grouped by that account's currency, never summed across USD/EUR or other currencies. The PostgreSQL test now asserts separate currency totals.
