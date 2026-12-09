@@ -74,8 +74,8 @@ namespace ApexERP.API.Controllers
         /// <summary>Company-scoped operational KPIs across inventory, assets, procurement, payroll, grants, projects, manufacturing and treasury.</summary>
         [HttpGet("operational-summary")]
         [HasPermission(Permissions.ReportsFinancialRead)]
-        public async Task<IActionResult> GetOperationalSummary([FromQuery] DateTime? asOf, CancellationToken ct) =>
-            Ok(await _operational.GetSummaryAsync(CompanyId, asOf ?? DateTime.UtcNow, ct));
+        public async Task<IActionResult> GetOperationalSummary(CancellationToken ct) =>
+            Ok(await _operational.GetSummaryAsync(CompanyId, ct));
 
         [HttpGet("trial-balance")]
         [HasPermission(Permissions.ReportsFinancialRead)]
