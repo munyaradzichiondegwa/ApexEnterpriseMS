@@ -16,6 +16,7 @@ public sealed record OperationalReportingSummary(
     int ActiveInventoryItems,
     int BelowReorderItems,
     int OutOfStockItems,
+    int InventoryValuationExceptions,
     decimal InventoryValue,
     decimal FifoInventoryValue,
     decimal AvcoInventoryValue,
@@ -49,10 +50,10 @@ public sealed class OperationalReportingService
 
     public OperationalReportingService(ApexErpDbContext db) => _db = db;
 
-    public async Task<OperationalReportingSummary> GetSummaryAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
+    public async Task<OperationalReportingSummary> GetSummaryAsync(Guid companyId, CancellationToken ct = default)
     {
         if (companyId == Guid.Empty) throw new ArgumentException("A reporting company is required.", nameof(companyId));
-        var asOf = asOfDate == default ? DateTime.UtcNow.Date : asOfDate.Date;
+        var asOf = DateTime.UtcNow.Date;
         var functionalCurrency = await _db.Companies
             .Where(c => c.Id == companyId)
             .Select(c => c.FunctionalCurrency)
@@ -75,6 +76,12 @@ public sealed class OperationalReportingService
             .Where(i => i.ValuationMethod == ValuationMethod.AVCO)
             .Sum(i => i.QuantityOnHand * i.AverageCost);
         var inventoryValue = fifoValue + avcoValue;
+        var fifoLayerQuantities = fifoLayers.GroupBy(l => l.InventoryItemId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.RemainingQuantity));
+        var inventoryValuationExceptions = inventoryItems.Count(item =>
+            item.ValuationMethod == ValuationMethod.FIFO
+                ? Math.Abs(fifoLayerQuantities.GetValueOrDefault(item.Id) - item.QuantityOnHand) > 0.0001m
+                : item.QuantityOnHand > 0m && item.AverageCost <= 0m);
 
         var fixedAssets = await _db.FixedAssets.Where(a => a.CompanyId == companyId).ToListAsync(ct);
         var activeAssets = fixedAssets.Where(a => a.Status == AssetStatus.Active).ToList();
@@ -82,11 +89,16 @@ public sealed class OperationalReportingService
         var purchaseOrders = await _db.PurchaseOrders
             .Where(p => p.CompanyId == companyId &&
                 (p.Status == PurchaseOrderStatus.Approved || p.Status == PurchaseOrderStatus.Partial))
-            .Select(p => new { p.Currency, p.Total })
+            .Include(p => p.Lines)
             .ToListAsync(ct);
         var procurementCommitments = purchaseOrders
-            .GroupBy(p => string.IsNullOrWhiteSpace(p.Currency) ? "UNRECONCILED" : p.Currency!.Trim().ToUpperInvariant())
-            .Select(g => new ProcurementCurrencySummary(g.Key, g.Count(), g.Sum(x => x.Total)))
+            .GroupBy(p => string.IsNullOrWhiteSpace(p.Currency) || p.Lines.Count == 0
+                ? "UNRECONCILED"
+                : p.Currency!.Trim().ToUpperInvariant())
+            .Select(g => new ProcurementCurrencySummary(g.Key, g.Count(), g.Sum(po =>
+                po.Lines.Count == 0
+                    ? po.Total
+                    : po.Lines.Sum(line => Math.Max(0m, line.QuantityOrdered - line.QuantityReceived) * line.UnitCost))))
             .OrderBy(x => x.Currency)
             .ToList();
         var pendingPurchaseOrderApprovals = await _db.PurchaseOrders
@@ -136,7 +148,7 @@ public sealed class OperationalReportingService
             join account in _db.GlAccounts on line.GlAccountId equals account.Id
             where journal.CompanyId == companyId
                 && (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
-                && line.GrantId != null
+                && line.GrantId.HasValue && grantIds.Contains(line.GrantId.Value)
                 && account.Type == GlAccountType.Expense
             select line.BaseDebit - line.BaseCredit).SumAsync(ct);
 
@@ -167,6 +179,7 @@ public sealed class OperationalReportingService
             inventoryItems.Count,
             inventoryItems.Count(i => i.QuantityOnHand > 0 && i.QuantityOnHand <= i.ReorderLevel),
             inventoryItems.Count(i => i.QuantityOnHand <= 0),
+            inventoryValuationExceptions,
             inventoryValue,
             fifoValue,
             avcoValue,
