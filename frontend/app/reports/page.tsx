@@ -6,7 +6,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import { downloadCsv } from "@/lib/exports";
 
-type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative";
+type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations";
 type DateRange = { from: string; to: string };
 const dateRangeKey = (value: DateRange) => `${value.from}|${value.to}`;
 
@@ -18,6 +18,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "notes", label: "5. Notes" },
   { key: "tb", label: "Trial Balance" },
   { key: "comparative", label: "Comparative Pack" },
+  { key: "operations", label: "Operational Analytics" },
 ];
 
 export default function ReportsPage() {
@@ -30,6 +31,7 @@ export default function ReportsPage() {
   const [notes, setNotes] = useState<any>(null);
   const [reportContext, setReportContext] = useState<any>(null);
   const [comparative, setComparative] = useState<any>(null);
+  const [operational, setOperational] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +71,7 @@ export default function ReportsPage() {
     setCashFlow(null);
     setNotes(null);
     setComparative(null);
+    setOperational(null);
     setLoadedKey(null);
     setError(null);
   }
@@ -129,6 +132,30 @@ export default function ReportsPage() {
       notes.relatedPartyTransactions.forEach((line: any) => rows.push({ section: "Related Party Transactions", name: line.counterpartyCompanyName, amount: line.amount, details: `Direction ${line.direction}; status ${line.status}` }));
       notes.segmentReporting.forEach((line: any) => rows.push({ section: "Segment Reporting", name: line.segmentName, amount: line.result, details: `Revenue ${line.revenue}; expense ${line.expense}` }));
       notes.otherDisclosures.forEach((line: any) => rows.push({ section: "Other Disclosures", name: line.noteTitle, details: line.noteBody }));
+    } else if (tab === "operations" && operational) {
+      [
+        ["Active inventory items", operational.activeInventoryItems],
+        ["Below reorder level", operational.belowReorderItems],
+        ["Out of stock", operational.outOfStockItems],
+        ["Inventory value", operational.inventoryValue],
+        ["Active fixed assets", operational.activeFixedAssets],
+        ["Fixed asset net book value", operational.fixedAssetNetBookValue],
+        ["Pending PO approvals", operational.pendingPurchaseOrderApprovals],
+        ["Active grants", operational.activeGrants],
+        ["Grant expense", operational.grantExpenseInFunctionalCurrency],
+        ["Active projects", operational.activeProjects],
+        ["Active project budgets", operational.activeProjectBudgets],
+        ["Open work orders", operational.openWorkOrders],
+        ["Open work order cost", operational.openWorkOrderCost],
+        ["Open fund centres", operational.openFundCentres],
+        ["Open appropriations", operational.openAppropriations],
+        ["Bank reconciliations awaiting certification", operational.bankAccountsAwaitingCertification],
+        ["Latest bank reconciliation difference", operational.latestBankReconciliationDifference]
+      ].forEach(([name, amount]: any) => rows.push({ section: "Operational Analytics", name, amount, details: operational.functionalCurrency }));
+      operational.approvedProcurementCommitments.forEach((line: any) => rows.push({ section: "Approved Procurement Commitments", name: line.currency, amount: line.approvedCommitments, details: `${line.purchaseOrders} purchase orders` }));
+      operational.postedPayroll.forEach((line: any) => rows.push({ section: "Posted Payroll", name: line.currency, amount: line.grossPay, details: `${line.postedRuns} runs; ${line.employeesPaid} employees; net ${line.netPay}` }));
+      operational.grantAwardsByCurrency.forEach((line: any) => rows.push({ section: "Grant Awards", name: line.currency, amount: line.amount }));
+      operational.grantBudgetsByCurrency.forEach((line: any) => rows.push({ section: "Grant Budgets", name: line.currency, amount: line.amount }));
     } else if (tab === "comparative" && comparative) {
       const current = comparative.current;
       const prior = comparative.comparative;
@@ -168,7 +195,7 @@ export default function ReportsPage() {
     (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
     (tab === "bs" && !!balanceSheet) || (tab === "equity" && !!equity) ||
     (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes) ||
-    (tab === "comparative" && !!comparative)
+    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational)
   );
 
   async function selectTab(t: Tab) {
@@ -185,6 +212,9 @@ export default function ReportsPage() {
       if (t === "notes") setNotes((await api.get(`/reports/notes?from=${range.from}&to=${range.to}`)).data);
       if (t === "comparative") {
         setComparative((await api.get(`/reports/comparative-statement-pack?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}`)).data);
+      }
+      if (t === "operations") {
+        setOperational((await api.get(`/reports/operational-summary?asOf=${range.to}`)).data);
       }
       setLoadedKey(t === "comparative" ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}` : dateRangeKey(range));
     } catch (e) {
@@ -227,6 +257,71 @@ export default function ReportsPage() {
         ))}
       </div>
 
+
+
+      {tab === "operations" && operational && (
+        <div className="space-y-5">
+          <div className="text-xs text-slate-500">As at {String(operational.asOfDate).slice(0, 10)} · Monetary totals labelled {operational.functionalCurrency} are in the company's functional currency. Procurement, payroll and grant awards remain grouped by their own currencies.</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              ["Inventory value", operational.inventoryValue],
+              ["Fixed asset NBV", operational.fixedAssetNetBookValue],
+              ["Active project budgets", operational.activeProjectBudgets],
+              ["Open work-order cost", operational.openWorkOrderCost],
+              ["Grant expenditure", operational.grantExpenseInFunctionalCurrency],
+              ["Open appropriations", operational.openAppropriations]
+            ].map(([label, value]: any) => <div className="card" key={label}><div className="text-xs text-slate-500">{label}</div><div className="text-xl font-semibold mt-1">{fmt(value)}</div><div className="text-xs text-slate-400">{operational.functionalCurrency}</div></div>)}
+            {[
+              ["Inventory items", operational.activeInventoryItems],
+              ["Below reorder", operational.belowReorderItems],
+              ["Out of stock", operational.outOfStockItems],
+              ["Active fixed assets", operational.activeFixedAssets],
+              ["Pending PO approvals", operational.pendingPurchaseOrderApprovals],
+              ["Active grants", operational.activeGrants],
+              ["Active projects", operational.activeProjects],
+              ["Open work orders", operational.openWorkOrders],
+              ["Bank reconciliations awaiting certification", operational.bankAccountsAwaitingCertification]
+            ].map(([label, value]: any) => <div className="card" key={label}><div className="text-xs text-slate-500">{label}</div><div className="text-xl font-semibold mt-1">{value}</div></div>)}
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="card overflow-x-auto">
+              <h3 className="font-semibold mb-2">Approved procurement commitments</h3>
+              <table className="table-base"><thead><tr><th>Currency</th><th>Purchase orders</th><th className="text-right">Commitment</th></tr></thead><tbody>
+                {operational.approvedProcurementCommitments.map((line: any) => <tr key={line.currency}><td>{line.currency}</td><td>{line.purchaseOrders}</td><td className="text-right">{fmt(line.approvedCommitments)}</td></tr>)}
+                {operational.approvedProcurementCommitments.length === 0 && <tr><td colSpan={3}>No approved commitments.</td></tr>}
+              </tbody></table>
+            </div>
+            <div className="card overflow-x-auto">
+              <h3 className="font-semibold mb-2">Posted payroll</h3>
+              <table className="table-base"><thead><tr><th>Currency</th><th>Runs</th><th>Employees</th><th className="text-right">Gross</th><th className="text-right">Net</th></tr></thead><tbody>
+                {operational.postedPayroll.map((line: any) => <tr key={line.currency}><td>{line.currency}</td><td>{line.postedRuns}</td><td>{line.employeesPaid}</td><td className="text-right">{fmt(line.grossPay)}</td><td className="text-right">{fmt(line.netPay)}</td></tr>)}
+                {operational.postedPayroll.length === 0 && <tr><td colSpan={5}>No posted payroll runs.</td></tr>}
+              </tbody></table>
+            </div>
+            <div className="card overflow-x-auto">
+              <h3 className="font-semibold mb-2">Grant funding and budgets</h3>
+              <table className="table-base"><thead><tr><th>Currency</th><th className="text-right">Awards</th><th className="text-right">Budgets</th></tr></thead><tbody>
+                {[...new Set([...operational.grantAwardsByCurrency.map((x: any) => x.currency), ...operational.grantBudgetsByCurrency.map((x: any) => x.currency)])].map((currency: any) => {
+                  const award = operational.grantAwardsByCurrency.find((x: any) => x.currency === currency)?.amount ?? 0;
+                  const budget = operational.grantBudgetsByCurrency.find((x: any) => x.currency === currency)?.amount ?? 0;
+                  return <tr key={currency}><td>{currency}</td><td className="text-right">{fmt(award)}</td><td className="text-right">{fmt(budget)}</td></tr>;
+                })}
+              </tbody></table>
+            </div>
+            <div className="card">
+              <h3 className="font-semibold mb-2">Inventory valuation split</h3>
+              <div className="flex justify-between text-sm py-1"><span>FIFO cost layers</span><span>{fmt(operational.fifoInventoryValue)}</span></div>
+              <div className="flex justify-between text-sm py-1"><span>AVCO moving average</span><span>{fmt(operational.avcoInventoryValue)}</span></div>
+              <div className="border-t mt-2 pt-2 flex justify-between font-semibold"><span>Total inventory</span><span>{fmt(operational.inventoryValue)}</span></div>
+            </div>
+          </div>
+          <div className="card">
+            <h3 className="font-semibold mb-2">Treasury and control indicators</h3>
+            <div className="flex justify-between text-sm py-1"><span>Latest bank reconciliation difference</span><span>{fmt(operational.latestBankReconciliationDifference)} {operational.functionalCurrency}</span></div>
+            <div className="text-xs text-slate-500 mt-2">These are aggregated operational indicators. They do not replace transaction-level reports, reconciliations, approvals or framework-specific statutory disclosures.</div>
+          </div>
+        </div>
+      )}
 
       {tab === "comparative" && comparative && (
         <div className="card overflow-x-auto">
