@@ -15,7 +15,8 @@ namespace ApexERP.API.Controllers
         DateTime PeriodStart, DateTime PeriodEnd,
         IReadOnlyList<ManagementPerformanceMeasureAdjustment> Reconciliation, decimal MeasureAmount);
 
-    public sealed record SaveIfrs18PresentationMappingsRequest(IReadOnlyDictionary<Guid, string> Mappings, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);\n    public sealed record ApproveIfrs18PresentationMappingRequest(Guid MappingId);
+    public sealed record SaveIfrs18PresentationMappingsRequest(IReadOnlyDictionary<Guid, string> Mappings, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
+    public sealed record ApproveIfrs18PresentationMappingRequest(Guid MappingId);
 
     public sealed record ApproveManagementPerformanceMeasureRequest(
         string MeasureName, DateTime PeriodStart, DateTime PeriodEnd);
