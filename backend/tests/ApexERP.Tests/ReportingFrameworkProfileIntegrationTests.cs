@@ -19,7 +19,7 @@ public sealed class ReportingFrameworkProfileIntegrationTests
         var approver = Guid.NewGuid();
         var publisher = Guid.NewGuid();
 
-        await using (var seed = db.NewContext(companyId))
+        await using (var seed = db.NewContext(companyId, tenantId: tenantId))
         {
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Framework Test Tenant" });
             seed.Companies.Add(new Company
@@ -36,7 +36,7 @@ public sealed class ReportingFrameworkProfileIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var ctx = db.NewContext(companyId);
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
         var service = new ReportingFrameworkProfileService(ctx, new AuditService(ctx));
         var standards = new List<ReportingFrameworkStandardReference>
         {
