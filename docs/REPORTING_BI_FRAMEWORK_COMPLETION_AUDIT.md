@@ -5,7 +5,7 @@
 
 ## Implementation update — 9 December 2026
 
-The reporting branch now resolves framework profiles and individual standard references using each statement pack's own reporting-period end date. The comparative pack carries separate current-period and comparative-period framework contexts. This prevents a report generated in 2027 from incorrectly applying a 2027-effective standard to a 2026 comparative period. The framework-profile starter also registers IFRS 18 as effective for annual periods beginning on or after 1 January 2027.
+The reporting branch now resolves framework profiles and individual standard references using each statement pack's own reporting-period end date. The comparative pack carries separate current-period and comparative-period framework contexts. This prevents a report generated in 2027 from incorrectly applying a 2027-effective standard to a 2026 comparative period. The framework-profile starter also registers IFRS 18 as effective for annual periods beginning on or after 1 January 2027. The profile API rejects a self-declared `complete` coverage status; it accepts only `baseline-only` or `partial` until an independently validated standards-to-requirements assessment and acceptance evidence are available.
 
 This is a period-selection and metadata control, not the IFRS 18 accounting implementation. Defined profit-or-loss subtotals, management-defined performance measure disclosures, retrospective comparative presentation, transition disclosures and full IFRS 18 validation remain outstanding. The same boundary applies to IFRS for SMEs, US GAAP and IPSAS: a published framework profile is not a recognition/measurement engine.
 
