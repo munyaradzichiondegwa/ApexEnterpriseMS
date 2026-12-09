@@ -77,6 +77,15 @@ public sealed class ReportingFrameworkProfileIntegrationTests
         Assert.Equal("Configured", jurisdiction.ConfigurationStatus);
         var company = await ctx.Companies.SingleAsync(x => x.Id == companyId);
         Assert.Equal(ApexERP.Domain.Common.AccountingBasis.Accrual, company.AccountingBasis);
+
+        var futureDraft = await service.CreateDraftAsync(companyId, "IFRS", "IFRS Accounting Standards", "ZW",
+            2, "IFRS 18 effective-date profile", new DateTime(2027, 1, 1), null,
+            "Accrual", "partial", "pending", standards, sources, preparer);
+        await service.ReviewAsync(companyId, "ZW", "IFRS", 2, reviewer);
+        await service.ApproveAsync(companyId, "ZW", "IFRS", 2, approver);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.PublishAsync(companyId, "ZW", "IFRS", 2, publisher));
+        Assert.Equal("Approved", futureDraft.Status);
     }
 
     [PostgresFact]
