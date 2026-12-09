@@ -85,7 +85,8 @@ public sealed class ReportingFrameworkProfileIntegrationTests
         await service.ApproveAsync(companyId, "ZW", "IFRS", 2, approver);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.PublishAsync(companyId, "ZW", "IFRS", 2, publisher));
-        Assert.Equal("Approved", futureDraft.Status);
+        var futureProfile = (await service.ListAsync(companyId, "ZW", "IFRS")).Single(x => x.Version == 2);
+        Assert.Equal("Approved", futureProfile.Status);
     }
 
     [PostgresFact]
