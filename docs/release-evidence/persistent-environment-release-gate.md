@@ -163,3 +163,12 @@ The live database contains four active company records. Each currently has one a
 Do not deploy PR #58 or apply the tenant migration/RLS until the authoritative company-to-customer-organisation mapping is confirmed and schema-history drift is reconciled. The current Render deployment is live but has a verified runtime database-schema error. No Render configuration, environment variables, credentials, database records, or deployment state were changed during this inspection.
 
 Vercel plugin discovery found the Vercel connector available but **not installed/connected** in this session, so its deployment could not be inspected.
+
+
+## Legacy customer tenant assignment — 9 December 2026
+
+The four existing production companies have now been explicitly confirmed as four separate customer organisations: NevTech Technology, RMZ, Smith Holdings, and Starnet. The migration assigns one active tenant to each company by immutable company ID. The existing self-referencing NevTech parent-company value is not treated as shared-tenant evidence. Company names, parent links, user records, roles, password hashes, MFA state, lockout state, and refresh-token history are not rewritten by the tenant assignment.
+
+The tenant foundation migration is fail-closed for legacy data: it provisions the four approved tenants only when all four known legacy companies are present; a partial set or any pre-existing tenant assignment aborts the migration transaction. A clean database with none of these legacy company IDs is unaffected. The PostgreSQL integration suite now rehearses the migration from the immediately preceding migration and asserts four distinct active tenants and unchanged company identity metadata. The controlled mapping and rehearsal evidence are recorded in [legacy-tenant-assignment-2026-12-09.md](legacy-tenant-assignment-2026-12-09.md).
+
+The migration has been rehearsed on an isolated Neon branch cloned from production. The rehearsal verified the foreign-key relationships, four distinct tenant IDs, and exact matching account-state fingerprints before and after; no password, login ID, role, MFA, lockout, or password-change data changed. This rehearsal is not a production migration or a login acceptance test. Production remains unchanged pending CI and the approved release sequence.
