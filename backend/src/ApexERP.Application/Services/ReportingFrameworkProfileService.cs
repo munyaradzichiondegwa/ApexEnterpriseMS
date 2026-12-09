@@ -53,6 +53,7 @@ public sealed class ReportingFrameworkProfileService
         if (string.IsNullOrWhiteSpace(frameworkName)) throw new InvalidOperationException("Framework name is required.");
         if (version < 1) throw new InvalidOperationException("Framework profile version must be a positive integer.");
         if (string.IsNullOrWhiteSpace(standardSetEdition)) throw new InvalidOperationException("A standard-set edition or cut-off date is required.");
+        if (effectiveFrom == default) throw new InvalidOperationException("Framework effective-from date is required.");
         if (effectiveTo.HasValue && effectiveTo.Value.Date < effectiveFrom.Date)
             throw new InvalidOperationException("Effective-to date cannot be earlier than effective-from date.");
         if (!new[] { "Accrual", "Cash" }.Contains(accountingBasis, StringComparer.OrdinalIgnoreCase))
@@ -144,6 +145,11 @@ public sealed class ReportingFrameworkProfileService
             var document = Deserialize(setting.Value);
             if (document.Status != "Approved" || !document.ApprovedBy.HasValue)
                 throw new InvalidOperationException("Only an independently approved framework profile can be published.");
+            var today = DateTime.UtcNow.Date;
+            if (document.EffectiveFrom.Date > today)
+                throw new InvalidOperationException("A future-dated framework profile may be prepared and approved now, but can only be published on or after its effective-from date.");
+            if (document.EffectiveTo.HasValue && document.EffectiveTo.Value.Date < today)
+                throw new InvalidOperationException("An expired framework profile cannot be published.");
             if (publisherId == document.CreatedBy || publisherId == document.ReviewedBy || publisherId == document.ApprovedBy)
                 throw new InvalidOperationException("The preparer, reviewer and approver cannot publish the framework profile.");
 
