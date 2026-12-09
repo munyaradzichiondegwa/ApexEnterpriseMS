@@ -7,7 +7,11 @@ services:
     rootDir: backend
     dockerfilePath: src/ApexERP.API/Dockerfile
     dockerContext: .
-    plan: free
+    plan: starter
     region: oregon
     autoDeployTrigger: commit
     healthCheckPath: /health/ready
+    disk:
+      name: apexerp-data-protection
+      mountPath: /var/data
+      sizeGB: 1
