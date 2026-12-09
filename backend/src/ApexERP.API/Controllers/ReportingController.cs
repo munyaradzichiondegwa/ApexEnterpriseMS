@@ -341,7 +341,8 @@ namespace ApexERP.API.Controllers
                 statementOfChangesInEquity = pack.StatementOfChangesInEquity,
                 cashFlowStatement = pack.CashFlowStatement,
                 notes = pack.Notes,
-                managementPerformanceMeasures = pack.ManagementPerformanceMeasures
+                managementPerformanceMeasures = pack.ManagementPerformanceMeasures,
+                ifrs18ProfitOrLossPresentation = pack.Ifrs18ProfitOrLossPresentation
             });
         }
 
@@ -392,6 +393,7 @@ namespace ApexERP.API.Controllers
                 ToSheet("Cash Flows", pack.CashFlowStatement),
                 ToSheet("Notes", pack.Notes),
                 ToSheet("IFRS 18 MPMs", pack.ManagementPerformanceMeasures),
+                ToSheet("IFRS 18 Profit or Loss", pack.Ifrs18ProfitOrLossPresentation),
                 ToSheet("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
             };
             var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
@@ -416,6 +418,7 @@ namespace ApexERP.API.Controllers
                 ("Cash Flows", pack.CashFlowStatement),
                 ("Notes", pack.Notes),
                 ("IFRS 18 MPMs", pack.ManagementPerformanceMeasures),
+                ("IFRS 18 Profit or Loss", pack.Ifrs18ProfitOrLossPresentation),
                 ("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
             };
             var lines = new List<(string Field, string Value)>();
@@ -440,7 +443,8 @@ namespace ApexERP.API.Controllers
             var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct);
             var notes = await _notes.GetNotesAsync(CompanyId, from, to, ct);
             var managementPerformanceMeasures = await _managementPerformanceMeasures.ListAsync(CompanyId, from, to, ct);
-            return new StatementPack(balanceSheet, incomeStatement, equity, cashFlow, notes, managementPerformanceMeasures);
+            var ifrs18ProfitOrLossPresentation = await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct);
+            return new StatementPack(balanceSheet, incomeStatement, equity, cashFlow, notes, managementPerformanceMeasures, ifrs18ProfitOrLossPresentation);
         }
 
         private sealed record StatementPack(
@@ -449,7 +453,8 @@ namespace ApexERP.API.Controllers
             StatementOfChangesInEquityResult StatementOfChangesInEquity,
             CashFlowStatementResult CashFlowStatement,
             NotesToFinancialStatementsResult Notes,
-            IReadOnlyList<ManagementPerformanceMeasureDocument> ManagementPerformanceMeasures);
+            IReadOnlyList<ManagementPerformanceMeasureDocument> ManagementPerformanceMeasures,
+            Ifrs18ProfitOrLossPresentation Ifrs18ProfitOrLossPresentation);
 
         private static bool IsValidPeriod(DateTime from, DateTime to) =>
             from != default && to != default && from.Date <= to.Date &&
