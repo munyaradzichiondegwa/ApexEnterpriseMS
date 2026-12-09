@@ -3,6 +3,8 @@ using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Xunit;
@@ -50,7 +52,7 @@ namespace ApexERP.Tests
             try
             {
                 await using var ctx = db.NewContext(null);
-                await ctx.Database.MigrateAsync(targetMigration);  // the real migrations, exactly as production applies them
+                await ctx.Database.GetService<IMigrator>().MigrateAsync(targetMigration);  // the real migrations, exactly as production applies them
                 return db;
             }
             catch
