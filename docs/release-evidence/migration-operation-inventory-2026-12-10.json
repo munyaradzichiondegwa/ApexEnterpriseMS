@@ -748,6 +748,142 @@
         "IX_SettlementComponentAllocations_Allocation",
         "IX_SettlementComponentAllocations_TaxComponentId"
       ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128250000_ScopeBudgetReconciliations.cs",
+      "sourceSha": "0ef5387cc79d200ce47801572a43799adfa79893",
+      "operations": {
+        "DropIndex": 1,
+        "CreateIndex": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "BudgetVersionId",
+        "PublicSectorBudgetReconciliations",
+        "StatementPeriodStart",
+        "StatementPeriodEnd",
+        "StatementEntityScope",
+        "SourceFingerprint",
+        "CalculatedAt",
+        "UX_PublicSectorBudgetRecon_Description",
+        "UX_PublicSectorBudgetRecon_SourceScope",
+        "CK_PublicSectorBudgetRecon_StatementPeriod"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128260000_AddIpsas24ModifiedCashRecognition.cs",
+      "sourceSha": "4d524bdf0100b145beea2e859b004d2712029b4e",
+      "operations": {
+        "CreateTable": 3,
+        "CreateIndex": 10
+      },
+      "referencedIdentifiers": [
+        "ModifiedCashRecognitionPolicies",
+        "ModifiedCashRecognitionMappings",
+        "ModifiedCashRecognitionLedgerEvents"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128270000_AddIpsas24BankStatementImports.cs",
+      "sourceSha": "350ec01caf3c62a5d6e6ecefc8b077a92488f1dd",
+      "operations": {
+        "CreateTable": 2,
+        "CreateIndex": 9
+      },
+      "referencedIdentifiers": [
+        "BankStatementImportBatches",
+        "BankStatementImportedTransactions"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128280000_AddZimbabweDswtWithholdingRegister.cs",
+      "sourceSha": "bbcbaa3af7c241082aa9b603055349a02639d12c",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "ZimbabweDswtWithholdingRecords",
+        "IX_ZimbabweDswtWithholdingRecords_CompanyId_PaymentReference",
+        "IX_ZimbabweDswtWithholdingRecords_CompanyId_TaxPeriodYear_TaxPeriodMonth_Status"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128290000_AddDswtApPaymentReconciliation.cs",
+      "sourceSha": "44d9f4dc4920a7547e8a66ad9c2d77ec9be0bb09",
+      "operations": {
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "IX_ZimbabweDswtWithholdingRecords_CompanyId_ApPaymentId",
+        "ZimbabweDswtWithholdingRecords"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128300000_AddDswtBankStatementReconciliation.cs",
+      "sourceSha": "90bcbfe6ddfc1068c5e41d5529b568608fa579d6",
+      "operations": {
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "BankStatementTransactionId",
+        "ZimbabweDswtWithholdingRecords",
+        "BankReconciledAt",
+        "IX_ZimbabweDswtWithholdingRecords_CompanyId_BankStatementTransactionId"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128310000_AddApPaymentBankReference.cs",
+      "sourceSha": "fb0eda6b57df49d2816192db37dae678cf6576c7",
+      "operations": {},
+      "referencedIdentifiers": [
+        "BankReference",
+        "ApPayments"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128320000_AddZimbabweTaxpayerTin.cs",
+      "sourceSha": "e14c940f2607b6bba91ef9619ff8e44f6b3793e8",
+      "operations": {},
+      "referencedIdentifiers": [
+        "ZimbabweTaxpayerTin",
+        "Companies"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128330000_AddIpsas24ExternalCashbookImports.cs",
+      "sourceSha": "3b23ac82c9ff0b665ad6d63d280f6f4a5b9f8add",
+      "operations": {
+        "CreateTable": 2,
+        "CreateIndex": 9,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ExternalCashbookImportBatches",
+        "ExternalCashbookImportedTransactions"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128340000_AddZimbabweElectronicCommerceTaxWorkflow.cs",
+      "sourceSha": "f1d030ef8cee82fe27a0717f664f7c89b5c618f8",
+      "operations": {
+        "CreateTable": 3,
+        "CreateIndex": 9
+      },
+      "referencedIdentifiers": [
+        "ZimbabweElectronicCommerceOperators",
+        "ZimbabweElectronicCommerceRevenueRecords",
+        "ZimbabweElectronicCommerceFilings",
+        "UX_EcotOperator_CompanyNameCountry",
+        "UX_EcotRevenue_OperatorSource",
+        "IX_EcotRevenue_OperatorPeriodStatus",
+        "IX_EcotRevenue_Operator",
+        "UX_EcotRevenue_Reversal",
+        "UX_EcotFiling_OperatorPeriodVersion",
+        "UX_EcotFiling_Idempotency",
+        "UX_EcotFiling_SubmissionReference",
+        "IX_EcotFiling_Operator"
+      ]
     }
   ]
 }
