@@ -3,14 +3,14 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
-import Link from "next/link";
+import { ReceivablesControlsWorkspace } from "@/app/receivables-controls/page";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function ArPage() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [ageing, setAgeing] = useState<any[]>([]);
-  const [tab, setTab] = useState<"customers" | "invoices" | "ageing">("invoices");
+  const [tab, setTab] = useState<"customers" | "invoices" | "ageing" | "controls">("invoices");
   const [error, setError] = useState<string | null>(null);
   const [newCustomer, setNewCustomer] = useState({ code: "", name: "", email: "", currency: "USD", creditLimit: 0, paymentTermsDays: 30 });
 
@@ -35,14 +35,10 @@ export default function ArPage() {
       <h1 className="text-2xl font-bold mb-1">Accounts Receivable</h1>
       <p className="text-slate-500 mb-6">Customers, sales invoices with VAT, receipts, and ageing analysis.</p>
       <RelatedWorkflowLink href="/automation" label="Revenue contract accounting" description="IFRS 15 contract setup, performance obligations, billing and revenue recognition support the Accounts Receivable lifecycle." />
-      <section className="card mb-6">
-        <h2 className="font-semibold mb-1">Receivables controls &amp; credit risk</h2>
-        <p className="text-sm text-slate-600 mb-3">Credit limits and overrides, credit-note approval, expected credit loss and customer-statement reconciliation belong to the Accounts Receivable control cycle.</p>
-        <Link href="/receivables-controls" className="btn-secondary inline-flex">Open Receivables controls</Link>
-      </section>
+
 
       <div className="flex gap-2 mb-6">
-        {(["invoices", "customers", "ageing"] as const).map((t) => (
+        {(["invoices", "customers", "ageing", "controls"] as const).map((t) => (
           <button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
@@ -111,6 +107,8 @@ export default function ArPage() {
           </table>
         </div>
       )}
+      {tab === "controls" && <ReceivablesControlsWorkspace />}
+
     </AppShell>
   );
 }
