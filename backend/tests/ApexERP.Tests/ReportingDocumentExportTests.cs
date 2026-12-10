@@ -77,6 +77,46 @@ public sealed class ReportingDocumentExportTests
     }
 
     [Fact]
+    public void Comparative_exports_preserve_the_same_ifrs18_reclassification_values_and_snapshot_provenance()
+    {
+        var disclosure = new
+        {
+            complete = true,
+            status = "Comparative reclassification complete.",
+            sourceFingerprint = new string('a', 64),
+            originallyReported = new { basis = "Function", presentationLines = new[] { new { line = "Administrative expenses", amount = 20m } } },
+            restatedUnderCurrentPolicy = new { basis = "Nature", presentationLines = new[] { new { line = "EmployeeBenefits", amount = 20m } } },
+            lineAdjustments = new[]
+            {
+                new { line = "Administrative expenses", originallyReported = 20m, restated = 0m, movement = -20m },
+                new { line = "EmployeeBenefits", originallyReported = 0m, restated = 20m, movement = 20m }
+            }
+        };
+        var rows = ReportingDocumentExportService.Flatten(JsonSerializer.SerializeToElement(disclosure));
+        var xlsx = ReportingDocumentExportService.CreateXlsx(new[]
+        {
+            new ReportingExportSheet("IFRS18 Reclassification", rows)
+        });
+        var pdfLines = rows.Select(x => (x.Field, x.Value)).ToArray();
+        var pdf = ReportingDocumentExportService.CreatePdf("Comparative Financial Statements", pdfLines);
+
+        using var archive = new ZipArchive(new MemoryStream(xlsx), ZipArchiveMode.Read);
+        using var sheetReader = new StreamReader(archive.GetEntry("xl/worksheets/sheet1.xml")!.Open());
+        var sheetXml = sheetReader.ReadToEnd();
+        var pdfText = Encoding.ASCII.GetString(pdf);
+
+        foreach (var required in new[]
+        {
+            "Administrative expenses", "EmployeeBenefits", "-20", "20",
+            new string('a', 64), "sourceFingerprint", "originallyReported", "restatedUnderCurrentPolicy"
+        })
+        {
+            Assert.Contains(required, sheetXml);
+            Assert.Contains(required, pdfText);
+        }
+    }
+
+    [Fact]
     public void Flatten_PreservesNestedFieldsAndNumericValues()
     {
         using var document = JsonDocument.Parse("""{"balanceSheet":{"totalAssets":1250.50,"currency":"USD"},"lines":[{"code":"1000","debit":25}]}""");
