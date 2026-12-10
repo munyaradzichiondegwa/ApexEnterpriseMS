@@ -21,17 +21,18 @@ The PostgreSQL URI normalisation fix is therefore deployed and the service is se
 
 Read-only catalog queries against the production Neon branch reported:
 
-- 60 EF Core migration source files in the repository.
+- 60 EF Core migration source files in the repository, containing **61 distinct migration IDs** (one source file defines two migration classes).
 - 10 rows in `__EFMigrationsHistory`.
-- 50 repository migration IDs are not recorded in the production migration history.
-- 132 public base tables, including `__EFMigrationsHistory`.
-- 0 public tables with RLS enabled; 0 with FORCE ROW LEVEL SECURITY.
-- 0 public RLS policies.
+- **51 of the 61 migration IDs** are not recorded in the production migration history.
+- 132 public tables, including `__EFMigrationsHistory`; 1,857 columns; 1,310 constraints; and 240 indexes.
+- 0 public tables with RLS enabled; 0 with FORCE ROW LEVEL SECURITY; 0 public RLS policies.
 - 6 non-internal public triggers, 5 public routines, and 0 public views.
+- All 132 public tables are owned by `neondb_owner`.
+- The `apex_app` runtime role is not superuser, does not have `BYPASSRLS`, and does not own the tables; however, it has 528 table privilege grants: SELECT, INSERT, UPDATE, and DELETE on every one of the 132 public tables, including four grants on `__EFMigrationsHistory`.
 - 4 Customer Organisations.
 - 4 Companies with non-null TenantId; 0 Companies without TenantId.
 
-The 50 missing migration-history entries must not be interpreted as 50 unapplied migrations. A targeted comparison confirms mixed drift: some changes from unrecorded migrations are already present, while other expected objects are absent.
+The 51 missing migration-history entries must not be interpreted as 51 unapplied migrations. A targeted comparison confirms mixed drift: some changes from unrecorded migrations are already present, while other expected objects are absent.
 
 ### Confirmed mixed-drift examples
 
@@ -50,6 +51,35 @@ The 50 missing migration-history entries must not be interpreted as 50 unapplied
 | Zimbabwe DSWT withholding register table | Absent | Expected table absent. |
 | Commitment ledger entries table | Absent | Expected table absent. |
 | IFRS 18 expense disclosure snapshot table | Absent | Expected table absent. |
+
+
+## Immutable schema evidence and source inventory
+
+- Full schema-only catalog snapshot: [`production-schema-snapshot-2026-12-10.json`](production-schema-snapshot-2026-12-10.json). It contains relation ownership and RLS flags, all public column definitions/defaults, constraints, indexes, non-internal triggers, routine signatures, policies, and table grants. It contains no business-row exports or credential values.
+- Migration operation inventory: [`migration-operation-inventory-2026-12-10.json`](migration-operation-inventory-2026-12-10.json). It enumerates all 61 migration IDs, source file paths and SHAs, Up-operation counts, and referenced identifiers. Same-timestamp migrations are retained as separate IDs; specifically, there are two at `20261128120000`, two at `20261128340000`, and three at `20261128350000`.
+
+## Aggregate data preconditions (read-only)
+
+The following checks returned aggregate results only; no business row values were retrieved:
+
+| Precondition | Result | Meaning |
+|---|---:|---|
+| Duplicate AccountingPeriods company/year/period groups | 0 | No duplicate groups block the corresponding unique index. |
+| Duplicate JournalEntries reversal references | 0 | No duplicate groups block the reversal unique index. |
+| Duplicate IntercompanyTransactions source invoice references | 0 | No duplicate groups block the source-invoice unique index. |
+| Invalid JournalLines amounts or exchange rates | 0 | No sampled hardening violations block the two check constraints. |
+| PayrollRuns rows / missing currency rows | 0 / 0 | No current payroll rows need historical currency remediation; the column itself is already present with NOT NULL and default USD. This does not establish the provenance or correctness of that default for future payroll. |
+| Companies / assigned TenantId / distinct TenantId | 4 / 4 / 4 | The four companies remain assigned to four distinct tenants. |
+
+The `Commitments.RealisedAmount` column is absent in production. The corresponding migration adds a non-null amount with a zero default and a range constraint. It is not classified safe to apply until existing commitments and historical realisation evidence have been reconciled; a default must not be mistaken for evidence that no commitment has been realised.
+
+## Runtime database privilege and tenant-isolation finding
+
+The current production catalog has no database-enforced row-level tenant isolation. In addition, `apex_app` has full table-level CRUD grants across all 132 public tables, including the EF migration-history table. Although the role is not a superuser and does not bypass RLS, these grants make the absence of RLS material: application-level filters are the only tenant boundary at the database layer. Do not enable RLS as a blanket operation. First inventory every tenant-owned table, define parent-inherited policies for child tables, explicitly separate global/platform catalogues, reduce runtime grants, and prove cross-tenant denial with negative tests.
+
+## Reconciliation classification status
+
+The complete migration-ID and operation inventory is now committed, and the production catalog snapshot is preserved. Targeted object comparisons establish both present-without-history effects and absent effects, but they do not yet establish equivalence for every operation. No migration is authorised for production application or history repair at this stage. The next audit pass must compare each operation's exact definition (including defaults, nullability, indexes, FK actions, check expressions, and raw SQL) against the snapshot, then run aggregate row preconditions for each proposed change on an isolated production clone.
 
 ## Critical interpretation
 
