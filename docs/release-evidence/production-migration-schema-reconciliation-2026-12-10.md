@@ -106,6 +106,20 @@ The zero-row findings are aggregate counts only. They support safe rehearsal of 
 
 
 
+
+### IPSAS 24 expected-source register attestation rehearsal
+
+The `20261128130000_AddIpsas24SourceRegisterAttestation` effect was rehearsed after the budget-version and expected-source foundations.
+
+Verified:
+- Attestation table, positive expected-source-count check, budget-version FK, and both supporting indexes.
+- Append-only attestation trigger and controlled Draft → PendingCertification → Certified/Rejected transition.
+- Register-freeze trigger on expected-source inserts after a matching company/budget-version register has been certified.
+- Rollback-only lifecycle test successfully created and advanced a source and attestation, confirmed a certified register blocks a subsequent source insert, and confirmed an attestation cannot be deleted.
+- All test budget-version, expected-source and attestation fixtures were absent after rollback.
+
+This verifies the register certification freeze as well as the attestation lifecycle on the rehearsal clone. It does not yet test the complete cash-source reconciliation lifecycle against real application services or tenant RLS, which remains a separate gate.
+
 ### IPSAS 24 record-level reconciliation rehearsal
 
 The `20261128120000_AddIpsas24RecordReconciliation` effect was rehearsed after the expected-source, submission and budget-execution-actual foundations:
