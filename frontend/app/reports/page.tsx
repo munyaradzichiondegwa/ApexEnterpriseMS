@@ -193,6 +193,16 @@ export default function ReportsPage() {
       );
       const current = comparative.current;
       const prior = comparative.comparative;
+      const bridge = comparative.ifrs18OperatingExpenseComparativeBridge;
+      if (bridge) {
+        rows.push({ section: "IFRS 18 Comparative Reclassification", name: "Bridge status", details: bridge.status });
+        rows.push({ section: "IFRS 18 Comparative Reclassification", name: "Source fingerprint", details: bridge.sourceFingerprint });
+        bridge.lineAdjustments.forEach((line: any) => rows.push({
+          section: "IFRS 18 Comparative Reclassification", name: line.line,
+          amount: line.movement,
+          details: `Originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+        }));
+      }
       const metrics = [
         ["Revenue", current.incomeStatement.totalIncome, prior.incomeStatement.totalIncome],
         ["Expenses", current.incomeStatement.totalExpense, prior.incomeStatement.totalExpense],
@@ -485,6 +495,24 @@ export default function ReportsPage() {
               })}
             </tbody>
           </table>
+          {comparative.ifrs18OperatingExpenseComparativeBridge && (
+            <section className="mt-6 border-t pt-4">
+              <h3 className="font-semibold mb-1">IFRS 18 operating-expense comparative reclassification</h3>
+              <p className="text-sm mb-2">{comparative.ifrs18OperatingExpenseComparativeBridge.status}</p>
+              <p className="text-xs text-slate-500 mb-3">
+                Original basis: {comparative.ifrs18OperatingExpenseComparativeBridge.originallyReported.basis} ·
+                Restated basis: {comparative.ifrs18OperatingExpenseComparativeBridge.restatedUnderCurrentPolicy.basis} ·
+                Source fingerprint: {comparative.ifrs18OperatingExpenseComparativeBridge.sourceFingerprint}
+              </p>
+              <table className="table-base">
+                <thead><tr><th>Presentation line</th><th className="text-right">Originally reported</th><th className="text-right">Restated</th><th className="text-right">Movement</th></tr></thead>
+                <tbody>{comparative.ifrs18OperatingExpenseComparativeBridge.lineAdjustments.map((line: any) => (
+                  <tr key={line.line}><td>{line.line}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
+                ))}</tbody>
+              </table>
+              {!comparative.ifrs18OperatingExpenseComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">This reclassification is incomplete and must not be treated as a final comparative disclosure.</p>}
+            </section>
+          )}
           <p className="text-xs text-slate-500 mt-3">Notes are included in both packs and are available through the Notes tab for each period. This summary does not replace framework-required line-by-line comparative disclosures.</p>
         </div>
       )}
