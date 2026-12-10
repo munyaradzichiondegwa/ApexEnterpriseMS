@@ -34,6 +34,29 @@ const statementPack = {
     cashFlowStatement: { netCashFromOperating: 8, netCashFromInvesting: -1, netCashFromFinancing: 0, cashAtEnd: 18 },
   },
   ifrs18OperatingExpenseComparativeBridge: bridge,
+  ifrs18ProfitOrLossComparativeBridge: {
+    companyId,
+    comparativePeriodStart: "2025-01-01T00:00:00",
+    comparativePeriodEnd: "2025-12-31T00:00:00",
+    currentPeriodStart: "2026-01-01T00:00:00",
+    currentPeriodEnd: "2026-12-31T00:00:00",
+    originallyReported: {
+      operatingProfitOrLoss: -30,
+      categories: [{ category: "Investing", amount: 100 }, { category: "Operating", amount: -30 }],
+    },
+    restatedUnderCurrentPolicy: {
+      operatingProfitOrLoss: 70,
+      categories: [{ category: "Operating", amount: 70 }, { category: "Investing", amount: 0 }],
+    },
+    categoryAdjustments: [
+      { category: "Operating", originallyReported: -30, restated: 70, movement: 100 },
+      { category: "Investing", originallyReported: 100, restated: 0, movement: -100 },
+    ],
+    sourceFingerprint: "b".repeat(64),
+    generatedAtUtc: "2026-12-10T10:00:00Z",
+    complete: true,
+    status: "Comparative profit-or-loss category reclassification is complete and reconciled.",
+  },
 };
 
 async function prepareAuthenticatedBrowser(page: Page, permissions: string[]) {
@@ -114,7 +137,9 @@ test("seals, lists, reopens and exports the same IFRS 18 comparative snapshot", 
 
   await expect(page.getByRole("heading", { name: "Comparative financial statement summary" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 profit-or-loss category comparative reclassification" })).toBeVisible();
   await expect(page.getByText("Source fingerprint: " + bridge.sourceFingerprint)).toBeVisible();
+  await expect(page.getByText("Source fingerprint: " + statementPack.ifrs18ProfitOrLossComparativeBridge.sourceFingerprint)).toBeVisible();
 
   await page.getByRole("button", { name: "Seal immutable disclosure snapshot" }).click();
   await expect(page.getByRole("button", { name: "Disclosure snapshot sealed" })).toBeVisible();
@@ -135,6 +160,7 @@ test("read-only reporting users cannot seal snapshots or access export controls"
   await page.getByRole("button", { name: "Comparative Pack", exact: true }).click();
 
   await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 profit-or-loss category comparative reclassification" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Seal immutable disclosure snapshot" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Export CSV" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Comparative Pack PDF" })).toHaveCount(0);
