@@ -248,6 +248,7 @@ export default function ReportsPage() {
           currentFrom: range.from, currentTo: range.to
         })).data;
         setIfrs18Snapshot(sealed);
+        setSavedIfrs18Snapshots((previous: any[]) => [sealed, ...previous.filter(x => x.snapshotHash !== sealed.snapshotHash)]);
         setComparative((previous: any) => previous ? { ...previous, ifrs18OperatingExpenseComparativeBridge: sealed.comparativeBridge } : previous);
         snapshotQuery = `&snapshotHash=${encodeURIComponent(sealed.snapshotHash)}`;
       }
@@ -301,6 +302,7 @@ export default function ReportsPage() {
         currentFrom: range.from, currentTo: range.to
       });
       setIfrs18Snapshot(response.data);
+      setSavedIfrs18Snapshots((previous: any[]) => [response.data, ...previous.filter(x => x.snapshotHash !== response.data.snapshotHash)]);
       setComparative((previous: any) => previous ? { ...previous, ifrs18OperatingExpenseComparativeBridge: response.data.comparativeBridge } : previous);
     } catch (e) {
       setError(extractErrorMessage(e));
@@ -330,7 +332,7 @@ export default function ReportsPage() {
     if (t === "equity") setEquity(null);
     if (t === "cashflow") setCashFlow(null);
     if (t === "notes") setNotes(null);
-    if (t === "comparative") { setComparative(null); setIfrs18Snapshot(null); }
+    if (t === "comparative") { setComparative(null); setIfrs18Snapshot(null); setSavedIfrs18Snapshots([]); }
     if (t === "operations") setOperational(null);
     if (t === "coverage") setDataCoverage([]);
     if (t === "forecast") setCashForecast(null);
