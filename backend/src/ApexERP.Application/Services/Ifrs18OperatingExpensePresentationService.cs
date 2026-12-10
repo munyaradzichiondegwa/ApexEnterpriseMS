@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
@@ -51,7 +53,8 @@ public sealed record Ifrs18OperatingExpensePresentation(
     IReadOnlyList<Ifrs18NatureDisclosure> NatureDisclosures,
     IReadOnlyList<Ifrs18NatureFunctionReconciliation> NatureFunctionReconciliation,
     IReadOnlyList<string> UnmappedAccounts, decimal PresentationDifference,
-    decimal NatureDisclosureDifference, bool MappingComplete, bool Reconciled, string Status);
+    decimal NatureDisclosureDifference, bool MappingComplete, bool Reconciled, string Status,
+    string SourceFingerprint);
 
 /// <summary>
 /// Effective-dated, company-scoped operating-expense presentation allocations. The existing
@@ -313,6 +316,18 @@ public sealed class Ifrs18OperatingExpensePresentationService
         var start = ReportingDates.StartInclusive(from);
         var end = ReportingDates.EndExclusive(to);
         var ids = operatingAccounts.Select(x => x.Id).ToArray();
+        var sourceRows = ids.Length == 0 ? new List<object>() :
+            (await _db.JournalLines.AsNoTracking().Where(l => ids.Contains(l.GlAccountId) &&
+                l.JournalEntry!.CompanyId == companyId &&
+                (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
+                l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < end)
+            .OrderBy(l => l.JournalEntry!.EntryDate).ThenBy(l => l.JournalEntryId).ThenBy(l => l.Id)
+            .Select(l => new
+            {
+                LineId = l.Id, l.JournalEntryId, l.GlAccountId, EntryDate = l.JournalEntry!.EntryDate,
+                EntryNo = l.JournalEntry.EntryNo, l.JournalEntry.Source, l.JournalEntry.Status,
+                l.JournalEntry.Reference, l.BaseDebit, l.BaseCredit
+            }).ToListAsync(ct)).Cast<object>().ToList();
         var movementRows = ids.Length == 0 ? new List<(Guid AccountId, decimal Debit, decimal Credit)>() :
             (await _db.JournalLines.AsNoTracking().Where(l => ids.Contains(l.GlAccountId) &&
                 l.JournalEntry!.CompanyId == companyId &&
@@ -322,6 +337,13 @@ public sealed class Ifrs18OperatingExpensePresentationService
             .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
             .ToListAsync(ct)).Select(x => (x.AccountId, x.Debit, x.Credit)).ToList();
         var movementById = movementRows.ToDictionary(x => x.AccountId, x => x.Debit - x.Credit);
+        var sourceFingerprintPayload = JsonSerializer.Serialize(new
+        {
+            CompanyId = companyId, from = from.Date, to = to.Date, mappingFrom = mappingFrom.Date, mappingTo = mappingTo.Date,
+            PrimaryClassifications = primary, Policy = policy, Allocations = applicable.Values.OrderBy(x => x.AccountId),
+            PostedLedgerLines = sourceRows
+        }, JsonOptions);
+        var sourceFingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sourceFingerprintPayload))).ToLowerInvariant();
         var unmapped = new List<string>(unclassifiedExpenses);
         if (policy == null) unmapped.Add("Missing independently approved company-level operating-expense presentation policy covering the reporting period.");
         var lines = new Dictionary<string, decimal>(StringComparer.Ordinal);
@@ -371,7 +393,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
             presentationDifference, natureDifference, mappingComplete, reconciled,
             !mappingComplete ? "Incomplete: approved primary Operating classifications and effective-dated nature/function allocations are required for every operating-expense account."
                 : !reconciled ? "Failed reconciliation: presentation lines and nature disclosures must reconcile to posted operating-expense ledger balances."
-                : "Ledger-derived expense presentation reconciles. Accounting policy selection and independent financial-statement review remain required.");
+                : "Ledger-derived expense presentation reconciles. Accounting policy selection and independent financial-statement review remain required.", sourceFingerprint);
     }
 
     private async Task<List<Ifrs18OperatingExpensePolicyRecord>> ReadPolicies(Guid companyId, CancellationToken ct)
