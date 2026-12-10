@@ -307,8 +307,8 @@ public sealed class Ifrs18OperatingExpensePresentationService
             x.EffectiveFrom.Date <= mappingFrom.Date &&
             (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= mappingTo.Date));
         var records = await ReadMappings(companyId, ct);
-        var applicable = records.Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= from.Date &&
-            (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= to.Date))
+        var applicable = records.Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= mappingFrom.Date &&
+            (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= mappingTo.Date))
             .GroupBy(x => x.AccountId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.EffectiveFrom).First());
         var start = ReportingDates.StartInclusive(from);
         var end = ReportingDates.EndExclusive(to);
