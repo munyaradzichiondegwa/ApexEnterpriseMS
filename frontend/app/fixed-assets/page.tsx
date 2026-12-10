@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function FixedAssetsPage() {
@@ -35,6 +36,7 @@ export default function FixedAssetsPage() {
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">Fixed Assets</h1>
       <p className="text-slate-500 mb-6">Asset register with straight-line and reducing-balance depreciation.</p>
+      <RelatedWorkflowLink href="/automation" label="Asset impairment" description="IAS 36 impairment assessments and approvals are part of fixed-asset accounting." />
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
       {msg && <div className="text-sm text-brand-700 bg-brand-50 border border-brand-200 rounded-lg px-3 py-2 mb-4">{msg}</div>}
 
