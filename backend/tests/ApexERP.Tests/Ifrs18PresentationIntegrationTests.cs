@@ -396,6 +396,12 @@ public sealed class Ifrs18PresentationIntegrationTests
         var afterTamperAttempt = await expensePresentation.GetComparativeDisclosureSnapshotAsync(companyId, snapshot.SnapshotHash);
         Assert.Equal(snapshot.SnapshotHash, afterTamperAttempt!.SnapshotHash);
 
+        var deleteAttempt = await ctx.CompanySettings.SingleAsync(x =>
+            x.CompanyId == companyId && x.Key.EndsWith(snapshot.SnapshotHash));
+        ctx.CompanySettings.Remove(deleteAttempt);
+        await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() => ctx.SaveChangesAsync());
+        ctx.Entry(deleteAttempt).State = Microsoft.EntityFrameworkCore.EntityState.Detached;
+
         // An ordinary setting cannot be converted into a protected snapshot row by changing its key.
         var ordinarySetting = new CompanySetting
         {
@@ -405,6 +411,10 @@ public sealed class Ifrs18PresentationIntegrationTests
         };
         ctx.CompanySettings.Add(ordinarySetting);
         await ctx.SaveChangesAsync();
+        ordinarySetting.Value = "ordinary setting remains mutable";
+        await ctx.SaveChangesAsync();
+        Assert.Equal("ordinary setting remains mutable",
+            (await ctx.CompanySettings.SingleAsync(x => x.Id == ordinarySetting.Id)).Value);
         ordinarySetting.Key = "reporting.ifrs18.expense-disclosure-snapshot.v1." + new string('b', 64);
         await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() => ctx.SaveChangesAsync());
         ctx.Entry(ordinarySetting).State = Microsoft.EntityFrameworkCore.EntityState.Detached;
