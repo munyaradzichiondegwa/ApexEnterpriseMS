@@ -119,6 +119,10 @@ namespace ApexERP.Tests
                 save!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
             Assert.Equal(Permissions.ReportsDisclosuresManage,
                 approve!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(typeof(bool?), typeof(SaveIfrs18BusinessActivityProfileRequest)
+                .GetProperty(nameof(SaveIfrs18BusinessActivityProfileRequest.InvestsInAssetsAsMainBusinessActivity))!.PropertyType);
+            Assert.Equal(typeof(bool?), typeof(SaveIfrs18BusinessActivityProfileRequest)
+                .GetProperty(nameof(SaveIfrs18BusinessActivityProfileRequest.ProvidesFinancingToCustomersAsMainBusinessActivity))!.PropertyType);
         }
     }
 
