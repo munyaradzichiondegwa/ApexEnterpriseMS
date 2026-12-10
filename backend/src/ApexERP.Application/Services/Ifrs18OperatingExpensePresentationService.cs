@@ -112,6 +112,12 @@ public sealed class Ifrs18OperatingExpensePresentationService
             }
 
             var records = await ReadMappings(companyId, token);
+            if (effectiveTo == null && allocations.Keys.Any(id =>
+                primary.Single(x => x.AccountId == id).EffectiveTo.HasValue))
+                throw new InvalidOperationException("An open-ended expense allocation requires an open-ended approved primary Operating classification.");
+            if (records.Any(x => x.Status is "Draft" or "Approved" && x.Basis != basis &&
+                DatesOverlap(effectiveFrom, effectiveTo, x.EffectiveFrom, x.EffectiveTo)))
+                throw new InvalidOperationException("A company cannot use different operating-expense presentation bases over overlapping effective periods.");
             foreach (var id in allocations.Keys)
                 if (records.Any(x => x.AccountId == id && x.Status is "Draft" or "Approved" &&
                     DatesOverlap(effectiveFrom, effectiveTo, x.EffectiveFrom, x.EffectiveTo)))
