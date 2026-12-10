@@ -375,7 +375,7 @@ public sealed class Ifrs18PresentationIntegrationTests
 
         // A qualifying cost capitalised to an asset is reclassified out of the operating-expense
         // account. The report must reflect the posted credit to expense, not treat the asset debit as expense.
-        await gl.PostAsync(companyId, new DateTime(2027, 10, 1), JournalSource.Manual,
+        var capitalisationJournal = await gl.PostAsync(companyId, new DateTime(2027, 10, 1), JournalSource.Manual,
             "Capitalise qualifying development expenditure", "IFRS18-CAPITALISED-COST-1",
             new[]
             {
@@ -388,6 +388,17 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Equal(10m, Assert.Single(afterCapitalisation.NatureDisclosures.Where(x =>
             x.Nature == Ifrs18ExpenseNatureCategories.EmployeeBenefits)).Amount);
         Assert.NotEqual(report.SourceFingerprint, afterCapitalisation.SourceFingerprint);
+
+        // A posted reversal must restore the expense balance without double-counting the
+        // original journal and reversal pair. Both entries remain in the immutable source trace.
+        await gl.ReverseAsync(companyId, capitalisationJournal.Id, new DateTime(2027, 11, 1),
+            "Reverse the capitalisation for the regression test.", userId: approver);
+        var afterReversal = await expensePresentation.GetPresentationAsync(companyId, from, to);
+        Assert.True(afterReversal.Reconciled);
+        Assert.Equal(50m, afterReversal.OperatingExpenseTotal);
+        Assert.Equal(20m, Assert.Single(afterReversal.NatureDisclosures.Where(x =>
+            x.Nature == Ifrs18ExpenseNatureCategories.EmployeeBenefits)).Amount);
+        Assert.NotEqual(afterCapitalisation.SourceFingerprint, afterReversal.SourceFingerprint);
     }
 
 }
