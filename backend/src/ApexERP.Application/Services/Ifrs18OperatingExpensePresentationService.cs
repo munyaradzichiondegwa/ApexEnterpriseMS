@@ -42,7 +42,9 @@ public sealed record Ifrs18NatureFunctionReconciliation(string Nature, string Pr
 public sealed record Ifrs18ExpenseComparativeLineAdjustment(string Line, decimal OriginallyReported, decimal Restated, decimal Movement);
 public sealed record Ifrs18ExpenseDisclosureSnapshot(
     Guid SnapshotId, Guid CompanyId, Guid CreatedBy, DateTime CreatedAtUtc,
-    Ifrs18ExpenseComparativeBridge ComparativeBridge, string SnapshotHash);
+    Ifrs18ExpenseComparativeBridge ComparativeBridge,
+    Ifrs18ProfitOrLossComparativeBridge ProfitOrLossComparativeBridge,
+    string SnapshotHash);
 public sealed record Ifrs18ExpenseComparativeBridge(
     Guid CompanyId, DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
     DateTime CurrentPeriodStart, DateTime CurrentPeriodEnd,
@@ -295,11 +297,16 @@ public sealed class Ifrs18OperatingExpensePresentationService
             throw new InvalidOperationException("A company and authenticated preparer are required to seal a disclosure snapshot.");
         var bridge = await GetComparativeBridgeAsync(companyId, comparativeFrom, comparativeTo,
             currentFrom, currentTo, ct);
+        var profitOrLossBridge = await _classification.GetComparativeBridgeAsync(
+            companyId, comparativeFrom, comparativeTo, currentFrom, currentTo, ct);
         if (!bridge.Complete || !bridge.OriginallyReported.Reconciled ||
-            !bridge.RestatedUnderCurrentPolicy.Reconciled)
-            throw new InvalidOperationException("An incomplete or unreconciled IFRS 18 comparative cannot be sealed as a disclosure snapshot.");
+            !bridge.RestatedUnderCurrentPolicy.Reconciled ||
+            !profitOrLossBridge.Complete ||
+            !profitOrLossBridge.OriginallyReported.Reconciled ||
+            !profitOrLossBridge.RestatedUnderCurrentPolicy.Reconciled)
+            throw new InvalidOperationException("An incomplete or unreconciled IFRS 18 comparative (operating-expense or profit-or-loss presentation) cannot be sealed as a disclosure snapshot.");
         var snapshot = new Ifrs18ExpenseDisclosureSnapshot(Guid.NewGuid(), companyId, actorId,
-            DateTime.UtcNow, bridge, string.Empty);
+            DateTime.UtcNow, bridge, profitOrLossBridge, string.Empty);
         var payload = SnapshotPayload(snapshot);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
         snapshot = snapshot with { SnapshotHash = hash };
@@ -371,7 +378,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
         JsonSerializer.Serialize(new
         {
             snapshot.SnapshotId, snapshot.CompanyId, snapshot.CreatedBy, snapshot.CreatedAtUtc,
-            snapshot.ComparativeBridge
+            snapshot.ComparativeBridge, snapshot.ProfitOrLossComparativeBridge
         }, JsonOptions);
 
     private async Task<Ifrs18OperatingExpensePresentation> GetPresentationCoreAsync(
