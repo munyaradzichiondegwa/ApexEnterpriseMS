@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
-import Link from "next/link";
+import { CashBankReconciliationWorkspace } from "@/app/reconciliation/page";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function CashBankPage() {
+  const [tab, setTab] = useState<"accounts" | "reconciliation">("accounts");
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<any[]>([]);
@@ -34,11 +35,12 @@ export default function CashBankPage() {
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">Cash & Bank</h1>
       <p className="text-slate-500 mb-6">Bank accounts, statement import, and reconciliation matching.</p>
-      <section className="card mb-6">
-        <h2 className="font-semibold mb-1">Bank reconciliation &amp; cash controls</h2>
-        <p className="text-sm text-slate-600 mb-3">Bank certification, unmatched cash items, petty-cash controls and cash forecasting are cash-management workflows, not separate finance modules.</p>
-        <Link href="/reconciliation" className="btn-secondary inline-flex">Open reconciliation workspace</Link>
-      </section>
+      <div className="flex flex-wrap gap-2 mb-6">
+        <button className={tab === "accounts" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("accounts")}>Bank Accounts &amp; Transactions</button>
+        <button className={tab === "reconciliation" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("reconciliation")}>Reconciliation &amp; Cash Controls</button>
+      </div>
+      {tab === "reconciliation" && <CashBankReconciliationWorkspace />}
+      {tab === "accounts" && (
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -83,6 +85,7 @@ export default function CashBankPage() {
           <button className="btn-primary w-full">Add Bank Account</button>
         </form>
       </div>
+      )}
     </AppShell>
   );
 }
