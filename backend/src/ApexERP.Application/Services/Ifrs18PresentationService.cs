@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
@@ -44,6 +46,15 @@ public sealed record Ifrs18BusinessActivityProfileRecord(
     DateTime? ApprovedAt);
 
 public sealed record Ifrs18PresentationLine(string Category, decimal Amount);
+public sealed record Ifrs18ProfitOrLossComparativeLineAdjustment(
+    string Category, decimal OriginallyReported, decimal Restated, decimal Movement);
+public sealed record Ifrs18ProfitOrLossComparativeBridge(
+    Guid CompanyId, DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
+    DateTime CurrentPeriodStart, DateTime CurrentPeriodEnd,
+    Ifrs18ProfitOrLossPresentation OriginallyReported,
+    Ifrs18ProfitOrLossPresentation RestatedUnderCurrentPolicy,
+    IReadOnlyList<Ifrs18ProfitOrLossComparativeLineAdjustment> CategoryAdjustments,
+    string SourceFingerprint, DateTime GeneratedAtUtc, bool Complete, string Status);
 public sealed record Ifrs18ProfitOrLossPresentation(
     Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency,
     IReadOnlyList<Ifrs18PresentationLine> Categories,
@@ -57,7 +68,8 @@ public sealed record Ifrs18ProfitOrLossPresentation(
     IReadOnlyList<Ifrs18AccountMapping> UnmappedAccounts,
     bool MappingComplete, string Status,
     Ifrs18BusinessActivityProfileRecord? BusinessActivityProfile,
-    string BusinessActivityProfileStatus);
+    string BusinessActivityProfileStatus,
+    string SourceFingerprint);
 
 /// <summary>
 /// Company-scoped, effective-dated IFRS 18 account classification register. Classification
@@ -241,18 +253,55 @@ public sealed class Ifrs18PresentationService
         }, ct);
     }
 
-    public async Task<Ifrs18ProfitOrLossPresentation> GetPresentationAsync(
-        Guid companyId, DateTime from, DateTime to, CancellationToken ct = default)
+    public Task<Ifrs18ProfitOrLossPresentation> GetPresentationAsync(
+        Guid companyId, DateTime from, DateTime to, CancellationToken ct = default) =>
+        GetPresentationCoreAsync(companyId, from, to, from, to, ct);
+
+    public async Task<Ifrs18ProfitOrLossComparativeBridge> GetComparativeBridgeAsync(
+        Guid companyId, DateTime comparativeFrom, DateTime comparativeTo,
+        DateTime currentFrom, DateTime currentTo, CancellationToken ct = default)
+    {
+        var original = await GetPresentationAsync(companyId, comparativeFrom, comparativeTo, ct);
+        var restated = await GetPresentationCoreAsync(companyId, comparativeFrom, comparativeTo,
+            currentFrom, currentTo, ct);
+        var originalCategories = original.Categories.ToDictionary(x => x.Category, x => x.Amount, StringComparer.Ordinal);
+        var restatedCategories = restated.Categories.ToDictionary(x => x.Category, x => x.Amount, StringComparer.Ordinal);
+        var adjustments = Ifrs18PresentationCategories.All.OrderBy(x => x, StringComparer.Ordinal)
+            .Select(category => new Ifrs18ProfitOrLossComparativeLineAdjustment(category,
+                originalCategories.GetValueOrDefault(category), restatedCategories.GetValueOrDefault(category),
+                restatedCategories.GetValueOrDefault(category) - originalCategories.GetValueOrDefault(category)))
+            .ToArray();
+        var payload = JsonSerializer.Serialize(new
+        {
+            CompanyId = companyId, comparativeFrom = comparativeFrom.Date, comparativeTo = comparativeTo.Date,
+            currentFrom = currentFrom.Date, currentTo = currentTo.Date,
+            OriginalSourceFingerprint = original.SourceFingerprint,
+            RestatedSourceFingerprint = restated.SourceFingerprint
+        }, JsonOptions);
+        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        var complete = original.MappingComplete && restated.MappingComplete;
+        return new Ifrs18ProfitOrLossComparativeBridge(companyId, comparativeFrom.Date, comparativeTo.Date,
+            currentFrom.Date, currentTo.Date, original, restated, adjustments, fingerprint, DateTime.UtcNow,
+            complete,
+            complete
+                ? "Comparative profit-or-loss amounts have been recalculated from the same posted GL population using the current period's approved category mappings and business-activity assessment."
+                : "Comparative reclassification is incomplete: approved category mappings must cover every income and expense account in both the original and current policy periods.");
+    }
+
+    private async Task<Ifrs18ProfitOrLossPresentation> GetPresentationCoreAsync(
+        Guid companyId, DateTime from, DateTime to, DateTime mappingFrom, DateTime mappingTo,
+        CancellationToken ct)
     {
         if (companyId == Guid.Empty || from == default || to == default || to.Date < from.Date ||
-            (to.Date - from.Date).TotalDays > 3660)
+            (to.Date - from.Date).TotalDays > 3660 || mappingFrom == default || mappingTo == default ||
+            mappingTo.Date < mappingFrom.Date || (mappingTo.Date - mappingFrom.Date).TotalDays > 3660)
             throw new InvalidOperationException("A valid reporting period of no more than ten years is required.");
         var company = await _db.Companies.AsNoTracking().FirstOrDefaultAsync(x => x.Id == companyId, ct)
             ?? throw new InvalidOperationException("Company not found in the selected tenant context.");
         var accounts = await GetProfitAndLossAccounts(companyId, ct);
         var records = await ReadMappings(companyId, ct);
         var applicable = records.Where(x => x.Status == "Approved" &&
-            x.EffectiveFrom.Date <= from.Date && (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= to.Date))
+            x.EffectiveFrom.Date <= mappingFrom.Date && (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= mappingTo.Date))
             .GroupBy(x => x.AccountId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.EffectiveFrom).First());
         var start = ReportingDates.StartInclusive(from);
         var end = ReportingDates.EndExclusive(to);
@@ -264,6 +313,17 @@ public sealed class Ifrs18PresentationService
             .GroupBy(l => l.GlAccountId)
             .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
             .ToListAsync(ct);
+        var sourceRows = await _db.JournalLines.AsNoTracking()
+            .Where(l => ids.Contains(l.GlAccountId) && l.JournalEntry!.CompanyId == companyId &&
+                (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
+                l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < end)
+            .OrderBy(l => l.JournalEntry!.EntryDate).ThenBy(l => l.JournalEntryId).ThenBy(l => l.Id)
+            .Select(l => new
+            {
+                LineId = l.Id, l.JournalEntryId, l.GlAccountId, EntryDate = l.JournalEntry!.EntryDate,
+                EntryNo = l.JournalEntry.EntryNo, l.JournalEntry.Source, l.JournalEntry.Status,
+                l.JournalEntry.Reference, l.BaseDebit, l.BaseCredit
+            }).ToListAsync(ct);
         var movementByAccount = movements.ToDictionary(x => x.AccountId, x => x);
         var categoryTotals = Ifrs18PresentationCategories.All.ToDictionary(x => x, _ => 0m);
         foreach (var account in accounts)
@@ -287,9 +347,18 @@ public sealed class Ifrs18PresentationService
         var profitOrLoss = continuing + discontinued;
         var complete = unmapped.Length == 0;
         var businessActivityProfile = (await ReadBusinessActivityProfiles(companyId, ct))
-            .Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= from.Date &&
-                (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= to.Date))
+            .Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= mappingFrom.Date &&
+                (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= mappingTo.Date))
             .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
+        var fingerprintPayload = JsonSerializer.Serialize(new
+        {
+            CompanyId = companyId, from = from.Date, to = to.Date,
+            mappingFrom = mappingFrom.Date, mappingTo = mappingTo.Date,
+            ApprovedMappings = applicable.Values.OrderBy(x => x.AccountId),
+            BusinessActivityProfile = businessActivityProfile,
+            PostedLedgerLines = sourceRows
+        }, JsonOptions);
+        var sourceFingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprintPayload))).ToLowerInvariant();
         return new Ifrs18ProfitOrLossPresentation(companyId, from.Date, to.Date, company.FunctionalCurrency,
             categoryTotals.OrderBy(x => x.Key).Select(x => new Ifrs18PresentationLine(x.Key, x.Value)).ToArray(),
             operating, beforeFinancingAndTax, beforeTax, continuing, discontinued, profitOrLoss,
@@ -299,7 +368,8 @@ public sealed class Ifrs18PresentationService
             businessActivityProfile,
             businessActivityProfile == null
                 ? "No independently approved main-business-activity profile covers the entire reporting period; entity-specific IFRS 18 classification judgement must be documented."
-                : "An independently approved main-business-activity profile covers the entire reporting period; it is contextual evidence and does not automatically classify accounts.");
+                : "An independently approved main-business-activity profile covers the entire reporting period; it is contextual evidence and does not automatically classify accounts.",
+            sourceFingerprint);
     }
 
     private async Task<List<Ifrs18BusinessActivityProfileRecord>> ReadBusinessActivityProfiles(
