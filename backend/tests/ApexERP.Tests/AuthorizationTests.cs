@@ -115,7 +115,9 @@ namespace ApexERP.Tests
                 ("SaveIfrs18OperatingExpenseMappings", Permissions.ReportsDisclosuresManage),
                 ("ApproveIfrs18OperatingExpenseMapping", Permissions.ReportsDisclosuresManage),
                 ("GetIfrs18OperatingExpensePresentation", Permissions.ReportsFinancialRead),
-                ("GetIfrs18OperatingExpenseComparativeBridge", Permissions.ReportsFinancialRead)
+                ("GetIfrs18OperatingExpenseComparativeBridge", Permissions.ReportsFinancialRead),
+                ("CreateIfrs18OperatingExpenseDisclosureSnapshot", Permissions.ReportsDisclosuresManage),
+                ("GetIfrs18OperatingExpenseDisclosureSnapshot", Permissions.ReportsFinancialRead)
             };
             foreach (var (actionName, expected) in checks)
             {
@@ -175,6 +177,8 @@ namespace ApexERP.Tests
         [Theory]
         [InlineData("ExportFullStatementPackXlsx")]
         [InlineData("ExportFullStatementPackPdf")]
+        [InlineData("ExportComparativeStatementPackXlsx")]
+        [InlineData("ExportComparativeStatementPackPdf")]
         public void Statement_pack_exports_require_the_dedicated_export_permission(string actionName)
         {
             var method = typeof(ReportingController).GetMethod(actionName);
