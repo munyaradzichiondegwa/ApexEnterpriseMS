@@ -26,6 +26,8 @@ Read-only catalog queries against the production Neon branch reported:
 - 50 repository migration IDs are not recorded in the production migration history.
 - 132 public base tables, including `__EFMigrationsHistory`.
 - 0 public tables with RLS enabled; 0 with FORCE ROW LEVEL SECURITY.
+- 0 public RLS policies.
+- 6 non-internal public triggers, 5 public routines, and 0 public views.
 - 4 Customer Organisations.
 - 4 Companies with non-null TenantId; 0 Companies without TenantId.
 
