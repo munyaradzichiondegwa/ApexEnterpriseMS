@@ -3,6 +3,8 @@ using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using Xunit;
@@ -40,7 +42,7 @@ namespace ApexERP.Tests
             ConnectionString = new NpgsqlConnectionStringBuilder(serverConnection) { Database = name }.ConnectionString;
         }
 
-        public static async Task<TestDb> CreateAsync()
+        public static async Task<TestDb> CreateAsync(string? targetMigration = null)
         {
             var server = Environment.GetEnvironmentVariable(PostgresFactAttribute.EnvironmentVariable)!;
             var name = "apex_it_" + Guid.NewGuid().ToString("N");
@@ -50,7 +52,7 @@ namespace ApexERP.Tests
             try
             {
                 await using var ctx = db.NewContext(null);
-                await ctx.Database.MigrateAsync();  // the real migrations, exactly as production applies them
+                await ctx.Database.GetService<IMigrator>().MigrateAsync(targetMigration);  // apply the real migration chain or stop at a requested baseline
                 return db;
             }
             catch
@@ -127,6 +129,43 @@ namespace ApexERP.Tests
         {
             await using var ctx = db.NewContext(company);
             return await Gl(ctx).PostAsync(company, date, JournalSource.Manual, "test", null, lines);
+        }
+
+        [PostgresFact]
+        public async Task Payroll_currency_migration_fails_closed_when_existing_payroll_rows_are_present()
+        {
+            await using var db = await TestDb.CreateAsync(
+                "20261127210000_AddWorkflowApprovalAmountAndFundCentre");
+
+            var payrollId = Guid.NewGuid();
+            var companyId = Guid.NewGuid();
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."PayrollRuns"
+                    ("Id", "PeriodMonth", "PeriodYear", "Status", "CreatedAt", "CompanyId")
+                VALUES
+                    ('{payrollId}', 1, 2026, 0, NOW(), '{companyId}');
+                """);
+
+            await using (var ctx = db.NewContext(null))
+            {
+                var exception = await Assert.ThrowsAsync<PostgresException>(
+                    () => ctx.Database.MigrateAsync());
+                Assert.Equal("P0001", exception.SqlState);
+                Assert.Contains("PayrollRuns contains existing rows", exception.MessageText);
+            }
+
+            await using var connection = new NpgsqlConnection(db.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT COUNT(*)
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'PayrollRuns'
+                  AND column_name = 'Currency';
+                """;
+            var columnCount = Convert.ToInt64(await command.ExecuteScalarAsync());
+            Assert.Equal(0L, columnCount);
         }
 
         // ---- Customer organisation isolation: a tenant can see its companies, never another customer's -------------------------------
@@ -505,6 +544,49 @@ namespace ApexERP.Tests
 
             await using (var everything = db.NewContext(null))
                 Assert.Equal(4, await everything.GlAccounts.IgnoreQueryFilters().CountAsync());   // only an explicit opt-in sees all tenants
+        }
+
+        [PostgresFact]
+        public async Task Journal_lines_are_scoped_through_their_required_journal_entry()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyA = Guid.NewGuid();
+            var companyB = Guid.NewGuid();
+            var (cashA, revenueA) = await SeedAccountsAsync(db, companyA);
+            var (cashB, revenueB) = await SeedAccountsAsync(db, companyB);
+
+            var entryA = await PostAsync(db, companyA, Oct15, Dr(cashA, 25m), Cr(revenueA, 25m));
+            var entryB = await PostAsync(db, companyB, Oct15, Dr(cashB, 40m), Cr(revenueB, 40m));
+
+            await using (var noCompany = db.NewContext(null))
+            {
+                Assert.Empty(await noCompany.JournalLines.ToListAsync());
+                Assert.Empty(await noCompany.JournalEntries.Include(x => x.Lines).ToListAsync());
+            }
+
+            await using (var asA = db.NewContext(companyA))
+            {
+                var lines = await asA.JournalLines.Include(x => x.JournalEntry).ToListAsync();
+                Assert.Equal(2, lines.Count);
+                Assert.All(lines, line => Assert.Equal(companyA, line.JournalEntry!.CompanyId));
+                var entries = await asA.JournalEntries.Include(x => x.Lines).ToListAsync();
+                Assert.Single(entries);
+                Assert.Equal(entryA.Id, entries[0].Id);
+                Assert.Equal(2, entries[0].Lines.Count);
+                Assert.DoesNotContain(lines, line => line.JournalEntryId == entryB.Id);
+            }
+
+            await using (var asB = db.NewContext(companyB))
+            {
+                var lines = await asB.JournalLines.Include(x => x.JournalEntry).ToListAsync();
+                Assert.Equal(2, lines.Count);
+                Assert.All(lines, line => Assert.Equal(companyB, line.JournalEntry!.CompanyId));
+                var entries = await asB.JournalEntries.Include(x => x.Lines).ToListAsync();
+                Assert.Single(entries);
+                Assert.Equal(entryB.Id, entries[0].Id);
+                Assert.Equal(2, entries[0].Lines.Count);
+                Assert.DoesNotContain(lines, line => line.JournalEntryId == entryA.Id);
+            }
         }
 
         // ---- audit finding 5: concurrency-safe numbering ---------------------------------------------------------------
