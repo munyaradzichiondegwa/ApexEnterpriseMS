@@ -118,10 +118,10 @@ export default function Ifrs18OperatingExpensesPage() {
   useEffect(() => { void loadAll(); }, []);
 
   function updateAllocation(accountId: string, patch: Partial<Allocation>) {
-    setAllocations(current => ({
-      ...current,
-      [accountId]: { natureCategory: "Other", functionLine: "", ...current[accountId], ...patch }
-    }));
+    setAllocations(current => {
+      const existing = current[accountId] ?? { natureCategory: "Other" as Nature, functionLine: "" };
+      return { ...current, [accountId]: { ...existing, ...patch } };
+    });
   }
 
   async function saveDrafts(event: FormEvent) {
@@ -208,7 +208,7 @@ export default function Ifrs18OperatingExpensesPage() {
             <input className="input w-full mt-1" type="date" value={effectiveTo} onChange={e => setEffectiveTo(e.target.value)} />
           </label>
           <div className="flex items-end">
-            <button className="btn-secondary w-full" onClick={() => void loadReport()} disabled={loading || !effectiveFrom || (effectiveTo && effectiveTo < effectiveFrom)}>
+            <button className="btn-secondary w-full" onClick={() => void loadReport()} disabled={loading || !effectiveFrom || (effectiveTo !== "" && effectiveTo < effectiveFrom)}>
               Preview period
             </button>
           </div>
