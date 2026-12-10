@@ -104,7 +104,6 @@ namespace ApexERP.Tests
                 presentation!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
         }
         [Fact]
-        [Fact]
         public void Ifrs18_operating_expense_policy_and_allocation_routes_separate_read_from_governed_changes()
         {
             var checks = new[]
@@ -126,6 +125,7 @@ namespace ApexERP.Tests
             Assert.False(PermissionEvaluator.Has("[\\"reports.financial.read\\"]", Permissions.ReportsDisclosuresManage));
         }
 
+        [Fact]
         public void Ifrs18_business_activity_read_is_separate_from_preparation_and_approval()
         {
             var read = typeof(ReportingController).GetMethod("GetIfrs18BusinessActivityProfiles");
