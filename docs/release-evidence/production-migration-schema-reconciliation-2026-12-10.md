@@ -102,6 +102,22 @@ The following exact catalog checks were run after the initial sample:
 The zero-row findings are aggregate counts only. They support safe rehearsal of the specified default/backfill operations on an isolated clone; they do not grant authority to write to production or to mark migration IDs as applied.
 
 
+
+### IPSAS 24 budget foundation rehearsal
+
+On the isolated production-clone rehearsal branch, the source effects for `20261128020000_AddPublicSectorBudgetAllocations` and `20261128030000_AddIpsas24BudgetComparison` were rehearsed in dependency order.
+
+Created and catalog-verified:
+
+- `PublicSectorBudgetAllocations`, including CostCentre, FundCentre and GL Account foreign keys, amount check, dimension-specific partial unique indexes, and supporting indexes.
+- `PublicSectorBudgetVersions`, including period and positive version-sequence checks and company/year/kind/version uniqueness.
+- `PublicSectorBudgetReconciliations`, including the non-zero statement reconciliation check and unique description key.
+- `PublicSectorBudgetVersionLines`, including budget-version cascade, FundCentre/GL Account/CostCentre restrictive FKs, non-negative amount check, unique line number and supporting indexes.
+
+All 16 DDL statements completed on the rehearsal branch. Catalog inspection confirmed the expected constraints and indexes for all four tables. Rollback-only behavioural checks confirmed that invalid budget periods, zero allocation amounts and negative budget-line amounts are rejected. Post-test aggregate counts for all four tables remained zero.
+
+This proves the foundation DDL and selected constraints work against the production clone; it does not prove full application-level IPSAS workflows or tenant isolation. The budget execution actuals, expected cash-source register, submissions, reconciliation, attestation and reversal-link migrations remain separate dependent steps. In particular, the reversal-link migration must wait for the external cashbook transaction table.
+
 ### Additional isolated rehearsal: Zimbabwe DSWT withholding register
 
 On `apexerp-migration-parity-rehearsal-20261210` only, the `20261128280000_AddZimbabweDswtWithholdingRegister` schema effect was rehearsed from its migration source:
