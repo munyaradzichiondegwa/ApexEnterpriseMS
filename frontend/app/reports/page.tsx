@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/lib/auth";
 import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import { downloadCsv } from "@/lib/exports";
@@ -25,6 +26,7 @@ const TABS: { key: Tab; label: string }[] = [
 ];
 
 export default function ReportsPage() {
+  const { can } = useAuth();
   const [tab, setTab] = useState<Tab>("bs");
   const [trialBalance, setTrialBalance] = useState<any>(null);
   const [incomeStatement, setIncomeStatement] = useState<any>(null);
@@ -572,7 +574,7 @@ export default function ReportsPage() {
                 ))}</tbody>
               </table>
               {!comparative.ifrs18OperatingExpenseComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">This reclassification is incomplete and must not be treated as a final comparative disclosure.</p>}
-              {comparative.ifrs18OperatingExpenseComparativeBridge.complete && (
+              {comparative.ifrs18OperatingExpenseComparativeBridge.complete && can("reports.disclosures.manage") && (
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <button className="btn-primary" onClick={() => void sealIfrs18ComparativeSnapshot()} disabled={loading || !!ifrs18Snapshot}>
                     {ifrs18Snapshot ? "Disclosure snapshot sealed" : "Seal immutable disclosure snapshot"}
