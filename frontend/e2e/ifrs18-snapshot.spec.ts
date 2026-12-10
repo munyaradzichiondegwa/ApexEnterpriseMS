@@ -108,7 +108,7 @@ test("seals, lists, reopens and exports the same IFRS 18 comparative snapshot", 
     "reports.financial.read", "reports.disclosures.manage", "reports.export",
   ]);
   await page.goto("/reports");
-  await page.getByRole("button", { name: /Comparative Pack/ }).click();
+  await page.getByRole("button", { name: "Comparative Pack", exact: true }).click();
 
   await expect(page.getByRole("heading", { name: "Comparative financial statement summary" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
