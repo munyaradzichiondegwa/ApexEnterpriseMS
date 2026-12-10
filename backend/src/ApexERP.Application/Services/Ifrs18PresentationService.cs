@@ -56,7 +56,8 @@ public sealed record Ifrs18ProfitOrLossPresentation(
     int TotalProfitAndLossAccounts, int MappedProfitAndLossAccounts,
     IReadOnlyList<Ifrs18AccountMapping> UnmappedAccounts,
     bool MappingComplete, string Status,
-    Ifrs18BusinessActivityProfileRecord? BusinessActivityProfile);
+    Ifrs18BusinessActivityProfileRecord? BusinessActivityProfile,
+    string BusinessActivityProfileStatus);
 
 /// <summary>
 /// Company-scoped, effective-dated IFRS 18 account classification register. Classification
@@ -285,16 +286,20 @@ public sealed class Ifrs18PresentationService
         var discontinued = Sum(Ifrs18PresentationCategories.DiscontinuedOperations);
         var profitOrLoss = continuing + discontinued;
         var complete = unmapped.Length == 0;
+        var businessActivityProfile = (await ReadBusinessActivityProfiles(companyId, ct))
+            .Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= from.Date &&
+                (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= to.Date))
+            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
         return new Ifrs18ProfitOrLossPresentation(companyId, from.Date, to.Date, company.FunctionalCurrency,
             categoryTotals.OrderBy(x => x.Key).Select(x => new Ifrs18PresentationLine(x.Key, x.Value)).ToArray(),
             operating, beforeFinancingAndTax, beforeTax, continuing, discontinued, profitOrLoss,
             accounts.Count, accounts.Count - unmapped.Length, unmapped, complete,
             complete ? "Approved mappings cover the reporting period; accounting-policy and framework validation still required"
                 : "Incomplete; approved classifications must cover the entire reporting period for every income and expense account",
-            (await ReadBusinessActivityProfiles(companyId, ct))
-                .Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= from.Date &&
-                    (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= to.Date))
-                .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault());
+            businessActivityProfile,
+            businessActivityProfile == null
+                ? "No independently approved main-business-activity profile covers the entire reporting period; entity-specific IFRS 18 classification judgement must be documented."
+                : "An independently approved main-business-activity profile covers the entire reporting period; it is contextual evidence and does not automatically classify accounts.");
     }
 
     private async Task<List<Ifrs18BusinessActivityProfileRecord>> ReadBusinessActivityProfiles(
