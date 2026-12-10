@@ -3,13 +3,13 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
-import Link from "next/link";
+import { PayablesControlsWorkspace } from "@/app/payables-controls/page";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function ApPage() {
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
-  const [tab, setTab] = useState<"invoices" | "suppliers">("invoices");
+  const [tab, setTab] = useState<"invoices" | "suppliers" | "controls">("invoices");
   const [error, setError] = useState<string | null>(null);
   const [newSupplier, setNewSupplier] = useState({ code: "", name: "", email: "", currency: "USD", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
 
@@ -33,14 +33,10 @@ export default function ApPage() {
       <h1 className="text-2xl font-bold mb-1">Accounts Payable</h1>
       <p className="text-slate-500 mb-6">Suppliers, purchase invoices with VAT input and WHT, and payments.</p>
       <RelatedWorkflowLink href="/automation" label="Accruals & prepayments" description="Supplier-related accruals and prepaid expenses are accounting schedules that feed the General Ledger and Accounts Payable." />
-      <section className="card mb-6">
-        <h2 className="font-semibold mb-1">Payables controls &amp; supplier assurance</h2>
-        <p className="text-sm text-slate-600 mb-3">Payment authorisation, supplier bank-change verification, three-way matching, supplier-statement reconciliation and withholding schedules are part of the Accounts Payable control cycle.</p>
-        <Link href="/payables-controls" className="btn-secondary inline-flex">Open Payables controls</Link>
-      </section>
+
 
       <div className="flex gap-2 mb-6">
-        {(["invoices", "suppliers"] as const).map((t) => (
+        {(["invoices", "suppliers", "controls"] as const).map((t) => (
           <button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
@@ -92,6 +88,8 @@ export default function ApPage() {
           </form>
         </div>
       )}
+      {tab === "controls" && <PayablesControlsWorkspace />}
+
     </AppShell>
   );
 }
