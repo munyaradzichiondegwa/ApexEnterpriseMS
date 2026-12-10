@@ -101,6 +101,20 @@ The following exact catalog checks were run after the initial sample:
 
 The zero-row findings are aggregate counts only. They support safe rehearsal of the specified default/backfill operations on an isolated clone; they do not grant authority to write to production or to mark migration IDs as applied.
 
+
+### Additional isolated rehearsal: Zimbabwe DSWT withholding register
+
+On `apexerp-migration-parity-rehearsal-20261210` only, the `20261128280000_AddZimbabweDswtWithholdingRegister` schema effect was rehearsed from its migration source:
+
+- Created `ZimbabweDswtWithholdingRecords` with the source migration's full column set and types.
+- Verified the primary key, both check constraints, unique company/payment-reference index, and company/tax-period/status index.
+- Executed rollback-only behavioural checks: a zero withholding rate was rejected by the amount constraint; a duplicate company/payment reference was rejected by the unique index.
+- Confirmed the test rows were absent after rollback.
+
+The migration itself has no FK to `ApPayments`; `ApPaymentId` is nullable and remains a reference identifier rather than a database-enforced relationship in this migration. Do not silently add an FK during reconciliation; that would be a separate schema change requiring model and domain review.
+
+The rehearsal branch still contains no production migration-history insertions. DSWT is classified as a source-schema effect absent in production and safe to rehearse structurally; its production application remains gated by the full dependency and tenant-policy review.
+
 ### Isolated production-clone rehearsal
 
 A fresh Neon child branch was created from the production branch at the current audit point:
