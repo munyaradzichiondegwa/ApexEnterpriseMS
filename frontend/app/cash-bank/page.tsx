@@ -2,10 +2,14 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/lib/auth";
+import { canView } from "@/lib/permissions";
 import { CashBankReconciliationWorkspace } from "@/components/CashBankReconciliationWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function CashBankPage() {
+  const { user } = useAuth();
+  const canAccessControls = canView("/reconciliation", user?.permissions);
   const [tab, setTab] = useState<"accounts" | "reconciliation">("accounts");
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -37,9 +41,9 @@ export default function CashBankPage() {
       <p className="text-slate-500 mb-6">Bank accounts, statement import, and reconciliation matching.</p>
       <div className="flex flex-wrap gap-2 mb-6">
         <button className={tab === "accounts" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("accounts")}>Bank Accounts &amp; Transactions</button>
-        <button className={tab === "reconciliation" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("reconciliation")}>Reconciliation &amp; Cash Controls</button>
+        {canAccessControls && <button className={tab === "reconciliation" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("reconciliation")}>Reconciliation &amp; Cash Controls</button>}
       </div>
-      {tab === "reconciliation" && <CashBankReconciliationWorkspace />}
+      {tab === "reconciliation" && canAccessControls && <CashBankReconciliationWorkspace />}
       {tab === "accounts" && (
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
