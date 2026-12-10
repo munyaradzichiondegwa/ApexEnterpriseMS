@@ -144,7 +144,9 @@
         "IX_Users_CompanyId_Email",
         "IX_Users_RoleId",
         "IX_WorkflowApprovals_WorkflowRequestId"
-      ]
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20260709065443"
     },
     {
       "migrationId": "20261024120000_AuditHardeningPhase1And2",
@@ -168,7 +170,9 @@
         "CK_JournalLines_Amounts",
         "JournalLines",
         "CK_JournalLines_ExchangeRate"
-      ]
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261024120000"
     },
     {
       "migrationId": "20261105120000_AppendOnlyDatabaseGuards",
@@ -178,7 +182,9 @@
       "operations": {
         "Sql": 1
       },
-      "referencedIdentifiers": []
+      "referencedIdentifiers": [],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261105120000"
     },
     {
       "migrationId": "20261124084104_ControlsAndAutomation",
@@ -284,7 +290,9 @@
         "IX_RevenueContracts_CompanyId_ContractNo",
         "IX_RevenueScheduleLines_PerformanceObligationId",
         "IX_StatutoryRates_CompanyId_Code_EffectiveFrom"
-      ]
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261124084104"
     },
     {
       "migrationId": "20261126165020_AddCustomerOrganisationTenantFoundation",
@@ -304,7 +312,9 @@
         "IX_Companies_TenantId",
         "IX_CustomerOrganisations_RegistrationNumber",
         "FK_Companies_CustomerOrganisations_TenantId"
-      ]
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261126165020"
     },
     {
       "migrationId": "20261127120000_AddEnterprisePlatformFoundation",
@@ -314,7 +324,9 @@
       "operations": {
         "Sql": 1
       },
-      "referencedIdentifiers": []
+      "referencedIdentifiers": [],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261127120000"
     },
     {
       "migrationId": "20261127130000_BackfillApprovedLegacyTenantProvisioning",
@@ -324,7 +336,9 @@
       "operations": {
         "Sql": 7
       },
-      "referencedIdentifiers": []
+      "referencedIdentifiers": [],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261127130000"
     },
     {
       "migrationId": "20261127140000_AddCommitmentRealisation",
@@ -339,7 +353,9 @@
         "RealisedAmount",
         "Commitments",
         "CK_Commitments_RealisedAmount"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127140000"
     },
     {
       "migrationId": "20261127170000_AddDepartmentActiveState",
@@ -352,7 +368,9 @@
       "referencedIdentifiers": [
         "IsActive",
         "Departments"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127170000"
     },
     {
       "migrationId": "20261127190000_AddMonetaryAccountClassification",
@@ -365,7 +383,9 @@
       "referencedIdentifiers": [
         "IsMonetary",
         "GlAccounts"
-      ]
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261127190000"
     },
     {
       "migrationId": "20261127200000_TenantScopeWorkflowApprovals",
@@ -384,7 +404,9 @@
         "WorkflowApprovals",
         "IX_WorkflowApprovals_CompanyId",
         "FK_WorkflowApprovals_Companies_CompanyId"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127200000"
     },
     {
       "migrationId": "20261127210000_AddWorkflowApprovalAmountAndFundCentre",
@@ -402,7 +424,9 @@
         "FundCentreId",
         "IX_WorkflowRequests_FundCentreId",
         "FK_WorkflowRequests_FundCentres_FundCentreId"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127210000"
     },
     {
       "migrationId": "20261127220000_AddPayrollRunCurrency",
@@ -416,7 +440,9 @@
       "referencedIdentifiers": [
         "Currency",
         "PayrollRuns"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127220000"
     },
     {
       "migrationId": "20261127230000_AddTaxCodeEffectiveEndDate",
@@ -429,7 +455,9 @@
       "referencedIdentifiers": [
         "EffectiveTo",
         "TaxCodes"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127230000"
     },
     {
       "migrationId": "20261127250000_AddVendorEligibilityControls",
@@ -445,7 +473,9 @@
         "BlacklistedReason",
         "TaxClearanceValidTo",
         "RegistrationValidTo"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127250000"
     },
     {
       "migrationId": "20261127260000_RequirePayrollRunCurrency",
@@ -458,7 +488,9 @@
       "referencedIdentifiers": [
         "Currency",
         "PayrollRuns"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127260000"
     },
     {
       "migrationId": "20261128000000_AddExchangeRateProvenance",
@@ -472,7 +504,9 @@
         "RateSource",
         "ExchangeRates",
         "SourceReference"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128000000"
     },
     {
       "migrationId": "20261128010000_AddLifecycleDispatchAttempts",
@@ -485,7 +519,9 @@
       "referencedIdentifiers": [
         "DispatchAttempts",
         "TenantLifecycleJobs"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128010000"
     },
     {
       "migrationId": "20261128020000_AddPublicSectorBudgetAllocations",
@@ -506,7 +542,9 @@
         "IX_PublicSectorBudgetAllocations_CostCentreId",
         "IX_PublicSectorBudgetAllocations_FundCentreId",
         "IX_PublicSectorBudgetAllocations_GlAccountId"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128020000"
     },
     {
       "migrationId": "20261128030000_AddIpsas24BudgetComparison",
@@ -521,7 +559,9 @@
         "PublicSectorBudgetVersions",
         "PublicSectorBudgetReconciliations",
         "PublicSectorBudgetVersionLines"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128030000"
     },
     {
       "migrationId": "20261128040000_AddIpsas24BudgetExecutionActuals",
@@ -535,7 +575,9 @@
       },
       "referencedIdentifiers": [
         "PublicSectorBudgetExecutionActuals"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128040000"
     },
     {
       "migrationId": "20261128060000_AddIpsas24SettlementSources",
@@ -552,7 +594,9 @@
         "ArInvoices",
         "IX_ArInvoices_FundCentreId",
         "FK_ArInvoices_FundCentres_FundCentreId"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128060000"
     },
     {
       "migrationId": "20261128070000_AddIpsas24CashPeriodAttestations",
@@ -566,7 +610,9 @@
       },
       "referencedIdentifiers": [
         "PublicSectorCashPeriodAttestations"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128070000"
     },
     {
       "migrationId": "20261128080000_AllowIpsas24SourceSplitAllocations",
@@ -581,7 +627,9 @@
         "UX_PublicSectorBudgetExecutionActual_Source",
         "PublicSectorBudgetExecutionActuals",
         "UX_PublicSectorBudgetExecutionActual_SourceAllocation"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128080000"
     },
     {
       "migrationId": "20261128090000_AddIpsas24ExpectedCashSources",
@@ -595,7 +643,9 @@
       },
       "referencedIdentifiers": [
         "PublicSectorExpectedCashSources"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128090000"
     },
     {
       "migrationId": "20261128100000_AddIpsas24CashSourceSubmissions",
@@ -609,7 +659,9 @@
       },
       "referencedIdentifiers": [
         "PublicSectorCashSourceSubmissions"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128100000"
     },
     {
       "migrationId": "20261128120000_AddIpsas24RecordReconciliation",
@@ -631,7 +683,9 @@
         "RecordLevelReviewedAt",
         "RecordLevelReviewNote",
         "PublicSectorCashSourceReconciliationLines"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128120000"
     },
     {
       "migrationId": "20261128120000_PersistArApTaxPostingAccounts",
@@ -647,7 +701,9 @@
         "VatInputAccountId",
         "ApInvoices",
         "WhtPayableAccountId"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128120000"
     },
     {
       "migrationId": "20261128130000_AddIpsas24SourceRegisterAttestation",
@@ -661,7 +717,9 @@
       },
       "referencedIdentifiers": [
         "PublicSectorExpectedCashSourceRegisterAttestations"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128130000"
     },
     {
       "migrationId": "20261128140000_AddIpsas24VarianceExplanations",
@@ -675,7 +733,9 @@
       },
       "referencedIdentifiers": [
         "PublicSectorBudgetVarianceExplanations"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128140000"
     },
     {
       "migrationId": "20261128150000_AllowIpsas24SourceSubmissionRevisions",
@@ -696,7 +756,9 @@
         "UX_PublicSectorCashSourceSubmission_Revision",
         "UX_CashSourceReconciliationLine_Actual",
         "PublicSectorCashSourceReconciliationLines"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128150000"
     },
     {
       "migrationId": "20261128160000_AddIpsas24RevenueExpenseReconciliation",
@@ -713,7 +775,9 @@
         "PublicSectorBudgetReconciliations",
         "ExpenseAmount",
         "CK_PublicSectorBudgetRecon_NonZero"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128160000"
     },
     {
       "migrationId": "20261128170000_AddIpsas24BudgetAmendmentNature",
@@ -728,7 +792,9 @@
         "AmendmentNature",
         "PublicSectorBudgetVersions",
         "CK_PublicSectorBudgetVersion_AmendmentNature"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128170000"
     },
     {
       "migrationId": "20261128180000_AddIpsas24ReconciliationActualIndex",
@@ -741,7 +807,9 @@
       "referencedIdentifiers": [
         "IX_PublicSectorCashSourceReconciliationLines_BudgetExecutionActualId",
         "PublicSectorCashSourceReconciliationLines"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128180000"
     },
     {
       "migrationId": "20261128190000_AddIpsas24CertifiedActualReversals",
@@ -759,7 +827,9 @@
         "PublicSectorBudgetExecutionActuals",
         "UX_PublicSectorBudgetExecutionActual_SourceAllocation",
         "UX_PublicSectorBudgetExecutionActual_OneReversal"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128190000"
     },
     {
       "migrationId": "20261128200000_AddIpsas24DisclosureReferences",
@@ -777,7 +847,9 @@
         "PublicSectorBudgetVarianceExplanations",
         "IsNoDifferenceAttestation",
         "PublicSectorBudgetReconciliations"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128200000"
     },
     {
       "migrationId": "20261128210000_FixIpsas24NoDifferenceAttestationConstraint",
@@ -791,7 +863,9 @@
       "referencedIdentifiers": [
         "CK_PublicSectorBudgetRecon_NonZero",
         "PublicSectorBudgetReconciliations"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128210000"
     },
     {
       "migrationId": "20261128220000_AddIpsas24CashFxProvenance",
@@ -817,7 +891,9 @@
         "ExchangeRates",
         "ApprovedAt",
         "CK_PublicSectorBudgetExecutionActual_SourceAmount"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128220000"
     },
     {
       "migrationId": "20261128230000_AddIpsas24InvoiceLineCostCentres",
@@ -837,7 +913,9 @@
         "IX_ApInvoiceLines_CostCentreId",
         "FK_ArInvoiceLines_CostCentres_CostCentreId",
         "FK_ApInvoiceLines_CostCentres_CostCentreId"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128230000"
     },
     {
       "migrationId": "20261128240000_AddIpsas24TaxAllocationControls",
@@ -864,7 +942,9 @@
         "IX_PublicSectorTaxBudgetPolicies_Effective",
         "IX_SettlementComponentAllocations_Allocation",
         "IX_SettlementComponentAllocations_TaxComponentId"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128240000"
     },
     {
       "migrationId": "20261128250000_ScopeBudgetReconciliations",
@@ -888,7 +968,9 @@
         "UX_PublicSectorBudgetRecon_Description",
         "UX_PublicSectorBudgetRecon_SourceScope",
         "CK_PublicSectorBudgetRecon_StatementPeriod"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128250000"
     },
     {
       "migrationId": "20261128260000_AddIpsas24ModifiedCashRecognition",
@@ -903,7 +985,9 @@
         "ModifiedCashRecognitionPolicies",
         "ModifiedCashRecognitionMappings",
         "ModifiedCashRecognitionLedgerEvents"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128260000"
     },
     {
       "migrationId": "20261128270000_AddIpsas24BankStatementImports",
@@ -917,7 +1001,9 @@
       "referencedIdentifiers": [
         "BankStatementImportBatches",
         "BankStatementImportedTransactions"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128270000"
     },
     {
       "migrationId": "20261128280000_AddZimbabweDswtWithholdingRegister",
@@ -932,7 +1018,9 @@
         "ZimbabweDswtWithholdingRecords",
         "IX_ZimbabweDswtWithholdingRecords_CompanyId_PaymentReference",
         "IX_ZimbabweDswtWithholdingRecords_CompanyId_TaxPeriodYear_TaxPeriodMonth_Status"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128280000"
     },
     {
       "migrationId": "20261128290000_AddDswtApPaymentReconciliation",
@@ -945,7 +1033,9 @@
       "referencedIdentifiers": [
         "IX_ZimbabweDswtWithholdingRecords_CompanyId_ApPaymentId",
         "ZimbabweDswtWithholdingRecords"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128290000"
     },
     {
       "migrationId": "20261128300000_AddDswtBankStatementReconciliation",
@@ -961,7 +1051,9 @@
         "ZimbabweDswtWithholdingRecords",
         "BankReconciledAt",
         "IX_ZimbabweDswtWithholdingRecords_CompanyId_BankStatementTransactionId"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128300000"
     },
     {
       "migrationId": "20261128310000_AddApPaymentBankReference",
@@ -974,7 +1066,9 @@
       "referencedIdentifiers": [
         "BankReference",
         "ApPayments"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128310000"
     },
     {
       "migrationId": "20261128320000_AddZimbabweTaxpayerTin",
@@ -987,7 +1081,9 @@
       "referencedIdentifiers": [
         "ZimbabweTaxpayerTin",
         "Companies"
-      ]
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261128320000"
     },
     {
       "migrationId": "20261128330000_AddIpsas24ExternalCashbookImports",
@@ -1002,7 +1098,9 @@
       "referencedIdentifiers": [
         "ExternalCashbookImportBatches",
         "ExternalCashbookImportedTransactions"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128330000"
     },
     {
       "migrationId": "20261128330000_AddZimbabweDswtFilingWorkflow",
@@ -1018,7 +1116,9 @@
         "IX_ZimbabweDswtFilings_CompanyId_TaxYear_TaxPeriod_ReturnVersion",
         "IX_ZimbabweDswtFilings_CompanyId_IdempotencyKey",
         "IX_ZimbabweDswtFilings_CompanyId_SubmissionReference"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128330000"
     },
     {
       "migrationId": "20261128340000_AddZimbabweElectronicCommerceTaxWorkflow",
@@ -1042,7 +1142,9 @@
         "UX_EcotFiling_Idempotency",
         "UX_EcotFiling_SubmissionReference",
         "IX_EcotFiling_Operator"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128340000"
     },
     {
       "migrationId": "20261128340000_GovernExternalCashbookSourceRegistration",
@@ -1077,7 +1179,9 @@
         "IX_ExternalCashbookImportBatches_ExpectedCashSourceId",
         "IX_ExternalCashbookBatch_ExpectedCashSource",
         "FK_ExternalCashbookBatch_ExpectedCashSource"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128340000"
     },
     {
       "migrationId": "20261128350000_AddBankStatementProviderAuthenticationMetadata",
@@ -1094,7 +1198,9 @@
         "BankStatementImportBatches",
         "ProviderVerifiedSha256",
         "CK_BankStatementBatch_Authentication"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128350000"
     },
     {
       "migrationId": "20261128350000_AddIpsas24CashbookTransferPairs",
@@ -1115,7 +1221,9 @@
         "IX_ExternalCashbookTransferPair_WorkflowRequestId",
         "IX_ExternalCashbookTransferPairs_FromTransactionId",
         "IX_ExternalCashbookTransferPairs_ToTransactionId"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128350000"
     },
     {
       "migrationId": "20261128350000_AlignEcotRevenueStatusIndex",
@@ -1128,7 +1236,9 @@
       "referencedIdentifiers": [
         "IX_EcotRevenue_OperatorPeriodStatus",
         "ZimbabweElectronicCommerceRevenueRecords"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128350000"
     },
     {
       "migrationId": "20261128360000_AddPublicSectorGoodsReceiptAcceptance",
@@ -1143,7 +1253,9 @@
         "PublicSectorGoodsReceiptAcceptances",
         "UX_PublicSectorGoodsReceiptAcceptance_Line",
         "IX_PublicSectorGoodsReceiptAcceptances_GoodsReceiptLineId"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128360000"
     },
     {
       "migrationId": "20261202110000_LinkIpsas24CashbookReversals",
@@ -1161,7 +1273,9 @@
         "PublicSectorBudgetExecutionActuals",
         "FK_PublicSectorBudgetExecutionActual_ReversalCashbookSource",
         "UX_PublicSectorBudgetExecutionActual_ReversalSource"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261202110000"
     },
     {
       "migrationId": "20261202170000_ProcurementLifecycleEvents",
@@ -1179,7 +1293,9 @@
         "UX_ProcurementLifecycleEvent_TenderSequence",
         "UX_ProcurementLifecycleEvent_Idempotency",
         "IX_ProcurementLifecycleEvents_TenderNoticeId"
-      ]
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261202170000"
     },
     {
       "migrationId": "20261202190000_AddPurchaseOrderCurrency",
@@ -1193,7 +1309,9 @@
       "referencedIdentifiers": [
         "Currency",
         "PurchaseOrders"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261202190000"
     },
     {
       "migrationId": "20261202210000_AddCommitmentLedgerEntries",
@@ -1207,7 +1325,9 @@
       },
       "referencedIdentifiers": [
         "CommitmentLedgerEntries"
-      ]
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261202210000"
     },
     {
       "migrationId": "20261210110000_ProtectIfrs18ExpenseDisclosureSnapshots",
@@ -1217,7 +1337,9 @@
       "operations": {
         "Sql": 1
       },
-      "referencedIdentifiers": []
+      "referencedIdentifiers": [],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261210110000"
     }
   ]
 }
