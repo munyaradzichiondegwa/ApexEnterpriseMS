@@ -554,6 +554,12 @@ namespace ApexERP.API.Controllers
             var savedSnapshot = string.IsNullOrWhiteSpace(snapshotHash) ? null :
                 await _ifrs18ExpensePresentation.GetComparativeDisclosureSnapshotAsync(CompanyId, snapshotHash, ct);
             if (!string.IsNullOrWhiteSpace(snapshotHash) && savedSnapshot == null) return NotFound();
+            if (savedSnapshot != null &&
+                (savedSnapshot.ComparativeBridge.ComparativePeriodStart != compareFrom.Date ||
+                 savedSnapshot.ComparativeBridge.ComparativePeriodEnd != compareTo.Date ||
+                 savedSnapshot.ComparativeBridge.CurrentPeriodStart != from.Date ||
+                 savedSnapshot.ComparativeBridge.CurrentPeriodEnd != to.Date))
+                return BadRequest(new { error = "The sealed IFRS 18 snapshot periods do not match the requested comparative export periods." });
             var bridge = savedSnapshot?.ComparativeBridge ?? await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
                 CompanyId, compareFrom, compareTo, from, to, ct);
             var sheets = new List<ReportingExportSheet>
@@ -601,6 +607,12 @@ namespace ApexERP.API.Controllers
             var savedSnapshot = string.IsNullOrWhiteSpace(snapshotHash) ? null :
                 await _ifrs18ExpensePresentation.GetComparativeDisclosureSnapshotAsync(CompanyId, snapshotHash, ct);
             if (!string.IsNullOrWhiteSpace(snapshotHash) && savedSnapshot == null) return NotFound();
+            if (savedSnapshot != null &&
+                (savedSnapshot.ComparativeBridge.ComparativePeriodStart != compareFrom.Date ||
+                 savedSnapshot.ComparativeBridge.ComparativePeriodEnd != compareTo.Date ||
+                 savedSnapshot.ComparativeBridge.CurrentPeriodStart != from.Date ||
+                 savedSnapshot.ComparativeBridge.CurrentPeriodEnd != to.Date))
+                return BadRequest(new { error = "The sealed IFRS 18 snapshot periods do not match the requested comparative export periods." });
             var bridge = savedSnapshot?.ComparativeBridge ?? await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
                 CompanyId, compareFrom, compareTo, from, to, ct);
             var sections = new (string Name, object Data)[]
