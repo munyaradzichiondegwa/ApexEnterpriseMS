@@ -4,14 +4,14 @@
 
 ## Implementation status on PR #61 — 10 December 2026
 
-A backend implementation increment now exists:
+The implementation now includes a governed company-level policy register and UI, effective-dated account allocations, and a comparative reclassification bridge:
 
-- Company-scoped, effective-dated expense-account allocation records with Nature, Function or Mixed basis, mandatory nature category, optional function line (required for Function basis), rationale and independent approval.
+- Company-scoped, effective-dated company policies and expense-account allocation records with Nature, Function or Mixed basis, documented rationale, mandatory nature category, optional function line (required for Function basis), and independent approval.
 - Draft creation is restricted to company expense accounts whose primary five-category IFRS 18 mapping is approved as Operating and covers the entire proposed period.
 - A reporting endpoint derives expense totals from posted/reversed GL lines for the selected company and period.
-- The response includes presentation lines, the nature-disclosure schedule, nature-to-presentation-line reconciliation rows, missing classifications and reconciliation differences.
+- The response includes presentation lines, the nature-disclosure schedule, nature-to-presentation-line reconciliation rows, missing classifications and reconciliation differences. An explicitly selected comparative bridge retains the originally reported comparative and recalculates the same posted comparative GL population under the independently approved policy and account allocations effective in the current period, with line movements and a SHA-256 source fingerprint.
 
-The result is included in full/comparative statement-pack responses and PDF/XLSX exports, with each selected period evaluated against its effective-dated account allocations. The following acceptance items remain open: a retrospective comparative reclassification bridge with retained original/revised presentation provenance, evidence-based exclusion of capitalised expenditure, immutable source-population/disclosure snapshots, browser-level workflow/role acceptance tests, broader negative/tenant/permission/export regression coverage, and independent accounting review. The endpoint is not a certified statement or note. The full release gate below remains in force.
+The result is included in full/comparative statement-pack responses and PDF/XLSX exports, with each selected period evaluated against its effective-dated account allocations. The comparative pack now includes both original and restated expense presentations and the per-line reclassification movement. Remaining acceptance items are evidence-based exclusion of capitalised expenditure, immutable persisted source-population/disclosure snapshots (the current SHA-256 fingerprint is not itself an immutable snapshot), browser-level workflow/role acceptance tests, broader negative/tenant/permission/export regression coverage, comparative PDF/XLSX export parity, and independent accounting review. The endpoint is not a certified statement or note. The full release gate below remains in force.
 
 ## Purpose
 
