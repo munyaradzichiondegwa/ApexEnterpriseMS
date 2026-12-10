@@ -221,6 +221,7 @@ export default function GlPage() {
       <h1 className="text-2xl font-bold mb-1">General Ledger</h1>
       <p className="text-slate-500 mb-6">Chart of accounts, journal entries, and postings. Every sub-ledger auto-posts here.</p>
       <RelatedWorkflowLink href="/automation" label="Accruals & prepayments" description="Accrual schedules, automatic reversals and prepaid expense amortisation are period-accounting workflows that post into the General Ledger." />
+      <RelatedWorkflowLink href="/reconciliation" label="Sub-ledger reconciliation" description="Compare AP, AR, Inventory, Fixed Assets, Payroll and Bank balances with their General Ledger control accounts; investigate and sign off differences." />
 
       <div className="flex gap-2 mb-6">
         <button className={tab === "accounts" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("accounts")}>Chart of Accounts</button>
