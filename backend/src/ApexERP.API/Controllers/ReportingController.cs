@@ -31,6 +31,9 @@ namespace ApexERP.API.Controllers
         string Basis, IReadOnlyDictionary<Guid, Ifrs18ExpenseAllocation> Allocations,
         DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
     public sealed record ApproveIfrs18OperatingExpenseMappingRequest(Guid MappingId);
+    public sealed record SaveIfrs18OperatingExpensePolicyRequest(
+        string Basis, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
+    public sealed record ApproveIfrs18OperatingExpensePolicyRequest(Guid PolicyId);
 
 
     public sealed record ApproveManagementPerformanceMeasureRequest(
@@ -139,6 +142,27 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             return Ok(await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct));
         }
+
+        /// <summary>Lists the separately governed company-level IFRS 18 operating-expense presentation policies.</summary>
+        [HttpGet("ifrs18/operating-expense-policies")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18OperatingExpensePolicies(CancellationToken ct) =>
+            Ok(await _ifrs18ExpensePresentation.GetPoliciesAsync(CompanyId, ct));
+
+        /// <summary>Creates a company-level operating-expense presentation policy draft.</summary>
+        [HttpPut("ifrs18/operating-expense-policies")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> SaveIfrs18OperatingExpensePolicy(
+            [FromBody] SaveIfrs18OperatingExpensePolicyRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18ExpensePresentation.CreatePolicyDraftAsync(CompanyId, UserId,
+                request.Basis, request.EffectiveFrom, request.EffectiveTo, request.Rationale, ct));
+
+        /// <summary>Independently approves the company-level operating-expense presentation policy.</summary>
+        [HttpPost("ifrs18/operating-expense-policies/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveIfrs18OperatingExpensePolicy(
+            [FromBody] ApproveIfrs18OperatingExpensePolicyRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18ExpensePresentation.ApprovePolicyDraftAsync(CompanyId, request.PolicyId, UserId, ct));
 
         /// <summary>Lists governed nature/function allocations for operating-expense accounts.</summary>
         [HttpGet("ifrs18/operating-expense-mappings")]
