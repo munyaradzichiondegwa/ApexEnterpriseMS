@@ -18,6 +18,7 @@ type PrimaryMapping = {
   effectiveTo: string | null;
 };
 type Allocation = { natureCategory: Nature; functionLine: string };
+type ExpensePolicy = { id: string; basis: Basis; effectiveFrom: string; effectiveTo: string | null; rationale: string; status: string; preparedBy: string; approvedBy: string | null; approvedAt: string | null };
 type ExpenseMapping = {
   id: string;
   accountId: string;
@@ -44,6 +45,8 @@ const NATURES: { value: Nature; label: string }[] = [
 export default function Ifrs18OperatingExpensesPage() {
   const [primary, setPrimary] = useState<PrimaryMapping[]>([]);
   const [mappings, setMappings] = useState<ExpenseMapping[]>([]);
+  const [policies, setPolicies] = useState<ExpensePolicy[]>([]);
+  const [policyRationale, setPolicyRationale] = useState("");
   const [allocations, setAllocations] = useState<Record<string, Allocation>>({});
   const [basis, setBasis] = useState<Basis>("Function");
   const [effectiveFrom, setEffectiveFrom] = useState("2027-01-01");
@@ -74,9 +77,9 @@ export default function Ifrs18OperatingExpensesPage() {
         api.get("/reports/ifrs18/operating-expense-mappings")
       ]);
       const primaryRows = primaryResult.data as PrimaryMapping[];
-      const expenseRows = mappingsResult.data as ExpenseMapping[];
+      const expenseRows = mappingsResult.data as ExpenseMapping[];\n      const policyRows = policiesResult.data as ExpensePolicy[];
       setPrimary(primaryRows);
-      setMappings(expenseRows);
+      setMappings(expenseRows);\n      setPolicies(policyRows);\n      const activePolicy = policyRows.find(x => x.status === "Approved" && x.effectiveFrom.slice(0, 10) <= effectiveFrom && (!x.effectiveTo || x.effectiveTo.slice(0, 10) >= (effectiveTo || effectiveFrom)));\n      if (activePolicy) setBasis(activePolicy.basis);
       const activeAllocations = expenseRows.filter(x =>
         (x.status === "Draft" || x.status === "Approved") &&
         x.effectiveFrom.slice(0, 10) <= (effectiveTo || "9999-12-31") &&
@@ -152,6 +155,30 @@ export default function Ifrs18OperatingExpensesPage() {
     }
   }
 
+  async function savePolicy(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true); setError(null); setNotice(null);
+    try {
+      await api.put("/reports/ifrs18/operating-expense-policies", {
+        basis, effectiveFrom, effectiveTo: effectiveTo || null, rationale: policyRationale
+      });
+      setNotice("Company presentation policy draft saved. It is not effective until independently approved.");
+      setPolicyRationale("");
+      await loadAll();
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setSaving(false); }
+  }
+
+  async function approvePolicy(policyId: string) {
+    setSaving(true); setError(null); setNotice(null);
+    try {
+      await api.post("/reports/ifrs18/operating-expense-policies/approve", { policyId });
+      setNotice("Company operating-expense presentation policy approved.");
+      await loadAll();
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setSaving(false); }
+  }
+
   async function approve(mappingId: string) {
     setSaving(true);
     setError(null);
@@ -215,6 +242,27 @@ export default function Ifrs18OperatingExpensesPage() {
         </div>
       </div>
 
+      <form className="card mb-5" onSubmit={savePolicy}>
+        <h2 className="font-semibold mb-2">Company-level presentation policy</h2>
+        <p className="text-sm text-slate-600 mb-3">The method is a separately governed, effective-dated company policy. Account allocations cannot be prepared or reported as complete until an independently approved policy covers the reporting period.</p>
+        <label className="block text-sm">Policy rationale
+          <textarea className="input w-full mt-1 min-h-20" value={policyRationale} onChange={e => setPolicyRationale(e.target.value)}
+            placeholder="Document why this presentation method provides the most useful structured summary for this entity." minLength={20} maxLength={2000} required />
+        </label>
+        <div className="flex justify-end mt-3">
+          <button className="btn-primary" type="submit" disabled={saving || policyRationale.trim().length < 20 || !effectiveFrom || (effectiveTo !== "" && effectiveTo < effectiveFrom)}>Save policy draft</button>
+        </div>
+        <div className="overflow-x-auto mt-4"><table className="table-base">
+          <thead><tr><th>Basis</th><th>Effective period</th><th>Rationale</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>{policies.map(policy => <tr key={policy.id}>
+            <td>{policy.basis}</td><td>{policy.effectiveFrom.slice(0, 10)} to {policy.effectiveTo?.slice(0, 10) ?? "open"}</td>
+            <td className="max-w-md">{policy.rationale}</td><td>{policy.status}</td>
+            <td>{policy.status === "Draft" ? <button type="button" className="btn-secondary" onClick={() => void approvePolicy(policy.id)} disabled={saving}>Approve</button> : policy.approvedBy ? "Approved" : "—"}</td>
+          </tr>)}
+          {policies.length === 0 && <tr><td colSpan={5} className="text-slate-500">No company-level operating-expense policy has been prepared.</td></tr>}</tbody>
+        </table></div>
+      </form>
+
       <form className="card mb-5" onSubmit={saveDrafts}>
         <div className="flex flex-wrap justify-between gap-3 mb-3">
           <div>
@@ -252,7 +300,7 @@ export default function Ifrs18OperatingExpensesPage() {
             placeholder="Explain why this method provides the most useful structured summary for the entity." required minLength={10} maxLength={2000} />
         </label>
         <div className="flex justify-end mt-3">
-          <button className="btn-primary" type="submit" disabled={saving || loading || eligible.length === 0 ||
+          <button className="btn-primary" type="submit" disabled={saving || loading || !policies.some(p => p.status === "Approved" && p.basis === basis && p.effectiveFrom.slice(0, 10) <= effectiveFrom && (!p.effectiveTo || p.effectiveTo.slice(0, 10) >= (effectiveTo || effectiveFrom))) || eligible.length === 0 ||
             (basis === "Function" && eligible.some(x => !allocations[x.accountId]?.functionLine?.trim())) ||
             rationale.trim().length < 10 || (effectiveTo !== "" && effectiveTo < effectiveFrom)}>
             {saving ? "Saving…" : "Save allocation drafts"}
