@@ -46,7 +46,6 @@ Record the exact commit, release candidate, test run and snapshot/report identif
 
 - Repository / PR: `munyaradzichiondegwa/ApexEnterpriseMS`, [PR #61](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/61)
 - Application code commit tested: `fa0e9d4df43e772cf0b4962547adc32ec154f1c0`
-- Review-documentation head: `7971fdd0e2ace67ad2beb65531dcb4b71cf34e76` (documentation-only commits after the tested application code)
 - Reporting entity / company: **Reviewer to identify and confirm**
 - Reporting period: **Reviewer to identify and confirm**
 - Comparative period: **Reviewer to identify and confirm**
