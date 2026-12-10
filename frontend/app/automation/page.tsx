@@ -3,7 +3,7 @@
 import { useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useAuth } from "@/lib/auth";
-import { hasAnyInModule } from "@/lib/permissions";
+import { hasAnyInModule, hasPermission } from "@/lib/permissions";
 import { AccountSelect, AssetSelect, CustomerSelect, ItemSelect } from "@/components/Pickers";
 import { Badge, DataTable, Loading, Notice, PageHeader, Panel, Section, SelectField, Tabs, TextField } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -40,10 +40,12 @@ export default function AutomationPage() {
 
 /** Approve/post buttons shared by the list tables. */
 function Steps({ base, row, reload, run }: { base: string; row: Row; reload: () => void; run: ReturnType<typeof useAction>["run"] }) {
+  const { user } = useAuth();
+  const canApprove = hasPermission(user?.permissions, "controls.approve");
   const step = (path: string, msg: string) => run(async () => { await api.post(`${base}/${row.id}/${path}`); await reload(); }, msg);
   return (
     <div className="flex gap-2">
-      {row.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => step("approve", "Approved.")}>Approve</button>}
+      {row.status === "Draft" && canApprove && <button className="btn-secondary text-xs" onClick={() => step("approve", "Approved.")}>Approve</button>}
       {row.status === "Approved" && <button className="btn-primary text-xs" onClick={() => step("post", "Posted to the ledger.")}>Post</button>}
     </div>
   );
