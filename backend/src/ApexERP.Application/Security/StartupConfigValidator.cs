@@ -98,6 +98,17 @@ namespace ApexERP.Application.Security
             {
                 problems.Add("ConnectionStrings:Default is not configured.");
             }
+            else if (config.ConnectionString.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase) ||
+                     config.ConnectionString.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase))
+            {
+                // Npgsql expects its keyword/value format. Do not pass a URI to the driver:
+                // NpgsqlConnectionStringBuilder can include the original value in its exception,
+                // which would disclose credentials in application logs.
+                problems.Add(
+                    "ConnectionStrings:Default uses a PostgreSQL URI. Configure the Npgsql keyword/value format " +
+                    "(Host=...;Port=5432;Database=...;Username=...;Password=...;SSL Mode=Require;). " +
+                    "Do not include the connection string itself in logs or support messages.");
+            }
             else if (!isDevelopment &&
                      config.ConnectionString.Contains(
                          "apexerp_dev_password",
