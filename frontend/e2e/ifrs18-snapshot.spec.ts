@@ -24,11 +24,13 @@ const statementPack = {
   current: {
     incomeStatement: { totalIncome: 100, totalExpense: 50, netProfit: 50, totalOci: 0, totalComprehensiveIncome: 50 },
     balanceSheet: { totalAssets: 100, totalLiabilities: 30, totalEquity: 70 },
+    statementOfChangesInEquity: { totalClosing: 70 },
     cashFlowStatement: { netCashFromOperating: 10, netCashFromInvesting: -2, netCashFromFinancing: 0, cashAtEnd: 20 },
   },
   comparative: {
     incomeStatement: { totalIncome: 90, totalExpense: 45, netProfit: 45, totalOci: 0, totalComprehensiveIncome: 45 },
     balanceSheet: { totalAssets: 90, totalLiabilities: 25, totalEquity: 65 },
+    statementOfChangesInEquity: { totalClosing: 65 },
     cashFlowStatement: { netCashFromOperating: 8, netCashFromInvesting: -1, netCashFromFinancing: 0, cashAtEnd: 18 },
   },
   ifrs18OperatingExpenseComparativeBridge: bridge,
