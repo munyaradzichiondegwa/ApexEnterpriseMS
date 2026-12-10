@@ -14,7 +14,7 @@ The navigation should minimise context switching without weakening authorisation
 |---|---|---|
 | Supplier payment runs, supplier bank-change verification, three-way matching, supplier-statement reconciliation, withholding schedules | Accounts Payable | Embedded as the **Controls** tab in Accounts Payable. The dedicated route remains as a compatibility/deep-link entry point. |
 | Credit limits and overrides, credit notes, expected credit loss, customer statements | Accounts Receivable | Embedded as the **Controls** tab in Accounts Receivable. The dedicated route remains as a compatibility/deep-link entry point. |
-| Bank reconciliation certification, petty cash and short-term cash forecast | Cash & Bank | Embedded in the **Reconciliation & Cash Controls** tab. The tab is displayed only where the user also has the relevant Controls permission. |
+| Bank reconciliation certification, petty cash and short-term cash forecast | Cash & Bank | Embedded in the **Reconciliation & Cash Controls** tab. The workspace is available to Cash & Bank users; independent certification and petty-cash approval actions still require their specific Controls permissions. |
 | AP/AR/Inventory/Fixed Assets/Payroll/Bank sub-ledger-to-GL reconciliation | General Ledger / Accounting Controls | Cross-module control, surfaced from General Ledger. It remains governed by Controls permissions and independent sign-off. |
 | Accruals and prepayments | General Ledger / period accounting, with supplier context from AP | Shared accounting process workspace is linked from GL and AP; it is not a top-level navigation module. |
 | IFRS 15 revenue contracts and recognition | Accounts Receivable | Shared process workspace is linked from AR. |
@@ -29,7 +29,8 @@ The navigation should minimise context switching without weakening authorisation
 - Narrowed the standalone reconciliation route to cross-module sub-ledger-to-GL reconciliation and surfaced it from General Ledger.
 - Renamed the shared automation screen to **Accounting process workspace** and added permission-aware entry links from its owning modules.
 - Preserved the existing API endpoints and server-side permission checks. Hiding a navigation entry or embedding a component does not grant API access.
-- The cash-control tab is hidden unless the user has the relevant Controls module permission.
+- Aligned bank-reconciliation preparation, petty-cash setup/voucher creation and cash-forecast read access with Cash & Bank permissions; bank certification and petty-cash approval/replenishment retain separate Controls permissions.
+- Aligned shared accrual/prepayment, revenue, impairment and inventory valuation endpoints with their owning GL, AR, Fixed Assets and Inventory module permissions. Independent approval remains under Controls.
 
 ## Important distinction: UI ownership versus control ownership
 
@@ -39,7 +40,7 @@ Similarly, cash reconciliation screens are grouped under Cash & Bank for usabili
 
 ## Remaining review items
 
-1. Review the API permission matrix so module-level permissions are aligned to business ownership without weakening maker-checker, independent certification or segregation-of-duties requirements.
+1. Review the remaining API permission matrix and role templates to confirm module-level access is aligned to business ownership without weakening maker-checker, independent certification or segregation-of-duties requirements.
 2. Review all remaining navigation entries for other controls/workflows that should be embedded (for example period close, audit, exceptions, governance and approvals). These are not automatically removable: some are genuinely cross-module control-plane capabilities.
 3. Verify every embedded workflow against role-specific permissions, API 403 behaviour, mobile navigation, and route-level access.
 4. Run frontend type-check, tests and production build, plus backend permission/integration tests. Do not call the consolidation complete until those checks pass.
