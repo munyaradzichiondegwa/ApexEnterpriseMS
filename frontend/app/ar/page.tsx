@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
-import { ReceivablesControlsWorkspace } from "@/app/receivables-controls/page";
+import { ReceivablesControlsWorkspace } from "@/components/ReceivablesControlsWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function ArPage() {
