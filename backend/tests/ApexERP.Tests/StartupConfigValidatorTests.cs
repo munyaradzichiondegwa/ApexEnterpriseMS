@@ -109,6 +109,20 @@ namespace ApexERP.Tests
             Assert.Contains(problems, p => p.Contains("ConnectionStrings:Default"));
         }
 
+        [Theory]
+        [InlineData("postgresql://apex_app:example-password@db.example.test/neondb?sslmode=require")]
+        [InlineData("postgres://apex_app:example-password@db.example.test/neondb?sslmode=require")]
+        public void PostgreSql_uri_connection_strings_are_rejected_without_echoing_credentials(string connection)
+        {
+            var problems = StartupConfigValidator.Validate(
+                Config(connection: connection), isDevelopment: false);
+
+            var problem = Assert.Single(problems.Where(p => p.Contains("PostgreSQL URI")));
+            Assert.Contains("Npgsql keyword/value format", problem);
+            Assert.DoesNotContain("example-password", string.Join(" ", problems));
+            Assert.DoesNotContain(connection, string.Join(" ", problems));
+        }
+
         [Fact]
         public void The_development_database_password_is_refused_in_production_only()
         {
