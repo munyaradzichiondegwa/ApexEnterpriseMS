@@ -247,6 +247,7 @@ export default function ReportsPage() {
           currentFrom: range.from, currentTo: range.to
         })).data;
         setIfrs18Snapshot(sealed);
+        setComparative((previous: any) => previous ? { ...previous, ifrs18OperatingExpenseComparativeBridge: sealed.comparativeBridge } : previous);
         snapshotQuery = `&snapshotHash=${encodeURIComponent(sealed.snapshotHash)}`;
       }
       const endpoint = comparativeExport
@@ -278,6 +279,7 @@ export default function ReportsPage() {
         currentFrom: range.from, currentTo: range.to
       });
       setIfrs18Snapshot(response.data);
+      setComparative((previous: any) => previous ? { ...previous, ifrs18OperatingExpenseComparativeBridge: response.data.comparativeBridge } : previous);
     } catch (e) {
       setError(extractErrorMessage(e));
     } finally {
