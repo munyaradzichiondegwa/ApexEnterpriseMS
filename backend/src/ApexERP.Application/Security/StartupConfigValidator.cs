@@ -98,8 +98,8 @@ namespace ApexERP.Application.Security
             {
                 problems.Add("ConnectionStrings:Default is not configured.");
             }
-            else if (config.ConnectionString.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase) ||
-                     config.ConnectionString.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase))
+            else if (config.ConnectionString.TrimStart().StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase) ||
+                     config.ConnectionString.TrimStart().StartsWith("postgres://", StringComparison.OrdinalIgnoreCase))
             {
                 // Npgsql expects keyword/value syntax. Do not pass a URI to its parser:
                 // parser exceptions may include the original value, disclosing credentials in logs.
