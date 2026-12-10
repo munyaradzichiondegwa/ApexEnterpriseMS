@@ -20,7 +20,10 @@ public sealed class ProtectIfrs18ExpenseDisclosureSnapshots : Migration
                     RAISE EXCEPTION 'IFRS 18 disclosure snapshots are append-only and cannot be updated or deleted'
                         USING ERRCODE = '55000';
                 END IF;
-                RETURN OLD;
+                IF TG_OP = 'DELETE' THEN
+                    RETURN OLD;
+                END IF;
+                RETURN NEW;
             END;
             $snapshot$;
 
