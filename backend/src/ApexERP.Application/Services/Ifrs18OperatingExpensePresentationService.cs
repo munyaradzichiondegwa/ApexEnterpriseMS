@@ -37,6 +37,14 @@ public sealed record Ifrs18OperatingExpenseMappingRecord(
 public sealed record Ifrs18ExpensePresentationLine(string Line, decimal Amount);
 public sealed record Ifrs18NatureDisclosure(string Nature, decimal Amount);
 public sealed record Ifrs18NatureFunctionReconciliation(string Nature, string PresentationLine, decimal Amount);
+public sealed record Ifrs18ExpenseComparativeLineAdjustment(string Line, decimal OriginallyReported, decimal Restated, decimal Movement);
+public sealed record Ifrs18ExpenseComparativeBridge(
+    Guid CompanyId, DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
+    DateTime CurrentPeriodStart, DateTime CurrentPeriodEnd,
+    Ifrs18OperatingExpensePresentation OriginallyReported,
+    Ifrs18OperatingExpensePresentation RestatedUnderCurrentPolicy,
+    IReadOnlyList<Ifrs18ExpenseComparativeLineAdjustment> LineAdjustments,
+    string SourceFingerprint, DateTime GeneratedAtUtc, bool Complete, string Status);
 public sealed record Ifrs18OperatingExpensePresentation(
     Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency, string Basis,
     decimal OperatingExpenseTotal, IReadOnlyList<Ifrs18ExpensePresentationLine> PresentationLines,
@@ -235,22 +243,60 @@ public sealed class Ifrs18OperatingExpensePresentationService
         }, ct);
     }
 
-    public async Task<Ifrs18OperatingExpensePresentation> GetPresentationAsync(
-        Guid companyId, DateTime from, DateTime to, CancellationToken ct = default)
+    public Task<Ifrs18OperatingExpensePresentation> GetPresentationAsync(
+        Guid companyId, DateTime from, DateTime to, CancellationToken ct = default) =>
+        GetPresentationCoreAsync(companyId, from, to, from, to, ct);
+
+    public async Task<Ifrs18ExpenseComparativeBridge> GetComparativeBridgeAsync(
+        Guid companyId, DateTime comparativeFrom, DateTime comparativeTo,
+        DateTime currentFrom, DateTime currentTo, CancellationToken ct = default)
+    {
+        var original = await GetPresentationAsync(companyId, comparativeFrom, comparativeTo, ct);
+        var restated = await GetPresentationCoreAsync(companyId, comparativeFrom, comparativeTo,
+            currentFrom, currentTo, ct);
+        var originalLines = original.PresentationLines.ToDictionary(x => x.Line, x => x.Amount, StringComparer.Ordinal);
+        var restatedLines = restated.PresentationLines.ToDictionary(x => x.Line, x => x.Amount, StringComparer.Ordinal);
+        var adjustments = originalLines.Keys.Union(restatedLines.Keys, StringComparer.Ordinal)
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .Select(line => new Ifrs18ExpenseComparativeLineAdjustment(line,
+                originalLines.GetValueOrDefault(line), restatedLines.GetValueOrDefault(line),
+                restatedLines.GetValueOrDefault(line) - originalLines.GetValueOrDefault(line)))
+            .ToArray();
+        var fingerprintPayload = JsonSerializer.Serialize(new
+        {
+            CompanyId = companyId, comparativeFrom, comparativeTo, currentFrom, currentTo,
+            Original = original, Restated = restated
+        }, JsonOptions);
+        var fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(fingerprintPayload))).ToLowerInvariant();
+        var complete = original.MappingComplete && original.Reconciled &&
+            restated.MappingComplete && restated.Reconciled;
+        return new Ifrs18ExpenseComparativeBridge(companyId, comparativeFrom.Date, comparativeTo.Date,
+            currentFrom.Date, currentTo.Date, original, restated, adjustments, fingerprint,
+            DateTime.UtcNow, complete,
+            complete
+                ? "Comparative amounts have been recalculated from the same posted GL population using the independently approved policy and allocations effective in the current period. The original presentation is retained alongside the restated comparative."
+                : "Comparative reclassification is incomplete: both the originally reported period and the current-period policy/allocation set must be complete and reconciled.");
+    }
+
+    private async Task<Ifrs18OperatingExpensePresentation> GetPresentationCoreAsync(
+        Guid companyId, DateTime from, DateTime to, DateTime mappingFrom, DateTime mappingTo,
+        CancellationToken ct)
     {
         if (companyId == Guid.Empty || from == default || to == default || to.Date < from.Date ||
-            (to.Date - from.Date).TotalDays > 3660)
+            (to.Date - from.Date).TotalDays > 3660 || mappingFrom == default || mappingTo == default ||
+            mappingTo.Date < mappingFrom.Date || (mappingTo.Date - mappingFrom.Date).TotalDays > 3660)
             throw new InvalidOperationException("A valid reporting period of no more than ten years is required.");
         var company = await _db.Companies.AsNoTracking().FirstOrDefaultAsync(x => x.Id == companyId, ct)
             ?? throw new InvalidOperationException("Company not found in the selected tenant context.");
         var expenseAccounts = await _db.GlAccounts.AsNoTracking().Where(x =>
             x.CompanyId == companyId && x.Type == GlAccountType.Expense).ToListAsync(ct);
-        var primary = await _classification.GetMappingsAsync(companyId, from, ct);
+        var primary = await _classification.GetMappingsAsync(companyId, mappingFrom, ct);
         var primaryById = primary.ToDictionary(x => x.AccountId);
         bool HasPeriodClassification(GlAccount account) =>
             primaryById.TryGetValue(account.Id, out var m) && m.MappingStatus == "Approved" &&
-            m.EffectiveFrom.HasValue && m.EffectiveFrom.Value.Date <= from.Date &&
-            (!m.EffectiveTo.HasValue || m.EffectiveTo.Value.Date >= to.Date);
+            m.EffectiveFrom.HasValue && m.EffectiveFrom.Value.Date <= mappingFrom.Date &&
+            (!m.EffectiveTo.HasValue || m.EffectiveTo.Value.Date >= mappingTo.Date);
         var unclassifiedExpenses = expenseAccounts.Where(x => !HasPeriodClassification(x))
             .Select(x => $"{x.Code} — {x.Name} (missing approved primary IFRS 18 category)").ToList();
         var operatingAccounts = expenseAccounts.Where(x => HasPeriodClassification(x) &&
@@ -258,7 +304,8 @@ public sealed class Ifrs18OperatingExpensePresentationService
 
         var policies = await ReadPolicies(companyId, ct);
         var policy = policies.SingleOrDefault(x => x.Status == "Approved" &&
-            x.EffectiveFrom.Date <= from.Date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= to.Date));
+            x.EffectiveFrom.Date <= mappingFrom.Date &&
+            (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= mappingTo.Date));
         var records = await ReadMappings(companyId, ct);
         var applicable = records.Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= from.Date &&
             (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= to.Date))
