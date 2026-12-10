@@ -1122,7 +1122,9 @@
       "className": "AlignEcotRevenueStatusIndex",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128350000_AlignEcotRevenueStatusIndex.cs",
       "sourceSha": "8142579c5a5ba8d8a743c7bda35104c76930f479",
-      "operations": {},
+      "operations": {
+        "RenameIndex": 1
+      },
       "referencedIdentifiers": [
         "IX_EcotRevenue_OperatorPeriodStatus",
         "ZimbabweElectronicCommerceRevenueRecords"
