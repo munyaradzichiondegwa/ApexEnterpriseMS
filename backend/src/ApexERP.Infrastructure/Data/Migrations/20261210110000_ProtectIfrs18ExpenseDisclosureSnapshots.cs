@@ -16,10 +16,15 @@ public sealed class ProtectIfrs18ExpenseDisclosureSnapshots : Migration
             CREATE OR REPLACE FUNCTION fn_prevent_ifrs18_expense_snapshot_mutation()
             RETURNS trigger LANGUAGE plpgsql AS $snapshot$
             BEGIN
-                IF OLD."Key" LIKE 'reporting.ifrs18.expense-disclosure-snapshot.v1.%'
-                   OR (TG_OP = 'UPDATE' AND NEW."Key" LIKE 'reporting.ifrs18.expense-disclosure-snapshot.v1.%') THEN
+                IF OLD."Key" LIKE 'reporting.ifrs18.expense-disclosure-snapshot.v1.%' THEN
                     RAISE EXCEPTION 'IFRS 18 disclosure snapshots are append-only and cannot be updated or deleted'
                         USING ERRCODE = '23514';
+                END IF;
+                IF TG_OP = 'UPDATE' THEN
+                    IF NEW."Key" LIKE 'reporting.ifrs18.expense-disclosure-snapshot.v1.%' THEN
+                        RAISE EXCEPTION 'IFRS 18 disclosure snapshots are append-only and cannot be updated or deleted'
+                            USING ERRCODE = '23514';
+                    END IF;
                 END IF;
                 IF TG_OP = 'DELETE' THEN
                     RETURN OLD;
