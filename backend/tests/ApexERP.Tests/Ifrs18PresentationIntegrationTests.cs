@@ -350,9 +350,9 @@ public sealed class Ifrs18PresentationIntegrationTests
         var storedSnapshot = await ctx.CompanySettings.SingleAsync(x =>
             x.CompanyId == companyId && x.Key.EndsWith(snapshot.SnapshotHash));
         storedSnapshot.Value += " ";
-        await ctx.SaveChangesAsync();
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            expensePresentation.GetComparativeDisclosureSnapshotAsync(companyId, snapshot.SnapshotHash));
+        await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() => ctx.SaveChangesAsync());
+        var afterTamperAttempt = await expensePresentation.GetComparativeDisclosureSnapshotAsync(companyId, snapshot.SnapshotHash);
+        Assert.Equal(snapshot.SnapshotHash, afterTamperAttempt!.SnapshotHash);
 
         // A qualifying cost capitalised to an asset is reclassified out of the operating-expense
         // account. The report must reflect the posted credit to expense, not treat the asset debit as expense.
