@@ -104,6 +104,21 @@ The zero-row findings are aggregate counts only. They support safe rehearsal of 
 
 
 
+
+### IPSAS 24 execution-actuals rehearsal
+
+The `20261128040000_AddIpsas24BudgetExecutionActuals` effect was rehearsed after the budget-version and budget-version-line foundations were present on the clone.
+
+Verified:
+- All source migration columns and four restrictive foreign keys are present.
+- Amount and exchange-rate positivity checks are present.
+- Source uniqueness and four supporting indexes are present.
+- The immutable actual-evidence trigger and function are installed.
+- Rollback-only tests confirmed that non-draft insertion is rejected by the trigger and negative amounts are rejected by the check constraint.
+- No test rows remained after rollback.
+
+The subsequent `20261202110000_LinkIpsas24CashbookReversals` migration is intentionally not rehearsed yet: it adds a FK to `ExternalCashbookImportedTransactions`, which must first be created and verified by the external cashbook import migration. The execution-actuals foundation is therefore distinct from the later cashbook reversal linkage.
+
 ### IPSAS 24 expected-source register and submission rehearsal
 
 Following the budget-version foundation, the rehearsal branch also received the source effects for `20261128090000_AddIpsas24ExpectedCashSources` and `20261128100000_AddIpsas24CashSourceSubmissions`.
