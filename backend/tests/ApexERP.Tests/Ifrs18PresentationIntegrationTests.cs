@@ -235,6 +235,11 @@ public sealed class Ifrs18PresentationIntegrationTests
         var noPolicyReport = await expensePresentation.GetPresentationAsync(companyId, from, to);
         Assert.False(noPolicyReport.MappingComplete);
         Assert.Contains(noPolicyReport.UnmappedAccounts, x => x.Contains("company-level operating-expense presentation policy", StringComparison.OrdinalIgnoreCase));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            expensePresentation.CreateComparativeDisclosureSnapshotAsync(
+                companyId, preparer, from, to, new DateTime(2028, 1, 1), new DateTime(2028, 12, 31)));
+        Assert.Empty(await ctx.CompanySettings.Where(x =>
+            x.Key.StartsWith("reporting.ifrs18.expense-disclosure-snapshot.v1.")).ToListAsync());
         var policyDraft = await expensePresentation.CreatePolicyDraftAsync(companyId, preparer,
             Ifrs18ExpensePresentationBasis.Function, from, to,
             "The approved entity policy presents operating expenses by function and disaggregates specified nature categories.");
