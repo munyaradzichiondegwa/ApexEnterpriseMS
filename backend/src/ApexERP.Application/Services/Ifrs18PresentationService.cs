@@ -27,6 +27,22 @@ public sealed record Ifrs18PresentationMappingRecord(
     string Rationale, string Status, Guid PreparedBy, DateTime PreparedAt,
     Guid? ApprovedBy, DateTime? ApprovedAt);
 
+public sealed record Ifrs18BusinessActivityProfileRecord(
+    Guid Id,
+    bool InvestsInAssetsAsMainBusinessActivity,
+    bool ProvidesFinancingToCustomersAsMainBusinessActivity,
+    string InvestmentActivityRationale,
+    IReadOnlyList<string> InvestmentActivityEvidenceReferences,
+    string FinancingActivityRationale,
+    IReadOnlyList<string> FinancingActivityEvidenceReferences,
+    DateTime EffectiveFrom,
+    DateTime? EffectiveTo,
+    string Status,
+    Guid PreparedBy,
+    DateTime PreparedAt,
+    Guid? ApprovedBy,
+    DateTime? ApprovedAt);
+
 public sealed record Ifrs18PresentationLine(string Category, decimal Amount);
 public sealed record Ifrs18ProfitOrLossPresentation(
     Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency,
@@ -39,7 +55,8 @@ public sealed record Ifrs18ProfitOrLossPresentation(
     decimal ProfitOrLoss,
     int TotalProfitAndLossAccounts, int MappedProfitAndLossAccounts,
     IReadOnlyList<Ifrs18AccountMapping> UnmappedAccounts,
-    bool MappingComplete, string Status);
+    bool MappingComplete, string Status,
+    Ifrs18BusinessActivityProfileRecord? BusinessActivityProfile);
 
 /// <summary>
 /// Company-scoped, effective-dated IFRS 18 account classification register. Classification
@@ -50,12 +67,93 @@ public sealed class Ifrs18PresentationService
 {
     private const string SettingsKey = "reporting.ifrs18.presentation-account-mappings.v2";
     private const string LegacySettingsKey = "reporting.ifrs18.presentation-account-mappings.v1";
+    private const string BusinessActivitySettingsKey = "reporting.ifrs18.business-activities.v1";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ApexErpDbContext _db;
     private readonly AuditService _audit;
 
     public Ifrs18PresentationService(ApexErpDbContext db, AuditService audit)
     { _db = db; _audit = audit; }
+
+    /// <summary>
+    /// Returns the company's effective-dated IFRS 18 main-business-activity declarations.
+    /// Draft declarations are visible for governance but are never used in a statement.
+    /// </summary>
+    public async Task<IReadOnlyList<Ifrs18BusinessActivityProfileRecord>> GetBusinessActivityProfilesAsync(
+        Guid companyId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty) throw new InvalidOperationException("A company is required.");
+        return await ReadBusinessActivityProfiles(companyId, ct);
+    }
+
+    public async Task<Ifrs18BusinessActivityProfileRecord> CreateBusinessActivityDraftAsync(
+        Guid companyId, Guid actorId,
+        bool investsInAssetsAsMainBusinessActivity,
+        bool providesFinancingToCustomersAsMainBusinessActivity,
+        string investmentActivityRationale, IReadOnlyList<string>? investmentActivityEvidenceReferences,
+        string financingActivityRationale, IReadOnlyList<string>? financingActivityEvidenceReferences,
+        DateTime effectiveFrom, DateTime? effectiveTo, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || actorId == Guid.Empty)
+            throw new InvalidOperationException("A company and preparer are required.");
+        if (effectiveFrom == default || (effectiveTo.HasValue && effectiveTo.Value.Date < effectiveFrom.Date))
+            throw new InvalidOperationException("A valid effective-from date and optional effective-to date are required.");
+        ValidateBusinessActivityEvidence(investmentActivityRationale, investmentActivityEvidenceReferences,
+            investsInAssetsAsMainBusinessActivity, "investment");
+        ValidateBusinessActivityEvidence(financingActivityRationale, financingActivityEvidenceReferences,
+            providesFinancingToCustomersAsMainBusinessActivity, "customer financing");
+
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"ifrs18-business-activity:{companyId:N}", token);
+            if (!await _db.Companies.AnyAsync(x => x.Id == companyId, token))
+                throw new InvalidOperationException("Company not found in the selected tenant context.");
+            var records = await ReadBusinessActivityProfiles(companyId, token);
+            if (records.Any(x => x.Status is "Draft" or "Approved" &&
+                DatesOverlap(effectiveFrom, effectiveTo, x.EffectiveFrom, x.EffectiveTo)))
+                throw new InvalidOperationException("An existing IFRS 18 business-activity draft or approved profile overlaps the proposed effective period.");
+
+            var created = new Ifrs18BusinessActivityProfileRecord(
+                Guid.NewGuid(), investsInAssetsAsMainBusinessActivity, providesFinancingToCustomersAsMainBusinessActivity,
+                investmentActivityRationale.Trim(), NormalizeEvidence(investmentActivityEvidenceReferences),
+                financingActivityRationale.Trim(), NormalizeEvidence(financingActivityEvidenceReferences),
+                effectiveFrom.Date, effectiveTo?.Date, "Draft", actorId, DateTime.UtcNow, null, null);
+            records.Add(created);
+            await SaveBusinessActivityProfiles(companyId, actorId, records,
+                "Reporting.IFRS18.BusinessActivityProfile.DraftCreated",
+                new { created.Id, created.InvestsInAssetsAsMainBusinessActivity, created.ProvidesFinancingToCustomersAsMainBusinessActivity, created.EffectiveFrom, created.EffectiveTo });
+            return created;
+        }, ct);
+    }
+
+    public async Task<Ifrs18BusinessActivityProfileRecord> ApproveBusinessActivityDraftAsync(
+        Guid companyId, Guid profileId, Guid approverId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || profileId == Guid.Empty || approverId == Guid.Empty)
+            throw new InvalidOperationException("A company, profile and approver are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"ifrs18-business-activity:{companyId:N}", token);
+            var records = await ReadBusinessActivityProfiles(companyId, token);
+            var index = records.FindIndex(x => x.Id == profileId);
+            if (index < 0) throw new InvalidOperationException("IFRS 18 business-activity draft not found in the selected company.");
+            var draft = records[index];
+            if (draft.Status != "Draft")
+                throw new InvalidOperationException("Only a draft IFRS 18 business-activity profile can be approved.");
+            if (draft.PreparedBy == approverId)
+                throw new InvalidOperationException("The business-activity profile preparer cannot approve their own declaration.");
+            if (records.Any(x => x.Id != profileId && x.Status == "Approved" &&
+                DatesOverlap(draft.EffectiveFrom, draft.EffectiveTo, x.EffectiveFrom, x.EffectiveTo)))
+                throw new InvalidOperationException("The proposed approval overlaps another approved IFRS 18 business-activity profile.");
+
+            var approved = draft with { Status = "Approved", ApprovedBy = approverId, ApprovedAt = DateTime.UtcNow };
+            records[index] = approved;
+            await SaveBusinessActivityProfiles(companyId, approverId, records,
+                "Reporting.IFRS18.BusinessActivityProfile.Approved",
+                new { approved.Id, approved.InvestsInAssetsAsMainBusinessActivity, approved.ProvidesFinancingToCustomersAsMainBusinessActivity, approved.EffectiveFrom, approved.EffectiveTo });
+            return approved;
+        }, ct);
+    }
 
     public async Task<IReadOnlyList<Ifrs18AccountMapping>> GetMappingsAsync(
         Guid companyId, DateTime? asOf = null, CancellationToken ct = default)
@@ -192,8 +290,51 @@ public sealed class Ifrs18PresentationService
             operating, beforeFinancingAndTax, beforeTax, continuing, discontinued, profitOrLoss,
             accounts.Count, accounts.Count - unmapped.Length, unmapped, complete,
             complete ? "Approved mappings cover the reporting period; accounting-policy and framework validation still required"
-                : "Incomplete; approved classifications must cover the entire reporting period for every income and expense account");
+                : "Incomplete; approved classifications must cover the entire reporting period for every income and expense account",
+            (await ReadBusinessActivityProfiles(companyId, ct))
+                .Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= from.Date &&
+                    (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= to.Date))
+                .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault());
     }
+
+    private async Task<List<Ifrs18BusinessActivityProfileRecord>> ReadBusinessActivityProfiles(
+        Guid companyId, CancellationToken ct)
+    {
+        var setting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == BusinessActivitySettingsKey, ct);
+        if (setting == null) return new List<Ifrs18BusinessActivityProfileRecord>();
+        return JsonSerializer.Deserialize<List<Ifrs18BusinessActivityProfileRecord>>(setting.Value, JsonOptions)
+            ?? throw new InvalidOperationException("Stored IFRS 18 business-activity register is invalid.");
+    }
+
+    private async Task SaveBusinessActivityProfiles(Guid companyId, Guid actorId,
+        IReadOnlyList<Ifrs18BusinessActivityProfileRecord> records, string eventName, object details)
+    {
+        var setting = await _db.CompanySettings.FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == BusinessActivitySettingsKey);
+        var json = JsonSerializer.Serialize(records, JsonOptions);
+        if (setting == null)
+            _db.CompanySettings.Add(new CompanySetting { CompanyId = companyId, Key = BusinessActivitySettingsKey, Value = json });
+        else setting.Value = json;
+        _audit.Record(companyId, actorId, eventName, "Reporting", nameof(CompanySetting), Guid.Empty, null, details);
+        await _db.SaveChangesAsync();
+    }
+
+    private static void ValidateBusinessActivityEvidence(
+        string rationale, IReadOnlyList<string>? evidenceReferences, bool affirmative, string activityName)
+    {
+        if (string.IsNullOrWhiteSpace(rationale) || rationale.Trim().Length < 10 || rationale.Length > 2000)
+            throw new InvalidOperationException($"Provide a {activityName} business-activity rationale of 10 to 2,000 characters.");
+        var evidence = NormalizeEvidence(evidenceReferences);
+        if (affirmative && evidence.Count == 0)
+            throw new InvalidOperationException($"At least one evidence reference is required when declaring {activityName} as a main business activity.");
+        if (evidence.Count > 20 || evidence.Any(x => x.Length > 250))
+            throw new InvalidOperationException("Provide no more than 20 evidence references, each no longer than 250 characters.");
+    }
+
+    private static IReadOnlyList<string> NormalizeEvidence(IReadOnlyList<string>? references) =>
+        (references ?? Array.Empty<string>()).Where(x => !string.IsNullOrWhiteSpace(x))
+            .Select(x => x.Trim()).Distinct(StringComparer.Ordinal).ToArray();
 
     private async Task<List<GlAccount>> GetProfitAndLossAccounts(Guid companyId, CancellationToken ct) =>
         await _db.GlAccounts.AsNoTracking().Where(a => a.CompanyId == companyId &&
