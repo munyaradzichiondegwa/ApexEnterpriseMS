@@ -304,7 +304,10 @@ export default function ReportsPage() {
           <h1 className="text-2xl font-bold mb-1">Reporting & BI</h1>
           <p className="text-slate-500">Financial statements, management analysis and comparative reporting from posted ledger data and connected ERP modules.</p>
         </div>
-        <Link href="/reports/frameworks" className="btn-secondary">Manage Accounting Frameworks</Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/reports/ifrs18-expenses" className="btn-secondary">IFRS 18 Operating Expenses</Link>
+          <Link href="/reports/frameworks" className="btn-secondary">Manage Accounting Frameworks</Link>
+        </div>
       </div>
       {reportContext && (
         <div className="text-xs text-slate-500 mb-5">
