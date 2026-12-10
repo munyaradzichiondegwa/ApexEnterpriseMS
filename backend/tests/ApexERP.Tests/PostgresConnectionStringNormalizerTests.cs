@@ -9,7 +9,7 @@ public sealed class PostgresConnectionStringNormalizerTests
     [Fact]
     public void PostgreSql_uri_is_converted_to_npgsql_keyword_value_format_without_changing_credentials()
     {
-        const string uri = "postgresql://apex_app:p%40ss%3Bword@db.example.test:5432/apex?sslmode=require&application_name=ApexERP";
+        const string uri = "postgresql://apex_app:p%40ss%3Bword%3Atail@db.example.test:5432/apex?sslmode=require&application_name=ApexERP";
 
         var normalized = PostgresConnectionStringNormalizer.Normalize(uri, requireSsl: true);
         var builder = new NpgsqlConnectionStringBuilder(normalized);
@@ -18,7 +18,7 @@ public sealed class PostgresConnectionStringNormalizerTests
         Assert.Equal(5432, builder.Port);
         Assert.Equal("apex", builder.Database);
         Assert.Equal("apex_app", builder.Username);
-        Assert.Equal("p@ss;word", builder.Password);
+        Assert.Equal("p@ss;word:tail", builder.Password);
         Assert.Equal("Require", builder.SslMode.ToString());
         Assert.Equal("ApexERP", builder.ApplicationName);
         Assert.DoesNotContain("postgresql://", normalized, StringComparison.OrdinalIgnoreCase);
