@@ -46,18 +46,26 @@ public sealed record Ifrs18BusinessActivityProfileRecord(
     DateTime? ApprovedAt);
 
 public sealed record Ifrs18PresentationLine(string Category, decimal Amount);
+public sealed record Ifrs18AccountPresentationLine(
+    Guid AccountId, string AccountCode, string AccountName, string Category, decimal Amount);
 public sealed record Ifrs18ProfitOrLossComparativeLineAdjustment(
     string Category, decimal OriginallyReported, decimal Restated, decimal Movement);
+public sealed record Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
+    Guid AccountId, string AccountCode, string AccountName,
+    string? OriginallyReportedCategory, string? RestatedCategory,
+    decimal OriginallyReported, decimal Restated, decimal Movement);
 public sealed record Ifrs18ProfitOrLossComparativeBridge(
     Guid CompanyId, DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
     DateTime CurrentPeriodStart, DateTime CurrentPeriodEnd,
     Ifrs18ProfitOrLossPresentation OriginallyReported,
     Ifrs18ProfitOrLossPresentation RestatedUnderCurrentPolicy,
     IReadOnlyList<Ifrs18ProfitOrLossComparativeLineAdjustment> CategoryAdjustments,
+    IReadOnlyList<Ifrs18ProfitOrLossComparativeAccountLineAdjustment> AccountLineAdjustments,
     string SourceFingerprint, DateTime GeneratedAtUtc, bool Complete, string Status);
 public sealed record Ifrs18ProfitOrLossPresentation(
     Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency,
     IReadOnlyList<Ifrs18PresentationLine> Categories,
+    IReadOnlyList<Ifrs18AccountPresentationLine> AccountLines,
     decimal OperatingProfitOrLoss,
     decimal ProfitOrLossBeforeFinancingAndIncomeTaxes,
     decimal ProfitOrLossBeforeIncomeTaxes,
@@ -271,6 +279,23 @@ public sealed class Ifrs18PresentationService
                 originalCategories.GetValueOrDefault(category), restatedCategories.GetValueOrDefault(category),
                 restatedCategories.GetValueOrDefault(category) - originalCategories.GetValueOrDefault(category)))
             .ToArray();
+        var originalAccountLines = original.AccountLines.ToDictionary(x => x.AccountId);
+        var restatedAccountLines = restated.AccountLines.ToDictionary(x => x.AccountId);
+        var accountLineAdjustments = originalAccountLines.Keys.Union(restatedAccountLines.Keys)
+            .OrderBy(x => originalAccountLines.GetValueOrDefault(x)?.AccountCode ??
+                restatedAccountLines.GetValueOrDefault(x)?.AccountCode, StringComparer.Ordinal)
+            .Select(accountId =>
+            {
+                var originalLine = originalAccountLines.GetValueOrDefault(accountId);
+                var restatedLine = restatedAccountLines.GetValueOrDefault(accountId);
+                var originallyReported = originalLine?.Amount ?? 0m;
+                var restatedAmount = restatedLine?.Amount ?? 0m;
+                return new Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
+                    accountId, originalLine?.AccountCode ?? restatedLine!.AccountCode,
+                    originalLine?.AccountName ?? restatedLine!.AccountName,
+                    originalLine?.Category, restatedLine?.Category,
+                    originallyReported, restatedAmount, restatedAmount - originallyReported);
+            }).ToArray();
         var payload = JsonSerializer.Serialize(new
         {
             CompanyId = companyId, comparativeFrom = comparativeFrom.Date, comparativeTo = comparativeTo.Date,
@@ -281,7 +306,8 @@ public sealed class Ifrs18PresentationService
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
         var complete = original.MappingComplete && restated.MappingComplete;
         return new Ifrs18ProfitOrLossComparativeBridge(companyId, comparativeFrom.Date, comparativeTo.Date,
-            currentFrom.Date, currentTo.Date, original, restated, adjustments, fingerprint, DateTime.UtcNow,
+            currentFrom.Date, currentTo.Date, original, restated, adjustments, accountLineAdjustments,
+            fingerprint, DateTime.UtcNow,
             complete,
             complete
                 ? "Comparative profit-or-loss amounts have been recalculated from the same posted GL population using the current period's approved category mappings and business-activity assessment."
@@ -325,15 +351,19 @@ public sealed class Ifrs18PresentationService
                 l.JournalEntry.Reference, l.BaseDebit, l.BaseCredit
             }).ToListAsync(ct);
         var movementByAccount = movements.ToDictionary(x => x.AccountId, x => x);
+        var accountLines = accounts.Where(x => applicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
+            .Select(account =>
+            {
+                movementByAccount.TryGetValue(account.Id, out var movement);
+                var debit = movement?.Debit ?? 0m;
+                var credit = movement?.Credit ?? 0m;
+                var mapping = applicable[account.Id];
+                return new Ifrs18AccountPresentationLine(account.Id, account.Code, account.Name,
+                    mapping.Category, credit - debit);
+            }).ToArray();
         var categoryTotals = Ifrs18PresentationCategories.All.ToDictionary(x => x, _ => 0m);
-        foreach (var account in accounts)
-        {
-            if (!applicable.TryGetValue(account.Id, out var mapping)) continue;
-            movementByAccount.TryGetValue(account.Id, out var movement);
-            var debit = movement?.Debit ?? 0m;
-            var credit = movement?.Credit ?? 0m;
-            categoryTotals[mapping.Category] += credit - debit;
-        }
+        foreach (var line in accountLines)
+            categoryTotals[line.Category] += line.Amount;
 
         var unmapped = accounts.Where(x => !applicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
             .Select(x => ToAccountMapping(x, records.Where(m => m.AccountId == x.Id)
@@ -361,7 +391,7 @@ public sealed class Ifrs18PresentationService
         var sourceFingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprintPayload))).ToLowerInvariant();
         return new Ifrs18ProfitOrLossPresentation(companyId, from.Date, to.Date, company.FunctionalCurrency,
             categoryTotals.OrderBy(x => x.Key).Select(x => new Ifrs18PresentationLine(x.Key, x.Value)).ToArray(),
-            operating, beforeFinancingAndTax, beforeTax, continuing, discontinued, profitOrLoss,
+            accountLines, operating, beforeFinancingAndTax, beforeTax, continuing, discontinued, profitOrLoss,
             accounts.Count, accounts.Count - unmapped.Length, unmapped, complete,
             complete ? "Approved mappings cover the reporting period; accounting-policy and framework validation still required"
                 : "Incomplete; approved classifications must cover the entire reporting period for every income and expense account",
