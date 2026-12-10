@@ -164,6 +164,16 @@ namespace ApexERP.API.Controllers
                 request.CurrentFrom, request.CurrentTo, ct));
         }
 
+        /// <summary>Lists the latest company-scoped sealed IFRS 18 comparative disclosure snapshots and verifies their integrity.</summary>
+        [HttpGet("ifrs18/operating-expense-disclosure-snapshots")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> ListIfrs18OperatingExpenseDisclosureSnapshots(
+            [FromQuery] int take = 25, CancellationToken ct = default)
+        {
+            return Ok(await _ifrs18ExpensePresentation.GetComparativeDisclosureSnapshotsAsync(
+                CompanyId, take, ct));
+        }
+
         /// <summary>Retrieves a previously sealed IFRS 18 disclosure snapshot and verifies its integrity.</summary>
         [HttpGet("ifrs18/operating-expense-disclosure-snapshots/{snapshotHash}")]
         [HasPermission(Permissions.ReportsFinancialRead)]
