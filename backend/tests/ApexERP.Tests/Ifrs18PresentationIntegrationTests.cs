@@ -313,6 +313,15 @@ public sealed class Ifrs18PresentationIntegrationTests
         foreach (var draft in primaryDrafts)
             await classifications.ApproveDraftAsync(companyId, draft.Id, approver);
 
+        // Missing nature is not silently defaulted to "Other"; the preparer must make an explicit classification.
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            expensePresentation.CreateDraftsAsync(companyId, preparer,
+                Ifrs18ExpensePresentationBasis.Function,
+                new Dictionary<Guid, Ifrs18ExpenseAllocation>
+                {
+                    [wagesId] = new("", "Administrative expenses")
+                }, from, to, "Do not infer an expense nature from an account name or code."));
+
         var allocations = await expensePresentation.CreateDraftsAsync(companyId, preparer,
             Ifrs18ExpensePresentationBasis.Function,
             new Dictionary<Guid, Ifrs18ExpenseAllocation>
