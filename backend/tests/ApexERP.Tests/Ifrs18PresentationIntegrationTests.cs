@@ -295,6 +295,44 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Equal(30m, Assert.Single(report.NatureFunctionReconciliation.Where(x =>
             x.Nature == Ifrs18ExpenseNatureCategories.InventoryWriteDown &&
             x.PresentationLine == "Cost of sales")).Amount);
+
+        var currentFrom = new DateTime(2028, 1, 1);
+        var currentTo = new DateTime(2028, 12, 31);
+        var nextPrimaryDrafts = await classifications.CreateDraftsAsync(companyId, preparer,
+            new Dictionary<Guid, string>
+            {
+                [wagesId] = Ifrs18PresentationCategories.Operating,
+                [inventoryId] = Ifrs18PresentationCategories.Operating
+            }, currentFrom, currentTo, "Continue the approved Operating classification under the revised policy.");
+        foreach (var draft in nextPrimaryDrafts)
+            await classifications.ApproveDraftAsync(companyId, draft.Id, approver);
+
+        var nextPolicyDraft = await expensePresentation.CreatePolicyDraftAsync(companyId, preparer,
+            Ifrs18ExpensePresentationBasis.Nature, currentFrom, currentTo,
+            "The approved revised entity policy presents operating expenses by nature.");
+        await expensePresentation.ApprovePolicyDraftAsync(companyId, nextPolicyDraft.Id, approver);
+        var nextAllocations = await expensePresentation.CreateDraftsAsync(companyId, preparer,
+            Ifrs18ExpensePresentationBasis.Nature,
+            new Dictionary<Guid, Ifrs18ExpenseAllocation>
+            {
+                [wagesId] = new(Ifrs18ExpenseNatureCategories.EmployeeBenefits, null),
+                [inventoryId] = new(Ifrs18ExpenseNatureCategories.InventoryWriteDown, null)
+            }, currentFrom, currentTo, "The revised policy presents these operating expenses by nature.");
+        foreach (var draft in nextAllocations)
+            await expensePresentation.ApproveDraftAsync(companyId, draft.Id, approver);
+
+        var bridge = await expensePresentation.GetComparativeBridgeAsync(
+            companyId, from, to, currentFrom, currentTo);
+        Assert.True(bridge.Complete);
+        Assert.Equal(Ifrs18ExpensePresentationBasis.Function, bridge.OriginallyReported.Basis);
+        Assert.Equal(Ifrs18ExpensePresentationBasis.Nature, bridge.RestatedUnderCurrentPolicy.Basis);
+        Assert.Equal(20m, Assert.Single(bridge.RestatedUnderCurrentPolicy.PresentationLines.Where(x =>
+            x.Line == Ifrs18ExpenseNatureCategories.EmployeeBenefits)).Amount);
+        Assert.Equal(30m, Assert.Single(bridge.RestatedUnderCurrentPolicy.PresentationLines.Where(x =>
+            x.Line == Ifrs18ExpenseNatureCategories.InventoryWriteDown)).Amount);
+        Assert.Equal(64, bridge.SourceFingerprint.Length);
+        Assert.Contains(bridge.LineAdjustments, x => x.Line == "Administrative expenses" && x.Movement == -20m);
+        Assert.Contains(bridge.LineAdjustments, x => x.Line == "EmployeeBenefits" && x.Movement == 20m);
     }
 
 }
