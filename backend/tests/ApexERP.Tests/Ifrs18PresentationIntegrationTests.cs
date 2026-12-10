@@ -110,4 +110,81 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Single(otherMappings);
         Assert.Null(Assert.Single(otherMappings).Category);
     }
+
+    [PostgresFact]
+    public async Task Main_business_activity_profiles_require_evidence_independent_approval_effective_dates_and_company_scope()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var from = new DateTime(2027, 1, 1);
+        var to = new DateTime(2027, 12, 31);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "IFRS 18 Business Activity Tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = companyId, TenantId = tenantId, Name = "Business Activity Company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other Business Activity Company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var service = new Ifrs18PresentationService(ctx, new AuditService(ctx));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateBusinessActivityDraftAsync(
+            companyId, preparer, true, false,
+            "The entity regularly invests in assets as a main business activity.", Array.Empty<string>(),
+            "The entity does not provide customer financing as a main business activity.", Array.Empty<string>(),
+            from, to));
+
+        var draft = await service.CreateBusinessActivityDraftAsync(
+            companyId, preparer, true, false,
+            "The entity regularly invests in assets as a main business activity.",
+            new[] { "Board-approved strategy paper BA-2026-04", "Investment committee mandate IC-17" },
+            "The entity does not provide customer financing as a main business activity.",
+            Array.Empty<string>(), from, to);
+        Assert.Equal("Draft", draft.Status);
+        Assert.True(draft.InvestsInAssetsAsMainBusinessActivity);
+        Assert.False(draft.ProvidesFinancingToCustomersAsMainBusinessActivity);
+        Assert.Null(draft.ApprovedBy);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ApproveBusinessActivityDraftAsync(companyId, draft.Id, preparer));
+
+        var overlappingDraft = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateBusinessActivityDraftAsync(companyId, preparer, false, false,
+                "The entity does not invest in assets as a main business activity.",
+                Array.Empty<string>(),
+                "The entity does not provide customer financing as a main business activity.",
+                Array.Empty<string>(), new DateTime(2027, 6, 1), null));
+        Assert.Contains("overlaps", overlappingDraft.Message, StringComparison.OrdinalIgnoreCase);
+
+        var approved = await service.ApproveBusinessActivityDraftAsync(companyId, draft.Id, approver);
+        Assert.Equal("Approved", approved.Status);
+        Assert.Equal(approver, approved.ApprovedBy);
+        Assert.NotNull(approved.ApprovedAt);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.ApproveBusinessActivityDraftAsync(companyId, draft.Id, approver));
+
+        var report = await service.GetPresentationAsync(companyId, from, to);
+        Assert.NotNull(report.BusinessActivityProfile);
+        Assert.Equal(draft.Id, report.BusinessActivityProfile!.Id);
+        Assert.True(report.BusinessActivityProfile.InvestsInAssetsAsMainBusinessActivity);
+        Assert.Equal("Approved", report.BusinessActivityProfile.Status);
+
+        var outsidePeriod = await service.GetPresentationAsync(companyId, new DateTime(2026, 1, 1), new DateTime(2026, 12, 31));
+        Assert.Null(outsidePeriod.BusinessActivityProfile);
+
+        await using var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId);
+        var otherService = new Ifrs18PresentationService(otherContext, new AuditService(otherContext));
+        Assert.Empty(await otherService.GetBusinessActivityProfilesAsync(otherCompanyId));
+        var otherReport = await otherService.GetPresentationAsync(otherCompanyId, from, to);
+        Assert.Null(otherReport.BusinessActivityProfile);
+    }
+
 }
