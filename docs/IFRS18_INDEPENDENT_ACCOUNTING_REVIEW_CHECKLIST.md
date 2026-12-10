@@ -29,6 +29,8 @@ The review scope covers:
 
 The annual report contains the Group's material/significant accounting policies in Note 4 (printed pages 84–96). The Directors' Responsibility for Financial Reporting section states that suitable accounting policies were used and applied consistently. The report states that the financial statements for the year ended 31 March 2025 were approved by the Board of Directors on 15 May 2025. This makes the disclosed policies a publicly available, board-approved financial-statement policy baseline. It is not the Group's complete internal accounting-policy manual and does not establish that Delta's policy choices are suitable for every other entity.
 
+**Audit qualification caveat:** The independent auditor's report for the same 2025 financial statements expressed a qualified opinion. The qualification concerned foreign-currency translation using a transaction rate that the auditor considered not to meet the IAS 21 spot-rate definition, and the failure to correct prior-period errors retrospectively under IAS 8, with consequential IAS 29 effects. Accordingly, Delta is used here as a source of published policy wording and governance/disclosure practice only; its financial statements are not presented as an unqualified IFRS-compliance exemplar.
+
 Relevant disclosed policy examples include:
 
 | Area | Delta's published treatment | ApexERP design implication |
