@@ -104,6 +104,28 @@ namespace ApexERP.Tests
                 presentation!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
         }
         [Fact]
+        [Fact]
+        public void Ifrs18_operating_expense_policy_and_allocation_routes_separate_read_from_governed_changes()
+        {
+            var checks = new[]
+            {
+                ("GetIfrs18OperatingExpensePolicies", Permissions.ReportsFinancialRead),
+                ("SaveIfrs18OperatingExpensePolicy", Permissions.ReportsDisclosuresManage),
+                ("ApproveIfrs18OperatingExpensePolicy", Permissions.ReportsDisclosuresManage),
+                ("GetIfrs18OperatingExpenseMappings", Permissions.ReportsFinancialRead),
+                ("SaveIfrs18OperatingExpenseMappings", Permissions.ReportsDisclosuresManage),
+                ("ApproveIfrs18OperatingExpenseMapping", Permissions.ReportsDisclosuresManage),
+                ("GetIfrs18OperatingExpensePresentation", Permissions.ReportsFinancialRead)
+            };
+            foreach (var (actionName, expected) in checks)
+            {
+                var method = typeof(ReportingController).GetMethod(actionName);
+                Assert.NotNull(method);
+                Assert.Equal(expected, method!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            }
+            Assert.False(PermissionEvaluator.Has("[\\"reports.financial.read\\"]", Permissions.ReportsDisclosuresManage));
+        }
+
         public void Ifrs18_business_activity_read_is_separate_from_preparation_and_approval()
         {
             var read = typeof(ReportingController).GetMethod("GetIfrs18BusinessActivityProfiles");
