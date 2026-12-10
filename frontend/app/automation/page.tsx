@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/lib/auth";
+import { hasAnyInModule } from "@/lib/permissions";
 import { AccountSelect, AssetSelect, CustomerSelect, ItemSelect } from "@/components/Pickers";
 import { Badge, DataTable, Loading, Notice, PageHeader, Panel, Section, SelectField, Tabs, TextField } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -16,16 +18,22 @@ const TABS = [
 type TabId = (typeof TABS)[number]["id"];
 
 export default function AutomationPage() {
+  const { user } = useAuth();
   const [tab, setTab] = useState<TabId>("accruals");
+  const owningModule: Record<TabId, string> = {
+    accruals: "gl", prepayments: "gl", revenue: "ar", impairment: "fixed-assets", inventory: "inventory"
+  };
+  const visibleTabs = TABS.filter((item) => hasAnyInModule(user?.permissions, owningModule[item.id]));
+  const activeTab: TabId = visibleTabs.some((item) => item.id === tab) ? tab : (visibleTabs[0]?.id ?? tab);
   return (
     <AppShell>
       <PageHeader title="Accounting process workspace" subtitle="Shared accounting workflows launched from their owning modules: accruals and prepayments (General Ledger), revenue contracts (Accounts Receivable), impairment (Fixed Assets), and inventory valuation (Inventory). Approval and posting controls remain enforced centrally." />
-      <Tabs tabs={TABS} active={tab} onChange={setTab} />
-      <Panel id="accruals" active={tab}><Accruals /></Panel>
-      <Panel id="prepayments" active={tab}><Prepayments /></Panel>
-      <Panel id="revenue" active={tab}><Revenue /></Panel>
-      <Panel id="impairment" active={tab}><Impairment /></Panel>
-      <Panel id="inventory" active={tab}><InventoryValuation /></Panel>
+      <Tabs tabs={visibleTabs} active={activeTab} onChange={setTab} />
+      <Panel id="accruals" active={activeTab}><Accruals /></Panel>
+      <Panel id="prepayments" active={activeTab}><Prepayments /></Panel>
+      <Panel id="revenue" active={activeTab}><Revenue /></Panel>
+      <Panel id="impairment" active={activeTab}><Impairment /></Panel>
+      <Panel id="inventory" active={activeTab}><InventoryValuation /></Panel>
     </AppShell>
   );
 }
