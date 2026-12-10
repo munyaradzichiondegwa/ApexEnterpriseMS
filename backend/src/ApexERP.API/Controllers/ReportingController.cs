@@ -164,6 +164,19 @@ namespace ApexERP.API.Controllers
             [FromBody] ApproveIfrs18OperatingExpensePolicyRequest request, CancellationToken ct) =>
             Ok(await _ifrs18ExpensePresentation.ApprovePolicyDraftAsync(CompanyId, request.PolicyId, UserId, ct));
 
+        /// <summary>Re-presents comparative operating expenses using the independently approved policy and allocations effective in the current period, retaining the original presentation and a source fingerprint.</summary>
+        [HttpGet("ifrs18/operating-expense-comparative-bridge")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18OperatingExpenseComparativeBridge(
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            [FromQuery] DateTime currentFrom, [FromQuery] DateTime currentTo, CancellationToken ct)
+        {
+            if (!IsValidPeriod(compareFrom, compareTo) || !IsValidPeriod(currentFrom, currentTo))
+                return BadRequest(new { error = "Both comparative and current policy periods must be valid date ranges." });
+            return Ok(await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, currentFrom, currentTo, ct));
+        }
+
         /// <summary>Lists governed nature/function allocations for operating-expense accounts.</summary>
         [HttpGet("ifrs18/operating-expense-mappings")]
         [HasPermission(Permissions.ReportsFinancialRead)]
@@ -485,6 +498,8 @@ namespace ApexERP.API.Controllers
             var comparative = await BuildStatementPackAsync(compareFrom, compareTo, ct);
             var currentReportingContext = await BuildReportingContextAsync(to.Date, ct);
             var comparativeReportingContext = await BuildReportingContextAsync(compareTo.Date, ct);
+            var ifrs18OperatingExpenseComparativeBridge = await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, from, to, ct);
             return Ok(new
             {
                 generatedAtUtc = DateTime.UtcNow,
@@ -492,6 +507,7 @@ namespace ApexERP.API.Controllers
                 comparativePeriod = new { from = compareFrom.Date, to = compareTo.Date },
                 currentReportingContext,
                 comparativeReportingContext,
+                ifrs18OperatingExpenseComparativeBridge,
                 current,
                 comparative
             });
