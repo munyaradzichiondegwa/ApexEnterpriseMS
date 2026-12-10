@@ -202,6 +202,7 @@ public sealed class Ifrs18PresentationIntegrationTests
         await using var db = await TestDb.CreateAsync();
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
         var preparer = Guid.NewGuid();
         var approver = Guid.NewGuid();
         var revenueId = Guid.NewGuid();
@@ -214,8 +215,9 @@ public sealed class Ifrs18PresentationIntegrationTests
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "IFRS 18 Expense Tenant" });
-            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "IFRS 18 Expense Company",
-                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Companies.AddRange(
+                new Company { Id = companyId, TenantId = tenantId, Name = "IFRS 18 Expense Company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other IFRS 18 Company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income },
                 new GlAccount { Id = wagesId, CompanyId = companyId, Code = "5100", Name = "Wages", Type = GlAccountType.Expense },
@@ -346,6 +348,12 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Equal(snapshot.SnapshotHash, retrievedSnapshot!.SnapshotHash);
         Assert.Equal(snapshot.ComparativeBridge.SourceFingerprint,
             retrievedSnapshot.ComparativeBridge.SourceFingerprint);
+        await using (var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId))
+        {
+            var otherService = new Ifrs18OperatingExpensePresentationService(
+                otherContext, new AuditService(otherContext), new Ifrs18PresentationService(otherContext, new AuditService(otherContext)));
+            Assert.Null(await otherService.GetComparativeDisclosureSnapshotAsync(otherCompanyId, snapshot.SnapshotHash));
+        }
 
         var storedSnapshot = await ctx.CompanySettings.SingleAsync(x =>
             x.CompanyId == companyId && x.Key.EndsWith(snapshot.SnapshotHash));
