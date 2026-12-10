@@ -44,17 +44,18 @@ For each item, record **Pass**, **Fail**, **Not applicable** or **Further eviden
 
 Record the exact commit, release candidate, test run and snapshot/report identifiers reviewed.
 
-- Repository / PR:
-- Commit SHA:
-- Reporting entity / company:
-- Reporting period:
-- Comparative period:
-- Policy version / approval reference:
-- Allocation version / approval reference:
-- Disclosure snapshot hash:
-- Comparative source fingerprint:
-- CI run:
-- PDF/XLSX report references:
+- Repository / PR: `munyaradzichiondegwa/ApexEnterpriseMS`, [PR #61](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/61)
+- Application code commit tested: `fa0e9d4df43e772cf0b4962547adc32ec154f1c0`
+- Review-documentation head: `7971fdd0e2ace67ad2beb65531dcb4b71cf34e76` (documentation-only commits after the tested application code)
+- Reporting entity / company: **Reviewer to identify and confirm**
+- Reporting period: **Reviewer to identify and confirm**
+- Comparative period: **Reviewer to identify and confirm**
+- Policy version / approval reference: **Reviewer to inspect the entity's approved policy register**
+- Allocation version / approval reference: **Reviewer to inspect the entity's approved account allocations**
+- Disclosure snapshot hash: **Generate from the selected company and periods after configuration**
+- Comparative source fingerprint: **Generate from the selected company and periods after configuration**
+- CI run: [#48570763567 — 565 backend tests, frontend and browser acceptance, migration/RLS/backup/PITR checks passed](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48570763567)
+- PDF/XLSX report references: **Generate from the same selected company, periods and sealed snapshot**
 
 ## 4. Findings and required adjustments
 
