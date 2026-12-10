@@ -70,19 +70,25 @@ public sealed class AddIpsas24CashFxProvenance : Migration
             type: "timestamp with time zone",
             nullable: true);
 
-        // Existing certified actuals are immutable at runtime. This one-time schema
-        // backfill runs under the migration owner while the table's user triggers are disabled.
-        migrationBuilder.Sql("ALTER TABLE \"PublicSectorBudgetExecutionActuals\" DISABLE TRIGGER USER;");
-
+        // Bypass only the named immutability trigger for this provenance backfill.
+        // Keep trigger DDL and UPDATE in one atomic DO statement so an error rolls both back.
         migrationBuilder.Sql("""
-            UPDATE "PublicSectorBudgetExecutionActuals"
-            SET "SourceAmount" = "Amount",
-                "ExchangeRateDate" = "SourceDate",
-                "ExchangeRateSource" = 'IDENTITY',
-                "ExchangeRateSourceReference" = 'Historical same-currency capture'
-            """);
+            DO $migration$
+            BEGIN
+                ALTER TABLE "PublicSectorBudgetExecutionActuals"
+                    DISABLE TRIGGER trg_budget_execution_actual_immutable;
 
-        migrationBuilder.Sql("ALTER TABLE \"PublicSectorBudgetExecutionActuals\" ENABLE TRIGGER USER;");
+                UPDATE "PublicSectorBudgetExecutionActuals"
+                SET "SourceAmount" = "Amount",
+                    "ExchangeRateDate" = "SourceDate",
+                    "ExchangeRateSource" = 'IDENTITY',
+                    "ExchangeRateSourceReference" = 'Historical same-currency capture';
+
+                ALTER TABLE "PublicSectorBudgetExecutionActuals"
+                    ENABLE TRIGGER trg_budget_execution_actual_immutable;
+            END
+            $migration$;
+            """);
 
         migrationBuilder.AlterColumn<decimal>(
             name: "SourceAmount",
