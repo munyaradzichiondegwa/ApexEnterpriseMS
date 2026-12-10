@@ -274,7 +274,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
             .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
             .ToListAsync(ct)).Select(x => (x.AccountId, x.Debit, x.Credit)).ToList();
         var movementById = movementRows.ToDictionary(x => x.AccountId, x => x.Debit - x.Credit);
-        var unmapped = new List<string>(unclassifiedExpenses);
+        var unmapped = new List<string>(unclassifiedExpenses);\n        if (policy == null) unmapped.Add("Missing independently approved company-level operating-expense presentation policy covering the reporting period.");
         var lines = new Dictionary<string, decimal>(StringComparer.Ordinal);
         var natures = Ifrs18ExpenseNatureCategories.All.ToDictionary(x => x, _ => 0m);
         var natureFunction = new Dictionary<(string Nature, string Line), decimal>();
