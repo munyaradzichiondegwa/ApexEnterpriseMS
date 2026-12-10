@@ -93,9 +93,9 @@ Record the exact commit, release candidate, test run and snapshot/report identif
 - Latest-head documentation CI: [#48582604452](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48582604452) — reported all three jobs passed, including 565/565 backend tests.
 - Reporting entity / company: **Not yet identified for this acceptance record.**
 - Reporting period / comparative period: **Not yet identified.**
-- Entity-approved policy version / approval reference: **Not supplied. Delta is a benchmark only.**
-- Main-business-activity assessment: **Not yet evidenced for the target entity.**
-- Effective-dated primary category and nature/function allocation versions: **Not yet configured/evidenced for a target entity.**
+- Entity-approved policy version / approval reference: **Not applicable to the benchmark. Delta's Board-approved FY2025 financial statements are used only as public policy evidence; no Delta IFRS 18 policy election is claimed.**
+- Main-business-activity assessment: **Not evidenced for an ApexERP target entity. Delta's published principal activities are manufacturing and distribution of cold beverages; the report alone is not treated as a completed IFRS 18 main-business-activity election.**
+- Effective-dated primary category and nature/function allocation versions: **Not configured for Delta; the 2025 report does not disclose the required IFRS 18 expense mappings. No allocations have been inferred.**
 - Disclosure snapshot hash and comparative source fingerprints: **Not generated for a target entity.**
 - PDF/XLSX report references: **Not generated for a target entity.**
 
@@ -106,7 +106,7 @@ Record the exact commit, release candidate, test run and snapshot/report identif
 | 1 | Delta's board-approved annual financial statements provide a sound Zimbabwean policy-governance benchmark, but not a target-entity policy election for ApexERP. | Acceptance gate | Obtain and record the actual reporting entity's approved Nature/Function/Mixed policy and its rationale. | Reporting entity | Open |
 | 2 | No target entity, reporting period or main-business-activity assessment has been evidenced in this review record. | Acceptance gate | Identify the company and period; document the IFRS 18 main-business-activity assessment and resulting category treatment. | Reporting entity | Open |
 | 3 | No effective-dated account allocations, sealed comparative snapshot or entity-specific PDF/XLSX outputs have been supplied for review. | Acceptance gate | Configure approved allocations, generate both comparative bridges, seal the snapshot and inspect the resulting reports. | Reporting entity / finance approver | Open |
-| 4 | The user's affirmative approval is recorded below, but an explicit independence declaration has not been supplied. | Governance gate | Record whether the reviewer is independent of policy preparation/configuration and software implementation, and document any threats/safeguards. | Reviewer | Open |
+| 4 | The reviewer expressly confirmed independence from preparation/configuration and software implementation on 10 December 2026. The declaration is self-reported and has not been externally verified. | Governance evidence | Retain the declaration, scope, conflict caveat and any subsequently identified threats/safeguards in Sections 6–7. | Reviewer | Resolved — self-declared |
 
 ## 6. Reviewer / accounting-owner approval
 
