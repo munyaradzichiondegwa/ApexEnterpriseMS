@@ -589,6 +589,165 @@
       "referencedIdentifiers": [
         "PublicSectorBudgetVarianceExplanations"
       ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128150000_AllowIpsas24SourceSubmissionRevisions.cs",
+      "sourceSha": "0880ab3f143c9a2fb431cd6f91cffcaff190e9f0",
+      "operations": {
+        "AddCheckConstraint": 1,
+        "DropIndex": 2,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "SubmissionRevision",
+        "PublicSectorCashSourceSubmissions",
+        "CK_PublicSectorCashSourceSubmission_Revision",
+        "UX_PublicSectorCashSourceSubmission_Source",
+        "UX_PublicSectorCashSourceSubmission_Revision",
+        "UX_CashSourceReconciliationLine_Actual",
+        "PublicSectorCashSourceReconciliationLines"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128160000_AddIpsas24RevenueExpenseReconciliation.cs",
+      "sourceSha": "94fe72ba7334d23c36a0bdeb94ae11523ca14991",
+      "operations": {
+        "DropCheckConstraint": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "RevenueAmount",
+        "PublicSectorBudgetReconciliations",
+        "ExpenseAmount",
+        "CK_PublicSectorBudgetRecon_NonZero"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128170000_AddIpsas24BudgetAmendmentNature.cs",
+      "sourceSha": "5e6a0988de77c354eb43a240f1def249207382e4",
+      "operations": {
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "AmendmentNature",
+        "PublicSectorBudgetVersions",
+        "CK_PublicSectorBudgetVersion_AmendmentNature"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128180000_AddIpsas24ReconciliationActualIndex.cs",
+      "sourceSha": "fd094c1f05979d5b973e1677e85e1b3e3d3a395d",
+      "operations": {
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "IX_PublicSectorCashSourceReconciliationLines_BudgetExecutionActualId",
+        "PublicSectorCashSourceReconciliationLines"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128190000_AddIpsas24CertifiedActualReversals.cs",
+      "sourceSha": "9c3353a9003e43d100c27231781b9acd4694c725",
+      "operations": {
+        "DropIndex": 1,
+        "CreateIndex": 2,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ReversalReason",
+        "PublicSectorBudgetExecutionActuals",
+        "UX_PublicSectorBudgetExecutionActual_SourceAllocation",
+        "UX_PublicSectorBudgetExecutionActual_OneReversal"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128200000_AddIpsas24DisclosureReferences.cs",
+      "sourceSha": "3da62c06cecf8392f1fd8b3efa596fb9cbe63b67",
+      "operations": {},
+      "referencedIdentifiers": [
+        "NoteReference",
+        "PublicSectorBudgetVersionLines",
+        "TreasuryClassificationCode",
+        "CommentReference",
+        "PublicSectorBudgetVarianceExplanations",
+        "IsNoDifferenceAttestation",
+        "PublicSectorBudgetReconciliations"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128210000_FixIpsas24NoDifferenceAttestationConstraint.cs",
+      "sourceSha": "a6fa7c7ab55d00de6e0782852c3bb4d74b9501c5",
+      "operations": {
+        "DropCheckConstraint": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "CK_PublicSectorBudgetRecon_NonZero",
+        "PublicSectorBudgetReconciliations"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128220000_AddIpsas24CashFxProvenance.cs",
+      "sourceSha": "b6f97044c5bb08b28c6d2826edd3d8ab2ae03160",
+      "operations": {
+        "Sql": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "SourceAmount",
+        "PublicSectorBudgetExecutionActuals",
+        "ExchangeRateDate",
+        "ExchangeRateSource",
+        "ExchangeRateSourceReference",
+        "ExchangeRateIsInverse",
+        "ExchangeRateApprovedBy",
+        "ExchangeRateApprovedAt",
+        "ApprovedBy",
+        "ExchangeRates",
+        "ApprovedAt",
+        "CK_PublicSectorBudgetExecutionActual_SourceAmount"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128230000_AddIpsas24InvoiceLineCostCentres.cs",
+      "sourceSha": "955fae8690bb08987200e7d7999d9934707eb064",
+      "operations": {
+        "CreateIndex": 2,
+        "AddForeignKey": 2
+      },
+      "referencedIdentifiers": [
+        "CostCentreId",
+        "ArInvoiceLines",
+        "ApInvoiceLines",
+        "IX_ArInvoiceLines_CostCentreId",
+        "IX_ApInvoiceLines_CostCentreId",
+        "FK_ArInvoiceLines_CostCentres_CostCentreId",
+        "FK_ApInvoiceLines_CostCentres_CostCentreId"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128240000_AddIpsas24TaxAllocationControls.cs",
+      "sourceSha": "11c8d56ab138609fbd5d674139bb7c5c2e5579ba",
+      "operations": {
+        "CreateTable": 4,
+        "CreateIndex": 8
+      },
+      "referencedIdentifiers": [
+        "TaxCodeId",
+        "JournalLines",
+        "TaxAccountMappings",
+        "InvoiceTaxComponents",
+        "PublicSectorTaxBudgetPolicies",
+        "SettlementComponentAllocations",
+        "IX_TaxAccountMappings_CompanyId_Purpose_TaxCodeId_VersionNumber",
+        "IX_TaxAccountMappings_Effective",
+        "IX_InvoiceTaxComponents_InvoiceJournalLine",
+        "IX_InvoiceTaxComponents_Mapping",
+        "IX_PublicSectorTaxBudgetPolicies_CompanyId_TaxType_TaxCodeId_VersionNumber",
+        "IX_PublicSectorTaxBudgetPolicies_Effective",
+        "IX_SettlementComponentAllocations_Allocation",
+        "IX_SettlementComponentAllocations_TaxComponentId"
+      ]
     }
   ]
 }
