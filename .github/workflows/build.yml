@@ -237,6 +237,13 @@ jobs:
         run: npx playwright test --config=playwright.config.ts
         env:
           CI: "true"
+      - name: Upload Playwright traces and failure context
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ifrs18-browser-acceptance-results
+          path: frontend/test-results/
+          if-no-files-found: ignore
       - name: Upload regenerated lockfile and audit evidence
         if: always()
         uses: actions/upload-artifact@v4
