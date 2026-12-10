@@ -159,6 +159,11 @@ test("seals, lists, reopens and exports the same IFRS 18 comparative snapshot", 
   await expect(page.getByRole("heading", { name: "Saved IFRS 18 disclosure snapshots" })).toBeVisible();
 
   await page.getByRole("button", { name: "Comparative Pack PDF" }).click();
+  await expect.poll(api.getExportUrl).toContain(".pdf?");
+  await expect.poll(api.getExportUrl).toContain("snapshotHash=" + snapshotHash);
+
+  await page.getByRole("button", { name: "Comparative Pack Excel" }).click();
+  await expect.poll(api.getExportUrl).toContain(".xlsx?");
   await expect.poll(api.getExportUrl).toContain("snapshotHash=" + snapshotHash);
 
   await page.getByRole("button", { name: "Open snapshot" }).click();
