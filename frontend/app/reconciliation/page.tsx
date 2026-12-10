@@ -13,16 +13,29 @@ const TABS = [{ id: "subledgers", label: "Sub-ledgers to GL" }, { id: "bank", la
 type TabId = (typeof TABS)[number]["id"];
 const AREAS = ["AP", "AR", "Inventory", "FixedAssets", "Payroll", "Bank"];
 
-export default function ReconciliationPage() {
-  const [tab, setTab] = useState<TabId>("subledgers");
+export function CashBankReconciliationWorkspace() {
+  const [tab, setTab] = useState<"bank" | "petty" | "forecast">("bank");
+  const cashTabs = [
+    { id: "bank", label: "Bank reconciliation" },
+    { id: "petty", label: "Petty cash" },
+    { id: "forecast", label: "Cash forecast" },
+  ] as const;
   return (
-    <AppShell>
-      <PageHeader title="Reconciliation workspace" subtitle="Prove that every sub-ledger agrees with the general ledger and every bank account agrees with its statement. A difference is never hidden: it must be explained, then signed off by someone other than the person who ran it." />
-      <Tabs tabs={TABS} active={tab} onChange={setTab} />
-      <Panel id="subledgers" active={tab}><SubLedgers /></Panel>
+    <>
+      <PageHeader title="Cash & Bank controls" subtitle="Bank statement certification, petty-cash management and short-term cash forecasting within the cash-management workflow." />
+      <Tabs tabs={cashTabs} active={tab} onChange={setTab} />
       <Panel id="bank" active={tab}><BankCertification /></Panel>
       <Panel id="petty" active={tab}><PettyCash /></Panel>
       <Panel id="forecast" active={tab}><Forecast /></Panel>
+    </>
+  );
+}
+
+export default function ReconciliationPage() {
+  return (
+    <AppShell>
+      <PageHeader title="Sub-ledger to General Ledger reconciliation" subtitle="Cross-module control proving that Accounts Payable, Accounts Receivable, Inventory, Fixed Assets, Payroll and Bank sub-ledgers agree with their respective General Ledger control accounts. Differences must be explained and independently signed off." />
+      <SubLedgers />
     </AppShell>
   );
 }
