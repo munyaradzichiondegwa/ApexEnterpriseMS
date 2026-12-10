@@ -116,6 +116,9 @@ namespace ApexERP.Tests
                 ("ApproveIfrs18OperatingExpenseMapping", Permissions.ReportsDisclosuresManage),
                 ("GetIfrs18OperatingExpensePresentation", Permissions.ReportsFinancialRead),
                 ("GetIfrs18OperatingExpenseComparativeBridge", Permissions.ReportsFinancialRead),
+                ("GetComparativeStatementPack", Permissions.ReportsFinancialRead),
+                ("ExportComparativeStatementPackXlsx", Permissions.ReportsExport),
+                ("ExportComparativeStatementPackPdf", Permissions.ReportsExport),
                 ("CreateIfrs18OperatingExpenseDisclosureSnapshot", Permissions.ReportsDisclosuresManage),
                 ("GetIfrs18OperatingExpenseDisclosureSnapshot", Permissions.ReportsFinancialRead)
             };
