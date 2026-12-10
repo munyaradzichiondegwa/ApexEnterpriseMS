@@ -78,9 +78,13 @@ export default function Ifrs18OperatingExpensesPage() {
         api.get("/reports/ifrs18/operating-expense-policies")
       ]);
       const primaryRows = primaryResult.data as PrimaryMapping[];
-      const expenseRows = mappingsResult.data as ExpenseMapping[];\n      const policyRows = policiesResult.data as ExpensePolicy[];
+      const expenseRows = mappingsResult.data as ExpenseMapping[];
+      const policyRows = policiesResult.data as ExpensePolicy[];
       setPrimary(primaryRows);
-      setMappings(expenseRows);\n      setPolicies(policyRows);\n      const activePolicy = policyRows.find(x => x.status === "Approved" && x.effectiveFrom.slice(0, 10) <= effectiveFrom && (!x.effectiveTo || x.effectiveTo.slice(0, 10) >= (effectiveTo || effectiveFrom)));\n      if (activePolicy) setBasis(activePolicy.basis);
+      setMappings(expenseRows);
+      setPolicies(policyRows);
+      const activePolicy = policyRows.find(x => x.status === "Approved" && x.effectiveFrom.slice(0, 10) <= effectiveFrom && (!x.effectiveTo || x.effectiveTo.slice(0, 10) >= (effectiveTo || effectiveFrom)));
+      if (activePolicy) setBasis(activePolicy.basis);
       const activeAllocations = expenseRows.filter(x =>
         (x.status === "Draft" || x.status === "Approved") &&
         x.effectiveFrom.slice(0, 10) <= (effectiveTo || "9999-12-31") &&
