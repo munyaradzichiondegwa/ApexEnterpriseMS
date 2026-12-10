@@ -396,6 +396,19 @@ public sealed class Ifrs18PresentationIntegrationTests
         var afterTamperAttempt = await expensePresentation.GetComparativeDisclosureSnapshotAsync(companyId, snapshot.SnapshotHash);
         Assert.Equal(snapshot.SnapshotHash, afterTamperAttempt!.SnapshotHash);
 
+        // An ordinary setting cannot be converted into a protected snapshot row by changing its key.
+        var ordinarySetting = new CompanySetting
+        {
+            CompanyId = companyId,
+            Key = "reporting.test.ifrs18.snapshot-key-guard",
+            Value = "ordinary"
+        };
+        ctx.CompanySettings.Add(ordinarySetting);
+        await ctx.SaveChangesAsync();
+        ordinarySetting.Key = "reporting.ifrs18.expense-disclosure-snapshot.v1." + new string('b', 64);
+        await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() => ctx.SaveChangesAsync());
+        ctx.Entry(ordinarySetting).State = Microsoft.EntityFrameworkCore.EntityState.Detached;
+
         // A qualifying cost capitalised to an asset is reclassified out of the operating-expense
         // account. The report must reflect the posted credit to expense, not treat the asset debit as expense.
         var capitalisationJournal = await gl.PostAsync(companyId, new DateTime(2027, 10, 1), JournalSource.Assets,
