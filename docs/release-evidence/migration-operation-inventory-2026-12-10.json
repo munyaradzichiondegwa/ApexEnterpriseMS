@@ -337,6 +337,128 @@
         "IsMonetary",
         "GlAccounts"
       ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127200000_TenantScopeWorkflowApprovals.cs",
+      "sourceSha": "27f5a36b09e0662abd382db2190add8bcffdf971",
+      "operations": {
+        "Sql": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "CompanyId",
+        "WorkflowApprovals",
+        "IX_WorkflowApprovals_CompanyId",
+        "FK_WorkflowApprovals_Companies_CompanyId"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127210000_AddWorkflowApprovalAmountAndFundCentre.cs",
+      "sourceSha": "eaff88ad83ff27e49461e9a4f9ef62154945ae1a",
+      "operations": {
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "Amount",
+        "WorkflowRequests",
+        "FundCentreId",
+        "IX_WorkflowRequests_FundCentreId",
+        "FK_WorkflowRequests_FundCentres_FundCentreId"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127220000_AddPayrollRunCurrency.cs",
+      "sourceSha": "4a3d9c15e3c22269fbd3a47e917246b5fd25b09b",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "Currency",
+        "PayrollRuns"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127230000_AddTaxCodeEffectiveEndDate.cs",
+      "sourceSha": "b4c329ad751428bae5e2939073f03013cfb178d4",
+      "operations": {},
+      "referencedIdentifiers": [
+        "EffectiveTo",
+        "TaxCodes"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127250000_AddVendorEligibilityControls.cs",
+      "sourceSha": "b7fa2d446bad099ec50811de8111d23bca31ce19",
+      "operations": {},
+      "referencedIdentifiers": [
+        "IsBlacklisted",
+        "Vendors",
+        "BlacklistedReason",
+        "TaxClearanceValidTo",
+        "RegistrationValidTo"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127260000_RequirePayrollRunCurrency.cs",
+      "sourceSha": "b99c1a6a101cc50b79b5b9e5f999049712f132f9",
+      "operations": {},
+      "referencedIdentifiers": [
+        "Currency",
+        "PayrollRuns"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128000000_AddExchangeRateProvenance.cs",
+      "sourceSha": "34aa41e657225b55324564df45dfa9482fea0527",
+      "operations": {},
+      "referencedIdentifiers": [
+        "RateSource",
+        "ExchangeRates",
+        "SourceReference"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128010000_AddLifecycleDispatchAttempts.cs",
+      "sourceSha": "cd72c7314c1ee8ff39ebe7b5cc6b8bf36764be65",
+      "operations": {},
+      "referencedIdentifiers": [
+        "DispatchAttempts",
+        "TenantLifecycleJobs"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128020000_AddPublicSectorBudgetAllocations.cs",
+      "sourceSha": "4437a737f4afaf7a30a4f79cd94ea1f4cf4adaa8",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 5
+      },
+      "referencedIdentifiers": [
+        "PublicSectorBudgetAllocations",
+        "FK_PublicSectorBudgetAllocations_CostCentres_CostCentreId",
+        "FK_PublicSectorBudgetAllocations_FundCentres_FundCentreId",
+        "FK_PublicSectorBudgetAllocations_GlAccounts_GlAccountId",
+        "UX_PublicSectorBudgetAllocation_Dimension",
+        "UX_PublicSectorBudgetAllocation_Unassigned",
+        "IX_PublicSectorBudgetAllocations_CostCentreId",
+        "IX_PublicSectorBudgetAllocations_FundCentreId",
+        "IX_PublicSectorBudgetAllocations_GlAccountId"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128030000_AddIpsas24BudgetComparison.cs",
+      "sourceSha": "299c348198ffcd367669dcf2fa5292658fb479e5",
+      "operations": {
+        "CreateTable": 3,
+        "CreateIndex": 7
+      },
+      "referencedIdentifiers": [
+        "PublicSectorBudgetVersions",
+        "PublicSectorBudgetReconciliations",
+        "PublicSectorBudgetVersionLines"
+      ]
     }
   ]
 }
