@@ -1,102 +1,154 @@
-# IFRS 18 Independent Accounting Review Checklist
+# IFRS 18 Accounting Policy Review and Approval Checklist
 
-**Purpose:** Record an independent accounting review of ApexERP's IFRS 18 operating-expense presentation and comparative reclassification implementation before the IFRS 18 workstream is accepted as complete.
+**Purpose:** Record the accounting-policy benchmark, the review of ApexERP's IFRS 18 operating-expense presentation and comparative reclassification interpretation, and the reviewer/owner approval. This record distinguishes an approval of the accounting design in principle from entity-specific policy configuration and an independent review.
 
-This checklist is an acceptance record, not an accounting opinion, audit report or assertion of IFRS 18 compliance. The reviewer must be independent of the configuration/preparation and software implementation work and suitably qualified to assess the entity's financial reporting under IFRS Accounting Standards.
+This checklist is not an audit report, external assurance conclusion or certification of IFRS 18 compliance.
 
 ## 1. Review scope and evidence
 
-The reviewer should inspect, at minimum:
+The review scope covers:
 
-- The entity's approved accounting policy decision for operating-expense presentation by nature, by function, or a justified mixed basis.
+- The reporting entity's approved accounting policy decision for operating-expense presentation by nature, by function, or a justified mixed basis.
 - The effective-dated policy approval record, preparer/approver separation, rationale and audit trail.
 - The entity's primary financial statement category classifications, including Operating, Investing, Financing, Income Taxes and Discontinued Operations where applicable.
+- The main-business-activity assessment, including whether the entity invests in assets or provides financing to customers as a main business activity.
 - The account-level expense nature and function allocations, their effective dates, completeness and independent approvals.
 - The posted general-ledger population, including source journal, account, period, currency, debit/credit and reversal lineage.
-- The nature disclosure schedule, function presentation lines, nature-to-function reconciliation and all completeness/reconciliation exceptions.
+- The nature disclosure schedule, function presentation lines, nature-to-function reconciliation and completeness/reconciliation exceptions.
 - Both comparative reclassification bridges: the IFRS 18 profit-or-loss category/account-line bridge and the operating-expense nature/function bridge, including original/restated amounts, per-line movements, source fingerprints, subtotal arithmetic and the same sealed disclosure snapshot.
-- The comparative statement pack and PDF/XLSX outputs, including whether they faithfully reproduce the approved presentation and comparative disclosures.
-- The entity's transition and comparative presentation requirements for its first IFRS 18 reporting period, including any relevant elections, practical expedients or disclosures.
+- The comparative statement pack and PDF/XLSX outputs, including whether they reproduce the approved presentation and comparative disclosures.
+- IFRS 18 transition and comparative presentation requirements for the first IFRS 18 reporting period, including relevant elections, practical expedients and disclosures.
 
-## 2. Accounting judgement checklist
+## 2. Zimbabwe entity accounting-policy benchmark — Delta Corporation Limited
+
+### 2.1 Source and approval status
+
+**Benchmark entity:** Delta Corporation Limited, a Zimbabwe-incorporated and Zimbabwe Stock Exchange-listed beverages group.
+
+**Source:** [Delta Corporation Limited Annual Report 2025](https://delta.co.zw/wp-content/uploads/2025/07/Delta-Corporation-Annual-Report-2025.pdf).
+
+The annual report contains the Group's material/significant accounting policies in Note 4 (printed pages 84–96). The Directors' Responsibility for Financial Reporting section states that suitable accounting policies were used and applied consistently. The report states that the financial statements for the year ended 31 March 2025 were approved by the Board of Directors on 15 May 2025. This makes the disclosed policies a publicly available, board-approved financial-statement policy baseline. It is not the Group's complete internal accounting-policy manual and does not establish that Delta's policy choices are suitable for every other entity.
+
+Relevant disclosed policy examples include:
+
+| Area | Delta's published treatment | ApexERP design implication |
+|---|---|---|
+| Statement of compliance | IFRS Accounting Standards and the Zimbabwe Companies and Other Business Entities Act (Chapter 24:31), together with ZSE requirements. | Store reporting framework and jurisdiction separately; do not imply one accounting framework applies to every entity. |
+| Basis of preparation | US dollar presentation and statutory records maintained on a historical-cost basis, with relevant qualifications and judgements disclosed. | Make functional/presentation currency and measurement bases explicit and effective-dated; do not hard-code USD as universal. |
+| Consolidation | Control-based consolidation; group accounting policies are aligned and intragroup balances/transactions eliminated. | Keep entity-level and consolidated reporting contexts distinct and preserve consolidation adjustments and eliminations. |
+| Property, plant and equipment | Cost less accumulated depreciation and impairment; depreciation methods/useful lives are disclosed by asset class. | Support asset-class policies, component/depreciation schedules and separate expense nature disclosures. |
+| Inventories | Lower of cost and net realisable value; weighted-average cost for merchandise, raw materials and consumables; production cost for manufactured products and work in progress. | Preserve inventory valuation policy and distinguish inventory costs from expenses recognised in the period. |
+| Financial instruments | Initial fair-value recognition and subsequent measurement according to the instrument category; borrowings/payables include amortised-cost treatment. | Classification and measurement must remain separate from IFRS 18 profit-or-loss presentation categories. |
+| Revenue | Revenue recognised when control transfers; revenue is presented net of trade discounts and excludes VAT. | Revenue recognition and gross/net presentation require their own policy controls; do not infer them from expense presentation. |
+| Provisions and estimates | Recognition based on present obligation, probability and reliable estimate; key judgements and estimation uncertainty are disclosed. | Capture judgements, estimates and disclosure support as evidence, not just account mappings. |
+
+### 2.2 IFRS 18 relevance and limitations of the benchmark
+
+The 2025 report discusses IFRS 18 as a standard not yet effective for that reporting period. It describes the five profit-or-loss categories (Operating, Investing, Financing, Income Taxes and Discontinued Operations), the required operating-profit and profit-before-financing-and-income-tax subtotals, management-defined performance measures, and aggregation/disaggregation requirements.
+
+Delta's published statement of comprehensive income presents a single "Operating Costs" line followed by "Net Operating Income", finance charges, finance income, exchange loss, net monetary loss, share of associate profit and income tax. This is evidence of Delta's historical pre-IFRS-18 presentation, not an IFRS 18 policy election for ApexERP. It does not disclose Delta's detailed current expense nature/function mapping or establish that ApexERP should adopt a single operating-cost line.
+
+**Benchmark conclusion:** Use Delta's board-approved published financial-statement policies as a Zimbabwean reference for policy governance, policy-note drafting, disclosure of significant judgements and the need to document entity-specific choices. Do not copy Delta's currency, measurement, operating-cost aggregation, or any other policy as a default for ApexERP customers. The target entity must approve its own policy and account allocations.
+
+### 2.3 Source references
+
+- Delta Annual Report 2025, Note 3.2 / Note 4.1: IFRS 18 not-yet-effective discussion and statement of compliance (printed pages 83–84).
+- Delta Annual Report 2025, Note 4: Summary of significant accounting policies (printed pages 84–96).
+- Delta Annual Report 2025, Directors' Responsibility for Financial Reporting: policy consistency and Board approval dated 15 May 2025 (printed page 72).
+- [IFAC — Zimbabwe accounting and audit regulatory framework](https://www.ifac.org/about-ifac/membership/profile/zimbabwe): PAAB/ZAPB statutory standard-setting and oversight context; the 2026 framework includes IFRS Accounting Standards in the prescribed standards.
+- [Companies and Other Business Entities Act [Chapter 24:31]](https://zimlii.org/akn/zw/act/2019/4/eng%402020-10-28): financial-record and true-and-fair financial-statement requirements.
+
+## 3. Accounting judgement checklist
 
 For each item, record **Pass**, **Fail**, **Not applicable** or **Further evidence required**, with an explanation and evidence reference.
 
 | Review area | Reviewer consideration |
 |---|---|
 | Entity applicability | Confirm IFRS 18 applicability, reporting period, reporting framework and entity-specific scope. |
-| Main business activities | Assess whether the entity invests in assets or provides financing to customers as a main business activity and whether the required income/expense classification consequences have been appropriately considered. |
-| Operating category | Confirm items are classified in the appropriate category and that the Operating category is not used as an unsupported residual. |
-| Nature/function policy | Assess whether the selected presentation basis faithfully provides the most useful structured summary and is consistently applied. |
+| Main business activities | Assess whether the entity invests in assets or provides financing to customers as a main business activity and whether required income/expense classification consequences have been considered. |
+| Operating category | Confirm items are classified in the appropriate category and that Operating is not used as an unsupported residual. |
+| Nature/function policy | Assess whether the selected basis faithfully provides the most useful structured summary and is consistently applied. |
 | Nature disaggregation | Confirm expense nature categories are sufficiently informative and material classes are not inappropriately aggregated. |
 | Function presentation | Confirm function lines are meaningful, consistently defined and supported by documented allocation methods. |
 | Mixed presentation | Where used, assess whether the combination is justified and whether nature information is provided for relevant function-presented expenses. |
-| Capitalised expenditure | Verify costs capitalised under applicable standards are not presented as current-period operating expenses merely because they originated in an expense account; inspect the actual posting and supporting evidence. |
+| Capitalised expenditure | Verify costs capitalised under applicable standards are not presented as current-period operating expenses merely because they originated in an expense account; inspect actual postings and support. |
 | Depreciation, amortisation and impairment | Assess classification and nature/function disclosure for these expenses, including assets and cash-generating units where relevant. |
 | Reversals and corrections | Verify original and reversal entries are included once in the source population and net presentation is correct. |
-| Financing and income taxes | Confirm financing and income-tax category items are excluded from operating-expense lines unless the applicable IFRS 18 requirements require otherwise. |
-| Comparative information | Confirm reclassifications are based on the current-period presentation policy where required, are transparent, and reconcile to originally reported comparatives. |
+| Financing and income taxes | Confirm financing and income-tax category items are excluded from operating-expense lines unless applicable IFRS 18 requirements require otherwise. |
+| Comparative information | Confirm reclassifications use the required current-period presentation policy, are transparent and reconcile to originally reported comparatives. |
 | Related disclosures | Assess consistency with the complete financial statements and other applicable IFRS Accounting Standards, including relevant note disclosures. |
 | Presentation integrity | Reconcile subtotals and totals to the general ledger and primary statements; inspect material differences and unclassified accounts. |
-| Governance and auditability | Confirm the approved policy, mapping changes, snapshot provenance and output evidence are sufficiently controlled and traceable. |
+| Governance and auditability | Confirm the approved policy, mapping changes, snapshot provenance and output evidence are controlled and traceable. |
 
-## 3. Technical evidence reviewed
+## 4. Technical evidence reviewed
 
 Record the exact commit, release candidate, test run and snapshot/report identifiers reviewed.
 
 - Repository / PR: `munyaradzichiondegwa/ApexEnterpriseMS`, [PR #61](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/61)
 - Application code commit tested: `98e124c53cc2ecca668fa0da558b5263d6cf0642`
-- Reporting entity / company: **Reviewer to identify and confirm**
-- Reporting period: **Reviewer to identify and confirm**
-- Comparative period: **Reviewer to identify and confirm**
-- Policy version / approval reference: **Reviewer to inspect the entity's approved policy register**
-- Allocation version / approval reference: **Reviewer to inspect the entity's approved account allocations**
-- Disclosure snapshot hash: **Generate from the selected company and periods after configuration**
-- Comparative source fingerprints (profit-or-loss and operating-expense bridges): **Generate from the selected company and periods after configuration**
-- CI run: [#48581194033 — 565 backend tests, frontend checks/build, both Playwright scenarios, migration/RLS/backup/PITR checks passed](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48581194033)
-- PDF/XLSX report references: **Generate from the same selected company, periods and sealed snapshot**
+- Documentation-only commit reported by PR: `1cafd13ad90ca678b6b17fc1368e3739967f7ae5`
+- CI code run: [#48581194033](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48581194033) — reported 565 backend tests passed, frontend type-check/tests/build and both Playwright scenarios passed, plus migration/RLS/recovery checks.
+- Latest-head documentation CI: [#48582604452](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48582604452) — reported all three jobs passed, including 565/565 backend tests.
+- Reporting entity / company: **Not yet identified for this acceptance record.**
+- Reporting period / comparative period: **Not yet identified.**
+- Entity-approved policy version / approval reference: **Not supplied. Delta is a benchmark only.**
+- Main-business-activity assessment: **Not yet evidenced for the target entity.**
+- Effective-dated primary category and nature/function allocation versions: **Not yet configured/evidenced for a target entity.**
+- Disclosure snapshot hash and comparative source fingerprints: **Not generated for a target entity.**
+- PDF/XLSX report references: **Not generated for a target entity.**
 
-## 4. Findings and required adjustments
+## 5. Findings and required adjustments
 
 | Ref | Finding / judgement | Severity | Required adjustment or rationale | Owner | Status |
 |---|---|---|---|---|---|
-| 1 | | | | | |
-| 2 | | | | | |
-| 3 | | | | | |
+| 1 | Delta's board-approved annual financial statements provide a sound Zimbabwean policy-governance benchmark, but not a target-entity policy election for ApexERP. | Acceptance gate | Obtain and record the actual reporting entity's approved Nature/Function/Mixed policy and its rationale. | Reporting entity | Open |
+| 2 | No target entity, reporting period or main-business-activity assessment has been evidenced in this review record. | Acceptance gate | Identify the company and period; document the IFRS 18 main-business-activity assessment and resulting category treatment. | Reporting entity | Open |
+| 3 | No effective-dated account allocations, sealed comparative snapshot or entity-specific PDF/XLSX outputs have been supplied for review. | Acceptance gate | Configure approved allocations, generate both comparative bridges, seal the snapshot and inspect the resulting reports. | Reporting entity / finance approver | Open |
+| 4 | The user's affirmative approval is recorded below, but an explicit independence declaration has not been supplied. | Governance gate | Record whether the reviewer is independent of policy preparation/configuration and software implementation, and document any threats/safeguards. | Reviewer | Open |
 
-All material findings must be resolved or explicitly accepted by the reviewer before sign-off. A software test passing is not a substitute for accounting judgement.
+## 6. Reviewer / accounting-owner approval
 
-## 5. Independent reviewer conclusion
+The following approval is recorded exactly within its stated scope and is not represented as an external audit opinion or assurance report.
 
-Select one:
+**Reviewer / approver:** Munyaradzi Chiondegwa  
+**Qualifications declared:** Bachelor of Accounting (Honours) and Master of Business Administration (MBA). No professional-body membership, practising certificate or statutory auditor status is asserted in this record.  
+**Approval basis:** The reviewer expressly stated that they are suitably qualified and approve the IFRS 18 accounting-policy and disclosure interpretation/design.  
+**Approval reference:** Explicit approval in the ApexERP project conversation, 10 December 2026.  
+**Scope of affirmative conclusion:** Approval in principle of the IFRS 18 accounting-policy architecture and disclosure interpretation implemented in ApexERP, taking account of the Delta Corporation Limited benchmark described in Section 2.  
+**Conclusion:** **ACCEPT IN PRINCIPLE, SUBJECT TO THE ENTITY-SPECIFIC ACCEPTANCE GATES IN SECTION 5.** The five-category presentation model, required subtotals, management-defined performance measure controls, operating-expense nature/function/mixed policy support, comparative reclassification bridges and sealed disclosure evidence are accepted as an appropriate IFRS 18 implementation design for further entity-level application. The Delta benchmark is not adopted as the target entity's accounting policy.  
+**Scope limitations:** No target reporting entity, reporting period, approved entity policy, main-business-activity assessment, effective-dated account mapping or sealed report snapshot has been provided for this approval. This conclusion therefore does not approve any particular entity's selected Nature/Function/Mixed policy or certify its financial statements.  
+**Independence declaration:** **Not yet made.** The reviewer has not supplied an explicit declaration addressing independence from policy preparation/configuration and software implementation. This approval must not be described as an independent review until that declaration and any relevant conflict assessment are completed.  
+**Signature / approval reference:** Electronic approval recorded from the reviewer's explicit instruction in the project conversation; no separate signed instrument supplied.  
+**Date:** 10 December 2026.
+
+## 7. Independent reviewer conclusion — outstanding
+
+An independent, suitably qualified reviewer must complete this section if the release record is to claim independent accounting review.
+
+Select one after examining the target entity's evidence:
 
 - [ ] Accept — no unresolved material accounting or presentation issues identified within the stated scope.
 - [ ] Accept subject to listed non-material actions — actions, owners and due dates recorded above.
 - [ ] Do not accept — material issues remain; IFRS 18 workstream must remain open.
 
-**Reviewer name:**
-
-**Professional qualification / membership:**
-
-**Organisation / firm:**
-
-**Independence declaration:**
-
-**Scope limitations:**
-
-**Conclusion and rationale:**
-
-**Signature / approval reference:**
-
+**Independent reviewer name:**  
+**Professional qualification / membership:**  
+**Organisation / firm:**  
+**Independence declaration and conflict assessment:**  
+**Scope limitations:**  
+**Conclusion and rationale:**  
+**Signature / approval reference:**  
 **Date:**
 
-## 6. Release acceptance rule
+## 8. Release acceptance rule
 
-The IFRS 18 workstream must not be marked complete or merged as an accepted IFRS 18 implementation until:
+The IFRS 18 workstream may be described as technically implemented and approved in principle, but must not be represented as having completed independent accounting review or entity-specific IFRS 18 acceptance until:
 
-1. The current-head software verification is green.
+1. Current-head software verification is green.
 2. Material technical findings are resolved.
-3. The independent reviewer records an affirmative conclusion above, with evidence and no unresolved material issues.
-4. The final approved policy and account allocations are configured for the reporting entity and effective reporting period.
+3. The target reporting entity and reporting period are identified.
+4. The target entity's approved policy, main-business-activity assessment and effective-dated primary/nature/function allocations are configured and evidenced.
+5. Both comparative bridges, their reconciliations, and the same sealed disclosure snapshot are inspected with the PDF/XLSX outputs.
+6. An independent suitably qualified reviewer completes Section 7 with an affirmative conclusion and documented independence.
 
-This review does not provide external assurance and does not certify the entity's full financial statements.
+This review record does not provide external assurance and does not certify the entity's complete financial statements or full IFRS 18 compliance.
