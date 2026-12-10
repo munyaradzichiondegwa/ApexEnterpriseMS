@@ -18,7 +18,7 @@ public sealed class ProtectIfrs18ExpenseDisclosureSnapshots : Migration
             BEGIN
                 IF OLD."Key" LIKE 'reporting.ifrs18.expense-disclosure-snapshot.v1.%' THEN
                     RAISE EXCEPTION 'IFRS 18 disclosure snapshots are append-only and cannot be updated or deleted'
-                        USING ERRCODE = '55000';
+                        USING ERRCODE = '23514';
                 END IF;
                 IF TG_OP = 'DELETE' THEN
                     RETURN OLD;
