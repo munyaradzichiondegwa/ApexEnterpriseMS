@@ -311,7 +311,9 @@ The first CI execution exposed an XML namespace serialization defect in the gene
 
 The current `Ifrs18PresentationService` implements company-scoped, effective-dated and independently approved mappings of income/expense accounts to the five IFRS 18 profit-or-loss categories. It calculates category totals and the related subtotals from posted/reversed journal activity. This is a useful primary-statement foundation, but it is not the distinct operating-expense presentation and disclosure model.
 
-The inspected implementation does not yet store a governed expense presentation method (nature/function), nature categories, functional line allocations, the required nature disaggregation for function-presented expenses, or a reconciliation from note disclosures to the functional line items. The existing account-to-category mapping cannot substitute for these requirements. Consequently, IFRS 18 expense presentation and disclosure acceptance remains **outstanding**.
+A first backend operating-expense allocation service has now been added on PR #61. It stores company-scoped, effective-dated account allocations with Nature, Function or Mixed basis, required nature categories, optional functional lines (mandatory for Function basis), documented rationale, preparer and independent approval. Allocation drafts are accepted only for expense accounts whose primary five-category mapping is independently approved as Operating across the entire proposed period. The reporting endpoint reads posted/reversed journal activity for the selected company and period, returns presentation lines, required nature categories, nature-to-presentation-line reconciliation rows and explicit mapping/reconciliation status. Missing primary category mappings and missing expense allocations prevent a complete status.
+
+This is a backend foundation only. It is not yet integrated into full/comparative statement-pack responses or PDF/XLSX exports; comparative policy-version selection, UI workflow, additional negative/tenant/permission regressions and independent accounting review remain outstanding. The output is not a certified IFRS 18 statement or note.
 
 ### Required implementation and acceptance
 
@@ -327,4 +329,4 @@ The design contract is in [IFRS18_OPERATING_EXPENSE_PRESENTATION_DESIGN.md](IFRS
 - PDF/XLSX inclusion of the completed expense note: not implemented.
 - Required PostgreSQL regression suite and current-head CI evidence: outstanding.
 
-The design contract is documentation of scope and acceptance criteria only. It must not be reported as implementation completion. Do not mark the IFRS 18 workstream complete, remove its release gate, or claim full IFRS 18 compliance until the implementation and independent accounting validation are complete.
+The design contract remains the full acceptance target. The new backend allocation/reporting service is a partial implementation only. Do not mark the IFRS 18 workstream complete, remove its release gate, or claim full IFRS 18 compliance until comparative handling, statement-pack/export integration, UI, complete regression evidence and independent accounting validation are complete.
