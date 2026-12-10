@@ -601,7 +601,9 @@ export default function ReportsPage() {
                 ))}</tbody>
               </table>
               {!comparative.ifrs18OperatingExpenseComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">This reclassification is incomplete and must not be treated as a final comparative disclosure.</p>}
-              {comparative.ifrs18OperatingExpenseComparativeBridge.complete && can("reports.disclosures.manage") && (
+              {comparative.ifrs18OperatingExpenseComparativeBridge.complete &&
+                comparative.ifrs18ProfitOrLossComparativeBridge?.complete &&
+                can("reports.disclosures.manage") && (
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   <button className="btn-primary" onClick={() => void sealIfrs18ComparativeSnapshot()} disabled={loading || !!ifrs18Snapshot}>
                     {ifrs18Snapshot ? "Disclosure snapshot sealed" : "Seal immutable disclosure snapshot"}
