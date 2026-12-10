@@ -54,10 +54,13 @@ public static class PostgresConnectionStringNormalizer
                 throw new InvalidOperationException("Invalid PostgreSQL URI structure.");
             }
 
-            var userInfo = Uri.UnescapeDataString(uri.UserInfo);
-            var separator = userInfo.IndexOf(':');
-            var username = separator < 0 ? userInfo : userInfo[..separator];
-            var password = separator < 0 ? string.Empty : userInfo[(separator + 1)..];
+            var escapedUserInfo = uri.UserInfo;
+            var separator = escapedUserInfo.IndexOf(':');
+            var username = Uri.UnescapeDataString(
+                separator < 0 ? escapedUserInfo : escapedUserInfo[..separator]);
+            var password = separator < 0
+                ? string.Empty
+                : Uri.UnescapeDataString(escapedUserInfo[(separator + 1)..]);
             var database = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'));
 
             if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(database))
