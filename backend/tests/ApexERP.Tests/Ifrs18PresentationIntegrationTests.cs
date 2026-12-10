@@ -194,4 +194,85 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Null(otherReport.BusinessActivityProfile);
     }
 
+
+    [PostgresFact]
+    public async Task Operating_expense_function_lines_and_nature_disclosures_reconcile_to_posted_ledger_and_require_independent_approval()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var preparer = Guid.NewGuid();
+        var approver = Guid.NewGuid();
+        var revenueId = Guid.NewGuid();
+        var wagesId = Guid.NewGuid();
+        var inventoryId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var from = new DateTime(2027, 1, 1);
+        var to = new DateTime(2027, 12, 31);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "IFRS 18 Expense Tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "IFRS 18 Expense Company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income },
+                new GlAccount { Id = wagesId, CompanyId = companyId, Code = "5100", Name = "Wages", Type = GlAccountType.Expense },
+                new GlAccount { Id = inventoryId, CompanyId = companyId, Code = "5200", Name = "Inventory write-downs", Type = GlAccountType.Expense },
+                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var classifications = new Ifrs18PresentationService(ctx, audit);
+        var expensePresentation = new Ifrs18OperatingExpensePresentationService(ctx, audit, classifications);
+        var primaryDrafts = await classifications.CreateDraftsAsync(companyId, preparer,
+            new Dictionary<Guid, string>
+            {
+                [revenueId] = Ifrs18PresentationCategories.Operating,
+                [wagesId] = Ifrs18PresentationCategories.Operating,
+                [inventoryId] = Ifrs18PresentationCategories.Operating
+            }, from, to, "Approved entity policy classifies these accounts as operating.");
+        foreach (var draft in primaryDrafts)
+            await classifications.ApproveDraftAsync(companyId, draft.Id, approver);
+
+        var allocations = await expensePresentation.CreateDraftsAsync(companyId, preparer,
+            Ifrs18ExpensePresentationBasis.Function,
+            new Dictionary<Guid, Ifrs18ExpenseAllocation>
+            {
+                [wagesId] = new(Ifrs18ExpenseNatureCategories.EmployeeBenefits, "Administrative expenses"),
+                [inventoryId] = new(Ifrs18ExpenseNatureCategories.InventoryWriteDown, "Cost of sales")
+            }, from, to, "Functional presentation reflects the entity's approved expense reporting policy.");
+        Assert.Equal(2, allocations.Count);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            expensePresentation.ApproveDraftAsync(companyId, allocations[0].Id, preparer));
+        foreach (var draft in allocations)
+            await expensePresentation.ApproveDraftAsync(companyId, draft.Id, approver);
+
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        await gl.PostAsync(companyId, new DateTime(2027, 6, 30), JournalSource.Manual,
+            "IFRS 18 operating expense presentation test", "IFRS18-EXPENSE-PRESENTATION-1",
+            new[]
+            {
+                new GlLineRequest(cashId, 150m, 0m, "USD", 1m),
+                new GlLineRequest(wagesId, 20m, 0m, "USD", 1m),
+                new GlLineRequest(inventoryId, 30m, 0m, "USD", 1m),
+                new GlLineRequest(revenueId, 0m, 100m, "USD", 1m)
+            });
+
+        var report = await expensePresentation.GetPresentationAsync(companyId, from, to);
+        Assert.True(report.MappingComplete);
+        Assert.True(report.Reconciled);
+        Assert.Equal(50m, report.OperatingExpenseTotal);
+        Assert.Equal(0m, report.PresentationDifference);
+        Assert.Equal(0m, report.NatureDisclosureDifference);
+        Assert.Equal(20m, Assert.Single(report.NatureDisclosures.Where(x =>
+            x.Nature == Ifrs18ExpenseNatureCategories.EmployeeBenefits)).Amount);
+        Assert.Equal(30m, Assert.Single(report.NatureDisclosures.Where(x =>
+            x.Nature == Ifrs18ExpenseNatureCategories.InventoryWriteDown)).Amount);
+        Assert.Equal(20m, Assert.Single(report.PresentationLines.Where(x => x.Line == "Administrative expenses")).Amount);
+        Assert.Equal(30m, Assert.Single(report.PresentationLines.Where(x => x.Line == "Cost of sales")).Amount);
+    }
+
 }
