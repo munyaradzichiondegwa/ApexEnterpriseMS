@@ -160,7 +160,7 @@ To explore the API, run the stack locally (see [Getting Started](#getting-starte
 - Immutable, append-only audit log across all modules
 
 ### Controls, Automation and Operations
-- New screens: Accounting Automation, Payables Controls, Receivables Controls, Reconciliation, Period Close, Audit Workspace, Governance and Approvals, Integrations and Jobs, Account Security, and an executive dashboard on the Dashboard page
+- Cross-module control workspaces are surfaced from their owning modules: payment and supplier controls within Accounts Payable; credit and collection controls within Accounts Receivable; bank reconciliation, petty cash and cash forecasting within Cash & Bank; and sub-ledger-to-GL reconciliation from General Ledger. Accruals/prepayments, IFRS 15 revenue contracts, IAS 36 impairment and IAS 2 inventory valuation are presented as shared accounting processes linked from their owning modules rather than top-level navigation modules. Period Close, Audit Workspace, Governance and Approvals, Integrations and Jobs, Account Security, and the executive dashboard remain separate cross-cutting workspaces. See [docs/ERP_MODULE_OWNERSHIP_AND_NAVIGATION.md](docs/ERP_MODULE_OWNERSHIP_AND_NAVIGATION.md).
 - Upgrade, configuration, backup and recovery, monitoring and runbook guidance (see [Operations and Documentation](#operations-and-documentation))
 
 ---
