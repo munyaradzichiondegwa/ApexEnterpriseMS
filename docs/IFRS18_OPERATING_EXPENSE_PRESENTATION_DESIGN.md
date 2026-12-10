@@ -11,7 +11,7 @@ A backend implementation increment now exists:
 - A reporting endpoint derives expense totals from posted/reversed GL lines for the selected company and period.
 - The response includes presentation lines, the nature-disclosure schedule, nature-to-presentation-line reconciliation rows, missing classifications and reconciliation differences.
 
-The following acceptance items remain open: a separate versioned policy object, comparative-period policy provenance/reclassification, integration into the full/comparative statement packs and PDF/XLSX exports, UI workflow, broader negative/tenant/permission/export regression coverage, and independent accounting review. The endpoint is not a certified statement or note. The full release gate below remains in force.
+The result is included in full/comparative statement-pack responses and PDF/XLSX exports, with each selected period evaluated against its effective-dated account allocations. The following acceptance items remain open: a separately versioned company-level policy object, a retrospective comparative reclassification bridge, evidence-based exclusion of capitalised expenditure, UI workflow, broader negative/tenant/permission/export regression coverage, and independent accounting review. The endpoint is not a certified statement or note. The full release gate below remains in force.
 
 ## Purpose
 
