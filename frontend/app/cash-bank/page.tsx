@@ -45,6 +45,7 @@ export default function CashBankPage() {
       </div>
       {tab === "reconciliation" && canAccessControls && <CashBankReconciliationWorkspace />}
       {tab === "accounts" && (
+      <>
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -89,6 +90,7 @@ export default function CashBankPage() {
           <button className="btn-primary w-full">Add Bank Account</button>
         </form>
       </div>
+      </>
       )}
     </AppShell>
   );
