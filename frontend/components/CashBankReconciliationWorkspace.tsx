@@ -82,7 +82,7 @@ function PettyCash() {
           <button className="btn-primary" disabled={act.busy}>Create fund</button>
         </form>
         <DataTable caption="Petty cash funds" rowKey={(r) => r.id} rows={funds.data} columns={[{ header: "Fund", cell: (r) => r.name }, { header: "Float", align: "right", cell: (r) => fmtMoney(r.imprestAmount) },
-          { header: "Action", cell: (r) => canApprove ? <button className="btn-secondary text-xs" onClick={() => { const bank = window.prompt("Bank GL account id to draw the top-up from:"); if (bank) act.run(async () => { await api.post(`/controls/ops/petty-cash/funds/${r.id}/replenish`, { bankGlAccountId: bank }); await reload(); }, "Fund replenished to its float."); }}>Replenish</button> }]} />
+          { header: "Action", cell: (r) => canApprove ? <button className="btn-secondary text-xs" onClick={() => { const bank = window.prompt("Bank GL account id to draw the top-up from:"); if (bank) act.run(async () => { await api.post(`/controls/ops/petty-cash/funds/${r.id}/replenish`, { bankGlAccountId: bank }); await reload(); }, "Fund replenished to its float."); }}>Replenish</button> : null }]} />
       </Section>
       <Section title="Vouchers">
         <form className="grid md:grid-cols-5 gap-4 items-end mb-4" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await api.post("/controls/ops/petty-cash/vouchers", { pettyCashFundId: v.fund, voucherDate: v.date, amount: Number(v.amount), expenseAccountId: v.expense, description: v.description }); await reload(); }, "Voucher raised. A second person must approve it."); }}>
