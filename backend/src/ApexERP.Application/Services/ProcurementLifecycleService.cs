@@ -4291,7 +4291,7 @@ public sealed class ProcurementLifecycleService
         var last = priorEvents.LastOrDefault();
         var sequence = (last?.Sequence ?? 0) + 1;
         var previousHash = last?.EventHash ?? string.Empty;
-        var eventAt = NormaliseEventTimestamp(occurredAt ?? DateTime.UtcNow);
+        var eventAt = NormaliseEventTimestamp(occurredAt ?? _utcNow());
         var eventId = Guid.NewGuid();
         var canonical = string.Join("|", companyId.ToString("N"), tenderNoticeId.ToString("N"),
             sequence.ToString(System.Globalization.CultureInfo.InvariantCulture), eventType,
