@@ -35,6 +35,7 @@ export default function ReportsPage() {
   const [reportContext, setReportContext] = useState<any>(null);
   const [comparative, setComparative] = useState<any>(null);
   const [ifrs18Snapshot, setIfrs18Snapshot] = useState<any>(null);
+  const [savedIfrs18Snapshots, setSavedIfrs18Snapshots] = useState<any[]>([]);
   const [operational, setOperational] = useState<any>(null);
   const [dataCoverage, setDataCoverage] = useState<any[]>([]);
   const [cashForecast, setCashForecast] = useState<any>(null);
@@ -269,6 +270,27 @@ export default function ReportsPage() {
     }
   }
 
+  async function openSavedIfrs18Snapshot(snapshot: any) {
+    const bridge = snapshot?.comparativeBridge;
+    if (!bridge) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const currentRange = { from: String(bridge.currentPeriodStart).slice(0, 10), to: String(bridge.currentPeriodEnd).slice(0, 10) };
+      const priorRange = { from: String(bridge.comparativePeriodStart).slice(0, 10), to: String(bridge.comparativePeriodEnd).slice(0, 10) };
+      const response = await api.get(`/reports/comparative-statement-pack?from=${currentRange.from}&to=${currentRange.to}&compareFrom=${priorRange.from}&compareTo=${priorRange.to}`);
+      setRange(currentRange);
+      setCompareRange(priorRange);
+      setComparative({ ...response.data, ifrs18OperatingExpenseComparativeBridge: bridge });
+      setIfrs18Snapshot(snapshot);
+      setLoadedKey(`${dateRangeKey(currentRange)}|${dateRangeKey(priorRange)}`);
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function sealIfrs18ComparativeSnapshot() {
     if (!comparative?.ifrs18OperatingExpenseComparativeBridge?.complete) return;
     setError(null);
@@ -320,7 +342,12 @@ export default function ReportsPage() {
       if (t === "cashflow") setCashFlow((await api.get(`/reports/cash-flow-statement?from=${range.from}&to=${range.to}`)).data);
       if (t === "notes") setNotes((await api.get(`/reports/notes?from=${range.from}&to=${range.to}`)).data);
       if (t === "comparative") {
-        setComparative((await api.get(`/reports/comparative-statement-pack?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}`)).data);
+        const [packResponse, snapshotsResponse] = await Promise.all([
+          api.get(`/reports/comparative-statement-pack?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}`),
+          api.get("/reports/ifrs18/operating-expense-disclosure-snapshots?take=20")
+        ]);
+        setComparative(packResponse.data);
+        setSavedIfrs18Snapshots(snapshotsResponse.data);
       }
       if (t === "operations") {
         setOperational((await api.get("/reports/operational-summary")).data);
@@ -551,6 +578,25 @@ export default function ReportsPage() {
                   {ifrs18Snapshot && <span className="text-xs text-slate-500">Snapshot hash: {ifrs18Snapshot.snapshotHash}</span>}
                 </div>
               )}
+            </section>
+          )}
+          {savedIfrs18Snapshots.length > 0 && (
+            <section className="mt-6 border-t pt-4">
+              <h3 className="font-semibold mb-2">Saved IFRS 18 disclosure snapshots</h3>
+              <div className="overflow-x-auto">
+                <table className="table-base">
+                  <thead><tr><th>Sealed at (UTC)</th><th>Comparative period</th><th>Current period</th><th>Integrity hash</th><th></th></tr></thead>
+                  <tbody>{savedIfrs18Snapshots.map((snapshot: any) => (
+                    <tr key={snapshot.snapshotHash}>
+                      <td>{new Date(snapshot.createdAtUtc).toLocaleString()}</td>
+                      <td>{String(snapshot.comparativeBridge.comparativePeriodStart).slice(0, 10)} – {String(snapshot.comparativeBridge.comparativePeriodEnd).slice(0, 10)}</td>
+                      <td>{String(snapshot.comparativeBridge.currentPeriodStart).slice(0, 10)} – {String(snapshot.comparativeBridge.currentPeriodEnd).slice(0, 10)}</td>
+                      <td className="font-mono text-xs">{snapshot.snapshotHash.slice(0, 16)}…</td>
+                      <td><button className="btn-secondary" onClick={() => void openSavedIfrs18Snapshot(snapshot)} disabled={loading}>Open snapshot</button></td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
             </section>
           )}
           <p className="text-xs text-slate-500 mt-3">Notes are included in both packs and are available through the Notes tab for each period. This summary does not replace framework-required line-by-line comparative disclosures.</p>
