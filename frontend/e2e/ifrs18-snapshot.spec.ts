@@ -119,6 +119,7 @@ async function prepareAuthenticatedBrowser(page: Page, permissions: string[]) {
         createdBy: "e9fcaef2-6c4c-4d80-8c84-4dfbc49b0001",
         createdAtUtc: "2026-12-10T10:15:00Z",
         comparativeBridge: bridge,
+        profitOrLossComparativeBridge: statementPack.ifrs18ProfitOrLossComparativeBridge,
         snapshotHash,
       };
       return route.fulfill({ json: sealed });
@@ -154,6 +155,7 @@ test("seals, lists, reopens and exports the same IFRS 18 comparative snapshot", 
   await page.getByRole("button", { name: "Seal immutable disclosure snapshot" }).click();
   await expect(page.getByRole("button", { name: "Disclosure snapshot sealed" })).toBeVisible();
   await expect(page.getByText("Snapshot hash: " + snapshotHash)).toBeVisible();
+  await expect(page.getByText("Source fingerprint: " + statementPack.ifrs18ProfitOrLossComparativeBridge.sourceFingerprint)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Saved IFRS 18 disclosure snapshots" })).toBeVisible();
 
   await page.getByRole("button", { name: "Comparative Pack PDF" }).click();
