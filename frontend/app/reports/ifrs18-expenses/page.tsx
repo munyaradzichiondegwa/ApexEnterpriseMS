@@ -72,9 +72,10 @@ export default function Ifrs18OperatingExpensesPage() {
     setLoading(true);
     setError(null);
     try {
-      const [primaryResult, mappingsResult] = await Promise.all([
+      const [primaryResult, mappingsResult, policiesResult] = await Promise.all([
         api.get(`/reports/ifrs18/presentation-mappings?asOf=${effectiveFrom}`),
-        api.get("/reports/ifrs18/operating-expense-mappings")
+        api.get("/reports/ifrs18/operating-expense-mappings"),
+        api.get("/reports/ifrs18/operating-expense-policies")
       ]);
       const primaryRows = primaryResult.data as PrimaryMapping[];
       const expenseRows = mappingsResult.data as ExpenseMapping[];\n      const policyRows = policiesResult.data as ExpensePolicy[];
@@ -84,7 +85,7 @@ export default function Ifrs18OperatingExpensesPage() {
         (x.status === "Draft" || x.status === "Approved") &&
         x.effectiveFrom.slice(0, 10) <= (effectiveTo || "9999-12-31") &&
         (!x.effectiveTo || x.effectiveTo.slice(0, 10) >= effectiveFrom));
-      if (activeAllocations.length > 0) setBasis(activeAllocations[0].basis);
+      if (!activePolicy && activeAllocations.length > 0) setBasis(activeAllocations[0].basis);
       setAllocations(current => {
         const next = { ...current };
         for (const account of primaryRows.filter(x => x.accountType === "Expense" && x.category === "Operating" && x.mappingStatus === "Approved")) {
