@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
-import { CashBankReconciliationWorkspace } from "@/app/reconciliation/page";
+import { CashBankReconciliationWorkspace } from "@/components/CashBankReconciliationWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function CashBankPage() {
