@@ -240,8 +240,17 @@ export default function ReportsPage() {
     setError(null);
     try {
       const comparativeExport = tab === "comparative" && comparative;
+      let snapshotQuery = "";
+      if (comparativeExport && comparative.ifrs18OperatingExpenseComparativeBridge?.complete) {
+        const sealed = ifrs18Snapshot ?? (await api.post("/reports/ifrs18/operating-expense-disclosure-snapshots", {
+          compareFrom: compareRange.from, compareTo: compareRange.to,
+          currentFrom: range.from, currentTo: range.to
+        })).data;
+        setIfrs18Snapshot(sealed);
+        snapshotQuery = `&snapshotHash=${encodeURIComponent(sealed.snapshotHash)}`;
+      }
       const endpoint = comparativeExport
-        ? `/reports/comparative-statement-pack.${format}?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}`
+        ? `/reports/comparative-statement-pack.${format}?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}${snapshotQuery}`
         : `/reports/full-statement-pack.${format}?from=${range.from}&to=${range.to}`;
       const response = await api.get(endpoint, { responseType: "blob" });
       const mime = format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
