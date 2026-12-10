@@ -16,7 +16,7 @@ The navigation should minimise context switching without weakening authorisation
 | Credit limits and overrides, credit notes, expected credit loss, customer statements | Accounts Receivable | Embedded as the **Controls** tab in Accounts Receivable. The dedicated route remains as a compatibility/deep-link entry point. |
 | Bank reconciliation certification, petty cash and short-term cash forecast | Cash & Bank | Embedded in the **Reconciliation & Cash Controls** tab. The workspace is available to Cash & Bank users; independent certification and petty-cash approval actions still require their specific Controls permissions. |
 | AP/AR/Inventory/Fixed Assets/Payroll/Bank sub-ledger-to-GL reconciliation | General Ledger / Accounting Controls | Cross-module control, surfaced from General Ledger. It remains governed by Controls permissions and independent sign-off. |
-| Accruals and prepayments | General Ledger / period accounting, with supplier context from AP | Shared accounting process workspace is linked from GL and AP; it is not a top-level navigation module. |
+| Accruals and prepayments | General Ledger / period accounting, with supplier context from AP | Shared accounting process workspace is linked from GL; it is not a top-level navigation module. |
 | IFRS 15 revenue contracts and recognition | Accounts Receivable | Shared process workspace is linked from AR. |
 | IAS 36 impairment | Fixed Assets | Shared process workspace is linked from Fixed Assets. |
 | IAS 2 inventory valuation/write-downs | Inventory | Shared process workspace is linked from Inventory. |
