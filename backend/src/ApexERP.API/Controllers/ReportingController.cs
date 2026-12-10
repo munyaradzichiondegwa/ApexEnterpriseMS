@@ -34,6 +34,7 @@ namespace ApexERP.API.Controllers
     public sealed record SaveIfrs18OperatingExpensePolicyRequest(
         string Basis, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
     public sealed record ApproveIfrs18OperatingExpensePolicyRequest(Guid PolicyId);
+    public sealed record CreateIfrs18ExpenseDisclosureSnapshotRequest(DateTime CompareFrom, DateTime CompareTo, DateTime CurrentFrom, DateTime CurrentTo);
 
 
     public sealed record ApproveManagementPerformanceMeasureRequest(
@@ -148,6 +149,31 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetIfrs18OperatingExpensePolicies(CancellationToken ct) =>
             Ok(await _ifrs18ExpensePresentation.GetPoliciesAsync(CompanyId, ct));
+
+        /// <summary>Seals a complete, reconciled IFRS 18 comparative disclosure with a verifiable SHA-256 integrity hash.</summary>
+        [HttpPost("ifrs18/operating-expense-disclosure-snapshots")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> CreateIfrs18OperatingExpenseDisclosureSnapshot(
+            [FromBody] CreateIfrs18ExpenseDisclosureSnapshotRequest request, CancellationToken ct)
+        {
+            if (!IsValidPeriod(request.CompareFrom, request.CompareTo) ||
+                !IsValidPeriod(request.CurrentFrom, request.CurrentTo))
+                return BadRequest(new { error = "Both comparative and current periods must be valid date ranges." });
+            return Ok(await _ifrs18ExpensePresentation.CreateComparativeDisclosureSnapshotAsync(
+                CompanyId, UserId, request.CompareFrom, request.CompareTo,
+                request.CurrentFrom, request.CurrentTo, ct));
+        }
+
+        /// <summary>Retrieves a previously sealed IFRS 18 disclosure snapshot and verifies its integrity.</summary>
+        [HttpGet("ifrs18/operating-expense-disclosure-snapshots/{snapshotHash}")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18OperatingExpenseDisclosureSnapshot(
+            string snapshotHash, CancellationToken ct)
+        {
+            var snapshot = await _ifrs18ExpensePresentation.GetComparativeDisclosureSnapshotAsync(
+                CompanyId, snapshotHash, ct);
+            return snapshot == null ? NotFound() : Ok(snapshot);
+        }
 
         /// <summary>Creates a company-level operating-expense presentation policy draft.</summary>
         [HttpPut("ifrs18/operating-expense-policies")]
@@ -511,6 +537,83 @@ namespace ApexERP.API.Controllers
                 current,
                 comparative
             });
+        }
+
+        /// <summary>Exports current and selected comparative statements, including the IFRS 18 reclassification bridge, as an Office Open XML workbook.</summary>
+        [HttpGet("comparative-statement-pack.xlsx")]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportComparativeStatementPackXlsx(
+            [FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
+                return BadRequest(new { error = "Both current and comparative periods must be valid date ranges." });
+            var current = await BuildStatementPackAsync(from, to, ct);
+            var comparative = await BuildStatementPackAsync(compareFrom, compareTo, ct);
+            var bridge = await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, from, to, ct);
+            var sheets = new List<ReportingExportSheet>
+            {
+                ToSheet("Current Position", current.BalanceSheet),
+                ToSheet("Current Profit Loss", current.IncomeStatement),
+                ToSheet("Current Equity", current.StatementOfChangesInEquity),
+                ToSheet("Current Cash Flows", current.CashFlowStatement),
+                ToSheet("Current IFRS18 Expenses", current.Ifrs18OperatingExpensePresentation),
+                ToSheet("Comparative Position", comparative.BalanceSheet),
+                ToSheet("Comparative Profit Loss", comparative.IncomeStatement),
+                ToSheet("Comparative Equity", comparative.StatementOfChangesInEquity),
+                ToSheet("Comparative Cash Flows", comparative.CashFlowStatement),
+                ToSheet("Original IFRS18 Expenses", bridge.OriginallyReported),
+                ToSheet("Restated IFRS18 Expenses", bridge.RestatedUnderCurrentPolicy),
+                ToSheet("IFRS18 Reclassification", bridge.LineAdjustments),
+                ToSheet("Report Metadata", new { currentPeriodStart = from.Date, currentPeriodEnd = to.Date,
+                    comparativePeriodStart = compareFrom.Date, comparativePeriodEnd = compareTo.Date,
+                    bridge.Complete, bridge.Status, bridge.SourceFingerprint, generatedAtUtc = DateTime.UtcNow })
+            };
+            var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
+            return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                $"ApexERP-Comparative-Financial-Statements-{to:yyyyMMdd}.xlsx");
+        }
+
+        /// <summary>Exports current and selected comparative statements, including the IFRS 18 reclassification bridge, as PDF.</summary>
+        [HttpGet("comparative-statement-pack.pdf")]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportComparativeStatementPackPdf(
+            [FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
+                return BadRequest(new { error = "Both current and comparative periods must be valid date ranges." });
+            var current = await BuildStatementPackAsync(from, to, ct);
+            var comparative = await BuildStatementPackAsync(compareFrom, compareTo, ct);
+            var bridge = await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, from, to, ct);
+            var sections = new (string Name, object Data)[]
+            {
+                ("Current Financial Position", current.BalanceSheet),
+                ("Current Profit or Loss", current.IncomeStatement),
+                ("Current IFRS 18 Operating Expenses", current.Ifrs18OperatingExpensePresentation),
+                ("Comparative Financial Position", comparative.BalanceSheet),
+                ("Comparative Profit or Loss", comparative.IncomeStatement),
+                ("Originally Reported IFRS 18 Expenses", bridge.OriginallyReported),
+                ("Restated IFRS 18 Expenses", bridge.RestatedUnderCurrentPolicy),
+                ("IFRS 18 Comparative Reclassification", bridge.LineAdjustments),
+                ("Comparative Reclassification Metadata", new { bridge.Complete, bridge.Status, bridge.SourceFingerprint,
+                    currentPeriodStart = from.Date, currentPeriodEnd = to.Date,
+                    comparativePeriodStart = compareFrom.Date, comparativePeriodEnd = compareTo.Date })
+            };
+            var lines = new List<(string Field, string Value)>();
+            foreach (var (name, data) in sections)
+            {
+                lines.Add((name, ""));
+                foreach (var row in ReportingDocumentExportService.Flatten(
+                    System.Text.Json.JsonSerializer.SerializeToElement(data)))
+                    lines.Add((row.Field, row.Value));
+            }
+            var bytes = ReportingDocumentExportService.CreatePdf(
+                $"ApexERP Comparative Financial Statements | {from:yyyy-MM-dd} to {to:yyyy-MM-dd}", lines);
+            return File(bytes, "application/pdf",
+                $"ApexERP-Comparative-Financial-Statements-{to:yyyyMMdd}.pdf");
         }
 
         /// <summary>Exports the selected company-scoped financial statement pack as a genuine Office Open XML workbook.</summary>
