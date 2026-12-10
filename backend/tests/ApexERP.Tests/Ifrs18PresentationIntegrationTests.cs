@@ -317,8 +317,9 @@ public sealed class Ifrs18PresentationIntegrationTests
             new Dictionary<Guid, string>
             {
                 [wagesId] = Ifrs18PresentationCategories.Operating,
-                [inventoryId] = Ifrs18PresentationCategories.Operating
-            }, currentFrom, currentTo, "Continue the approved Operating classification under the revised policy.");
+                [inventoryId] = Ifrs18PresentationCategories.Operating,
+                [financeExpenseId] = Ifrs18PresentationCategories.Financing
+            }, currentFrom, currentTo, "Continue the approved Operating and Financing classifications under the revised policy.");
         foreach (var draft in nextPrimaryDrafts)
             await classifications.ApproveDraftAsync(companyId, draft.Id, approver);
 
