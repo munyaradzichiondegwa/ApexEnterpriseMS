@@ -302,8 +302,8 @@ public sealed class Ifrs18OperatingExpensePresentationService
         if (!bridge.Complete || !bridge.OriginallyReported.Reconciled ||
             !bridge.RestatedUnderCurrentPolicy.Reconciled ||
             !profitOrLossBridge.Complete ||
-            !profitOrLossBridge.OriginallyReported.Reconciled ||
-            !profitOrLossBridge.RestatedUnderCurrentPolicy.Reconciled)
+            !IsProfitOrLossReconciled(profitOrLossBridge.OriginallyReported) ||
+            !IsProfitOrLossReconciled(profitOrLossBridge.RestatedUnderCurrentPolicy))
             throw new InvalidOperationException("An incomplete or unreconciled IFRS 18 comparative (operating-expense or profit-or-loss presentation) cannot be sealed as a disclosure snapshot.");
         var snapshot = new Ifrs18ExpenseDisclosureSnapshot(Guid.NewGuid(), companyId, actorId,
             DateTime.UtcNow, bridge, profitOrLossBridge, string.Empty);
@@ -372,6 +372,27 @@ public sealed class Ifrs18OperatingExpensePresentationService
             snapshot.CompanyId != companyId)
             throw new InvalidOperationException("The stored IFRS 18 disclosure snapshot failed its integrity check.");
         return snapshot;
+    }
+
+    private static bool IsProfitOrLossReconciled(Ifrs18ProfitOrLossPresentation presentation)
+    {
+        var categories = presentation.Categories.ToDictionary(x => x.Category, x => x.Amount, StringComparer.Ordinal);
+        decimal Amount(string category) => categories.GetValueOrDefault(category);
+        var categoryTotal = categories.Values.Sum();
+        var accountLineTotal = presentation.AccountLines.Sum(x => x.Amount);
+        return presentation.MappingComplete &&
+            presentation.OperatingProfitOrLoss == Amount(Ifrs18PresentationCategories.Operating) &&
+            presentation.ProfitOrLossBeforeFinancingAndIncomeTaxes ==
+                Amount(Ifrs18PresentationCategories.Operating) + Amount(Ifrs18PresentationCategories.Investing) &&
+            presentation.ProfitOrLossBeforeIncomeTaxes ==
+                Amount(Ifrs18PresentationCategories.Operating) + Amount(Ifrs18PresentationCategories.Investing) +
+                Amount(Ifrs18PresentationCategories.Financing) &&
+            presentation.ProfitOrLossFromContinuingOperations ==
+                presentation.ProfitOrLossBeforeIncomeTaxes + Amount(Ifrs18PresentationCategories.IncomeTax) &&
+            presentation.ProfitOrLoss ==
+                presentation.ProfitOrLossFromContinuingOperations + Amount(Ifrs18PresentationCategories.DiscontinuedOperations) &&
+            presentation.ProfitOrLoss == categoryTotal &&
+            presentation.ProfitOrLoss == accountLineTotal;
     }
 
     private static string SnapshotPayload(Ifrs18ExpenseDisclosureSnapshot snapshot) =>
