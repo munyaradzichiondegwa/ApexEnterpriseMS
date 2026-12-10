@@ -1369,5 +1369,197 @@ namespace ApexERP.Tests
             Assert.Equal(0, summary.PaymentCount);
         }
 
+
+public async Task Legacy_customer_organisation_migration_assigns_four_confirmed_companies_to_distinct_tenants()
+        {
+            // Reproduce the real legacy state: stop immediately before the tenant foundation,
+            // insert the four pre-existing companies, then apply the repository migrations.
+            await using var db = await TestDb.CreateAsync(
+                "20261124084104_ControlsAndAutomation");
+
+            var nevtech = Guid.Parse("af4b0522-e4cb-4e34-bfdc-dcdc270d22ac");
+            var rmz = Guid.Parse("2c1eca55-a7cd-4436-aaea-873141e74b39");
+            var smith = Guid.Parse("2187ef65-1c47-4f65-8541-1b543e377b70");
+            var starnet = Guid.Parse("591c3f64-d2a7-40d0-8067-a06bd977667d");
+
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."Companies"
+                    ("Id", "Name", "BaseCurrency", "FunctionalCurrency", "FiscalYearStartMonth",
+                     "Timezone", "IsActive", "AccountingBasis", "IsPublicSectorEntity",
+                     "IsNgoEntity", "CreatedAt", "ParentCompanyId")
+                VALUES
+                    ('{nevtech}', 'NevTech Technology', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), '{nevtech}'),
+                    ('{rmz}', 'RMZ', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), NULL),
+                    ('{smith}', 'Smith Holdings ', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), NULL),
+                    ('{starnet}', 'Starnet', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), NULL);
+                """);
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."Roles" ("Id","Name","PermissionsJson","IsSystemRole","CreatedAt","CompanyId")
+                VALUES
+                    ('10000000-0000-4000-8000-000000000001','Administrator','["*"]',TRUE,NOW(),'{nevtech}'),
+                    ('10000000-0000-4000-8000-000000000002','Administrator','["*"]',TRUE,NOW(),'{rmz}'),
+                    ('10000000-0000-4000-8000-000000000003','Administrator','["*"]',TRUE,NOW(),'{smith}'),
+                    ('10000000-0000-4000-8000-000000000004','Administrator','["*"]',TRUE,NOW(),'{starnet}');
+
+                INSERT INTO public."Users"
+                    ("Id","Email","PasswordHash","RoleId","IsActive","TotpEnabled","FirstName","LastName","CreatedAt","CompanyId")
+                VALUES
+                    ('20000000-0000-4000-8000-000000000001','nevtech-admin@example.invalid','synthetic-hash-1','10000000-0000-4000-8000-000000000001',TRUE,FALSE,'Test','Admin',NOW(),'{nevtech}'),
+                    ('20000000-0000-4000-8000-000000000002','rmz-admin@example.invalid','synthetic-hash-2','10000000-0000-4000-8000-000000000002',TRUE,FALSE,'Test','Admin',NOW(),'{rmz}'),
+                    ('20000000-0000-4000-8000-000000000003','smith-admin@example.invalid','synthetic-hash-3','10000000-0000-4000-8000-000000000003',TRUE,FALSE,'Test','Admin',NOW(),'{smith}'),
+                    ('20000000-0000-4000-8000-000000000004','starnet-admin@example.invalid','synthetic-hash-4','10000000-0000-4000-8000-000000000004',TRUE,FALSE,'Test','Admin',NOW(),'{starnet}');
+                """);
+
+            await using (var migrate = db.NewContext(null))
+                await migrate.Database.MigrateAsync();
+
+            await using var verify = db.NewContext(null);
+            var companies = await verify.Companies.IgnoreQueryFilters()
+                .OrderBy(c => c.Name)
+                .Select(c => new { c.Id, c.Name, c.TenantId, c.ParentCompanyId })
+                .ToListAsync();
+            var tenants = await verify.CustomerOrganisations.IgnoreQueryFilters()
+                .OrderBy(t => t.Name)
+                .Select(t => new { t.Id, t.Name, t.IsActive })
+                .ToListAsync();
+
+            Assert.Equal(4, companies.Count);
+            Assert.Equal(4, tenants.Count);
+            Assert.Equal(4, companies.Select(c => c.TenantId).Distinct().Count());
+            Assert.All(companies, c => Assert.Contains(tenants, t => t.Id == c.TenantId && t.IsActive));
+            Assert.Equal(nevtech, companies.Single(c => c.Id == nevtech).ParentCompanyId);
+            Assert.Equal("Smith Holdings ", companies.Single(c => c.Id == smith).Name);
+            Assert.Equal(new[] { "NevTech Technology", "RMZ", "Smith Holdings", "Starnet" },
+                tenants.Select(t => t.Name).ToArray());
+
+            var memberships = await verify.CompanyMemberships.IgnoreQueryFilters().ToListAsync();
+            Assert.Equal(4, memberships.Count);
+            Assert.All(memberships, m => Assert.True(m.IsActive && m.IsDefault));
+            Assert.Equal(4, memberships.Select(m => m.CompanyId).Distinct().Count());
+
+            var subscriptions = await verify.TenantSubscriptions.IgnoreQueryFilters().ToListAsync();
+            Assert.Equal(4, subscriptions.Count);
+            Assert.All(subscriptions, s =>
+            {
+                Assert.Equal("Trial", s.Status);
+                Assert.True(s.TrialEndsAt.HasValue && s.TrialEndsAt.Value > DateTime.UtcNow);
+                Assert.True(s.CurrentPeriodEndsAt.HasValue && s.CurrentPeriodEndsAt.Value > DateTime.UtcNow);
+                Assert.Equal(0, s.SeatOverride);
+                Assert.Equal(0, s.CompanyOverride);
+            });
+            var trialPlan = await verify.SubscriptionPlans.IgnoreQueryFilters().SingleAsync(p => p.Code == "TRIAL");
+            Assert.Equal(5, trialPlan.MaxSeats);
+            Assert.Equal(1, trialPlan.MaxCompanies);
+            Assert.Equal("[\"*\"]", trialPlan.ModuleCodesJson);
+
+            var onboardings = await verify.TenantOnboardings.IgnoreQueryFilters().ToListAsync();
+            Assert.Equal(4, onboardings.Count);
+            Assert.All(onboardings, o => Assert.Equal("AdministratorCreated", o.Status));
+
+            var preservedHashes = await verify.Users.IgnoreQueryFilters().OrderBy(u => u.Email)
+                .Select(u => u.PasswordHash).ToArrayAsync();
+            Assert.Equal(new[] { "synthetic-hash-1", "synthetic-hash-2", "synthetic-hash-3", "synthetic-hash-4" }, preservedHashes);
+        }
+
+public async Task Login_issues_tenant_claims_and_preserves_the_existing_password_hash()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var tenantId = Guid.NewGuid();
+            var companyId = Guid.NewGuid();
+            var roleId = Guid.NewGuid();
+            var userId = Guid.NewGuid();
+            const string password = "Integration-Test-Password-2026!";
+            const string email = "legacy-admin@tenant-test.invalid";
+            var originalHash = AuthService.HashPassword(password);
+
+            await using (var seed = db.NewContext(null))
+            {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation
+                {
+                    Id = tenantId, Name = "Tenant Login Test", IsActive = true
+                });
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, TenantId = tenantId, Name = "Tenant Login Test Company",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                });
+                seed.Roles.Add(new Role
+                {
+                    Id = roleId, CompanyId = companyId, Name = "Administrator",
+                    IsSystemRole = true, PermissionsJson = "[]"
+                });
+                seed.Users.Add(new User
+                {
+                    Id = userId, CompanyId = companyId, RoleId = roleId, Email = email,
+                    PasswordHash = originalHash, FirstName = "Integration", LastName = "Administrator",
+                    IsActive = true
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            const string jwtSecret = "integration-test-signing-secret-at-least-32-bytes";
+            await using (var loginContext = db.NewContext(null))
+            {
+                var auth = new AuthService(loginContext, jwtSecret, "ApexERP.IntegrationTests");
+                var result = await auth.LoginAsync(email, password);
+                var token = new JwtSecurityTokenHandler().ReadJwtToken(result.AccessToken);
+
+                Assert.Equal(userId.ToString(), token.Claims.Single(c => c.Type == "sub").Value);
+                Assert.Equal(companyId.ToString(), token.Claims.Single(c => c.Type == "company_id").Value);
+                Assert.Equal(tenantId.ToString(), token.Claims.Single(c => c.Type == "tenant_id").Value);
+            }
+
+            await using var verify = db.NewContext(null);
+            var stored = await verify.Users.IgnoreQueryFilters().SingleAsync(u => u.Id == userId);
+            Assert.Equal(originalHash, stored.PasswordHash);
+        }
+
+public async Task Legacy_customer_organisation_migration_fails_closed_for_a_partial_legacy_company_set()
+        {
+            await using var db = await TestDb.CreateAsync(
+                "20261124084104_ControlsAndAutomation");
+
+            var companyId = Guid.Parse("af4b0522-e4cb-4e34-bfdc-dcdc270d22ac");
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."Companies"
+                    ("Id", "Name", "BaseCurrency", "FunctionalCurrency", "FiscalYearStartMonth",
+                     "Timezone", "IsActive", "AccountingBasis", "IsPublicSectorEntity",
+                     "IsNgoEntity", "CreatedAt", "ParentCompanyId")
+                VALUES
+                    ('{companyId}', 'NevTech Technology', 'USD', 'USD', 1, 'Africa/Harare', TRUE, 0, FALSE, FALSE, NOW(), '{companyId}');
+                """);
+
+            await using (var migrate = db.NewContext(null))
+            {
+                var exception = await Assert.ThrowsAsync<PostgresException>(
+                    () => migrate.Database.MigrateAsync());
+                Assert.Equal("22012", exception.SqlState);
+            }
+
+            // Earlier schema migrations remain applied; the failed data migration itself
+            // must leave no partial tenant rows or company assignments.
+            await using var verify = new NpgsqlConnection(db.ConnectionString);
+            await verify.OpenAsync();
+            await using var command = verify.CreateCommand();
+            command.CommandText = """
+                SELECT
+                    (SELECT COUNT(*) FROM "CustomerOrganisations") AS tenant_count,
+                    (SELECT COUNT(*) FROM "Companies" WHERE "TenantId" IS NOT NULL) AS assigned_company_count,
+                    (SELECT COUNT(*) FROM "__EFMigrationsHistory"
+                     WHERE "MigrationId" = '20261126165020_AddCustomerOrganisationTenantFoundation') AS tenant_schema_migration_count,
+                    (SELECT COUNT(*) FROM "__EFMigrationsHistory"
+                     WHERE "MigrationId" = '20261127120000_AddEnterprisePlatformFoundation') AS enterprise_schema_migration_count,
+                    (SELECT COUNT(*) FROM "__EFMigrationsHistory"
+                     WHERE "MigrationId" = '20261127130000_BackfillApprovedLegacyTenantProvisioning') AS tenant_backfill_migration_count;
+                """;
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(0L, reader.GetInt64(0));
+            Assert.Equal(0L, reader.GetInt64(1));
+            Assert.Equal(1L, reader.GetInt64(2));
+            Assert.Equal(1L, reader.GetInt64(3));
+            Assert.Equal(0L, reader.GetInt64(4));
+        }
+
     }
 }
