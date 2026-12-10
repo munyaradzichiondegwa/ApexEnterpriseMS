@@ -103,6 +103,20 @@ The zero-row findings are aggregate counts only. They support safe rehearsal of 
 
 
 
+
+### IPSAS 24 expected-source register and submission rehearsal
+
+Following the budget-version foundation, the rehearsal branch also received the source effects for `20261128090000_AddIpsas24ExpectedCashSources` and `20261128100000_AddIpsas24CashSourceSubmissions`.
+
+Verified:
+- Expected cash-source register has its budget-version FK, effective-period check, company/version/source uniqueness, and budget-version index.
+- Cash-source submissions have both expected-source and budget-version restrictive FKs, period/count/currency checks, unique company/source submission, and supporting indexes.
+- Both append-only workflow triggers and their PL/pgSQL functions exist.
+- Rollback-only workflow tests successfully inserted valid draft fixtures, then confirmed that source identity edits, invalid draft-to-approved transitions, submission control-total edits, and submission deletion are rejected.
+- Post-test aggregate counts for all temporary budget-version, expected-source and submission fixtures were zero.
+
+This extends the rehearsal dependency chain: budget versions → expected cash-source register → cash-source submissions. Record-level reconciliation, source-register attestation, variance explanations, and cash-period attestation remain separate dependent effects and still require exact operation-by-operation review. No production changes were made.
+
 ### IPSAS 24 budget foundation rehearsal
 
 On the isolated production-clone rehearsal branch, the source effects for `20261128020000_AddPublicSectorBudgetAllocations` and `20261128030000_AddIpsas24BudgetComparison` were rehearsed in dependency order.
