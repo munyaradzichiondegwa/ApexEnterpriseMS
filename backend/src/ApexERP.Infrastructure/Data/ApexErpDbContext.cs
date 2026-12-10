@@ -836,6 +836,12 @@ namespace ApexERP.Infrastructure.Data
             ApplyTenantFilter<CostCentre>(modelBuilder);
             ApplyTenantFilter<StatisticalAccount>(modelBuilder);
             ApplyTenantFilter<JournalEntry>(modelBuilder);
+            // JournalLine has no direct company key; enforce its required parent scope.
+            // This also protects direct DbSet queries, not only Include() navigation paths.
+            modelBuilder.Entity<JournalLine>().HasQueryFilter(line =>
+                CurrentCompanyId != null &&
+                line.JournalEntry != null &&
+                line.JournalEntry.CompanyId == CurrentCompanyId);
             ApplyTenantFilter<ExchangeRate>(modelBuilder);
             ApplyTenantFilter<TaxCode>(modelBuilder);
             ApplyTenantFilter<TaxAccountMapping>(modelBuilder);
