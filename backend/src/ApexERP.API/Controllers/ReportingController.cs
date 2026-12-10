@@ -17,6 +17,17 @@ namespace ApexERP.API.Controllers
 
     public sealed record SaveIfrs18PresentationMappingsRequest(IReadOnlyDictionary<Guid, string> Mappings, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
     public sealed record ApproveIfrs18PresentationMappingRequest(Guid MappingId);
+    public sealed record SaveIfrs18BusinessActivityProfileRequest(
+        bool InvestsInAssetsAsMainBusinessActivity,
+        bool ProvidesFinancingToCustomersAsMainBusinessActivity,
+        string InvestmentActivityRationale,
+        IReadOnlyList<string> InvestmentActivityEvidenceReferences,
+        string FinancingActivityRationale,
+        IReadOnlyList<string> FinancingActivityEvidenceReferences,
+        DateTime EffectiveFrom,
+        DateTime? EffectiveTo);
+    public sealed record ApproveIfrs18BusinessActivityProfileRequest(Guid ProfileId);
+
 
     public sealed record ApproveManagementPerformanceMeasureRequest(
         string MeasureName, DateTime PeriodStart, DateTime PeriodEnd);
@@ -76,6 +87,35 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> ApproveIfrs18PresentationMapping(
             [FromBody] ApproveIfrs18PresentationMappingRequest request, CancellationToken ct) =>
             Ok(await _ifrs18Presentation.ApproveDraftAsync(CompanyId, request.MappingId, UserId, ct));
+
+        /// <summary>Lists effective-dated main-business-activity declarations and their governance status.</summary>
+        [HttpGet("ifrs18/business-activities")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18BusinessActivityProfiles(CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.GetBusinessActivityProfilesAsync(CompanyId, ct));
+
+        /// <summary>Creates a draft declaration of the entity's IFRS 18 main business activities; affirmative declarations require evidence references.</summary>
+        [HttpPut("ifrs18/business-activities")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> SaveIfrs18BusinessActivityProfile(
+            [FromBody] SaveIfrs18BusinessActivityProfileRequest request, CancellationToken ct)
+        {
+            var result = await _ifrs18Presentation.CreateBusinessActivityDraftAsync(
+                CompanyId, UserId,
+                request.InvestsInAssetsAsMainBusinessActivity,
+                request.ProvidesFinancingToCustomersAsMainBusinessActivity,
+                request.InvestmentActivityRationale, request.InvestmentActivityEvidenceReferences,
+                request.FinancingActivityRationale, request.FinancingActivityEvidenceReferences,
+                request.EffectiveFrom, request.EffectiveTo, ct);
+            return Ok(result);
+        }
+
+        /// <summary>Independently approves a prepared IFRS 18 main-business-activity declaration.</summary>
+        [HttpPost("ifrs18/business-activities/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveIfrs18BusinessActivityProfile(
+            [FromBody] ApproveIfrs18BusinessActivityProfileRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.ApproveBusinessActivityDraftAsync(CompanyId, request.ProfileId, UserId, ct));
 
         /// <summary>Returns IFRS 18 category totals and required subtotal calculations for posted GL activity.</summary>
         [HttpGet("ifrs18/profit-or-loss-presentation")]
