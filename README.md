@@ -323,7 +323,7 @@ When you change an entity class under `ApexERP.Domain/Entities` (or the model co
 ./scripts/generate-migrations.sh AddCustomerLoyaltyPoints                      # macOS/Linux
 ```
 
-The `AuditHardeningPhase1And2` migration adds the exception queue and the unique and check constraints that protect the ledger. It is documented in [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md). **Before applying any migration to a database that already holds data**, review its preconditions and prepare any required data backfill. The tenant-foundation migration deliberately leaves `Companies.TenantId` nullable and does not assign existing companies to tenants.
+The `AuditHardeningPhase1And2` migration adds the exception queue and the unique and check constraints that protect the ledger. It is documented in [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md). The current connection-string, approved legacy tenant backfill, child-row RLS and migration-safety work is documented in [Production configuration and tenant-isolation hardening](docs/PRODUCTION_CONFIGURATION_AND_TENANT_ISOLATION_HARDENING.md). **Before applying any migration to a database that already holds data**, review its preconditions and prepare any required data backfill. The tenant-foundation migration deliberately leaves `Companies.TenantId` nullable and does not assign existing companies to tenants.
 
 ---
 

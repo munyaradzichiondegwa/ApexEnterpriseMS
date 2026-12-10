@@ -52,6 +52,11 @@ if (configProblems.Count > 0)
         "Provide these through environment variables or a secret store (see README, \"Configuration & secrets\").");
 }
 
+// Convert standard PostgreSQL URI values before Npgsql sees them. This keeps
+// credential-bearing URI strings out of Npgsql parser exceptions and logs.
+connectionString = PostgresConnectionStringNormalizer.Normalize(
+    connectionString, requireSsl: !isDevelopment);
+
 // ---- Database ----
 // Optional PostgreSQL row-level security: see backend/database/hardening/002_row_level_security.sql and docs/OPERATIONS.md.
 TenantSession.Enabled = builder.Configuration.GetValue<bool>("Security:RowLevelSecurity:Enabled");
