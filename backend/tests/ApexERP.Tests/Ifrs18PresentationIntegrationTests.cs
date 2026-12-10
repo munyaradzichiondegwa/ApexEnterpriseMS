@@ -439,6 +439,13 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Equal(snapshot.SnapshotHash, retrievedSnapshot!.SnapshotHash);
         Assert.Equal(snapshot.ComparativeBridge.SourceFingerprint,
             retrievedSnapshot.ComparativeBridge.SourceFingerprint);
+        Assert.True(snapshot.ProfitOrLossComparativeBridge.Complete);
+        Assert.True(snapshot.ProfitOrLossComparativeBridge.OriginallyReported.Reconciled);
+        Assert.True(snapshot.ProfitOrLossComparativeBridge.RestatedUnderCurrentPolicy.Reconciled);
+        Assert.Equal(snapshot.ProfitOrLossComparativeBridge.SourceFingerprint,
+            retrievedSnapshot.ProfitOrLossComparativeBridge.SourceFingerprint);
+        Assert.Equal(snapshot.ProfitOrLossComparativeBridge.CategoryAdjustments,
+            retrievedSnapshot.ProfitOrLossComparativeBridge.CategoryAdjustments);
         var savedSnapshots = await expensePresentation.GetComparativeDisclosureSnapshotsAsync(companyId);
         Assert.Single(savedSnapshots);
         Assert.Equal(snapshot.SnapshotHash, savedSnapshots[0].SnapshotHash);
