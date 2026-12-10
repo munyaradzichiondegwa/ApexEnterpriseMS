@@ -105,6 +105,20 @@ The zero-row findings are aggregate counts only. They support safe rehearsal of 
 
 
 
+
+### IPSAS 24 record-level reconciliation rehearsal
+
+The `20261128120000_AddIpsas24RecordReconciliation` effect was rehearsed after the expected-source, submission and budget-execution-actual foundations:
+
+- Added all six `RecordLevel*` columns to cash-source submissions, with `RecordLevelStatus` defaulting to `NotStarted`.
+- Created `PublicSectorCashSourceReconciliationLines` with source-amount and allocation/exclusion consistency checks, restrictive FKs to cash-source submissions and budget execution actuals, and the four source/actual/exclusion indexes.
+- Replaced the cash-source submission guard with the migration's record-level-aware transition logic.
+- Created the append-only reconciliation-line guard, which requires the parent submission to be in `Reviewed` status and record-level status `NotStarted`.
+
+Catalog checks confirmed all six added columns, five table constraints and five indexes (including the primary-key index). A rollback-only insert attempt against a non-reviewed/nonexistent parent was rejected by the append-only parent-state guard, as required. A separate amount-check behavioural test could not reach the check constraint because the parent-state trigger correctly rejected the fixture first; the check definition itself was verified in the catalog. No rows were written.
+
+The next rehearsal step is to build a valid reviewed parent fixture and exercise record-level submission/review transitions, append-only line insertion, uniqueness, and allocation/exclusion consistency. Do not interpret the current parent-gate test as full end-to-end reconciliation acceptance.
+
 ### IPSAS 24 execution-actuals rehearsal
 
 The `20261128040000_AddIpsas24BudgetExecutionActuals` effect was rehearsed after the budget-version and budget-version-line foundations were present on the clone.
