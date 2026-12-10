@@ -351,6 +351,7 @@ public sealed class Ifrs18PresentationIntegrationTests
             x.CompanyId == companyId && x.Key.EndsWith(snapshot.SnapshotHash));
         storedSnapshot.Value += " ";
         await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() => ctx.SaveChangesAsync());
+        ctx.Entry(storedSnapshot).State = Microsoft.EntityFrameworkCore.EntityState.Detached;
         var afterTamperAttempt = await expensePresentation.GetComparativeDisclosureSnapshotAsync(companyId, snapshot.SnapshotHash);
         Assert.Equal(snapshot.SnapshotHash, afterTamperAttempt!.SnapshotHash);
 
