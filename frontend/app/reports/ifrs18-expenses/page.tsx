@@ -17,7 +17,7 @@ type PrimaryMapping = {
   effectiveFrom: string | null;
   effectiveTo: string | null;
 };
-type Allocation = { natureCategory: Nature; functionLine: string };
+type Allocation = { natureCategory: Nature | ""; functionLine: string };
 type ExpensePolicy = { id: string; basis: Basis; effectiveFrom: string; effectiveTo: string | null; rationale: string; status: string; preparedBy: string; approvedBy: string | null; approvedAt: string | null };
 type ExpenseMapping = {
   id: string;
@@ -97,7 +97,7 @@ export default function Ifrs18OperatingExpensesPage() {
             x.effectiveFrom.slice(0, 10) <= effectiveFrom &&
             (!x.effectiveTo || x.effectiveTo.slice(0, 10) >= (effectiveTo || effectiveFrom)));
           if (!next[account.accountId]) next[account.accountId] = {
-            natureCategory: existing?.natureCategory ?? "Other",
+            natureCategory: existing?.natureCategory ?? "",
             functionLine: existing?.functionLine ?? ""
           };
         }
@@ -127,7 +127,7 @@ export default function Ifrs18OperatingExpensesPage() {
 
   function updateAllocation(accountId: string, patch: Partial<Allocation>) {
     setAllocations(current => {
-      const existing = current[accountId] ?? { natureCategory: "Other" as Nature, functionLine: "" };
+      const existing = current[accountId] ?? { natureCategory: "" as const, functionLine: "" };
       return { ...current, [accountId]: { ...existing, ...patch } };
     });
   }
@@ -140,9 +140,10 @@ export default function Ifrs18OperatingExpensesPage() {
     try {
       const allocationPayload: Record<string, { natureCategory: Nature; functionLine: string | null }> = {};
       for (const account of eligible) {
-        const value = allocations[account.accountId] ?? { natureCategory: "Other" as Nature, functionLine: "" };
+        const value = allocations[account.accountId] ?? { natureCategory: "" as const, functionLine: "" };
+        if (!value.natureCategory) throw new Error(`Select an expense nature for ${account.accountCode} — ${account.accountName}.`);
         allocationPayload[account.accountId] = {
-          natureCategory: value.natureCategory,
+          natureCategory: value.natureCategory as Nature,
           functionLine: value.functionLine.trim() || null
         };
       }
@@ -284,8 +285,9 @@ export default function Ifrs18OperatingExpensesPage() {
                 <tr key={account.accountId}>
                   <td><div className="font-medium">{account.accountCode} — {account.accountName}</div><div className="text-xs text-slate-500">Primary category: Operating · Approved</div></td>
                   <td>
-                    <select className="input min-w-56" value={allocations[account.accountId]?.natureCategory ?? "Other"}
+                    <select className="input min-w-56" value={allocations[account.accountId]?.natureCategory ?? ""}
                       onChange={e => updateAllocation(account.accountId, { natureCategory: e.target.value as Nature })}>
+                      <option value="">Select an expense nature…</option>
                       {NATURES.map(n => <option key={n.value} value={n.value}>{n.label}</option>)}
                     </select>
                   </td>
@@ -306,6 +308,7 @@ export default function Ifrs18OperatingExpensesPage() {
         </label>
         <div className="flex justify-end mt-3">
           <button className="btn-primary" type="submit" disabled={saving || loading || !policies.some(p => p.status === "Approved" && p.basis === basis && p.effectiveFrom.slice(0, 10) <= effectiveFrom && (!p.effectiveTo || p.effectiveTo.slice(0, 10) >= (effectiveTo || effectiveFrom))) || eligible.length === 0 ||
+            eligible.some(x => !allocations[x.accountId]?.natureCategory) ||
             (basis === "Function" && eligible.some(x => !allocations[x.accountId]?.functionLine?.trim())) ||
             rationale.trim().length < 10 || (effectiveTo !== "" && effectiveTo < effectiveFrom)}>
             {saving ? "Saving…" : "Save allocation drafts"}
