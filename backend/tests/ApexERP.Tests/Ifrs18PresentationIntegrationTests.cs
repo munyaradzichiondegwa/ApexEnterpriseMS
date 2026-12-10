@@ -93,7 +93,7 @@ public sealed class Ifrs18PresentationIntegrationTests
             {
                 new GlLineRequest(cashId, 70m, 0m, "USD", 1m),
                 new GlLineRequest(operatingExpenseId, 30m, 0m, "USD", 1m),
-                new GlLineRequest(revenueId, 0m, 150m, "USD", 1m)
+                new GlLineRequest(revenueId, 0m, 100m, "USD", 1m)
             });
         var posted = await service.GetPresentationAsync(companyId, from, to);
         Assert.Equal(70m, posted.OperatingProfitOrLoss);
@@ -255,7 +255,7 @@ public sealed class Ifrs18PresentationIntegrationTests
             "IFRS 18 operating expense presentation test", "IFRS18-EXPENSE-PRESENTATION-1",
             new[]
             {
-                new GlLineRequest(cashId, 100m, 0m, "USD", 1m),
+                new GlLineRequest(cashId, 50m, 0m, "USD", 1m),
                 new GlLineRequest(wagesId, 20m, 0m, "USD", 1m),
                 new GlLineRequest(inventoryId, 30m, 0m, "USD", 1m),
                 new GlLineRequest(revenueId, 0m, 100m, "USD", 1m)
