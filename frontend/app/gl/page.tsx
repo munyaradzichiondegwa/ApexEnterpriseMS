@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react";
 import AppShell from "@/components/AppShell";
+import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
 import { api, extractErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
@@ -219,6 +220,7 @@ export default function GlPage() {
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">General Ledger</h1>
       <p className="text-slate-500 mb-6">Chart of accounts, journal entries, and postings. Every sub-ledger auto-posts here.</p>
+      <RelatedWorkflowLink href="/automation" label="Accruals & prepayments" description="Accrual schedules, automatic reversals and prepaid expense amortisation are period-accounting workflows that post into the General Ledger." />
 
       <div className="flex gap-2 mb-6">
         <button className={tab === "accounts" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("accounts")}>Chart of Accounts</button>
