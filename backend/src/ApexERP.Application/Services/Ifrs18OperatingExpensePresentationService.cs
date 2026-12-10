@@ -33,10 +33,12 @@ public sealed record Ifrs18OperatingExpenseMappingRecord(
     Guid PreparedBy, DateTime PreparedAt, Guid? ApprovedBy, DateTime? ApprovedAt);
 public sealed record Ifrs18ExpensePresentationLine(string Line, decimal Amount);
 public sealed record Ifrs18NatureDisclosure(string Nature, decimal Amount);
+public sealed record Ifrs18NatureFunctionReconciliation(string Nature, string PresentationLine, decimal Amount);
 public sealed record Ifrs18OperatingExpensePresentation(
     Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency, string Basis,
     decimal OperatingExpenseTotal, IReadOnlyList<Ifrs18ExpensePresentationLine> PresentationLines,
     IReadOnlyList<Ifrs18NatureDisclosure> NatureDisclosures,
+    IReadOnlyList<Ifrs18NatureFunctionReconciliation> NatureFunctionReconciliation,
     IReadOnlyList<string> UnmappedAccounts, decimal PresentationDifference,
     decimal NatureDisclosureDifference, bool MappingComplete, bool Reconciled, string Status);
 
@@ -191,6 +193,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
         var unmapped = new List<string>(unclassifiedExpenses);
         var lines = new Dictionary<string, decimal>(StringComparer.Ordinal);
         var natures = Ifrs18ExpenseNatureCategories.All.ToDictionary(x => x, _ => 0m);
+        var natureFunction = new Dictionary<(string Nature, string Line), decimal>();
         decimal total = 0m;
         string? basis = null;
         foreach (var account in operatingAccounts)
@@ -206,6 +209,10 @@ public sealed class Ifrs18OperatingExpensePresentationService
             var line = allocation.Basis == Ifrs18ExpensePresentationBasis.Nature || string.IsNullOrWhiteSpace(allocation.FunctionLine)
                 ? allocation.NatureCategory : allocation.FunctionLine!;
             lines[line] = lines.GetValueOrDefault(line) + amount;
+            var reconciliationLine = allocation.Basis == Ifrs18ExpensePresentationBasis.Nature
+                ? allocation.NatureCategory : line;
+            var matrixKey = (allocation.NatureCategory, reconciliationLine);
+            natureFunction[matrixKey] = natureFunction.GetValueOrDefault(matrixKey) + amount;
         }
 
         var presentationTotal = lines.Values.Sum();
@@ -216,10 +223,16 @@ public sealed class Ifrs18OperatingExpensePresentationService
         var reconciled = mappingComplete && presentationDifference == 0m && natureDifference == 0m;
         var disclosures = natures.OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => new Ifrs18NatureDisclosure(x.Key, x.Value)).ToArray();
+        var reconciliation = natureFunction.OrderBy(x => x.Key.Nature, StringComparer.Ordinal)
+            .ThenBy(x => x.Key.Line, StringComparer.Ordinal)
+            .Select(x => new Ifrs18NatureFunctionReconciliation(x.Key.Nature, x.Key.Line, x.Value)).ToArray();
+        var natureLineDifference = natures.Sum(n => n.Value -
+            reconciliation.Where(x => x.Nature == n.Key).Sum(x => x.Amount));
+        reconciled = reconciled && natureLineDifference == 0m;
         return new Ifrs18OperatingExpensePresentation(companyId, from.Date, to.Date, company.FunctionalCurrency,
             basis ?? "Unconfigured", total,
             lines.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new Ifrs18ExpensePresentationLine(x.Key, x.Value)).ToArray(),
-            disclosures, unmapped.OrderBy(x => x, StringComparer.Ordinal).ToArray(),
+            disclosures, reconciliation, unmapped.OrderBy(x => x, StringComparer.Ordinal).ToArray(),
             presentationDifference, natureDifference, mappingComplete, reconciled,
             !mappingComplete ? "Incomplete: approved primary Operating classifications and effective-dated nature/function allocations are required for every operating-expense account."
                 : !reconciled ? "Failed reconciliation: presentation lines and nature disclosures must reconcile to posted operating-expense ledger balances."
