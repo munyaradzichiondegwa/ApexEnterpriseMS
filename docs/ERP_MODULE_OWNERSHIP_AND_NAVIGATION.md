@@ -24,6 +24,7 @@ The navigation should minimise context switching without weakening authorisation
 ## Implemented in this increment
 
 - Removed **Accounting Automation**, **Payables Controls**, **Receivables Controls** and **Reconciliation** from the top-level sidebar.
+- Updated dashboard ageing shortcuts to open Accounts Receivable and Accounts Payable, and replaced the generic reconciliation shortcut with Cash & Bank and General Ledger entry points.
 - Embedded the AP control workspace in Accounts Payable and the AR control workspace in Accounts Receivable by extracting reusable components; their existing direct routes remain available.
 - Embedded bank certification, petty cash and cash forecasting under Cash & Bank.
 - Narrowed the standalone reconciliation route to cross-module sub-ledger-to-GL reconciliation and surfaced it from General Ledger.
