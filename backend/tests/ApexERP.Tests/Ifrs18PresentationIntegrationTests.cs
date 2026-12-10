@@ -354,11 +354,15 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Equal(snapshot.SnapshotHash, retrievedSnapshot!.SnapshotHash);
         Assert.Equal(snapshot.ComparativeBridge.SourceFingerprint,
             retrievedSnapshot.ComparativeBridge.SourceFingerprint);
+        var savedSnapshots = await expensePresentation.GetComparativeDisclosureSnapshotsAsync(companyId);
+        Assert.Single(savedSnapshots);
+        Assert.Equal(snapshot.SnapshotHash, savedSnapshots[0].SnapshotHash);
         await using (var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId))
         {
             var otherService = new Ifrs18OperatingExpensePresentationService(
                 otherContext, new AuditService(otherContext), new Ifrs18PresentationService(otherContext, new AuditService(otherContext)));
             Assert.Null(await otherService.GetComparativeDisclosureSnapshotAsync(otherCompanyId, snapshot.SnapshotHash));
+            Assert.Empty(await otherService.GetComparativeDisclosureSnapshotsAsync(otherCompanyId));
         }
 
         var storedSnapshot = await ctx.CompanySettings.SingleAsync(x =>
