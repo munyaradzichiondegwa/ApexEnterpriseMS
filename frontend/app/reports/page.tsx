@@ -299,7 +299,11 @@ export default function ReportsPage() {
       const response = await api.get(`/reports/comparative-statement-pack?from=${currentRange.from}&to=${currentRange.to}&compareFrom=${priorRange.from}&compareTo=${priorRange.to}`);
       setRange(currentRange);
       setCompareRange(priorRange);
-      setComparative({ ...response.data, ifrs18OperatingExpenseComparativeBridge: bridge });
+      setComparative({
+        ...response.data,
+        ifrs18OperatingExpenseComparativeBridge: bridge,
+        ifrs18ProfitOrLossComparativeBridge: snapshot.profitOrLossComparativeBridge ?? response.data.ifrs18ProfitOrLossComparativeBridge
+      });
       setIfrs18Snapshot(snapshot);
       setLoadedKey(`${dateRangeKey(currentRange)}|${dateRangeKey(priorRange)}`);
     } catch (e) {
@@ -320,7 +324,11 @@ export default function ReportsPage() {
       });
       setIfrs18Snapshot(response.data);
       setSavedIfrs18Snapshots((previous: any[]) => [response.data, ...previous.filter(x => x.snapshotHash !== response.data.snapshotHash)]);
-      setComparative((previous: any) => previous ? { ...previous, ifrs18OperatingExpenseComparativeBridge: response.data.comparativeBridge } : previous);
+      setComparative((previous: any) => previous ? {
+        ...previous,
+        ifrs18OperatingExpenseComparativeBridge: response.data.comparativeBridge,
+        ifrs18ProfitOrLossComparativeBridge: response.data.profitOrLossComparativeBridge
+      } : previous);
     } catch (e) {
       setError(extractErrorMessage(e));
     } finally {
