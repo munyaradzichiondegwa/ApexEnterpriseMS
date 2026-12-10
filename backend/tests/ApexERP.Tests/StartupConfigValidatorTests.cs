@@ -112,6 +112,7 @@ namespace ApexERP.Tests
         [Theory]
         [InlineData("postgresql://apex_app:example-password@db.example.test/neondb?sslmode=require")]
         [InlineData("postgres://apex_app:example-password@db.example.test/neondb?sslmode=require")]
+        [InlineData("  postgresql://apex_app:example-password@db.example.test/neondb?sslmode=require")]
         public void PostgreSql_uri_connection_strings_are_rejected_without_echoing_credentials(string connection)
         {
             var problems = StartupConfigValidator.Validate(
