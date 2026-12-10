@@ -362,10 +362,10 @@ namespace ApexERP.Tests
                     new TenantJurisdiction { TenantId = tenantA, CompanyId = companyA1, CountryCode = "ZW", FunctionalCurrency = "ZWG" },
                     new TenantJurisdiction { TenantId = tenantA, CompanyId = companyA2, CountryCode = "ZW", FunctionalCurrency = "ZWG" },
                     new TenantJurisdiction { TenantId = tenantB, CompanyId = companyB1, CountryCode = "ZW", FunctionalCurrency = "ZWG" });
-                seed.GlAccounts.AddRange(
-                    new GlAccount { CompanyId = companyA1, Code = "RLS1000", Name = "A1 Cash", Type = GlAccountType.Asset },
-                    new GlAccount { CompanyId = companyA2, Code = "RLS1000", Name = "A2 Cash", Type = GlAccountType.Asset },
-                    new GlAccount { CompanyId = companyB1, Code = "RLS1000", Name = "B1 Cash", Type = GlAccountType.Asset });
+                var cashA1 = new GlAccount { CompanyId = companyA1, Code = "RLS1000", Name = "A1 Cash", Type = GlAccountType.Asset };
+                var cashA2 = new GlAccount { CompanyId = companyA2, Code = "RLS1000", Name = "A2 Cash", Type = GlAccountType.Asset };
+                var cashB1 = new GlAccount { CompanyId = companyB1, Code = "RLS1000", Name = "B1 Cash", Type = GlAccountType.Asset };
+                seed.GlAccounts.AddRange(cashA1, cashA2, cashB1);
                 seed.AuditEvidenceReferences.AddRange(
                     new AuditEvidenceReference { CompanyId = companyA1, EntityType = "JournalEntry", EntityId = Guid.NewGuid(), FileName = "a1.pdf", ContentType = "application/pdf", Content = new byte[] { 1 }, SizeBytes = 1, Sha256 = "A1" },
                     new AuditEvidenceReference { CompanyId = companyA2, EntityType = "JournalEntry", EntityId = Guid.NewGuid(), FileName = "a2.pdf", ContentType = "application/pdf", Content = new byte[] { 2 }, SizeBytes = 1, Sha256 = "A2" },
@@ -379,6 +379,11 @@ namespace ApexERP.Tests
                     new TenantLifecycleJob { TenantId = tenantB, JobType = "RLS probe", RequestedBy = "test", Status = "Queued" });
                 await seed.SaveChangesAsync();
             }
+
+            // Seed one balanced journal in each tenant before enabling RLS. The same
+            // parent/child rows are queried directly as a non-owner NOBYPASSRLS role.
+            await PostAsync(db, companyA1, Oct15, Dr(cashA1.Id, 10m), Cr(cashA1.Id, 10m));
+            await PostAsync(db, companyB1, Oct15, Dr(cashB1.Id, 20m), Cr(cashB1.Id, 20m));
 
             var rlsSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql");
             await db.ExecuteDatabaseAsync(rlsSql);
@@ -427,6 +432,8 @@ namespace ApexERP.Tests
                 Assert.Equal(0L, await CountAsync("Companies"));
                 Assert.Equal(0L, await CountAsync("CustomerOrganisations"));
                 Assert.Equal(0L, await CountAsync("GlAccounts"));
+                Assert.Equal(0L, await CountAsync("JournalEntries"));
+                Assert.Equal(0L, await CountAsync("JournalLines"));
                 Assert.Equal(0L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(0L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(0L, await CountAsync("AuditEvidenceReferences"));
@@ -437,6 +444,8 @@ namespace ApexERP.Tests
                 Assert.Equal(2L, await CountAsync("Companies"));                 // all legal entities in this tenant
                 Assert.Equal(1L, await CountAsync("CustomerOrganisations"));    // only this tenant
                 Assert.Equal(1L, await CountAsync("GlAccounts"));                // only the selected company
+                Assert.Equal(1L, await CountAsync("JournalEntries"));            // parent is tenant/company scoped
+                Assert.Equal(2L, await CountAsync("JournalLines"));              // child rows inherit the parent scope
                 Assert.Equal(1L, await CountAsync("TenantSubscriptions"));      // tenant-only records follow tenant identity
                 Assert.Equal(1L, await CountAsync("TenantJurisdictions"));      // tenant + selected company
                 Assert.Equal(1L, await CountAsync("AuditEvidenceReferences"));    // uploaded file bytes are company-scoped
@@ -447,6 +456,8 @@ namespace ApexERP.Tests
                 Assert.Equal(2L, await CountAsync("Companies"));
                 Assert.Equal(1L, await CountAsync("CustomerOrganisations"));
                 Assert.Equal(1L, await CountAsync("GlAccounts"));                // company A2 only
+                Assert.Equal(0L, await CountAsync("JournalEntries"));
+                Assert.Equal(0L, await CountAsync("JournalLines"));
                 Assert.Equal(1L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(1L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(1L, await CountAsync("AuditEvidenceReferences"));
@@ -473,6 +484,8 @@ namespace ApexERP.Tests
                 Assert.Equal(1L, await CountAsync("Companies"));                 // tenant B only
                 Assert.Equal(1L, await CountAsync("CustomerOrganisations"));
                 Assert.Equal(0L, await CountAsync("GlAccounts"));                // A1 does not belong to tenant B
+                Assert.Equal(0L, await CountAsync("JournalEntries"));
+                Assert.Equal(0L, await CountAsync("JournalLines"));
                 Assert.Equal(1L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(0L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(0L, await CountAsync("AuditEvidenceReferences"));
