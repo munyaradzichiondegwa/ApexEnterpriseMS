@@ -884,6 +884,155 @@
         "UX_EcotFiling_SubmissionReference",
         "IX_EcotFiling_Operator"
       ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128340000_GovernExternalCashbookSourceRegistration.cs",
+      "sourceSha": "2318c02a54242266c5d214f50578654f1137fffa",
+      "operations": {
+        "Sql": 2,
+        "AddCheckConstraint": 1,
+        "CreateIndex": 2,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "ExternalSourceSystemCode",
+        "PublicSectorExpectedCashSources",
+        "ExternalLedgerIdentifier",
+        "ExternalAccountCode",
+        "ExternalCurrency",
+        "ExternalCreditsIncreaseBalance",
+        "SourceOwnerName",
+        "SourceOwnerRole",
+        "SourceOwnerWorkContact",
+        "SourceOwnerAuthorityEvidenceReference",
+        "SourceOwnerAuthorityReviewStatus",
+        "SourceOwnerAuthorityReviewedBy",
+        "SourceOwnerAuthorityReviewedAt",
+        "CK_ExpectedCashSource_ExternalRegistration",
+        "ExpectedCashSourceId",
+        "ExternalCashbookImportBatches",
+        "SourceLedgerIdentifier",
+        "IX_ExternalCashbookImportBatches_ExpectedCashSourceId",
+        "IX_ExternalCashbookBatch_ExpectedCashSource",
+        "FK_ExternalCashbookBatch_ExpectedCashSource"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128350000_AddBankStatementProviderAuthenticationMetadata.cs",
+      "sourceSha": "91337e209fefd5442b7c2c3e90c4cf76309c77c0",
+      "operations": {
+        "DropCheckConstraint": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "AuthenticationProviderCode",
+        "BankStatementImportBatches",
+        "ProviderVerifiedSha256",
+        "CK_BankStatementBatch_Authentication"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128350000_AddIpsas24CashbookTransferPairs.cs",
+      "sourceSha": "6d2472fd3d8815f04aa4cc2c5627863e78c91b80",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 7,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ExternalCashbookTransferPairs",
+        "UX_ExternalCashbookTransferPair_From_Active",
+        "UX_ExternalCashbookTransferPair_To_Active",
+        "UX_ExternalCashbookTransferPair_TransferReference",
+        "UX_ExternalCashbookTransferPair_Workflow",
+        "IX_ExternalCashbookTransferPair_WorkflowRequestId",
+        "IX_ExternalCashbookTransferPairs_FromTransactionId",
+        "IX_ExternalCashbookTransferPairs_ToTransactionId"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128350000_AlignEcotRevenueStatusIndex.cs",
+      "sourceSha": "8142579c5a5ba8d8a743c7bda35104c76930f479",
+      "operations": {},
+      "referencedIdentifiers": [
+        "IX_EcotRevenue_OperatorPeriodStatus",
+        "ZimbabweElectronicCommerceRevenueRecords"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128360000_AddPublicSectorGoodsReceiptAcceptance.cs",
+      "sourceSha": "f632c38fb755bf39e3bb109fee851c34aeb1df87",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "PublicSectorGoodsReceiptAcceptances",
+        "UX_PublicSectorGoodsReceiptAcceptance_Line",
+        "IX_PublicSectorGoodsReceiptAcceptances_GoodsReceiptLineId"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261202110000_LinkIpsas24CashbookReversals.cs",
+      "sourceSha": "269ca45ed4773da6f74d7cab7fb00de7fad7cc96",
+      "operations": {
+        "AddForeignKey": 1,
+        "CreateIndex": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ReversalSourceRecordId",
+        "PublicSectorBudgetExecutionActuals",
+        "FK_PublicSectorBudgetExecutionActual_ReversalCashbookSource",
+        "UX_PublicSectorBudgetExecutionActual_ReversalSource"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261202170000_ProcurementLifecycleEvents.cs",
+      "sourceSha": "46dff9047004428c7bbf65cc34d464361acde398",
+      "operations": {
+        "CreateTable": 1,
+        "Sql": 1,
+        "CreateIndex": 3
+      },
+      "referencedIdentifiers": [
+        "ProcurementLifecycleEvents",
+        "FK_ProcurementLifecycleEvents_TenderNotices_TenderNoticeId",
+        "UX_ProcurementLifecycleEvent_TenderSequence",
+        "UX_ProcurementLifecycleEvent_Idempotency",
+        "IX_ProcurementLifecycleEvents_TenderNoticeId"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261202190000_AddPurchaseOrderCurrency.cs",
+      "sourceSha": "3f8e2432504da5623691dd00dcf8b5a056bd83cf",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "Currency",
+        "PurchaseOrders"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261202210000_AddCommitmentLedgerEntries.cs",
+      "sourceSha": "a6a00b19ac02e3fbdccaa262e8513046fc4bc082",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "CommitmentLedgerEntries"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261210110000_ProtectIfrs18ExpenseDisclosureSnapshots.cs",
+      "sourceSha": "777efca6317f7365569968bce11b30f8a8da4f44",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": []
     }
   ]
 }
