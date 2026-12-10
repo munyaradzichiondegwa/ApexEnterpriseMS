@@ -323,6 +323,30 @@ public sealed class Ifrs18OperatingExpensePresentationService
         return snapshot;
     }
 
+    public async Task<IReadOnlyList<Ifrs18ExpenseDisclosureSnapshot>> GetComparativeDisclosureSnapshotsAsync(
+        Guid companyId, int take = 25, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty) throw new InvalidOperationException("A company is required.");
+        take = Math.Clamp(take, 1, 100);
+        var settings = await _db.CompanySettings.AsNoTracking().Where(x =>
+            x.CompanyId == companyId && x.Key.StartsWith(SnapshotSettingsPrefix))
+            .OrderByDescending(x => x.CreatedAt).Take(take).ToListAsync(ct);
+        var snapshots = new List<Ifrs18ExpenseDisclosureSnapshot>(settings.Count);
+        foreach (var setting in settings)
+        {
+            var snapshot = JsonSerializer.Deserialize<Ifrs18ExpenseDisclosureSnapshot>(setting.Value, JsonOptions)
+                ?? throw new InvalidOperationException("A stored IFRS 18 disclosure snapshot is invalid.");
+            var expected = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(SnapshotPayload(snapshot))))
+                .ToLowerInvariant();
+            if (snapshot.CompanyId != companyId ||
+                !string.Equals(expected, snapshot.SnapshotHash, StringComparison.Ordinal) ||
+                !string.Equals(setting.Key, SnapshotSettingsPrefix + snapshot.SnapshotHash, StringComparison.Ordinal))
+                throw new InvalidOperationException("A stored IFRS 18 disclosure snapshot failed its integrity or company-scope check.");
+            snapshots.Add(snapshot);
+        }
+        return snapshots;
+    }
+
     public async Task<Ifrs18ExpenseDisclosureSnapshot?> GetComparativeDisclosureSnapshotAsync(
         Guid companyId, string snapshotHash, CancellationToken ct = default)
     {
