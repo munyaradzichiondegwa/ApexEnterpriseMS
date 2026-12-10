@@ -369,8 +369,8 @@ export default function ReportsPage() {
         </>}
         <button className="btn-primary" onClick={() => void selectTab(tab)} disabled={loading || !range.from || !range.to || range.from > range.to || (tab === "comparative" && (!compareRange.from || !compareRange.to || compareRange.from > compareRange.to))}>{loading ? "Loading…" : "Refresh"}</button>
         <button className="btn-secondary" onClick={exportCurrentReport} disabled={!currentReportLoaded || loading}>Export CSV</button>
-        <button className="btn-secondary" onClick={() => void downloadStatementDocument("pdf")} disabled={loading || !range.from || !range.to || range.from > range.to}>{tab === "comparative" ? "Comparative Pack PDF" : "Full Pack PDF"}</button>
-        <button className="btn-secondary" onClick={() => void downloadStatementDocument("xlsx")} disabled={loading || !range.from || !range.to || range.from > range.to}>{tab === "comparative" ? "Comparative Pack Excel" : "Full Pack Excel"}</button>
+        <button className="btn-secondary" onClick={() => void downloadStatementDocument("pdf")} disabled={loading || !range.from || !range.to || range.from > range.to || (tab === "comparative" && !comparative)}>{tab === "comparative" ? "Comparative Pack PDF" : "Full Pack PDF"}</button>
+        <button className="btn-secondary" onClick={() => void downloadStatementDocument("xlsx")} disabled={loading || !range.from || !range.to || range.from > range.to || (tab === "comparative" && !comparative)}>{tab === "comparative" ? "Comparative Pack Excel" : "Full Pack Excel"}</button>
       </div>
       {loading && <p className="text-sm text-slate-500 mb-3" role="status">Generating report from the selected reporting period…</p>}
 
