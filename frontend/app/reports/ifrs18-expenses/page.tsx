@@ -77,6 +77,11 @@ export default function Ifrs18OperatingExpensesPage() {
       const expenseRows = mappingsResult.data as ExpenseMapping[];
       setPrimary(primaryRows);
       setMappings(expenseRows);
+      const activeAllocations = expenseRows.filter(x =>
+        (x.status === "Draft" || x.status === "Approved") &&
+        x.effectiveFrom.slice(0, 10) <= (effectiveTo || "9999-12-31") &&
+        (!x.effectiveTo || x.effectiveTo.slice(0, 10) >= effectiveFrom));
+      if (activeAllocations.length > 0) setBasis(activeAllocations[0].basis);
       setAllocations(current => {
         const next = { ...current };
         for (const account of primaryRows.filter(x => x.accountType === "Expense" && x.category === "Operating" && x.mappingStatus === "Approved")) {
