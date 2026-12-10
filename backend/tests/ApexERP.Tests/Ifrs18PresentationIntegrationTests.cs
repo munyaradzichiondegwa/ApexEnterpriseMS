@@ -201,8 +201,10 @@ public sealed class Ifrs18PresentationIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var tenantId = Guid.NewGuid();
+        var otherTenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
         var otherCompanyId = Guid.NewGuid();
+        var otherTenantCompanyId = Guid.NewGuid();
         var preparer = Guid.NewGuid();
         var approver = Guid.NewGuid();
         var revenueId = Guid.NewGuid();
@@ -216,10 +218,13 @@ public sealed class Ifrs18PresentationIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
-            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "IFRS 18 Expense Tenant" });
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantId, Name = "IFRS 18 Expense Tenant" },
+                new CustomerOrganisation { Id = otherTenantId, Name = "Other IFRS 18 Expense Tenant" });
             seed.Companies.AddRange(
                 new Company { Id = companyId, TenantId = tenantId, Name = "IFRS 18 Expense Company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
-                new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other IFRS 18 Company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+                new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other IFRS 18 Company", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = otherTenantCompanyId, TenantId = otherTenantId, Name = "Other Tenant IFRS 18 Company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income },
                 new GlAccount { Id = wagesId, CompanyId = companyId, Code = "5100", Name = "Wages", Type = GlAccountType.Expense },
@@ -382,10 +387,19 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Equal(snapshot.SnapshotHash, savedSnapshots[0].SnapshotHash);
         await using (var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId))
         {
+            var otherAudit = new AuditService(otherContext);
             var otherService = new Ifrs18OperatingExpensePresentationService(
-                otherContext, new AuditService(otherContext), new Ifrs18PresentationService(otherContext, new AuditService(otherContext)));
+                otherContext, otherAudit, new Ifrs18PresentationService(otherContext, otherAudit));
             Assert.Null(await otherService.GetComparativeDisclosureSnapshotAsync(otherCompanyId, snapshot.SnapshotHash));
             Assert.Empty(await otherService.GetComparativeDisclosureSnapshotsAsync(otherCompanyId));
+        }
+        await using (var otherTenantContext = db.NewContext(otherTenantCompanyId, tenantId: otherTenantId))
+        {
+            var otherTenantAudit = new AuditService(otherTenantContext);
+            var otherTenantService = new Ifrs18OperatingExpensePresentationService(
+                otherTenantContext, otherTenantAudit, new Ifrs18PresentationService(otherTenantContext, otherTenantAudit));
+            Assert.Null(await otherTenantService.GetComparativeDisclosureSnapshotAsync(otherTenantCompanyId, snapshot.SnapshotHash));
+            Assert.Empty(await otherTenantService.GetComparativeDisclosureSnapshotsAsync(otherTenantCompanyId));
         }
 
         var storedSnapshot = await ctx.CompanySettings.SingleAsync(x =>
