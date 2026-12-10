@@ -98,24 +98,31 @@ namespace ApexERP.Application.Security
             {
                 problems.Add("ConnectionStrings:Default is not configured.");
             }
-            else if (config.ConnectionString.TrimStart().StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase) ||
-                     config.ConnectionString.TrimStart().StartsWith("postgres://", StringComparison.OrdinalIgnoreCase))
+            else
             {
-                // Npgsql expects keyword/value syntax. Do not pass a URI to its parser:
-                // parser exceptions may include the original value, disclosing credentials in logs.
-                problems.Add(
-                    "ConnectionStrings:Default uses a PostgreSQL URI. Configure the Npgsql keyword/value format " +
-                    "(Host=...;Port=5432;Database=...;Username=...;Password=...;SSL Mode=Require;). " +
-                    "Do not include the connection string itself in logs or support messages.");
-            }
-            else if (!isDevelopment &&
-                     config.ConnectionString.Contains(
-                         "apexerp_dev_password",
-                         StringComparison.OrdinalIgnoreCase))
-            {
-                problems.Add(
-                    "ConnectionStrings:Default uses the development database password. " +
-                    "Use a unique production credential.");
+                var credentialMaterial = config.ConnectionString;
+                if (Uri.TryCreate(config.ConnectionString.Trim(), UriKind.Absolute, out var databaseUri) &&
+                    (databaseUri.Scheme.Equals("postgres", StringComparison.OrdinalIgnoreCase) ||
+                     databaseUri.Scheme.Equals("postgresql", StringComparison.OrdinalIgnoreCase)))
+                {
+                    try
+                    {
+                        credentialMaterial = Uri.UnescapeDataString(databaseUri.UserInfo);
+                    }
+                    catch
+                    {
+                        // The infrastructure normalizer emits a sanitized startup error for malformed URIs.
+                    }
+                }
+
+                if (!isDevelopment && credentialMaterial.Contains(
+                        "apexerp_dev_password",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    problems.Add(
+                        "ConnectionStrings:Default uses the development database password. " +
+                        "Use a unique production credential.");
+                }
             }
 
             // CORS / frontend origins
