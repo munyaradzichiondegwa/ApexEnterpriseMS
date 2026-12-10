@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
-import { PayablesControlsWorkspace } from "@/app/payables-controls/page";
+import { PayablesControlsWorkspace } from "@/components/PayablesControlsWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function ApPage() {
