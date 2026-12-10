@@ -213,6 +213,19 @@ namespace ApexERP.API.Controllers
                 CompanyId, compareFrom, compareTo, currentFrom, currentTo, ct));
         }
 
+        /// <summary>Re-presents comparative profit-or-loss category amounts using the current period's approved IFRS 18 classifications and business-activity assessment.</summary>
+        [HttpGet("ifrs18/profit-or-loss-comparative-bridge")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18ProfitOrLossComparativeBridge(
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            [FromQuery] DateTime currentFrom, [FromQuery] DateTime currentTo, CancellationToken ct)
+        {
+            if (!IsValidPeriod(compareFrom, compareTo) || !IsValidPeriod(currentFrom, currentTo))
+                return BadRequest(new { error = "Both comparative and current periods must be valid date ranges." });
+            return Ok(await _ifrs18Presentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, currentFrom, currentTo, ct));
+        }
+
         /// <summary>Lists governed nature/function allocations for operating-expense accounts.</summary>
         [HttpGet("ifrs18/operating-expense-mappings")]
         [HasPermission(Permissions.ReportsFinancialRead)]
@@ -536,6 +549,8 @@ namespace ApexERP.API.Controllers
             var comparativeReportingContext = await BuildReportingContextAsync(compareTo.Date, ct);
             var ifrs18OperatingExpenseComparativeBridge = await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
                 CompanyId, compareFrom, compareTo, from, to, ct);
+            var ifrs18ProfitOrLossComparativeBridge = await _ifrs18Presentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, from, to, ct);
             return Ok(new
             {
                 generatedAtUtc = DateTime.UtcNow,
@@ -544,6 +559,7 @@ namespace ApexERP.API.Controllers
                 currentReportingContext,
                 comparativeReportingContext,
                 ifrs18OperatingExpenseComparativeBridge,
+                ifrs18ProfitOrLossComparativeBridge,
                 current,
                 comparative
             });
@@ -572,6 +588,8 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "The sealed IFRS 18 snapshot periods do not match the requested comparative export periods." });
             var bridge = savedSnapshot?.ComparativeBridge ?? await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
                 CompanyId, compareFrom, compareTo, from, to, ct);
+            var profitOrLossBridge = await _ifrs18Presentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, from, to, ct);
             var sheets = new List<ReportingExportSheet>
             {
                 ToSheet("Current Position", current.BalanceSheet),
@@ -590,12 +608,20 @@ namespace ApexERP.API.Controllers
                 ToSheet("Comparative IFRS18 MPMs", comparative.ManagementPerformanceMeasures),
                 ToSheet("Comparative IFRS18 P&L", comparative.Ifrs18ProfitOrLossPresentation),
                 ToSheet("Comparative IFRS18 Expenses", comparative.Ifrs18OperatingExpensePresentation),
+                ToSheet("Original IFRS18 P&L", profitOrLossBridge.OriginallyReported),
+                ToSheet("Restated IFRS18 P&L", profitOrLossBridge.RestatedUnderCurrentPolicy),
+                ToSheet("IFRS18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
                 ToSheet("Original IFRS18 Expenses", bridge.OriginallyReported),
                 ToSheet("Restated IFRS18 Expenses", bridge.RestatedUnderCurrentPolicy),
                 ToSheet("IFRS18 Reclassification", bridge.LineAdjustments),
                 ToSheet("Report Metadata", new { currentPeriodStart = from.Date, currentPeriodEnd = to.Date,
                     comparativePeriodStart = compareFrom.Date, comparativePeriodEnd = compareTo.Date,
-                    bridge.Complete, bridge.Status, bridge.SourceFingerprint, generatedAtUtc = DateTime.UtcNow })
+                    expenseBridgeComplete = bridge.Complete, expenseBridgeStatus = bridge.Status,
+                    expenseBridgeFingerprint = bridge.SourceFingerprint,
+                    profitOrLossBridgeComplete = profitOrLossBridge.Complete,
+                    profitOrLossBridgeStatus = profitOrLossBridge.Status,
+                    profitOrLossBridgeFingerprint = profitOrLossBridge.SourceFingerprint,
+                    generatedAtUtc = DateTime.UtcNow })
             };
             var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
             return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -625,6 +651,8 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "The sealed IFRS 18 snapshot periods do not match the requested comparative export periods." });
             var bridge = savedSnapshot?.ComparativeBridge ?? await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
                 CompanyId, compareFrom, compareTo, from, to, ct);
+            var profitOrLossBridge = await _ifrs18Presentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, from, to, ct);
             var sections = new (string Name, object Data)[]
             {
                 ("Current Financial Position", current.BalanceSheet),
@@ -643,6 +671,10 @@ namespace ApexERP.API.Controllers
                 ("Comparative IFRS 18 Management Performance Measures", comparative.ManagementPerformanceMeasures),
                 ("Comparative IFRS 18 Profit or Loss", comparative.Ifrs18ProfitOrLossPresentation),
                 ("Comparative IFRS 18 Operating Expenses", comparative.Ifrs18OperatingExpensePresentation),
+                ("Originally Reported IFRS 18 Profit or Loss", profitOrLossBridge.OriginallyReported),
+                ("Restated IFRS 18 Profit or Loss", profitOrLossBridge.RestatedUnderCurrentPolicy),
+                ("IFRS 18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
+                ("IFRS 18 Profit or Loss Bridge Metadata", new { profitOrLossBridge.Complete, profitOrLossBridge.Status, profitOrLossBridge.SourceFingerprint }),
                 ("Originally Reported IFRS 18 Expenses", bridge.OriginallyReported),
                 ("Restated IFRS 18 Expenses", bridge.RestatedUnderCurrentPolicy),
                 ("IFRS 18 Comparative Reclassification", bridge.LineAdjustments),
