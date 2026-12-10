@@ -395,6 +395,7 @@ public sealed class Ifrs18PresentationIntegrationTests
         var nextPrimaryDrafts = await classifications.CreateDraftsAsync(companyId, preparer,
             new Dictionary<Guid, string>
             {
+                [revenueId] = Ifrs18PresentationCategories.Operating,
                 [wagesId] = Ifrs18PresentationCategories.Operating,
                 [inventoryId] = Ifrs18PresentationCategories.Operating,
                 [financeExpenseId] = Ifrs18PresentationCategories.Financing
