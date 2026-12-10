@@ -14,7 +14,7 @@ The reviewer should inspect, at minimum:
 - The account-level expense nature and function allocations, their effective dates, completeness and independent approvals.
 - The posted general-ledger population, including source journal, account, period, currency, debit/credit and reversal lineage.
 - The nature disclosure schedule, function presentation lines, nature-to-function reconciliation and all completeness/reconciliation exceptions.
-- The comparative reclassification bridge, original and restated amounts, per-line movements, source fingerprint and any sealed disclosure snapshot.
+- Both comparative reclassification bridges: the IFRS 18 profit-or-loss category/account-line bridge and the operating-expense nature/function bridge, including original/restated amounts, per-line movements, source fingerprints, subtotal arithmetic and the same sealed disclosure snapshot.
 - The comparative statement pack and PDF/XLSX outputs, including whether they faithfully reproduce the approved presentation and comparative disclosures.
 - The entity's transition and comparative presentation requirements for its first IFRS 18 reporting period, including any relevant elections, practical expedients or disclosures.
 
@@ -45,15 +45,15 @@ For each item, record **Pass**, **Fail**, **Not applicable** or **Further eviden
 Record the exact commit, release candidate, test run and snapshot/report identifiers reviewed.
 
 - Repository / PR: `munyaradzichiondegwa/ApexEnterpriseMS`, [PR #61](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/61)
-- Application code commit tested: `fa0e9d4df43e772cf0b4962547adc32ec154f1c0`
+- Application code commit tested: `98e124c53cc2ecca668fa0da558b5263d6cf0642`
 - Reporting entity / company: **Reviewer to identify and confirm**
 - Reporting period: **Reviewer to identify and confirm**
 - Comparative period: **Reviewer to identify and confirm**
 - Policy version / approval reference: **Reviewer to inspect the entity's approved policy register**
 - Allocation version / approval reference: **Reviewer to inspect the entity's approved account allocations**
 - Disclosure snapshot hash: **Generate from the selected company and periods after configuration**
-- Comparative source fingerprint: **Generate from the selected company and periods after configuration**
-- CI run: [#48570763567 — 565 backend tests, frontend and browser acceptance, migration/RLS/backup/PITR checks passed](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48570763567)
+- Comparative source fingerprints (profit-or-loss and operating-expense bridges): **Generate from the selected company and periods after configuration**
+- CI run: [#48581194033 — 565 backend tests, frontend checks/build, both Playwright scenarios, migration/RLS/backup/PITR checks passed](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48581194033)
 - PDF/XLSX report references: **Generate from the same selected company, periods and sealed snapshot**
 
 ## 4. Findings and required adjustments
