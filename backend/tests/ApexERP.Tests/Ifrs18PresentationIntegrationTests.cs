@@ -314,19 +314,34 @@ public sealed class Ifrs18PresentationIntegrationTests
                 new GlLineRequest(cashId, 0m, 4m, "USD", 1m)
             });
 
+        // The presentation derives from posted GL, not a hard-coded subset of module sources.
+        // Exercise every remaining JournalSource enum value to prevent source-specific omissions.
+        var alreadyCoveredSources = new[]
+            { JournalSource.Manual, JournalSource.Payroll, JournalSource.Inventory, JournalSource.Assets };
+        foreach (var source in Enum.GetValues<JournalSource>().Except(alreadyCoveredSources))
+        {
+            await gl.PostAsync(companyId, new DateTime(2027, 9, 30), source,
+                $"IFRS 18 source-population regression: {source}", $"IFRS18-SOURCE-{source}",
+                new[]
+                {
+                    new GlLineRequest(wagesId, 1m, 0m, "USD", 1m),
+                    new GlLineRequest(cashId, 0m, 1m, "USD", 1m)
+                });
+        }
+
         var report = await expensePresentation.GetPresentationAsync(companyId, from, to);
         Assert.True(report.MappingComplete);
         Assert.True(report.Reconciled);
-        Assert.Equal(59m, report.OperatingExpenseTotal);
+        Assert.Equal(70m, report.OperatingExpenseTotal);
         Assert.Equal(0m, report.PresentationDifference);
         Assert.Equal(0m, report.NatureDisclosureDifference);
-        Assert.Equal(25m, Assert.Single(report.NatureDisclosures.Where(x =>
+        Assert.Equal(36m, Assert.Single(report.NatureDisclosures.Where(x =>
             x.Nature == Ifrs18ExpenseNatureCategories.EmployeeBenefits)).Amount);
         Assert.Equal(34m, Assert.Single(report.NatureDisclosures.Where(x =>
             x.Nature == Ifrs18ExpenseNatureCategories.InventoryWriteDown)).Amount);
-        Assert.Equal(25m, Assert.Single(report.PresentationLines.Where(x => x.Line == "Administrative expenses")).Amount);
+        Assert.Equal(36m, Assert.Single(report.PresentationLines.Where(x => x.Line == "Administrative expenses")).Amount);
         Assert.Equal(34m, Assert.Single(report.PresentationLines.Where(x => x.Line == "Cost of sales")).Amount);
-        Assert.Equal(25m, Assert.Single(report.NatureFunctionReconciliation.Where(x =>
+        Assert.Equal(36m, Assert.Single(report.NatureFunctionReconciliation.Where(x =>
             x.Nature == Ifrs18ExpenseNatureCategories.EmployeeBenefits &&
             x.PresentationLine == "Administrative expenses")).Amount);
         Assert.Equal(34m, Assert.Single(report.NatureFunctionReconciliation.Where(x =>
@@ -364,13 +379,13 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.True(bridge.Complete);
         Assert.Equal(Ifrs18ExpensePresentationBasis.Function, bridge.OriginallyReported.Basis);
         Assert.Equal(Ifrs18ExpensePresentationBasis.Nature, bridge.RestatedUnderCurrentPolicy.Basis);
-        Assert.Equal(25m, Assert.Single(bridge.RestatedUnderCurrentPolicy.PresentationLines.Where(x =>
+        Assert.Equal(36m, Assert.Single(bridge.RestatedUnderCurrentPolicy.PresentationLines.Where(x =>
             x.Line == Ifrs18ExpenseNatureCategories.EmployeeBenefits)).Amount);
         Assert.Equal(34m, Assert.Single(bridge.RestatedUnderCurrentPolicy.PresentationLines.Where(x =>
             x.Line == Ifrs18ExpenseNatureCategories.InventoryWriteDown)).Amount);
         Assert.Equal(64, bridge.SourceFingerprint.Length);
-        Assert.Contains(bridge.LineAdjustments, x => x.Line == "Administrative expenses" && x.Movement == -25m);
-        Assert.Contains(bridge.LineAdjustments, x => x.Line == "EmployeeBenefits" && x.Movement == 25m);
+        Assert.Contains(bridge.LineAdjustments, x => x.Line == "Administrative expenses" && x.Movement == -36m);
+        Assert.Contains(bridge.LineAdjustments, x => x.Line == "EmployeeBenefits" && x.Movement == 36m);
 
         var snapshot = await expensePresentation.CreateComparativeDisclosureSnapshotAsync(
             companyId, preparer, from, to, currentFrom, currentTo);
@@ -444,8 +459,8 @@ public sealed class Ifrs18PresentationIntegrationTests
             });
         var afterCapitalisation = await expensePresentation.GetPresentationAsync(companyId, from, to);
         Assert.True(afterCapitalisation.Reconciled);
-        Assert.Equal(49m, afterCapitalisation.OperatingExpenseTotal);
-        Assert.Equal(15m, Assert.Single(afterCapitalisation.NatureDisclosures.Where(x =>
+        Assert.Equal(60m, afterCapitalisation.OperatingExpenseTotal);
+        Assert.Equal(26m, Assert.Single(afterCapitalisation.NatureDisclosures.Where(x =>
             x.Nature == Ifrs18ExpenseNatureCategories.EmployeeBenefits)).Amount);
         Assert.NotEqual(report.SourceFingerprint, afterCapitalisation.SourceFingerprint);
 
@@ -455,8 +470,8 @@ public sealed class Ifrs18PresentationIntegrationTests
             "Reverse the capitalisation for the regression test.", userId: approver);
         var afterReversal = await expensePresentation.GetPresentationAsync(companyId, from, to);
         Assert.True(afterReversal.Reconciled);
-        Assert.Equal(59m, afterReversal.OperatingExpenseTotal);
-        Assert.Equal(25m, Assert.Single(afterReversal.NatureDisclosures.Where(x =>
+        Assert.Equal(70m, afterReversal.OperatingExpenseTotal);
+        Assert.Equal(36m, Assert.Single(afterReversal.NatureDisclosures.Where(x =>
             x.Nature == Ifrs18ExpenseNatureCategories.EmployeeBenefits)).Amount);
         Assert.NotEqual(afterCapitalisation.SourceFingerprint, afterReversal.SourceFingerprint);
     }
