@@ -58,8 +58,12 @@ export default function Ifrs18OperatingExpensesPage() {
   const eligible = useMemo(() => primary.filter(x =>
     x.accountType === "Expense" && x.category === "Operating" && x.mappingStatus === "Approved" &&
     x.effectiveFrom && new Date(x.effectiveFrom).toISOString().slice(0, 10) <= effectiveFrom &&
-    (!x.effectiveTo || new Date(x.effectiveTo).toISOString().slice(0, 10) >= (effectiveTo || effectiveFrom))
-  ), [primary, effectiveFrom, effectiveTo]);
+    (!x.effectiveTo || new Date(x.effectiveTo).toISOString().slice(0, 10) >= (effectiveTo || effectiveFrom)) &&
+    !mappings.some(existing => existing.accountId === x.accountId &&
+      (existing.status === "Draft" || existing.status === "Approved") &&
+      existing.effectiveFrom.slice(0, 10) <= (effectiveTo || effectiveFrom) &&
+      (!existing.effectiveTo || existing.effectiveTo.slice(0, 10) >= effectiveFrom))
+  ), [primary, mappings, effectiveFrom, effectiveTo]);
 
   async function loadAll() {
     setLoading(true);
@@ -210,7 +214,7 @@ export default function Ifrs18OperatingExpensesPage() {
         <div className="flex flex-wrap justify-between gap-3 mb-3">
           <div>
             <h2 className="font-semibold">Account allocation register</h2>
-            <p className="text-xs text-slate-500 mt-1">{eligible.length} approved Operating expense account(s) available for this effective period.</p>
+            <p className="text-xs text-slate-500 mt-1">{eligible.length} approved Operating expense account(s) remain unmapped for this effective period. Existing overlapping drafts and approvals are excluded from resubmission.</p>
           </div>
           <span className="text-xs text-slate-500">Drafts require independent approval</span>
         </div>
@@ -234,7 +238,7 @@ export default function Ifrs18OperatingExpensesPage() {
                   </td>
                 </tr>
               ))}
-              {eligible.length === 0 && <tr><td colSpan={3} className="text-slate-500">No eligible expense accounts. Complete and independently approve the primary IFRS 18 Operating category mappings first.</td></tr>}
+              {eligible.length === 0 && <tr><td colSpan={3} className="text-slate-500">No unmapped eligible expense accounts. Complete and independently approve the primary IFRS 18 Operating category mappings, or review the existing allocation register below.</td></tr>}
             </tbody>
           </table>
         </div>
