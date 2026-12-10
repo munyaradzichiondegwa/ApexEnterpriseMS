@@ -77,6 +77,52 @@ The `Commitments.RealisedAmount` column is absent in production. The correspondi
 
 The current production catalog has no database-enforced row-level tenant isolation. In addition, `apex_app` has full table-level CRUD grants across all 132 public tables, including the EF migration-history table. Although the role is not a superuser and does not bypass RLS, these grants make the absence of RLS material: application-level filters are the only tenant boundary at the database layer. Do not enable RLS as a blanket operation. First inventory every tenant-owned table, define parent-inherited policies for child tables, explicitly separate global/platform catalogues, reduce runtime grants, and prove cross-tenant denial with negative tests.
 
+
+### Expanded operation-level comparisons
+
+The following exact catalog checks were run after the initial sample:
+
+| Migration effect | Production schema | Classification |
+|---|---|---|
+| `Departments.IsActive` | Present | Effect already present; migration ID absent. Provenance remains unknown. |
+| `GlAccounts.IsMonetary` | Present | Effect present; its migration ID is recorded. |
+| `PayrollRuns.Currency` | Present, NOT NULL, default `USD` | Effects of the add/require-currency migrations are present, but both migration IDs are absent. No payroll rows currently exist. |
+| `TaxCodes.EffectiveTo` | Present | Effect already present; migration ID absent. |
+| Vendor eligibility columns | All four present | Effect already present; migration ID absent. |
+| AR/AP tax posting account columns | Present | Effect already present; `PersistArApTaxPostingAccounts` ID absent. |
+| `PurchaseOrders.Currency` | Present | Effect already present; migration ID absent. |
+| `Commitments.RealisedAmount` and its check constraint | Absent | Migration effect absent. Production `Commitments` currently has zero rows. |
+| `WorkflowApprovals.CompanyId` | Absent | Migration effect absent. Both `WorkflowApprovals` and `WorkflowRequests` currently have zero rows. |
+| `WorkflowRequests.Amount` / `FundCentreId` | Both absent | Migration effects absent; `WorkflowRequests` and `FundCentres` currently have zero rows. |
+| `ExchangeRates.RateSource` / `SourceReference` | Both absent | Migration effects absent; `ExchangeRates` currently has zero rows. |
+| `TenantLifecycleJobs.DispatchAttempts` | Absent | Migration effect absent; `TenantLifecycleJobs` currently has zero rows. |
+| IFRS 18 snapshot guard function / trigger | Both absent | Migration effect absent on production. |
+| ECOT revenue table and renamed index | Table and both old/new index names absent | The index-rename migration cannot be applied until its prerequisite ECOT table/index exists. |
+
+The zero-row findings are aggregate counts only. They support safe rehearsal of the specified default/backfill operations on an isolated clone; they do not grant authority to write to production or to mark migration IDs as applied.
+
+### Isolated production-clone rehearsal
+
+A fresh Neon child branch was created from the production branch at the current audit point:
+
+- Branch: `apexerp-migration-parity-rehearsal-20261210`
+- Branch ID: `br-lingering-water-adoiupss`
+- Parent: production branch `br-broad-butterfly-adcwvczy`
+
+On that child branch only, the following six missing migration effects were rehearsed using the repository definitions:
+
+1. Commitment realisation amount and range check.
+2. Workflow approval company scope, including parent-company backfill, NOT NULL enforcement, index, and FK.
+3. Workflow request amount and fund-centre fields, index, and FK.
+4. Exchange-rate provenance columns.
+5. Tenant lifecycle dispatch-attempt counter.
+6. IFRS 18 expense-disclosure snapshot immutability function and trigger.
+
+All 14 DDL/DML statements in the first five effects completed, and catalog verification confirmed the expected columns, defaults, nullability, check constraint, and foreign keys. The IFRS 18 guard function and trigger were created and verified. A rollback-only trigger test confirmed that attempted update and delete operations against a protected snapshot key raise the expected check violation; the temporary test row was rolled back and the post-test count was zero.
+
+No migration-history rows were inserted on the rehearsal branch. No production DDL, DML, migration history, role grants, passwords, or RLS settings were changed. The rehearsal branch is intentionally retained for the next comparison pass; it is not a production deployment.
+
+
 ## Reconciliation classification status
 
 The complete migration-ID and operation inventory is now committed, and the production catalog snapshot is preserved. Targeted object comparisons establish both present-without-history effects and absent effects, but they do not yet establish equivalence for every operation. No migration is authorised for production application or history repair at this stage. The next audit pass must compare each operation's exact definition (including defaults, nullability, indexes, FK actions, check expressions, and raw SQL) against the snapshot, then run aggregate row preconditions for each proposed change on an isolated production clone.
