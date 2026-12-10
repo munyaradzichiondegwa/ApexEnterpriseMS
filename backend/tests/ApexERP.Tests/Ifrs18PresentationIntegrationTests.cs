@@ -3,6 +3,7 @@ using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Xunit;
+using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Tests;
 
@@ -20,7 +21,6 @@ public sealed class Ifrs18PresentationIntegrationTests
         var revenueId = Guid.NewGuid();
         var operatingExpenseId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
-        var capitalAssetId = Guid.NewGuid();
         var from = new DateTime(2027, 1, 1);
         var to = new DateTime(2027, 12, 31);
 
@@ -209,6 +209,7 @@ public sealed class Ifrs18PresentationIntegrationTests
         var wagesId = Guid.NewGuid();
         var inventoryId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
+        var capitalAssetId = Guid.NewGuid();
         var from = new DateTime(2027, 1, 1);
         var to = new DateTime(2027, 12, 31);
 
