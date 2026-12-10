@@ -297,7 +297,7 @@ export default function ReportsPage() {
     if (t === "equity") setEquity(null);
     if (t === "cashflow") setCashFlow(null);
     if (t === "notes") setNotes(null);
-    if (t === "comparative") setComparative(null);
+    if (t === "comparative") { setComparative(null); setIfrs18Snapshot(null); }
     if (t === "operations") setOperational(null);
     if (t === "coverage") setDataCoverage([]);
     if (t === "forecast") setCashForecast(null);
