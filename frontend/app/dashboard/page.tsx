@@ -118,7 +118,7 @@ function ExecutiveDashboard({ exec, error }: { exec: any; error: string | null }
       <DashboardCharts financial={f} />
 
       <div className="grid md:grid-cols-2 gap-4 mb-8">
-        {([["Receivables ageing", f.receivablesAgeing, "/receivables-controls"], ["Payables ageing", f.payablesAgeing, "/payables-controls"]] as const).map(([title, a, href]) => (
+        {([["Receivables ageing", f.receivablesAgeing, "/ar"], ["Payables ageing", f.payablesAgeing, "/ap"]] as const).map(([title, a, href]) => (
           <Section key={title} title={title}>
             <DataTable caption={title} rowKey={(r) => r.label} rows={ageingRows("Outstanding", a as Ageing)} columns={[
               { header: "Current", align: "right", cell: (r) => fmtMoney(r.current) }, { header: "1-30", align: "right", cell: (r) => fmtMoney(r.days1to30) }, { header: "31-60", align: "right", cell: (r) => fmtMoney(r.days31to60) },
@@ -135,7 +135,7 @@ function ExecutiveDashboard({ exec, error }: { exec: any; error: string | null }
         <Stat label="Approvals waiting" value={c.pendingJournalApprovals + c.paymentRunsAwaitingAuthorisation + c.supplierBankChangesPending} hint={`${c.pendingJournalApprovals} journals, ${c.paymentRunsAwaitingAuthorisation} payment runs, ${c.supplierBankChangesPending} bank changes`} />
       </div>
       <div className="flex flex-wrap gap-4 text-sm mb-8">
-        <Link className="text-brand-700 underline" href="/audit">Audit workspace</Link><Link className="text-brand-700 underline" href="/reconciliation">Reconciliation</Link>
+        <Link className="text-brand-700 underline" href="/audit">Audit workspace</Link><Link className="text-brand-700 underline" href="/cash-bank">Cash &amp; Bank</Link><Link className="text-brand-700 underline" href="/gl">General Ledger</Link>
         <Link className="text-brand-700 underline" href="/governance">Governance</Link>
         {c.emergencyAccessUnreviewed > 0 && <span className="text-red-700 font-medium">{c.emergencyAccessUnreviewed} emergency access grant(s) not yet reviewed</span>}
       </div>
