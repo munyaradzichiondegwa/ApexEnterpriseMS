@@ -544,13 +544,17 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsExport)]
         public async Task<IActionResult> ExportComparativeStatementPackXlsx(
             [FromQuery] DateTime from, [FromQuery] DateTime to,
-            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo, CancellationToken ct)
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            [FromQuery] string? snapshotHash, CancellationToken ct)
         {
             if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
                 return BadRequest(new { error = "Both current and comparative periods must be valid date ranges." });
             var current = await BuildStatementPackAsync(from, to, ct);
             var comparative = await BuildStatementPackAsync(compareFrom, compareTo, ct);
-            var bridge = await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
+            var savedSnapshot = string.IsNullOrWhiteSpace(snapshotHash) ? null :
+                await _ifrs18ExpensePresentation.GetComparativeDisclosureSnapshotAsync(CompanyId, snapshotHash, ct);
+            if (!string.IsNullOrWhiteSpace(snapshotHash) && savedSnapshot == null) return NotFound();
+            var bridge = savedSnapshot?.ComparativeBridge ?? await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
                 CompanyId, compareFrom, compareTo, from, to, ct);
             var sheets = new List<ReportingExportSheet>
             {
@@ -587,13 +591,17 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsExport)]
         public async Task<IActionResult> ExportComparativeStatementPackPdf(
             [FromQuery] DateTime from, [FromQuery] DateTime to,
-            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo, CancellationToken ct)
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            [FromQuery] string? snapshotHash, CancellationToken ct)
         {
             if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
                 return BadRequest(new { error = "Both current and comparative periods must be valid date ranges." });
             var current = await BuildStatementPackAsync(from, to, ct);
             var comparative = await BuildStatementPackAsync(compareFrom, compareTo, ct);
-            var bridge = await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
+            var savedSnapshot = string.IsNullOrWhiteSpace(snapshotHash) ? null :
+                await _ifrs18ExpensePresentation.GetComparativeDisclosureSnapshotAsync(CompanyId, snapshotHash, ct);
+            if (!string.IsNullOrWhiteSpace(snapshotHash) && savedSnapshot == null) return NotFound();
+            var bridge = savedSnapshot?.ComparativeBridge ?? await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
                 CompanyId, compareFrom, compareTo, from, to, ct);
             var sections = new (string Name, object Data)[]
             {
