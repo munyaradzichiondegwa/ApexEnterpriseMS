@@ -141,6 +141,12 @@ public sealed class Ifrs18PresentationIntegrationTests
             "The entity does not provide customer financing as a main business activity.", Array.Empty<string>(),
             from, to));
 
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateBusinessActivityDraftAsync(
+            companyId, preparer, false, true,
+            "The entity does not invest in assets as a main business activity.", Array.Empty<string>(),
+            "The entity provides financing to customers as a main business activity.", Array.Empty<string>(),
+            from, to));
+
         var draft = await service.CreateBusinessActivityDraftAsync(
             companyId, preparer, true, false,
             "The entity regularly invests in assets as a main business activity.",
@@ -176,6 +182,7 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Equal(draft.Id, report.BusinessActivityProfile!.Id);
         Assert.True(report.BusinessActivityProfile.InvestsInAssetsAsMainBusinessActivity);
         Assert.Equal("Approved", report.BusinessActivityProfile.Status);
+        Assert.Contains("does not automatically classify", report.BusinessActivityProfileStatus, StringComparison.OrdinalIgnoreCase);
 
         var outsidePeriod = await service.GetPresentationAsync(companyId, new DateTime(2026, 1, 1), new DateTime(2026, 12, 31));
         Assert.Null(outsidePeriod.BusinessActivityProfile);
