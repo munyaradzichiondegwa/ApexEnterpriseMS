@@ -209,6 +209,16 @@ export default function ReportsPage() {
           details: `Originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
         }));
       }
+      const categoryBridge = comparative.ifrs18ProfitOrLossComparativeBridge;
+      if (categoryBridge) {
+        rows.push({ section: "IFRS 18 Profit-or-loss Category Reclassification", name: "Bridge status", details: categoryBridge.status });
+        rows.push({ section: "IFRS 18 Profit-or-loss Category Reclassification", name: "Source fingerprint", details: categoryBridge.sourceFingerprint });
+        categoryBridge.categoryAdjustments.forEach((line: any) => rows.push({
+          section: "IFRS 18 Profit-or-loss Category Reclassification", name: line.category,
+          amount: line.movement,
+          details: `Originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+        }));
+      }
       const metrics = [
         ["Revenue", current.incomeStatement.totalIncome, prior.incomeStatement.totalIncome],
         ["Expenses", current.incomeStatement.totalExpense, prior.incomeStatement.totalExpense],
@@ -586,6 +596,24 @@ export default function ReportsPage() {
                   {ifrs18Snapshot && <span className="text-xs text-slate-500">Snapshot hash: {ifrs18Snapshot.snapshotHash}</span>}
                 </div>
               )}
+            </section>
+          )}
+          {comparative.ifrs18ProfitOrLossComparativeBridge && (
+            <section className="mt-6 border-t pt-4">
+              <h3 className="font-semibold mb-1">IFRS 18 profit-or-loss category comparative reclassification</h3>
+              <p className="text-sm mb-2">{comparative.ifrs18ProfitOrLossComparativeBridge.status}</p>
+              <p className="text-xs text-slate-500 mb-3">
+                Original operating profit/loss: {fmt(comparative.ifrs18ProfitOrLossComparativeBridge.originallyReported.operatingProfitOrLoss)} ·
+                Restated operating profit/loss: {fmt(comparative.ifrs18ProfitOrLossComparativeBridge.restatedUnderCurrentPolicy.operatingProfitOrLoss)} ·
+                Source fingerprint: {comparative.ifrs18ProfitOrLossComparativeBridge.sourceFingerprint}
+              </p>
+              <table className="table-base">
+                <thead><tr><th>IFRS 18 category</th><th className="text-right">Originally reported</th><th className="text-right">Restated</th><th className="text-right">Movement</th></tr></thead>
+                <tbody>{comparative.ifrs18ProfitOrLossComparativeBridge.categoryAdjustments.map((line: any) => (
+                  <tr key={line.category}><td>{line.category}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
+                ))}</tbody>
+              </table>
+              {!comparative.ifrs18ProfitOrLossComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">Category reclassification is incomplete because the required approved classifications do not cover both policy periods.</p>}
             </section>
           )}
           {savedIfrs18Snapshots.length > 0 && (
