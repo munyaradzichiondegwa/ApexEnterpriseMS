@@ -128,6 +128,21 @@ No migration-history rows were inserted on the rehearsal branch. No production D
 The complete migration-ID and operation inventory is now committed, and the production catalog snapshot is preserved. Targeted object comparisons establish both present-without-history effects and absent effects, but they do not yet establish equivalence for every operation. No migration is authorised for production application or history repair at this stage. The next audit pass must compare each operation's exact definition (including defaults, nullability, indexes, FK actions, check expressions, and raw SQL) against the snapshot, then run aggregate row preconditions for each proposed change on an isolated production clone.
 
 
+
+### Definition-level checks for present effects
+
+For the following migration effects, production column type, nullability, default, and (where applicable) guard objects were compared with the repository migration definitions:
+
+- `Departments.IsActive`: boolean, NOT NULL, default `true`; present although its migration ID is unrecorded.
+- `PayrollRuns.Currency`: text, NOT NULL, default `USD`; present. Both add-currency and require-currency migration IDs are unrecorded, and there are currently no payroll-run rows.
+- `TaxCodes.EffectiveTo`: nullable timestamptz; present although its migration ID is unrecorded.
+- Vendor eligibility fields: `IsBlacklisted` boolean NOT NULL default `false`; reason and validity-end fields nullable; present although the migration ID is unrecorded.
+- AR/AP tax posting fields: all three account IDs are nullable UUIDs; present although the migration ID is unrecorded.
+- `PurchaseOrders.Currency`: nullable `varchar(3)`; present. The corresponding `fn_guard_purchase_order_currency` function and `TR_PurchaseOrders_CurrencyImmutable` trigger are also present, matching the migration's complete effect despite its ID being unrecorded.
+- `GlAccounts.IsMonetary`: boolean NOT NULL default `false`; present and its migration ID is recorded.
+
+These are **effect-present/history-unrecorded** cases, not permission to insert migration-history rows. The audit has not yet established who applied each effect or whether every related model/snapshot detail is equivalent.
+
 ### Broader public-sector and statutory object presence
 
 A catalog existence pass across the public-sector, Zimbabwe statutory, and lifecycle migrations found these expected objects absent from production:
