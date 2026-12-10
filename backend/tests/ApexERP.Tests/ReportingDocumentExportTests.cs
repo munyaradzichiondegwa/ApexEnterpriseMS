@@ -103,6 +103,12 @@ public sealed class ReportingDocumentExportTests
             {
                 new { category = "Operating", originallyReported = -30m, restated = 70m, movement = 100m },
                 new { category = "Investing", originallyReported = 100m, restated = 0m, movement = -100m }
+            },
+            accountLineAdjustments = new[]
+            {
+                new { accountId = Guid.NewGuid(), accountCode = "4100", accountName = "Investment income",
+                    originallyReportedCategory = "Investing", restatedCategory = "Operating",
+                    originallyReported = 100m, restated = 100m, movement = 0m }
             }
         };
         var rows = ReportingDocumentExportService.Flatten(JsonSerializer.SerializeToElement(new
@@ -126,7 +132,8 @@ public sealed class ReportingDocumentExportTests
         {
             "Administrative expenses", "EmployeeBenefits", "-20", "20",
             new string('a', 64), new string('b', 64), "sourceFingerprint", "originallyReported",
-            "restatedUnderCurrentPolicy", "Operating", "Investing", "100", "-100"
+            "restatedUnderCurrentPolicy", "Operating", "Investing", "100", "-100",
+            "Investment income", "originallyReportedCategory", "restatedCategory"
         })
         {
             Assert.Contains(required, sheetXml);
