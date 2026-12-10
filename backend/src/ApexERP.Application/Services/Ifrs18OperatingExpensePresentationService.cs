@@ -1,0 +1,252 @@
+using System.Text.Json;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexERP.Application.Services;
+
+public static class Ifrs18ExpensePresentationBasis
+{
+    public const string Nature = "Nature";
+    public const string Function = "Function";
+    public const string Mixed = "Mixed";
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
+        { Nature, Function, Mixed };
+}
+
+public static class Ifrs18ExpenseNatureCategories
+{
+    public const string EmployeeBenefits = "EmployeeBenefits";
+    public const string DepreciationAmortisation = "DepreciationAmortisation";
+    public const string Impairment = "Impairment";
+    public const string InventoryWriteDown = "InventoryWriteDown";
+    public const string Other = "Other";
+    public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
+        { EmployeeBenefits, DepreciationAmortisation, Impairment, InventoryWriteDown, Other };
+}
+
+public sealed record Ifrs18ExpenseAllocation(string NatureCategory, string? FunctionLine);
+public sealed record Ifrs18OperatingExpenseMappingRecord(
+    Guid Id, Guid AccountId, string Basis, string NatureCategory, string? FunctionLine,
+    DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale, string Status,
+    Guid PreparedBy, DateTime PreparedAt, Guid? ApprovedBy, DateTime? ApprovedAt);
+public sealed record Ifrs18ExpensePresentationLine(string Line, decimal Amount);
+public sealed record Ifrs18NatureDisclosure(string Nature, decimal Amount);
+public sealed record Ifrs18OperatingExpensePresentation(
+    Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency, string Basis,
+    decimal OperatingExpenseTotal, IReadOnlyList<Ifrs18ExpensePresentationLine> PresentationLines,
+    IReadOnlyList<Ifrs18NatureDisclosure> NatureDisclosures,
+    IReadOnlyList<string> UnmappedAccounts, decimal PresentationDifference,
+    decimal NatureDisclosureDifference, bool MappingComplete, bool Reconciled, string Status);
+
+/// <summary>
+/// Effective-dated, company-scoped operating-expense presentation allocations. The existing
+/// IFRS 18 five-category register remains the primary category authority. This register only
+/// allocates expenses already approved as Operating, and never infers classifications.
+/// </summary>
+public sealed class Ifrs18OperatingExpensePresentationService
+{
+    private const string SettingsKey = "reporting.ifrs18.operating-expense-presentation.v1";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private readonly ApexErpDbContext _db;
+    private readonly AuditService _audit;
+    private readonly Ifrs18PresentationService _classification;
+
+    public Ifrs18OperatingExpensePresentationService(
+        ApexErpDbContext db, AuditService audit, Ifrs18PresentationService classification)
+    { _db = db; _audit = audit; _classification = classification; }
+
+    public async Task<IReadOnlyList<Ifrs18OperatingExpenseMappingRecord>> GetMappingsAsync(
+        Guid companyId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty) throw new InvalidOperationException("A company is required.");
+        return await ReadMappings(companyId, ct);
+    }
+
+    public async Task<IReadOnlyList<Ifrs18OperatingExpenseMappingRecord>> CreateDraftsAsync(
+        Guid companyId, Guid actorId, string basis,
+        IReadOnlyDictionary<Guid, Ifrs18ExpenseAllocation> allocations,
+        DateTime effectiveFrom, DateTime? effectiveTo, string rationale,
+        CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || actorId == Guid.Empty || !Ifrs18ExpensePresentationBasis.All.Contains(basis))
+            throw new InvalidOperationException("A company, preparer and valid Nature, Function or Mixed presentation basis are required.");
+        if (allocations == null || allocations.Count == 0 || allocations.Count > 2000 ||
+            allocations.Any(x => x.Key == Guid.Empty || x.Value == null ||
+                !Ifrs18ExpenseNatureCategories.All.Contains(x.Value.NatureCategory) ||
+                (x.Value.FunctionLine != null && (string.IsNullOrWhiteSpace(x.Value.FunctionLine) ||
+                    x.Value.FunctionLine.Trim().Length > 120))))
+            throw new InvalidOperationException("Provide valid nature classifications and optional function lines for 1 to 2,000 expense accounts.");
+        if (basis == Ifrs18ExpensePresentationBasis.Function &&
+            allocations.Values.Any(x => string.IsNullOrWhiteSpace(x.FunctionLine)))
+            throw new InvalidOperationException("Function presentation requires a function line for every allocated operating-expense account.");
+        if (effectiveFrom == default || (effectiveTo.HasValue && effectiveTo.Value.Date < effectiveFrom.Date))
+            throw new InvalidOperationException("A valid effective period is required.");
+        if (string.IsNullOrWhiteSpace(rationale) || rationale.Trim().Length < 10 || rationale.Length > 2000)
+            throw new InvalidOperationException("Provide an accounting-policy rationale of 10 to 2,000 characters.");
+
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"ifrs18-expense-presentation:{companyId:N}", token);
+            if (!await _db.Companies.AnyAsync(x => x.Id == companyId, token))
+                throw new InvalidOperationException("Company not found in the selected tenant context.");
+
+            var accounts = await _db.GlAccounts.AsNoTracking().Where(x =>
+                x.CompanyId == companyId && x.Type == GlAccountType.Expense).ToListAsync(token);
+            var accountById = accounts.ToDictionary(x => x.Id);
+            if (allocations.Keys.Any(id => !accountById.ContainsKey(id)))
+                throw new InvalidOperationException("Expense allocations may only reference expense accounts belonging to the selected company.");
+
+            var primary = await _classification.GetMappingsAsync(companyId, effectiveFrom, token);
+            foreach (var id in allocations.Keys)
+            {
+                var classification = primary.SingleOrDefault(x => x.AccountId == id);
+                if (classification?.Category != Ifrs18PresentationCategories.Operating ||
+                    classification.MappingStatus != "Approved" || !classification.EffectiveFrom.HasValue ||
+                    classification.EffectiveFrom.Value.Date > effectiveFrom.Date ||
+                    (classification.EffectiveTo.HasValue && classification.EffectiveTo.Value.Date < (effectiveTo ?? effectiveFrom).Date))
+                    throw new InvalidOperationException($"Expense account {accountById[id].Code} must have an independently approved Operating category mapping covering the entire proposed period before nature/function allocation.");
+            }
+
+            var records = await ReadMappings(companyId, token);
+            foreach (var id in allocations.Keys)
+                if (records.Any(x => x.AccountId == id && x.Status is "Draft" or "Approved" &&
+                    DatesOverlap(effectiveFrom, effectiveTo, x.EffectiveFrom, x.EffectiveTo)))
+                    throw new InvalidOperationException($"An existing expense presentation draft or approved mapping overlaps account {id}.");
+
+            var created = allocations.Select(x => new Ifrs18OperatingExpenseMappingRecord(
+                Guid.NewGuid(), x.Key, basis, x.Value.NatureCategory, NormalizeFunction(x.Value.FunctionLine),
+                effectiveFrom.Date, effectiveTo?.Date, rationale.Trim(), "Draft", actorId, DateTime.UtcNow, null, null)).ToArray();
+            records.AddRange(created);
+            await Save(companyId, actorId, records, "Reporting.IFRS18.OperatingExpenseMappings.DraftsCreated",
+                new { Basis = basis, CreatedCount = created.Length, EffectiveFrom = effectiveFrom.Date, EffectiveTo = effectiveTo?.Date });
+            return created;
+        }, ct);
+    }
+
+    public async Task<Ifrs18OperatingExpenseMappingRecord> ApproveDraftAsync(
+        Guid companyId, Guid mappingId, Guid approverId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || mappingId == Guid.Empty || approverId == Guid.Empty)
+            throw new InvalidOperationException("A company, mapping and approver are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"ifrs18-expense-presentation:{companyId:N}", token);
+            var records = await ReadMappings(companyId, token);
+            var index = records.FindIndex(x => x.Id == mappingId);
+            if (index < 0) throw new InvalidOperationException("Operating-expense presentation draft not found in the selected company.");
+            var draft = records[index];
+            if (draft.Status != "Draft") throw new InvalidOperationException("Only a draft operating-expense presentation mapping can be approved.");
+            if (draft.PreparedBy == approverId) throw new InvalidOperationException("The preparer cannot approve their own expense presentation mapping.");
+            if (records.Any(x => x.Id != mappingId && x.AccountId == draft.AccountId && x.Status == "Approved" &&
+                DatesOverlap(draft.EffectiveFrom, draft.EffectiveTo, x.EffectiveFrom, x.EffectiveTo)))
+                throw new InvalidOperationException("The proposed approval overlaps another approved expense presentation mapping.");
+            var approved = draft with { Status = "Approved", ApprovedBy = approverId, ApprovedAt = DateTime.UtcNow };
+            records[index] = approved;
+            await Save(companyId, approverId, records, "Reporting.IFRS18.OperatingExpenseMapping.Approved",
+                new { approved.Id, approved.AccountId, approved.Basis, approved.NatureCategory, approved.FunctionLine,
+                    approved.EffectiveFrom, approved.EffectiveTo });
+            return approved;
+        }, ct);
+    }
+
+    public async Task<Ifrs18OperatingExpensePresentation> GetPresentationAsync(
+        Guid companyId, DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || from == default || to == default || to.Date < from.Date ||
+            (to.Date - from.Date).TotalDays > 3660)
+            throw new InvalidOperationException("A valid reporting period of no more than ten years is required.");
+        var company = await _db.Companies.AsNoTracking().FirstOrDefaultAsync(x => x.Id == companyId, ct)
+            ?? throw new InvalidOperationException("Company not found in the selected tenant context.");
+        var expenseAccounts = await _db.GlAccounts.AsNoTracking().Where(x =>
+            x.CompanyId == companyId && x.Type == GlAccountType.Expense).ToListAsync(ct);
+        var primary = await _classification.GetMappingsAsync(companyId, from, ct);
+        var primaryById = primary.ToDictionary(x => x.AccountId);
+        var operatingAccounts = expenseAccounts.Where(x =>
+            primaryById.TryGetValue(x.Id, out var m) && m.Category == Ifrs18PresentationCategories.Operating &&
+            m.MappingStatus == "Approved" && m.EffectiveFrom.HasValue && m.EffectiveFrom.Value.Date <= from.Date &&
+            (!m.EffectiveTo.HasValue || m.EffectiveTo.Value.Date >= to.Date)).ToArray();
+
+        var records = await ReadMappings(companyId, ct);
+        var applicable = records.Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= from.Date &&
+            (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= to.Date))
+            .GroupBy(x => x.AccountId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.EffectiveFrom).First());
+        var start = ReportingDates.StartInclusive(from);
+        var end = ReportingDates.EndExclusive(to);
+        var ids = operatingAccounts.Select(x => x.Id).ToArray();
+        var movements = ids.Length == 0 ? new List<(Guid AccountId, decimal Debit, decimal Credit)>() :
+            await _db.JournalLines.AsNoTracking().Where(l => ids.Contains(l.GlAccountId) &&
+                l.JournalEntry!.CompanyId == companyId &&
+                (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
+                l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < end)
+            .GroupBy(l => l.GlAccountId)
+            .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
+            .Select(x => new ValueTuple<Guid, decimal, decimal>(x.AccountId, x.Debit, x.Credit))
+            .ToListAsync(ct);
+        var movementById = movements.ToDictionary(x => x.Item1, x => x.Item2 - x.Item3);
+        var unmapped = new List<string>();
+        var lines = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        var natures = Ifrs18ExpenseNatureCategories.All.ToDictionary(x => x, _ => 0m);
+        decimal total = 0m;
+        string? basis = null;
+        foreach (var account in operatingAccounts)
+        {
+            if (!applicable.TryGetValue(account.Id, out var allocation))
+            { unmapped.Add($"{account.Code} — {account.Name}"); continue; }
+            if (basis != null && basis != allocation.Basis)
+            { unmapped.Add($"{account.Code} — inconsistent presentation basis"); continue; }
+            basis ??= allocation.Basis;
+            var amount = movementById.GetValueOrDefault(account.Id);
+            total += amount;
+            natures[allocation.NatureCategory] += amount;
+            var line = allocation.Basis == Ifrs18ExpensePresentationBasis.Nature || string.IsNullOrWhiteSpace(allocation.FunctionLine)
+                ? allocation.NatureCategory : allocation.FunctionLine!;
+            lines[line] = lines.GetValueOrDefault(line) + amount;
+        }
+
+        var presentationTotal = lines.Values.Sum();
+        var natureTotal = natures.Values.Sum();
+        var presentationDifference = total - presentationTotal;
+        var natureDifference = total - natureTotal;
+        var mappingComplete = unmapped.Count == 0 && operatingAccounts.All(x => applicable.ContainsKey(x.Id));
+        var reconciled = mappingComplete && presentationDifference == 0m && natureDifference == 0m;
+        var disclosures = natures.OrderBy(x => x.Key, StringComparer.Ordinal)
+            .Select(x => new Ifrs18NatureDisclosure(x.Key, x.Value)).ToArray();
+        return new Ifrs18OperatingExpensePresentation(companyId, from.Date, to.Date, company.FunctionalCurrency,
+            basis ?? "Unconfigured", total,
+            lines.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new Ifrs18ExpensePresentationLine(x.Key, x.Value)).ToArray(),
+            disclosures, unmapped.OrderBy(x => x, StringComparer.Ordinal).ToArray(),
+            presentationDifference, natureDifference, mappingComplete, reconciled,
+            !mappingComplete ? "Incomplete: approved primary Operating classifications and effective-dated nature/function allocations are required for every operating-expense account."
+                : !reconciled ? "Failed reconciliation: presentation lines and nature disclosures must reconcile to posted operating-expense ledger balances."
+                : "Ledger-derived expense presentation reconciles. Accounting policy selection and independent financial-statement review remain required.");
+    }
+
+    private async Task<List<Ifrs18OperatingExpenseMappingRecord>> ReadMappings(Guid companyId, CancellationToken ct)
+    {
+        var setting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == SettingsKey, ct);
+        if (setting == null) return new();
+        return JsonSerializer.Deserialize<List<Ifrs18OperatingExpenseMappingRecord>>(setting.Value, JsonOptions)
+            ?? throw new InvalidOperationException("Stored IFRS 18 operating-expense presentation register is invalid.");
+    }
+
+    private async Task Save(Guid companyId, Guid actorId,
+        IReadOnlyList<Ifrs18OperatingExpenseMappingRecord> records, string eventName, object details)
+    {
+        var setting = await _db.CompanySettings.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Key == SettingsKey);
+        var json = JsonSerializer.Serialize(records, JsonOptions);
+        if (setting == null) _db.CompanySettings.Add(new CompanySetting { CompanyId = companyId, Key = SettingsKey, Value = json });
+        else setting.Value = json;
+        _audit.Record(companyId, actorId, eventName, "Reporting", nameof(CompanySetting), Guid.Empty, null, details);
+        await _db.SaveChangesAsync();
+    }
+
+    private static string? NormalizeFunction(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static bool DatesOverlap(DateTime aStart, DateTime? aEnd, DateTime bStart, DateTime? bEnd) =>
+        (!aEnd.HasValue || bStart.Date <= aEnd.Value.Date) &&
+        (!bEnd.HasValue || aStart.Date <= bEnd.Value.Date);
+}
