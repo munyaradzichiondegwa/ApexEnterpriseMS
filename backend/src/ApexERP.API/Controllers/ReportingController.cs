@@ -27,6 +27,10 @@ namespace ApexERP.API.Controllers
         DateTime EffectiveFrom,
         DateTime? EffectiveTo);
     public sealed record ApproveIfrs18BusinessActivityProfileRequest(Guid ProfileId);
+    public sealed record SaveIfrs18OperatingExpenseMappingsRequest(
+        string Basis, IReadOnlyDictionary<Guid, Ifrs18ExpenseAllocation> Allocations,
+        DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
+    public sealed record ApproveIfrs18OperatingExpenseMappingRequest(Guid MappingId);
 
 
     public sealed record ApproveManagementPerformanceMeasureRequest(
@@ -45,11 +49,14 @@ namespace ApexERP.API.Controllers
         private readonly ReconciliationService _reconciliation;
         private readonly ManagementPerformanceMeasureService _managementPerformanceMeasures;
         private readonly Ifrs18PresentationService _ifrs18Presentation;
+        private readonly Ifrs18OperatingExpensePresentationService _ifrs18ExpensePresentation;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
             OperationalReportingService operational, ReportingFrameworkProfileService frameworkProfiles,
-            ReconciliationService reconciliation, ManagementPerformanceMeasureService managementPerformanceMeasures, Ifrs18PresentationService ifrs18Presentation, ApexErpDbContext db)
+            ReconciliationService reconciliation, ManagementPerformanceMeasureService managementPerformanceMeasures,
+            Ifrs18PresentationService ifrs18Presentation,
+            Ifrs18OperatingExpensePresentationService ifrs18ExpensePresentation, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
@@ -60,6 +67,7 @@ namespace ApexERP.API.Controllers
             _reconciliation = reconciliation;
             _managementPerformanceMeasures = managementPerformanceMeasures;
             _ifrs18Presentation = ifrs18Presentation;
+            _ifrs18ExpensePresentation = ifrs18ExpensePresentation;
             _db = db;
         }
 
@@ -130,6 +138,41 @@ namespace ApexERP.API.Controllers
             if (!IsValidPeriod(from, to))
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             return Ok(await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct));
+        }
+
+        /// <summary>Lists governed nature/function allocations for operating-expense accounts.</summary>
+        [HttpGet("ifrs18/operating-expense-mappings")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18OperatingExpenseMappings(CancellationToken ct) =>
+            Ok(await _ifrs18ExpensePresentation.GetMappingsAsync(CompanyId, ct));
+
+        /// <summary>Creates effective-dated draft nature/function allocations; only approved Operating-category expense accounts are eligible.</summary>
+        [HttpPut("ifrs18/operating-expense-mappings")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> SaveIfrs18OperatingExpenseMappings(
+            [FromBody] SaveIfrs18OperatingExpenseMappingsRequest request, CancellationToken ct)
+        {
+            var result = await _ifrs18ExpensePresentation.CreateDraftsAsync(CompanyId, UserId,
+                request.Basis, request.Allocations, request.EffectiveFrom, request.EffectiveTo, request.Rationale, ct);
+            return Ok(result);
+        }
+
+        /// <summary>Independently approves a prepared nature/function expense allocation.</summary>
+        [HttpPost("ifrs18/operating-expense-mappings/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveIfrs18OperatingExpenseMapping(
+            [FromBody] ApproveIfrs18OperatingExpenseMappingRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18ExpensePresentation.ApproveDraftAsync(CompanyId, request.MappingId, UserId, ct));
+
+        /// <summary>Returns ledger-derived operating-expense presentation and reconciled nature disclosures.</summary>
+        [HttpGet("ifrs18/operating-expense-presentation")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18OperatingExpensePresentation(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+            return Ok(await _ifrs18ExpensePresentation.GetPresentationAsync(CompanyId, from, to, ct));
         }
 
         /// <summary>Lists IFRS 18 management-defined performance measures for an explicitly selected period.</summary>
