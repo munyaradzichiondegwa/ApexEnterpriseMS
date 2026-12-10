@@ -72,3 +72,18 @@ The statement pack must include the primary expense presentation and the support
 ## Release gate
 
 This workstream is complete only after the data model, services, API, UI, exports, PostgreSQL regression tests and current-head CI all pass. Independent accounting review must confirm the selected policy and applicable disclosure interpretation. A passing software test is not an audit opinion or certification.
+
+
+## Implementation verification update — 10 December 2026
+
+The current implementation now provides:
+- Company-scoped, effective-dated Nature/Function/Mixed policy drafts and account allocations with independent approval, rationale, overlap checks and audit events.
+- Posted/reversed GL-line derivation for eligible expense accounts classified as Operating by the existing approved IFRS 18 primary-category register. Unmapped accounts or missing policy/allocation coverage block complete status.
+- Comparative reclassification under the current period's approved policy/allocation versions, retaining the originally reported and restated comparative presentations, line movements and a SHA-256 fingerprint of the selected posted/reversed GL population and governing mappings.
+- Company-scoped comparative disclosure snapshots that can only be sealed when both presentations are complete and reconciled. PostgreSQL prevents updates/deletes of snapshot rows and reads verify the payload hash.
+- Comparative PDF and XLSX statement-pack exports that include both periods, the original/restated expense presentations, reclassification movements and provenance metadata. Supplying a snapshot hash uses the sealed disclosure; a period mismatch is rejected.
+- PostgreSQL tests for Function-to-Nature comparative reclassification, company-isolated snapshot retrieval, rejected incomplete snapshots, immutable snapshot mutation, capitalisation credits to expense, reversal netting, PDF/XLSX export data parity and comparative read/export permission separation.
+
+The latest fully successful CI run before the latest regression additions was run #48560053410 (564/564 backend tests, frontend checks/build, migration drift/clean install and database hardening checks). The current changes have triggered new CI and must be verified at the latest head before merge.
+
+Still required: real browser-level role/workflow acceptance tests; additional capitalisation source pathways and negative/tenant/export regression scenarios; and independent accounting review of the entity's selected policy and disclosure interpretation. These are genuine acceptance gates, not software features that can be self-certified by the implementation team. A green CI run is not an independent accounting opinion and does not establish IFRS 18 compliance.
