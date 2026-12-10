@@ -313,7 +313,7 @@ The current `Ifrs18PresentationService` implements company-scoped, effective-dat
 
 A first backend operating-expense allocation service has now been added on PR #61. It stores company-scoped, effective-dated account allocations with Nature, Function or Mixed basis, required nature categories, optional functional lines (mandatory for Function basis), documented rationale, preparer and independent approval. Allocation drafts are accepted only for expense accounts whose primary five-category mapping is independently approved as Operating across the entire proposed period. The reporting endpoint reads posted/reversed journal activity for the selected company and period, returns presentation lines, required nature categories, nature-to-presentation-line reconciliation rows and explicit mapping/reconciliation status. Missing primary category mappings and missing expense allocations prevent a complete status.
 
-The result is now included in full/comparative statement-pack responses and PDF/XLSX exports. Each explicitly selected period is evaluated against the effective-dated allocations applicable to that period. A separately versioned company policy object, UI workflow, evidence-based exclusion of capitalised expenditure, additional negative/tenant/permission/export regressions and independent accounting review remain outstanding. The output is not a certified IFRS 18 statement or note.
+The result is now included in full/comparative statement-pack responses and PDF/XLSX exports. Each explicitly selected period is evaluated against the effective-dated allocations applicable to that period. The company-level policy register and policy UI have since been implemented: policies are effective-dated Nature/Function/Mixed records with mandatory rationale, independent approval, overlap rejection and audit events. The report now requires an approved policy covering the full period and matching the account allocations. A retrospective comparative reclassification bridge with retained original/revised presentation provenance, evidence-based exclusion of capitalised expenditure, immutable source-population/disclosure snapshots, browser-level workflow/role acceptance tests, broader negative/tenant/permission/export regressions and independent accounting review remain outstanding. The output is not a certified IFRS 18 statement or note.
 
 ### Required implementation and acceptance
 
@@ -322,11 +322,11 @@ The design contract is in [IFRS18_OPERATING_EXPENSE_PRESENTATION_DESIGN.md](IFRS
 ### Status
 
 - Existing primary-category mapping and subtotal foundation: implemented; current accounting judgement and independent review still required.
-- Expense presentation policy (nature/function/mixed): not implemented.
-- Nature categories and function-line allocation register: not implemented.
-- Nature disaggregation and reconciliation to functional lines: not implemented.
-- Comparative reclassification bridge and immutable disclosure snapshot: not implemented.
-- PDF/XLSX inclusion of the completed expense note: not implemented.
-- Required PostgreSQL regression suite and current-head CI evidence: outstanding.
+- Company-level expense presentation policy (nature/function/mixed): implemented as an effective-dated, audited, independently approved register; reporting is incomplete without a covering approved policy.
+- Nature categories and function-line allocation register: implemented with independent approval and effective dates.
+- Nature disaggregation and reconciliation to functional lines: implemented from posted/reversed GL activity; broader mixed-basis and exception tests remain.
+- Comparative reclassification bridge and immutable disclosure snapshot: outstanding.
+- PDF/XLSX inclusion of the operating-expense result: implemented; parity/snapshot acceptance tests remain outstanding.
+- PostgreSQL regression suite: initial integration coverage added; current-head CI after policy governance changes is pending, and broader tenant/permission/export cases remain outstanding.
 
 The design contract remains the full acceptance target. The new backend allocation/reporting service is a partial implementation only. Do not mark the IFRS 18 workstream complete, remove its release gate, or claim full IFRS 18 compliance until comparative handling, statement-pack/export integration, UI, complete regression evidence and independent accounting validation are complete.
