@@ -5,7 +5,7 @@ permissions:
 
 # Cancel superseded builds so the latest PR head gets runner capacity.
 concurrency:
-  group: apexerp-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: apexerp-v2-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 on:
