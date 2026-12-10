@@ -40,6 +40,9 @@ public sealed record Ifrs18ExpensePresentationLine(string Line, decimal Amount);
 public sealed record Ifrs18NatureDisclosure(string Nature, decimal Amount);
 public sealed record Ifrs18NatureFunctionReconciliation(string Nature, string PresentationLine, decimal Amount);
 public sealed record Ifrs18ExpenseComparativeLineAdjustment(string Line, decimal OriginallyReported, decimal Restated, decimal Movement);
+public sealed record Ifrs18ExpenseDisclosureSnapshot(
+    Guid SnapshotId, Guid CompanyId, Guid CreatedBy, DateTime CreatedAtUtc,
+    Ifrs18ExpenseComparativeBridge ComparativeBridge, string SnapshotHash);
 public sealed record Ifrs18ExpenseComparativeBridge(
     Guid CompanyId, DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
     DateTime CurrentPeriodStart, DateTime CurrentPeriodEnd,
@@ -65,6 +68,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
 {
     private const string SettingsKey = "reporting.ifrs18.operating-expense-presentation.v1";
     private const string PolicySettingsKey = "reporting.ifrs18.operating-expense-policy.v1";
+    private const string SnapshotSettingsPrefix = "reporting.ifrs18.expense-disclosure-snapshot.v1.";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ApexErpDbContext _db;
     private readonly AuditService _audit;
@@ -267,11 +271,12 @@ public sealed class Ifrs18OperatingExpensePresentationService
             .ToArray();
         var fingerprintPayload = JsonSerializer.Serialize(new
         {
-            CompanyId = companyId, comparativeFrom, comparativeTo, currentFrom, currentTo,
-            Original = original, Restated = restated
+            CompanyId = companyId, comparativeFrom = comparativeFrom.Date, comparativeTo = comparativeTo.Date,
+            currentFrom = currentFrom.Date, currentTo = currentTo.Date,
+            OriginalSourceFingerprint = original.SourceFingerprint,
+            RestatedSourceFingerprint = restated.SourceFingerprint
         }, JsonOptions);
-        var fingerprint = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(fingerprintPayload))).ToLowerInvariant();
+        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprintPayload))).ToLowerInvariant();
         var complete = original.MappingComplete && original.Reconciled &&
             restated.MappingComplete && restated.Reconciled;
         return new Ifrs18ExpenseComparativeBridge(companyId, comparativeFrom.Date, comparativeTo.Date,
@@ -281,6 +286,69 @@ public sealed class Ifrs18OperatingExpensePresentationService
                 ? "Comparative amounts have been recalculated from the same posted GL population using the independently approved policy and allocations effective in the current period. The original presentation is retained alongside the restated comparative."
                 : "Comparative reclassification is incomplete: both the originally reported period and the current-period policy/allocation set must be complete and reconciled.");
     }
+
+    public async Task<Ifrs18ExpenseDisclosureSnapshot> CreateComparativeDisclosureSnapshotAsync(
+        Guid companyId, Guid actorId, DateTime comparativeFrom, DateTime comparativeTo,
+        DateTime currentFrom, DateTime currentTo, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || actorId == Guid.Empty)
+            throw new InvalidOperationException("A company and authenticated preparer are required to seal a disclosure snapshot.");
+        var bridge = await GetComparativeBridgeAsync(companyId, comparativeFrom, comparativeTo,
+            currentFrom, currentTo, ct);
+        if (!bridge.Complete || !bridge.OriginallyReported.Reconciled ||
+            !bridge.RestatedUnderCurrentPolicy.Reconciled)
+            throw new InvalidOperationException("An incomplete or unreconciled IFRS 18 comparative cannot be sealed as a disclosure snapshot.");
+        var snapshot = new Ifrs18ExpenseDisclosureSnapshot(Guid.NewGuid(), companyId, actorId,
+            DateTime.UtcNow, bridge, string.Empty);
+        var payload = SnapshotPayload(snapshot);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+        snapshot = snapshot with { SnapshotHash = hash };
+        var key = SnapshotSettingsPrefix + hash;
+        var existing = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == key, ct);
+        var json = JsonSerializer.Serialize(snapshot, JsonOptions);
+        if (existing != null)
+        {
+            if (!string.Equals(existing.Value, json, StringComparison.Ordinal))
+                throw new InvalidOperationException("An immutable IFRS 18 snapshot key already exists with different content.");
+            return snapshot;
+        }
+        _db.CompanySettings.Add(new CompanySetting { CompanyId = companyId, Key = key, Value = json });
+        _audit.Record(companyId, actorId, "IFRS18_EXPENSE_DISCLOSURE_SNAPSHOT_SEALED",
+            "Reporting", nameof(CompanySetting), snapshot.SnapshotId, null,
+            new { snapshot.SnapshotHash, snapshot.ComparativeBridge.ComparativePeriodStart,
+                snapshot.ComparativeBridge.ComparativePeriodEnd, snapshot.ComparativeBridge.CurrentPeriodStart,
+                snapshot.ComparativeBridge.CurrentPeriodEnd });
+        await _db.SaveChangesAsync(ct);
+        return snapshot;
+    }
+
+    public async Task<Ifrs18ExpenseDisclosureSnapshot?> GetComparativeDisclosureSnapshotAsync(
+        Guid companyId, string snapshotHash, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || snapshotHash.Length != 64 ||
+            snapshotHash.Any(x => !Uri.IsHexDigit(x)))
+            throw new InvalidOperationException("A valid company and SHA-256 snapshot hash are required.");
+        var setting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == SnapshotSettingsPrefix + snapshotHash.ToLowerInvariant(), ct);
+        if (setting == null) return null;
+        var snapshot = JsonSerializer.Deserialize<Ifrs18ExpenseDisclosureSnapshot>(setting.Value, JsonOptions)
+            ?? throw new InvalidOperationException("The stored IFRS 18 disclosure snapshot is invalid.");
+        var expected = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(SnapshotPayload(snapshot))))
+            .ToLowerInvariant();
+        if (!string.Equals(expected, snapshot.SnapshotHash, StringComparison.Ordinal) ||
+            !string.Equals(snapshot.SnapshotHash, snapshotHash, StringComparison.OrdinalIgnoreCase) ||
+            snapshot.CompanyId != companyId)
+            throw new InvalidOperationException("The stored IFRS 18 disclosure snapshot failed its integrity check.");
+        return snapshot;
+    }
+
+    private static string SnapshotPayload(Ifrs18ExpenseDisclosureSnapshot snapshot) =>
+        JsonSerializer.Serialize(new
+        {
+            snapshot.SnapshotId, snapshot.CompanyId, snapshot.CreatedBy, snapshot.CreatedAtUtc,
+            snapshot.ComparativeBridge
+        }, JsonOptions);
 
     private async Task<Ifrs18OperatingExpensePresentation> GetPresentationCoreAsync(
         Guid companyId, DateTime from, DateTime to, DateTime mappingFrom, DateTime mappingTo,
