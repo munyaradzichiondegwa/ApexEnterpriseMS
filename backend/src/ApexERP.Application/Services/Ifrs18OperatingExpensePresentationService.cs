@@ -326,7 +326,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
     public async Task<Ifrs18ExpenseDisclosureSnapshot?> GetComparativeDisclosureSnapshotAsync(
         Guid companyId, string snapshotHash, CancellationToken ct = default)
     {
-        if (companyId == Guid.Empty || snapshotHash.Length != 64 ||
+        if (companyId == Guid.Empty || string.IsNullOrWhiteSpace(snapshotHash) || snapshotHash.Length != 64 ||
             snapshotHash.Any(x => !Uri.IsHexDigit(x)))
             throw new InvalidOperationException("A valid company and SHA-256 snapshot hash are required.");
         var setting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
