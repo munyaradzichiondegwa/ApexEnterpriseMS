@@ -227,6 +227,19 @@ public sealed class Ifrs18PresentationIntegrationTests
         var audit = new AuditService(ctx);
         var classifications = new Ifrs18PresentationService(ctx, audit);
         var expensePresentation = new Ifrs18OperatingExpensePresentationService(ctx, audit, classifications);
+        var policyDraft = await expensePresentation.CreatePolicyDraftAsync(companyId, preparer,
+            Ifrs18ExpensePresentationBasis.Function, from, to,
+            "The approved entity policy presents operating expenses by function and disaggregates specified nature categories.");
+        Assert.Equal("Draft", policyDraft.Status);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            expensePresentation.ApprovePolicyDraftAsync(companyId, policyDraft.Id, preparer));
+        var approvedPolicy = await expensePresentation.ApprovePolicyDraftAsync(companyId, policyDraft.Id, approver);
+        Assert.Equal("Approved", approvedPolicy.Status);
+        Assert.Equal(approver, approvedPolicy.ApprovedBy);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            expensePresentation.CreatePolicyDraftAsync(companyId, preparer,
+                Ifrs18ExpensePresentationBasis.Nature, new DateTime(2027, 6, 1), null,
+                "Attempt to overlap the approved entity presentation policy."));
         var primaryDrafts = await classifications.CreateDraftsAsync(companyId, preparer,
             new Dictionary<Guid, string>
             {
