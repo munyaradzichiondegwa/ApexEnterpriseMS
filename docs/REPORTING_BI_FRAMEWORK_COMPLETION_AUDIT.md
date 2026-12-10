@@ -303,3 +303,28 @@ Both endpoints reuse the existing statement-pack services and reporting context 
 ### Export package integrity correction — 9 December 2026
 
 The first CI execution exposed an XML namespace serialization defect in the generated XLSX package: the default namespace was being declared on an unqualified root element, which .NET's XML writer rejects. The exporter now converts each declared default namespace into namespace-qualified element names before writing each Open XML part. Regression coverage now parses the content-types, workbook, workbook relationships and worksheet XML, and asserts worksheet relationship IDs and sheet data. This specifically verifies XML well-formedness and package wiring; it does not yet validate rendering fidelity in Microsoft Excel/LibreOffice or make the workbook a statutory filing template.
+
+
+## IFRS 18 operating-expense presentation — 10 December 2026 review
+
+### Finding
+
+The current `Ifrs18PresentationService` implements company-scoped, effective-dated and independently approved mappings of income/expense accounts to the five IFRS 18 profit-or-loss categories. It calculates category totals and the related subtotals from posted/reversed journal activity. This is a useful primary-statement foundation, but it is not the distinct operating-expense presentation and disclosure model.
+
+The inspected implementation does not yet store a governed expense presentation method (nature/function), nature categories, functional line allocations, the required nature disaggregation for function-presented expenses, or a reconciliation from note disclosures to the functional line items. The existing account-to-category mapping cannot substitute for these requirements. Consequently, IFRS 18 expense presentation and disclosure acceptance remains **outstanding**.
+
+### Required implementation and acceptance
+
+The design contract is in [IFRS18_OPERATING_EXPENSE_PRESENTATION_DESIGN.md](IFRS18_OPERATING_EXPENSE_PRESENTATION_DESIGN.md). It requires the expense policy and account allocations to be effective-dated, independently approved, company-scoped and auditable; to consume the existing approved IFRS 18 primary-category register; and to derive amounts from the selected period's posted GL population. It must distinguish operating expenses from investing, financing, income-tax, discontinued-operation and capitalised amounts. Function presentation must include the required nature disaggregation and a line-by-line reconciliation. Comparative periods must retain their own approved policy versions. Incomplete source coverage, missing mappings, duplicate allocations or unreconciled totals must block a complete-status response and statement-pack export.
+
+### Status
+
+- Existing primary-category mapping and subtotal foundation: implemented; current accounting judgement and independent review still required.
+- Expense presentation policy (nature/function/mixed): not implemented.
+- Nature categories and function-line allocation register: not implemented.
+- Nature disaggregation and reconciliation to functional lines: not implemented.
+- Comparative reclassification bridge and immutable disclosure snapshot: not implemented.
+- PDF/XLSX inclusion of the completed expense note: not implemented.
+- Required PostgreSQL regression suite and current-head CI evidence: outstanding.
+
+The design contract is documentation of scope and acceptance criteria only. It must not be reported as implementation completion. Do not mark the IFRS 18 workstream complete, remove its release gate, or claim full IFRS 18 compliance until the implementation and independent accounting validation are complete.
