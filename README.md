@@ -677,8 +677,13 @@ The Reporting & BI workspace now offers authenticated **Full Pack PDF** and **Fu
 **XLSX package integrity:** workbook generation writes namespace-qualified SpreadsheetML, content-type and relationship parts. CI regression coverage parses these XML parts and verifies worksheet relationships; malformed XML is treated as a failed export, not a successful download.
 
 
-### IFRS 18 operating-expense disclosure gap — 10 December 2026
+### IFRS 18 operating-expense presentation — implementation in progress (10 December 2026)
 
-The existing IFRS 18 foundation classifies income and expense GL accounts into the five profit-or-loss categories and calculates the required subtotals from posted ledger activity. It does **not yet** implement the separate governed presentation of operating expenses by nature/function, the required nature disaggregation for function-presented expenses, or the reconciliation of those disclosures to functional statement lines. This is an explicit outstanding accounting implementation gap, not a completed feature.
+The existing five-category IFRS 18 register remains the primary classification authority. A separate backend operating-expense presentation service and API have now been added on PR #61:
 
-A detailed implementation and acceptance contract is recorded in [docs/IFRS18_OPERATING_EXPENSE_PRESENTATION_DESIGN.md](docs/IFRS18_OPERATING_EXPENSE_PRESENTATION_DESIGN.md). It requires effective-dated, independently approved company policies and account mappings; posted-GL source completeness; nature/function allocations; comparative-period provenance; reconciled note outputs; and PostgreSQL, tenant-isolation, segregation-of-duties and export regression tests. The design document is not evidence that the functionality has been implemented.
+- `GET /api/v1/reports/ifrs18/operating-expense-mappings` lists the company-scoped allocation register.
+- `PUT /api/v1/reports/ifrs18/operating-expense-mappings` creates effective-dated Nature, Function or Mixed allocation drafts, with mandatory nature classifications and function lines for Function presentation.
+- `POST /api/v1/reports/ifrs18/operating-expense-mappings/approve` requires approval by a different user.
+- `GET /api/v1/reports/ifrs18/operating-expense-presentation` derives presentation lines and nature disclosures from posted/reversed GL journal lines, includes nature-to-presentation-line reconciliation, and reports incomplete mappings or reconciliation differences. Only expense accounts with an approved primary Operating classification for the entire period are eligible.
+
+This is a backend implementation increment, **not a completed IFRS 18 workstream**. Comparative-period policy provenance, inclusion in the full/comparative statement packs and PDF/XLSX exports, the user interface, full PostgreSQL/tenant/permission regression coverage, and independent accounting validation remain open. The API result must not be treated as a certified IFRS 18 statement or note until those gates pass. See [docs/IFRS18_OPERATING_EXPENSE_PRESENTATION_DESIGN.md](docs/IFRS18_OPERATING_EXPENSE_PRESENTATION_DESIGN.md) and the [Reporting & BI completion audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md).
