@@ -34,6 +34,7 @@ export default function ReportsPage() {
   const [notes, setNotes] = useState<any>(null);
   const [reportContext, setReportContext] = useState<any>(null);
   const [comparative, setComparative] = useState<any>(null);
+  const [ifrs18Snapshot, setIfrs18Snapshot] = useState<any>(null);
   const [operational, setOperational] = useState<any>(null);
   const [dataCoverage, setDataCoverage] = useState<any[]>([]);
   const [cashForecast, setCashForecast] = useState<any>(null);
@@ -81,6 +82,7 @@ export default function ReportsPage() {
     setCashFlow(null);
     setNotes(null);
     setComparative(null);
+    setIfrs18Snapshot(null);
     setOperational(null);
     setDataCoverage([]);
     setCashForecast(null);
@@ -96,6 +98,7 @@ export default function ReportsPage() {
   function changeCompareRange(next: DateRange) {
     setCompareRange(next);
     setComparative(null);
+    setIfrs18Snapshot(null);
     setLoadedKey(null);
   }
 
@@ -236,10 +239,11 @@ export default function ReportsPage() {
     if (!range.from || !range.to || range.from > range.to) return;
     setError(null);
     try {
-      const response = await api.get(
-        `/reports/full-statement-pack.${format}?from=${range.from}&to=${range.to}`,
-        { responseType: "blob" }
-      );
+      const comparativeExport = tab === "comparative" && comparative;
+      const endpoint = comparativeExport
+        ? `/reports/comparative-statement-pack.${format}?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}`
+        : `/reports/full-statement-pack.${format}?from=${range.from}&to=${range.to}`;
+      const response = await api.get(endpoint, { responseType: "blob" });
       const mime = format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
       const blob = new Blob([response.data], { type: mime });
       const url = URL.createObjectURL(blob);
@@ -252,6 +256,23 @@ export default function ReportsPage() {
       URL.revokeObjectURL(url);
     } catch (e) {
       setError(extractErrorMessage(e));
+    }
+  }
+
+  async function sealIfrs18ComparativeSnapshot() {
+    if (!comparative?.ifrs18OperatingExpenseComparativeBridge?.complete) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const response = await api.post("/reports/ifrs18/operating-expense-disclosure-snapshots", {
+        compareFrom: compareRange.from, compareTo: compareRange.to,
+        currentFrom: range.from, currentTo: range.to
+      });
+      setIfrs18Snapshot(response.data);
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -339,8 +360,8 @@ export default function ReportsPage() {
         </>}
         <button className="btn-primary" onClick={() => void selectTab(tab)} disabled={loading || !range.from || !range.to || range.from > range.to || (tab === "comparative" && (!compareRange.from || !compareRange.to || compareRange.from > compareRange.to))}>{loading ? "Loading…" : "Refresh"}</button>
         <button className="btn-secondary" onClick={exportCurrentReport} disabled={!currentReportLoaded || loading}>Export CSV</button>
-        <button className="btn-secondary" onClick={() => void downloadStatementDocument("pdf")} disabled={loading || !range.from || !range.to || range.from > range.to}>Full Pack PDF</button>
-        <button className="btn-secondary" onClick={() => void downloadStatementDocument("xlsx")} disabled={loading || !range.from || !range.to || range.from > range.to}>Full Pack Excel</button>
+        <button className="btn-secondary" onClick={() => void downloadStatementDocument("pdf")} disabled={loading || !range.from || !range.to || range.from > range.to}>{tab === "comparative" ? "Comparative Pack PDF" : "Full Pack PDF"}</button>
+        <button className="btn-secondary" onClick={() => void downloadStatementDocument("xlsx")} disabled={loading || !range.from || !range.to || range.from > range.to}>{tab === "comparative" ? "Comparative Pack Excel" : "Full Pack Excel"}</button>
       </div>
       {loading && <p className="text-sm text-slate-500 mb-3" role="status">Generating report from the selected reporting period…</p>}
 
@@ -511,6 +532,14 @@ export default function ReportsPage() {
                 ))}</tbody>
               </table>
               {!comparative.ifrs18OperatingExpenseComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">This reclassification is incomplete and must not be treated as a final comparative disclosure.</p>}
+              {comparative.ifrs18OperatingExpenseComparativeBridge.complete && (
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <button className="btn-primary" onClick={() => void sealIfrs18ComparativeSnapshot()} disabled={loading || !!ifrs18Snapshot}>
+                    {ifrs18Snapshot ? "Disclosure snapshot sealed" : "Seal immutable disclosure snapshot"}
+                  </button>
+                  {ifrs18Snapshot && <span className="text-xs text-slate-500">Snapshot hash: {ifrs18Snapshot.snapshotHash}</span>}
+                </div>
+              )}
             </section>
           )}
           <p className="text-xs text-slate-500 mt-3">Notes are included in both packs and are available through the Notes tab for each period. This summary does not replace framework-required line-by-line comparative disclosures.</p>
