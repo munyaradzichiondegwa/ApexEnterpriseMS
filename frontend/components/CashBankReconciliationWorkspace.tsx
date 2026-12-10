@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { useAuth } from "@/lib/auth";
+import { hasPermission } from "@/lib/permissions";
 import { BankAccountSelect, AccountSelect } from "@/components/Pickers";
 import { Badge, DataTable, Loading, Notice, PageHeader, Panel, Section, Stat, Tabs, TextField } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -28,6 +30,8 @@ export function CashBankReconciliationWorkspace() {
 }
 
 function BankCertification() {
+  const { user } = useAuth();
+  const canCertify = hasPermission(user?.permissions, "controls.bank-rec.certify");
   const { data, loading, reload } = useLoad<Row[]>("/controls/ops/bank-reconciliations", []);
   const act = useAction();
   const [f, setF] = useState({ bank: "", date: today(), balance: "", notes: "" });
@@ -52,13 +56,15 @@ function BankCertification() {
           { header: "Statement date", cell: (r) => fmtDate(r.statementDate), csv: (r) => fmtDate(r.statementDate) }, { header: "Statement", align: "right", cell: (r) => fmtMoney(r.statementBalance), csv: (r) => r.statementBalance },
           { header: "Book", align: "right", cell: (r) => fmtMoney(r.bookBalance), csv: (r) => r.bookBalance }, { header: "Unmatched items", align: "right", cell: (r) => fmtMoney(r.unreconciledItemsTotal), csv: (r) => r.unreconciledItemsTotal },
           { header: "Difference", align: "right", cell: (r) => fmtMoney(r.difference), csv: (r) => r.difference }, { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status },
-          { header: "Action", cell: (r) => r.status === "Draft" ? <button className="btn-primary text-xs" onClick={() => { const n = Math.abs(r.difference) > 0.005 ? window.prompt(`Unexplained difference of ${fmtMoney(r.difference)}. Reviewer's explanation:`) : ""; if (n !== null) act.run(async () => { await api.post(`/controls/ops/bank-reconciliations/${r.id}/certify`, { reviewerNotes: n || null }); await reload(); }, "Certified."); }}>Certify</button> : null }]} />}
+          { header: "Action", cell: (r) => canCertify && r.status === "Draft" ? <button className="btn-primary text-xs" onClick={() => { const n = Math.abs(r.difference) > 0.005 ? window.prompt(`Unexplained difference of ${fmtMoney(r.difference)}. Reviewer's explanation:`) : ""; if (n !== null) act.run(async () => { await api.post(`/controls/ops/bank-reconciliations/${r.id}/certify`, { reviewerNotes: n || null }); await reload(); }, "Certified."); }}>Certify</button> : null }]} />}
       </Section>
     </>
   );
 }
 
 function PettyCash() {
+  const { user } = useAuth();
+  const canApprove = hasPermission(user?.permissions, "controls.approve");
   const funds = useLoad<Row[]>("/controls/ops/petty-cash/funds", []);
   const vouchers = useLoad<Row[]>("/controls/ops/petty-cash/vouchers", []);
   const act = useAction();
@@ -76,7 +82,7 @@ function PettyCash() {
           <button className="btn-primary" disabled={act.busy}>Create fund</button>
         </form>
         <DataTable caption="Petty cash funds" rowKey={(r) => r.id} rows={funds.data} columns={[{ header: "Fund", cell: (r) => r.name }, { header: "Float", align: "right", cell: (r) => fmtMoney(r.imprestAmount) },
-          { header: "Action", cell: (r) => <button className="btn-secondary text-xs" onClick={() => { const bank = window.prompt("Bank GL account id to draw the top-up from:"); if (bank) act.run(async () => { await api.post(`/controls/ops/petty-cash/funds/${r.id}/replenish`, { bankGlAccountId: bank }); await reload(); }, "Fund replenished to its float."); }}>Replenish</button> }]} />
+          { header: "Action", cell: (r) => canApprove ? <button className="btn-secondary text-xs" onClick={() => { const bank = window.prompt("Bank GL account id to draw the top-up from:"); if (bank) act.run(async () => { await api.post(`/controls/ops/petty-cash/funds/${r.id}/replenish`, { bankGlAccountId: bank }); await reload(); }, "Fund replenished to its float."); }}>Replenish</button> }]} />
       </Section>
       <Section title="Vouchers">
         <form className="grid md:grid-cols-5 gap-4 items-end mb-4" onSubmit={(e) => { e.preventDefault(); act.run(async () => { await api.post("/controls/ops/petty-cash/vouchers", { pettyCashFundId: v.fund, voucherDate: v.date, amount: Number(v.amount), expenseAccountId: v.expense, description: v.description }); await reload(); }, "Voucher raised. A second person must approve it."); }}>
@@ -90,7 +96,7 @@ function PettyCash() {
         <DataTable caption="Petty cash vouchers" exportName="petty-cash-vouchers" rowKey={(r) => r.id} rows={vouchers.data} columns={[
           { header: "Date", cell: (r) => fmtDate(r.voucherDate), csv: (r) => fmtDate(r.voucherDate) }, { header: "Description", cell: (r) => r.description }, { header: "Amount", align: "right", cell: (r) => fmtMoney(r.amount), csv: (r) => r.amount },
           { header: "Status", cell: (r) => <Badge text={r.status} />, csv: (r) => r.status },
-          { header: "Action", cell: (r) => r.status === "Draft" ? <button className="btn-primary text-xs" onClick={() => act.run(async () => { await api.post(`/controls/ops/petty-cash/vouchers/${r.id}/approve`); await reload(); }, "Approved and posted.")}>Approve and post</button> : null }]} />
+          { header: "Action", cell: (r) => canApprove && r.status === "Draft" ? <button className="btn-primary text-xs" onClick={() => act.run(async () => { await api.post(`/controls/ops/petty-cash/vouchers/${r.id}/approve`); await reload(); }, "Approved and posted.")}>Approve and post</button> : null }]} />
       </Section>
     </>
   );
