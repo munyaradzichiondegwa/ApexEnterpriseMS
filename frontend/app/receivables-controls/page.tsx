@@ -12,18 +12,22 @@ type Row = Record<string, any>;
 const TABS = [{ id: "credit", label: "Credit limits" }, { id: "notes", label: "Credit notes" }, { id: "ecl", label: "Expected credit loss" }, { id: "statement", label: "Customer statement" }] as const;
 type TabId = (typeof TABS)[number]["id"];
 
-export default function ReceivablesControlsPage() {
+export function ReceivablesControlsWorkspace() {
   const [tab, setTab] = useState<TabId>("credit");
   return (
-    <AppShell>
+    <>
       <PageHeader title="Receivables controls" subtitle="Credit limits that stop a sale, credit notes that need approval, the allowance for expected credit losses, and statements to send to customers." />
       <Tabs tabs={TABS} active={tab} onChange={setTab} />
       <Panel id="credit" active={tab}><Credit /></Panel>
       <Panel id="notes" active={tab}><Notes /></Panel>
       <Panel id="ecl" active={tab}><Ecl /></Panel>
       <Panel id="statement" active={tab}><CustomerStatement /></Panel>
-    </AppShell>
+    </>
   );
+}
+
+export default function ReceivablesControlsPage() {
+  return <AppShell><ReceivablesControlsWorkspace /></AppShell>;
 }
 
 function Credit() {
