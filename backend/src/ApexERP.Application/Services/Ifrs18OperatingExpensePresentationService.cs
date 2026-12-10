@@ -163,10 +163,14 @@ public sealed class Ifrs18OperatingExpensePresentationService
             x.CompanyId == companyId && x.Type == GlAccountType.Expense).ToListAsync(ct);
         var primary = await _classification.GetMappingsAsync(companyId, from, ct);
         var primaryById = primary.ToDictionary(x => x.AccountId);
-        var operatingAccounts = expenseAccounts.Where(x =>
-            primaryById.TryGetValue(x.Id, out var m) && m.Category == Ifrs18PresentationCategories.Operating &&
-            m.MappingStatus == "Approved" && m.EffectiveFrom.HasValue && m.EffectiveFrom.Value.Date <= from.Date &&
-            (!m.EffectiveTo.HasValue || m.EffectiveTo.Value.Date >= to.Date)).ToArray();
+        bool HasPeriodClassification(GlAccount account) =>
+            primaryById.TryGetValue(account.Id, out var m) && m.MappingStatus == "Approved" &&
+            m.EffectiveFrom.HasValue && m.EffectiveFrom.Value.Date <= from.Date &&
+            (!m.EffectiveTo.HasValue || m.EffectiveTo.Value.Date >= to.Date);
+        var unclassifiedExpenses = expenseAccounts.Where(x => !HasPeriodClassification(x))
+            .Select(x => $"{x.Code} — {x.Name} (missing approved primary IFRS 18 category)").ToList();
+        var operatingAccounts = expenseAccounts.Where(x => HasPeriodClassification(x) &&
+            primaryById[x.Id].Category == Ifrs18PresentationCategories.Operating).ToArray();
 
         var records = await ReadMappings(companyId, ct);
         var applicable = records.Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= from.Date &&
@@ -175,17 +179,16 @@ public sealed class Ifrs18OperatingExpensePresentationService
         var start = ReportingDates.StartInclusive(from);
         var end = ReportingDates.EndExclusive(to);
         var ids = operatingAccounts.Select(x => x.Id).ToArray();
-        var movements = ids.Length == 0 ? new List<(Guid AccountId, decimal Debit, decimal Credit)>() :
-            await _db.JournalLines.AsNoTracking().Where(l => ids.Contains(l.GlAccountId) &&
+        var movementRows = ids.Length == 0 ? new List<(Guid AccountId, decimal Debit, decimal Credit)>() :
+            (await _db.JournalLines.AsNoTracking().Where(l => ids.Contains(l.GlAccountId) &&
                 l.JournalEntry!.CompanyId == companyId &&
                 (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
                 l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < end)
             .GroupBy(l => l.GlAccountId)
             .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
-            .Select(x => new ValueTuple<Guid, decimal, decimal>(x.AccountId, x.Debit, x.Credit))
-            .ToListAsync(ct);
-        var movementById = movements.ToDictionary(x => x.Item1, x => x.Item2 - x.Item3);
-        var unmapped = new List<string>();
+            .ToListAsync(ct)).Select(x => (x.AccountId, x.Debit, x.Credit)).ToList();
+        var movementById = movementRows.ToDictionary(x => x.AccountId, x => x.Debit - x.Credit);
+        var unmapped = new List<string>(unclassifiedExpenses);
         var lines = new Dictionary<string, decimal>(StringComparer.Ordinal);
         var natures = Ifrs18ExpenseNatureCategories.All.ToDictionary(x => x, _ => 0m);
         decimal total = 0m;
