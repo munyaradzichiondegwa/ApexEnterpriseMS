@@ -191,7 +191,9 @@ jobs:
 
   frontend:
     name: Frontend (typecheck, tests, build)
-    runs-on: ubuntu-latest
+    # Playwright 1.56.1 supports Ubuntu 24.04; pin this job instead of inheriting
+    # ubuntu-latest so browser acceptance tests do not break on runner-image upgrades.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
