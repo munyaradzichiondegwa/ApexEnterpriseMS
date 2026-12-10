@@ -12,10 +12,10 @@ type Row = Record<string, any>;
 const TABS = [{ id: "runs", label: "Payment runs" }, { id: "bank", label: "Supplier bank changes" }, { id: "match", label: "Three-way match" }, { id: "statement", label: "Supplier statement" }, { id: "wht", label: "Withholding tax" }] as const;
 type TabId = (typeof TABS)[number]["id"];
 
-export default function PayablesControlsPage() {
+export function PayablesControlsWorkspace() {
   const [tab, setTab] = useState<TabId>("runs");
   return (
-    <AppShell>
+    <>
       <PageHeader title="Payables controls" subtitle="Payments are prepared by one person and authorised by another. Bank details change only after a second person verifies them. Invoices must match what was ordered and received before they can be paid." />
       <Tabs tabs={TABS} active={tab} onChange={setTab} />
       <Panel id="runs" active={tab}><Runs /></Panel>
@@ -23,8 +23,12 @@ export default function PayablesControlsPage() {
       <Panel id="match" active={tab}><Match /></Panel>
       <Panel id="statement" active={tab}><Statement /></Panel>
       <Panel id="wht" active={tab}><Wht /></Panel>
-    </AppShell>
+    </>
   );
+}
+
+export default function PayablesControlsPage() {
+  return <AppShell><PayablesControlsWorkspace /></AppShell>;
 }
 
 function Runs() {
