@@ -1,0 +1,305 @@
+"use client";
+
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import AppShell from "@/components/AppShell";
+import { api, extractErrorMessage } from "@/lib/api";
+
+type Basis = "Nature" | "Function" | "Mixed";
+type Nature = "EmployeeBenefits" | "DepreciationAmortisation" | "Impairment" | "InventoryWriteDown" | "Other";
+type PrimaryMapping = {
+  accountId: string;
+  accountCode: string;
+  accountName: string;
+  accountType: string;
+  category: string | null;
+  mappingStatus: string | null;
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+};
+type Allocation = { natureCategory: Nature; functionLine: string };
+type ExpenseMapping = {
+  id: string;
+  accountId: string;
+  basis: Basis;
+  natureCategory: Nature;
+  functionLine: string | null;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  rationale: string;
+  status: string;
+  preparedBy: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+};
+
+const NATURES: { value: Nature; label: string }[] = [
+  { value: "EmployeeBenefits", label: "Employee benefits" },
+  { value: "DepreciationAmortisation", label: "Depreciation and amortisation" },
+  { value: "Impairment", label: "Impairment losses / reversals" },
+  { value: "InventoryWriteDown", label: "Inventory write-downs / reversals" },
+  { value: "Other", label: "Other operating expenses" }
+];
+
+export default function Ifrs18OperatingExpensesPage() {
+  const [primary, setPrimary] = useState<PrimaryMapping[]>([]);
+  const [mappings, setMappings] = useState<ExpenseMapping[]>([]);
+  const [allocations, setAllocations] = useState<Record<string, Allocation>>({});
+  const [basis, setBasis] = useState<Basis>("Function");
+  const [effectiveFrom, setEffectiveFrom] = useState("2027-01-01");
+  const [effectiveTo, setEffectiveTo] = useState("");
+  const [rationale, setRationale] = useState("");
+  const [report, setReport] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const eligible = useMemo(() => primary.filter(x =>
+    x.accountType === "Expense" && x.category === "Operating" && x.mappingStatus === "Approved" &&
+    x.effectiveFrom && new Date(x.effectiveFrom).toISOString().slice(0, 10) <= effectiveFrom &&
+    (!x.effectiveTo || new Date(x.effectiveTo).toISOString().slice(0, 10) >= (effectiveTo || effectiveFrom))
+  ), [primary, effectiveFrom, effectiveTo]);
+
+  async function loadAll() {
+    setLoading(true);
+    setError(null);
+    try {
+      const [primaryResult, mappingsResult] = await Promise.all([
+        api.get(`/reports/ifrs18/presentation-mappings?asOf=${effectiveFrom}`),
+        api.get("/reports/ifrs18/operating-expense-mappings")
+      ]);
+      const primaryRows = primaryResult.data as PrimaryMapping[];
+      const expenseRows = mappingsResult.data as ExpenseMapping[];
+      setPrimary(primaryRows);
+      setMappings(expenseRows);
+      setAllocations(current => {
+        const next = { ...current };
+        for (const account of primaryRows.filter(x => x.accountType === "Expense" && x.category === "Operating" && x.mappingStatus === "Approved")) {
+          const existing = expenseRows.find(x => x.accountId === account.accountId &&
+            x.effectiveFrom.slice(0, 10) <= effectiveFrom &&
+            (!x.effectiveTo || x.effectiveTo.slice(0, 10) >= (effectiveTo || effectiveFrom)));
+          if (!next[account.accountId]) next[account.accountId] = {
+            natureCategory: existing?.natureCategory ?? "Other",
+            functionLine: existing?.functionLine ?? ""
+          };
+        }
+        return next;
+      });
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadReport() {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await api.get(`/reports/ifrs18/operating-expense-presentation?from=${effectiveFrom}&to=${effectiveTo || effectiveFrom}`);
+      setReport(response.data);
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { void loadAll(); }, []);
+
+  function updateAllocation(accountId: string, patch: Partial<Allocation>) {
+    setAllocations(current => ({
+      ...current,
+      [accountId]: { natureCategory: "Other", functionLine: "", ...current[accountId], ...patch }
+    }));
+  }
+
+  async function saveDrafts(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const allocationPayload: Record<string, { natureCategory: Nature; functionLine: string | null }> = {};
+      for (const account of eligible) {
+        const value = allocations[account.accountId] ?? { natureCategory: "Other" as Nature, functionLine: "" };
+        allocationPayload[account.accountId] = {
+          natureCategory: value.natureCategory,
+          functionLine: value.functionLine.trim() || null
+        };
+      }
+      await api.put("/reports/ifrs18/operating-expense-mappings", {
+        basis, allocations: allocationPayload, effectiveFrom,
+        effectiveTo: effectiveTo || null, rationale
+      });
+      setNotice("Draft allocations saved. They are not applied to reports until independently approved.");
+      setRationale("");
+      await loadAll();
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function approve(mappingId: string) {
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.post("/reports/ifrs18/operating-expense-mappings/approve", { mappingId });
+      setNotice("Allocation approved.");
+      await loadAll();
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const accountName = (accountId: string) =>
+    primary.find(x => x.accountId === accountId)?.accountName ?? accountId;
+  const accountCode = (accountId: string) =>
+    primary.find(x => x.accountId === accountId)?.accountCode ?? "";
+
+  return (
+    <AppShell>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h1 className="text-2xl font-bold mb-1">IFRS 18 Operating Expenses</h1>
+          <p className="text-slate-500">Govern expense-by-nature/function allocations and inspect ledger reconciliation.</p>
+        </div>
+        <Link href="/reports" className="btn-secondary">Back to Reporting & BI</Link>
+      </div>
+
+      {error && <div className="rounded border border-red-300 bg-red-50 text-red-800 p-3 mb-4">{error}</div>}
+      {notice && <div className="rounded border border-emerald-300 bg-emerald-50 text-emerald-800 p-3 mb-4">{notice}</div>}
+
+      <div className="card mb-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <div>
+            <h2 className="font-semibold">Presentation policy and effective period</h2>
+            <p className="text-xs text-slate-500 mt-1">Only expense accounts with an independently approved primary Operating classification are eligible.</p>
+          </div>
+          <button className="btn-secondary" onClick={() => void loadAll()} disabled={loading}>{loading ? "Loading…" : "Reload mappings"}</button>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <label className="text-sm">Presentation basis
+            <select className="input w-full mt-1" value={basis} onChange={e => setBasis(e.target.value as Basis)}>
+              <option value="Nature">By nature</option>
+              <option value="Function">By function</option>
+              <option value="Mixed">Mixed</option>
+            </select>
+          </label>
+          <label className="text-sm">Effective from
+            <input className="input w-full mt-1" type="date" value={effectiveFrom} onChange={e => setEffectiveFrom(e.target.value)} />
+          </label>
+          <label className="text-sm">Effective to (optional)
+            <input className="input w-full mt-1" type="date" value={effectiveTo} onChange={e => setEffectiveTo(e.target.value)} />
+          </label>
+          <div className="flex items-end">
+            <button className="btn-secondary w-full" onClick={() => void loadReport()} disabled={loading || !effectiveFrom || (effectiveTo && effectiveTo < effectiveFrom)}>
+              Preview period
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <form className="card mb-5" onSubmit={saveDrafts}>
+        <div className="flex flex-wrap justify-between gap-3 mb-3">
+          <div>
+            <h2 className="font-semibold">Account allocation register</h2>
+            <p className="text-xs text-slate-500 mt-1">{eligible.length} approved Operating expense account(s) available for this effective period.</p>
+          </div>
+          <span className="text-xs text-slate-500">Drafts require independent approval</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="table-base">
+            <thead><tr><th>Account</th><th>Nature category</th><th>Function line</th></tr></thead>
+            <tbody>
+              {eligible.map(account => (
+                <tr key={account.accountId}>
+                  <td><div className="font-medium">{account.accountCode} — {account.accountName}</div><div className="text-xs text-slate-500">Primary category: Operating · Approved</div></td>
+                  <td>
+                    <select className="input min-w-56" value={allocations[account.accountId]?.natureCategory ?? "Other"}
+                      onChange={e => updateAllocation(account.accountId, { natureCategory: e.target.value as Nature })}>
+                      {NATURES.map(n => <option key={n.value} value={n.value}>{n.label}</option>)}
+                    </select>
+                  </td>
+                  <td>
+                    <input className="input min-w-56" value={allocations[account.accountId]?.functionLine ?? ""}
+                      placeholder={basis === "Function" ? "Required, e.g. Cost of sales" : "Optional"}
+                      onChange={e => updateAllocation(account.accountId, { functionLine: e.target.value })} />
+                  </td>
+                </tr>
+              ))}
+              {eligible.length === 0 && <tr><td colSpan={3} className="text-slate-500">No eligible expense accounts. Complete and independently approve the primary IFRS 18 Operating category mappings first.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <label className="block text-sm mt-4">Accounting-policy rationale
+          <textarea className="input w-full mt-1 min-h-24" value={rationale} onChange={e => setRationale(e.target.value)}
+            placeholder="Explain why this method provides the most useful structured summary for the entity." required minLength={10} maxLength={2000} />
+        </label>
+        <div className="flex justify-end mt-3">
+          <button className="btn-primary" type="submit" disabled={saving || loading || eligible.length === 0 ||
+            (basis === "Function" && eligible.some(x => !allocations[x.accountId]?.functionLine?.trim())) ||
+            rationale.trim().length < 10 || (effectiveTo !== "" && effectiveTo < effectiveFrom)}>
+            {saving ? "Saving…" : "Save allocation drafts"}
+          </button>
+        </div>
+      </form>
+
+      <div className="card mb-5">
+        <h2 className="font-semibold mb-3">Approval register</h2>
+        <div className="overflow-x-auto">
+          <table className="table-base">
+            <thead><tr><th>Account</th><th>Basis</th><th>Nature</th><th>Function line</th><th>Effective period</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>
+              {mappings.map(mapping => (
+                <tr key={mapping.id}>
+                  <td>{accountCode(mapping.accountId)} — {accountName(mapping.accountId)}</td>
+                  <td>{mapping.basis}</td><td>{mapping.natureCategory}</td><td>{mapping.functionLine ?? "—"}</td>
+                  <td>{mapping.effectiveFrom.slice(0, 10)} to {mapping.effectiveTo?.slice(0, 10) ?? "open"}</td>
+                  <td>{mapping.status}</td>
+                  <td>{mapping.status === "Draft" ? <button className="btn-secondary" type="button" onClick={() => void approve(mapping.id)} disabled={saving}>Approve</button> : mapping.approvedBy ? "Approved" : "—"}</td>
+                </tr>
+              ))}
+              {mappings.length === 0 && <tr><td colSpan={7} className="text-slate-500">No expense presentation allocations have been prepared.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-slate-500 mt-3">The API enforces preparer/approver separation, effective-period overlap rules and company scope. A preparer cannot approve their own draft.</p>
+      </div>
+
+      {report && (
+        <div className="card">
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+            <div><h2 className="font-semibold">Operating-expense presentation preview</h2><p className="text-xs text-slate-500">{report.periodStart.slice(0, 10)} to {report.periodEnd.slice(0, 10)} · {report.currency} · {report.basis}</p></div>
+            <span className={report.reconciled ? "text-sm font-semibold text-emerald-700" : "text-sm font-semibold text-amber-700"}>{report.reconciled ? "Reconciled" : "Incomplete / investigate"}</span>
+          </div>
+          <p className="text-sm mb-3">{report.status}</p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+            <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">Operating expenses</div><div className="text-xl font-semibold">{Number(report.operatingExpenseTotal).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div></div>
+            <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">Presentation difference</div><div className="text-xl font-semibold">{report.presentationDifference}</div></div>
+            <div className="rounded bg-slate-50 p-3"><div className="text-xs text-slate-500">Nature disclosure difference</div><div className="text-xl font-semibold">{report.natureDisclosureDifference}</div></div>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div><h3 className="font-semibold mb-2">Presentation lines</h3><table className="table-base"><thead><tr><th>Line</th><th className="text-right">Amount</th></tr></thead><tbody>
+              {report.presentationLines.map((line: any) => <tr key={line.line}><td>{line.line}</td><td className="text-right">{Number(line.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>)}
+            </tbody></table></div>
+            <div><h3 className="font-semibold mb-2">Expense-by-nature disclosures</h3><table className="table-base"><thead><tr><th>Nature</th><th className="text-right">Amount</th></tr></thead><tbody>
+              {report.natureDisclosures.map((line: any) => <tr key={line.nature}><td>{line.nature}</td><td className="text-right">{Number(line.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>)}
+            </tbody></table></div>
+          </div>
+          <div className="mt-4"><h3 className="font-semibold mb-2">Nature-to-presentation-line reconciliation</h3><table className="table-base"><thead><tr><th>Nature</th><th>Presentation line</th><th className="text-right">Amount</th></tr></thead><tbody>
+            {report.natureFunctionReconciliation.map((line: any, i: number) => <tr key={i}><td>{line.nature}</td><td>{line.presentationLine}</td><td className="text-right">{Number(line.amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>)}
+          </tbody></table></div>
+          {report.unmappedAccounts.length > 0 && <div className="mt-4 rounded border border-amber-300 bg-amber-50 p-3"><h3 className="font-semibold mb-2">Unmapped / incomplete accounts</h3><ul className="list-disc pl-5 text-sm">{report.unmappedAccounts.map((x: string) => <li key={x}>{x}</li>)}</ul></div>}
+          <p className="text-xs text-slate-500 mt-3">This operational preview is not a certified IFRS 18 financial statement or disclosure. Capitalised expenditure must be excluded from the expense population through the entity's approved ledger treatment and independently reviewed.</p>
+        </div>
+      )}
+    </AppShell>
+  );
+}
