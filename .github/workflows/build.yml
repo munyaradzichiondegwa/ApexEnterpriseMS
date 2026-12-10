@@ -5,7 +5,7 @@ permissions:
 
 # Cancel superseded builds so the latest PR head gets runner capacity.
 concurrency:
-  group: apexerp-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: apexerp-v2-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 on:
@@ -191,7 +191,9 @@ jobs:
 
   frontend:
     name: Frontend (typecheck, tests, build)
-    runs-on: ubuntu-latest
+    # Playwright 1.56.1 supports Ubuntu 24.04; pin this job instead of inheriting
+    # ubuntu-latest so browser acceptance tests do not break on runner-image upgrades.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
@@ -227,6 +229,21 @@ jobs:
         run: npm audit --omit=dev --audit-level=low
       - name: Dependency audit (complete tree, block on every advisory)
         run: npm audit --audit-level=low
+      - name: Install pinned browser-test runner without changing the application lockfile
+        run: npm install --no-save --package-lock=false @playwright/test@1.56.1
+      - name: Install Chromium for browser acceptance tests
+        run: npx playwright install --with-deps chromium
+      - name: Run IFRS 18 browser workflow and permission tests
+        run: npx playwright test --config=playwright.config.ts
+        env:
+          CI: "true"
+      - name: Upload Playwright traces and failure context
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ifrs18-browser-acceptance-results
+          path: frontend/test-results/
+          if-no-files-found: ignore
       - name: Upload regenerated lockfile and audit evidence
         if: always()
         uses: actions/upload-artifact@v4

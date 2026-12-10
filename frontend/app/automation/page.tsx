@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/lib/auth";
+import { hasAnyInModule, hasPermission } from "@/lib/permissions";
 import { AccountSelect, AssetSelect, CustomerSelect, ItemSelect } from "@/components/Pickers";
 import { Badge, DataTable, Loading, Notice, PageHeader, Panel, Section, SelectField, Tabs, TextField } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -16,26 +18,34 @@ const TABS = [
 type TabId = (typeof TABS)[number]["id"];
 
 export default function AutomationPage() {
+  const { user } = useAuth();
   const [tab, setTab] = useState<TabId>("accruals");
+  const owningModule: Record<TabId, string> = {
+    accruals: "gl", prepayments: "gl", revenue: "ar", impairment: "fixed-assets", inventory: "inventory"
+  };
+  const visibleTabs = TABS.filter((item) => hasAnyInModule(user?.permissions, owningModule[item.id]));
+  const activeTab: TabId = visibleTabs.some((item) => item.id === tab) ? tab : (visibleTabs[0]?.id ?? tab);
   return (
     <AppShell>
-      <PageHeader title="Accounting automation" subtitle="Accruals, prepayments, revenue contracts, impairment and inventory valuation. Each item is prepared by one person, approved by another, and only then posted to the ledger." />
-      <Tabs tabs={TABS} active={tab} onChange={setTab} />
-      <Panel id="accruals" active={tab}><Accruals /></Panel>
-      <Panel id="prepayments" active={tab}><Prepayments /></Panel>
-      <Panel id="revenue" active={tab}><Revenue /></Panel>
-      <Panel id="impairment" active={tab}><Impairment /></Panel>
-      <Panel id="inventory" active={tab}><InventoryValuation /></Panel>
+      <PageHeader title="Accounting process workspace" subtitle="Shared accounting workflows launched from their owning modules: accruals and prepayments (General Ledger), revenue contracts (Accounts Receivable), impairment (Fixed Assets), and inventory valuation (Inventory). Approval and posting controls remain enforced centrally." />
+      <Tabs tabs={visibleTabs} active={activeTab} onChange={setTab} />
+      <Panel id="accruals" active={activeTab}><Accruals /></Panel>
+      <Panel id="prepayments" active={activeTab}><Prepayments /></Panel>
+      <Panel id="revenue" active={activeTab}><Revenue /></Panel>
+      <Panel id="impairment" active={activeTab}><Impairment /></Panel>
+      <Panel id="inventory" active={activeTab}><InventoryValuation /></Panel>
     </AppShell>
   );
 }
 
 /** Approve/post buttons shared by the list tables. */
 function Steps({ base, row, reload, run }: { base: string; row: Row; reload: () => void; run: ReturnType<typeof useAction>["run"] }) {
+  const { user } = useAuth();
+  const canApprove = hasPermission(user?.permissions, "controls.approve");
   const step = (path: string, msg: string) => run(async () => { await api.post(`${base}/${row.id}/${path}`); await reload(); }, msg);
   return (
     <div className="flex gap-2">
-      {row.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => step("approve", "Approved.")}>Approve</button>}
+      {row.status === "Draft" && canApprove && <button className="btn-secondary text-xs" onClick={() => step("approve", "Approved.")}>Approve</button>}
       {row.status === "Approved" && <button className="btn-primary text-xs" onClick={() => step("post", "Posted to the ledger.")}>Post</button>}
     </div>
   );

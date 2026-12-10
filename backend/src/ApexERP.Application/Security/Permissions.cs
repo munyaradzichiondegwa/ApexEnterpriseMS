@@ -19,6 +19,18 @@ namespace ApexERP.Application.Security
     {
         public const string All = "*";
 
+        // Module-level permission constants used where a shared workflow is exposed from its owning module.
+        public const string GlRead = "gl.read";
+        public const string GlWrite = "gl.write";
+        public const string ArRead = "ar.read";
+        public const string ArWrite = "ar.write";
+        public const string InventoryRead = "inventory.read";
+        public const string InventoryWrite = "inventory.write";
+        public const string FixedAssetsRead = "fixed-assets.read";
+        public const string FixedAssetsWrite = "fixed-assets.write";
+        public const string CashBankRead = "cashbank.read";
+        public const string CashBankWrite = "cashbank.write";
+
         // ---- General ledger -------------------------------------------------------------------
         public const string GlAccountsRead = "gl.accounts.read";
         public const string GlAccountsManage = "gl.accounts.manage";
@@ -33,6 +45,9 @@ namespace ApexERP.Application.Security
 
         // ---- Reporting ------------------------------------------------------------------------
         public const string ReportsFinancialRead = "reports.financial.read";
+        public const string ReportsExport = "reports.export"; // export financial statement packs
+        public const string ReportsDisclosuresManage = "reports.disclosures.manage"; // create and maintain financial-statement disclosures
+        public const string ReportsFrameworksManage = "reports.frameworks.manage"; // prepare, review, approve and publish framework profiles
 
         // ---- Sub-ledger posting ---------------------------------------------------------------
         public const string ArInvoicesPost = "ar.invoices.post";
@@ -93,7 +108,7 @@ namespace ApexERP.Application.Security
         {
             GlAccountsRead, GlAccountsManage, GlStructureManage, GlJournalsRead, GlJournalsCreate,
             GlJournalsApprove, GlJournalsPost, GlJournalsReverse, AccountingPeriodClose, AccountingPeriodReopen,
-            ReportsFinancialRead, ArInvoicesPost, ApInvoicesPost, ApPaymentsCreate, PayrollRunsPost, PayrollConfigManage,
+            ReportsFinancialRead, ReportsExport, ReportsDisclosuresManage, ReportsFrameworksManage, ArInvoicesPost, ApInvoicesPost, ApPaymentsCreate, PayrollRunsPost, PayrollConfigManage,
             EquityDividendsManage, PublicSectorBudgetOverride, PublicSectorYearEndClose, PublicSectorTendersAward,
             PublicSectorTendersBidsSubmit, PublicSectorEvaluationReportSubmit, PublicSectorEvaluationReportReview,
             PublicSectorProcurementFilesCommercialRead, PublicSectorProcurementFilesConfidentialRead,

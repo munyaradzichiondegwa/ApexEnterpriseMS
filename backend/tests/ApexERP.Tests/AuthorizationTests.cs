@@ -47,6 +47,166 @@ namespace ApexERP.Tests
             Assert.False(await Evaluate("gl.journals.approve", readOnly));
             Assert.False(await Evaluate("accounting.period.close", readOnly));
             Assert.True(await Evaluate("reports.financial.read", readOnly));
+            Assert.False(await Evaluate(Permissions.ReportsDisclosuresManage, readOnly));
+            Assert.True(await Evaluate(Permissions.ReportsDisclosuresManage, "[\"reports.disclosures.manage\"]"));
+            Assert.False(await Evaluate(Permissions.ReportsFrameworksManage, readOnly));
+            Assert.True(await Evaluate(Permissions.ReportsFrameworksManage, "[\"reports.frameworks.manage\"]"));
+        }
+    }
+
+    public class ReportingFrameworkPermissionTests
+    {
+        [Theory]
+        [InlineData("CreateDraft")]
+        [InlineData("Review")]
+        [InlineData("Approve")]
+        [InlineData("Publish")]
+        public void Framework_profile_lifecycle_requires_dedicated_governance_permission(string actionName)
+        {
+            var method = typeof(ReportingFrameworkProfilesController).GetMethod(actionName);
+            Assert.NotNull(method);
+            var permission = method!.GetCustomAttribute<HasPermissionAttribute>();
+            Assert.NotNull(permission);
+            Assert.Equal(Permissions.ReportsFrameworksManage, permission!.Permission);
+        }
+
+        [Fact]
+        public void Framework_governance_permission_is_registered_and_not_granted_by_report_read()
+        {
+            Assert.Contains(Permissions.ReportsFrameworksManage, Permissions.Catalogue);
+            Assert.True(Permissions.IsKnown(Permissions.ReportsFrameworksManage));
+            Assert.False(PermissionEvaluator.Has("[\"reports.financial.read\"]", Permissions.ReportsFrameworksManage));
+            Assert.True(PermissionEvaluator.Has("[\"reports.frameworks.manage\"]", Permissions.ReportsFrameworksManage));
+        }
+    }
+
+    public class Ifrs18PresentationPermissionTests
+    {
+        [Fact]
+        public void Ifrs18_mapping_read_is_separate_from_mapping_maintenance()
+        {
+            var read = typeof(ReportingController).GetMethod("GetIfrs18PresentationMappings");
+            var save = typeof(ReportingController).GetMethod("SaveIfrs18PresentationMappings");
+            var approve = typeof(ReportingController).GetMethod("ApproveIfrs18PresentationMapping");
+            var presentation = typeof(ReportingController).GetMethod("GetIfrs18ProfitOrLossPresentation");
+
+            Assert.NotNull(read);
+            Assert.NotNull(save);
+            Assert.NotNull(approve);
+            Assert.NotNull(presentation);
+            Assert.Equal(Permissions.ReportsFinancialRead,
+                read!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                save!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                approve!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsFinancialRead,
+                presentation!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+        }
+        [Fact]
+        public void Ifrs18_operating_expense_policy_and_allocation_routes_separate_read_from_governed_changes()
+        {
+            var checks = new[]
+            {
+                ("GetIfrs18OperatingExpensePolicies", Permissions.ReportsFinancialRead),
+                ("SaveIfrs18OperatingExpensePolicy", Permissions.ReportsDisclosuresManage),
+                ("ApproveIfrs18OperatingExpensePolicy", Permissions.ReportsDisclosuresManage),
+                ("GetIfrs18OperatingExpenseMappings", Permissions.ReportsFinancialRead),
+                ("SaveIfrs18OperatingExpenseMappings", Permissions.ReportsDisclosuresManage),
+                ("ApproveIfrs18OperatingExpenseMapping", Permissions.ReportsDisclosuresManage),
+                ("GetIfrs18OperatingExpensePresentation", Permissions.ReportsFinancialRead),
+                ("GetIfrs18OperatingExpenseComparativeBridge", Permissions.ReportsFinancialRead),
+                ("GetIfrs18ProfitOrLossComparativeBridge", Permissions.ReportsFinancialRead),
+                ("GetComparativeStatementPack", Permissions.ReportsFinancialRead),
+                ("ExportComparativeStatementPackXlsx", Permissions.ReportsExport),
+                ("ExportComparativeStatementPackPdf", Permissions.ReportsExport),
+                ("CreateIfrs18OperatingExpenseDisclosureSnapshot", Permissions.ReportsDisclosuresManage),
+                ("GetIfrs18OperatingExpenseDisclosureSnapshot", Permissions.ReportsFinancialRead),
+                ("ListIfrs18OperatingExpenseDisclosureSnapshots", Permissions.ReportsFinancialRead)
+            };
+            foreach (var (actionName, expected) in checks)
+            {
+                var method = typeof(ReportingController).GetMethod(actionName);
+                Assert.NotNull(method);
+                Assert.Equal(expected, method!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            }
+            Assert.False(PermissionEvaluator.Has("[\"reports.financial.read\"]", Permissions.ReportsDisclosuresManage));
+        }
+
+        [Fact]
+        public void Ifrs18_business_activity_read_is_separate_from_preparation_and_approval()
+        {
+            var read = typeof(ReportingController).GetMethod("GetIfrs18BusinessActivityProfiles");
+            var save = typeof(ReportingController).GetMethod("SaveIfrs18BusinessActivityProfile");
+            var approve = typeof(ReportingController).GetMethod("ApproveIfrs18BusinessActivityProfile");
+
+            Assert.NotNull(read);
+            Assert.NotNull(save);
+            Assert.NotNull(approve);
+            Assert.Equal(Permissions.ReportsFinancialRead,
+                read!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                save!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                approve!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(typeof(bool?), typeof(SaveIfrs18BusinessActivityProfileRequest)
+                .GetProperty(nameof(SaveIfrs18BusinessActivityProfileRequest.InvestsInAssetsAsMainBusinessActivity))!.PropertyType);
+            Assert.Equal(typeof(bool?), typeof(SaveIfrs18BusinessActivityProfileRequest)
+                .GetProperty(nameof(SaveIfrs18BusinessActivityProfileRequest.ProvidesFinancingToCustomersAsMainBusinessActivity))!.PropertyType);
+        }
+    }
+
+    public class ReportingMpmPermissionTests
+    {
+        [Fact]
+        public void Mpm_read_is_financial_report_read_but_preparation_and_approval_require_disclosure_management()
+        {
+            var read = typeof(ReportingController).GetMethod("GetManagementPerformanceMeasures");
+            var create = typeof(ReportingController).GetMethod("CreateManagementPerformanceMeasure");
+            var approve = typeof(ReportingController).GetMethod("ApproveManagementPerformanceMeasure");
+
+            Assert.NotNull(read);
+            Assert.NotNull(create);
+            Assert.NotNull(approve);
+            Assert.Equal(Permissions.ReportsFinancialRead,
+                read!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                create!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                approve!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+        }
+    }
+
+    public class ReportingExportPermissionTests
+    {
+        [Theory]
+        [InlineData("ExportFullStatementPackXlsx")]
+        [InlineData("ExportFullStatementPackPdf")]
+        [InlineData("ExportComparativeStatementPackXlsx")]
+        [InlineData("ExportComparativeStatementPackPdf")]
+        public void Statement_pack_exports_require_the_dedicated_export_permission(string actionName)
+        {
+            var method = typeof(ReportingController).GetMethod(actionName);
+            Assert.NotNull(method);
+            var permission = method!.GetCustomAttribute<HasPermissionAttribute>();
+            Assert.NotNull(permission);
+            Assert.Equal(Permissions.ReportsExport, permission!.Permission);
+        }
+
+        [Fact]
+        public void Export_permission_is_registered_as_a_known_role_permission()
+        {
+            Assert.Contains(Permissions.ReportsExport, Permissions.Catalogue);
+            Assert.True(Permissions.IsKnown(Permissions.ReportsExport));
+            Assert.False(Permissions.IsKnown("reports.export_typo"));
+        }
+
+        [Fact]
+        public void Financial_report_read_does_not_imply_export_access()
+        {
+            Assert.False(PermissionEvaluator.Has("[\"reports.financial.read\"]", Permissions.ReportsExport));
+            Assert.True(PermissionEvaluator.Has("[\"reports.export\"]", Permissions.ReportsExport));
+            Assert.True(PermissionEvaluator.Has("[\"reports.*\"]", Permissions.ReportsExport));
         }
     }
 
@@ -449,6 +609,8 @@ namespace ApexERP.Tests
             Assert.Equal("ar.invoices.post", Permission(Find(typeof(ArController), nameof(ArController.PostInvoice))));
             Assert.Equal("reports.financial.read", Permission(Find(typeof(ReportingController), nameof(ReportingController.GetBalanceSheet))));
             Assert.Equal("reports.financial.read", Permission(Find(typeof(ReportingController), nameof(ReportingController.GetTrialBalance))));
+            Assert.Equal("reports.financial.read", Permission(Find(typeof(ReportingController), nameof(ReportingController.GetCashForecast))));
+            Assert.Equal(Permissions.ReportsDisclosuresManage, Permission(Find(typeof(ReportingController), nameof(ReportingController.AddDisclosureNote))));
         }
 
         [Fact]

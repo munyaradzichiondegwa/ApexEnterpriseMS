@@ -1,12 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import AppShell from "@/components/AppShell";
+import { useAuth } from "@/lib/auth";
 import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import { downloadCsv } from "@/lib/exports";
 
-type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes";
+type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage" | "forecast";
+type DateRange = { from: string; to: string };
+const dateRangeKey = (value: DateRange) => `${value.from}|${value.to}`;
 
 const TABS: { key: Tab; label: string }[] = [
   { key: "bs", label: "1. Financial Position" },
@@ -15,9 +19,14 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "cashflow", label: "4. Cash Flows" },
   { key: "notes", label: "5. Notes" },
   { key: "tb", label: "Trial Balance" },
+  { key: "comparative", label: "Comparative Pack" },
+  { key: "operations", label: "Operational Analytics" },
+  { key: "coverage", label: "Data Coverage" },
+  { key: "forecast", label: "Cash Forecast" },
 ];
 
 export default function ReportsPage() {
+  const { can } = useAuth();
   const [tab, setTab] = useState<Tab>("bs");
   const [trialBalance, setTrialBalance] = useState<any>(null);
   const [incomeStatement, setIncomeStatement] = useState<any>(null);
@@ -25,15 +34,87 @@ export default function ReportsPage() {
   const [equity, setEquity] = useState<any>(null);
   const [cashFlow, setCashFlow] = useState<any>(null);
   const [notes, setNotes] = useState<any>(null);
+  const [reportContext, setReportContext] = useState<any>(null);
+  const [comparative, setComparative] = useState<any>(null);
+  const [ifrs18Snapshot, setIfrs18Snapshot] = useState<any>(null);
+  const [savedIfrs18Snapshots, setSavedIfrs18Snapshots] = useState<any[]>([]);
+  const [operational, setOperational] = useState<any>(null);
+  const [dataCoverage, setDataCoverage] = useState<any[]>([]);
+  const [cashForecast, setCashForecast] = useState<any>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const now = new Date();
-  const [range, setRange] = useState({ from: new Date(now.getFullYear(), 0, 1).toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) });
+  const [range, setRange] = useState<DateRange>({ from: new Date(now.getFullYear(), 0, 1).toISOString().slice(0, 10), to: now.toISOString().slice(0, 10) });
+  const [compareRange, setCompareRange] = useState<DateRange>({
+    from: new Date(now.getFullYear() - 1, 0, 1).toISOString().slice(0, 10),
+    to: new Date(now.getFullYear() - 1, now.getMonth(), now.getDate()).toISOString().slice(0, 10)
+  });
+
+  useEffect(() => {
+    let active = true;
+    api.get(`/reports/balance-sheet?asOf=${range.to}`)
+      .then(response => {
+        if (active) {
+          setBalanceSheet(response.data);
+          setLoadedKey(dateRangeKey(range));
+        }
+      })
+      .catch(e => { if (active) setError(extractErrorMessage(e)); });
+    return () => { active = false; };
+    // Initial report is intentionally loaded once; later date changes use the explicit Refresh action.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    api.get(`/reports/context?asOf=${range.to}`)
+      .then(response => { if (active) setReportContext(response.data); })
+      .catch(() => { if (active) setReportContext(null); });
+    return () => { active = false; };
+  }, [range.to]);
 
   const fmt = (n: number) => (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   type ExportRow = { section: string; code?: string; name?: string; amount?: number; debit?: number; credit?: number; details?: string };
 
+  function clearLoadedReports() {
+    setTrialBalance(null);
+    setIncomeStatement(null);
+    setBalanceSheet(null);
+    setEquity(null);
+    setCashFlow(null);
+    setNotes(null);
+    setComparative(null);
+    setIfrs18Snapshot(null);
+    setOperational(null);
+    setDataCoverage([]);
+    setCashForecast(null);
+    setLoadedKey(null);
+    setError(null);
+  }
+
+  function changeRange(next: DateRange) {
+    setRange(next);
+    clearLoadedReports();
+  }
+
+  function changeCompareRange(next: DateRange) {
+    setCompareRange(next);
+    setComparative(null);
+    setIfrs18Snapshot(null);
+    setLoadedKey(null);
+  }
+
   function exportCurrentReport() {
-    const rows: ExportRow[] = [];
+    if (!currentReportLoaded) return;
+    const rows: ExportRow[] = [
+      { section: "Report Metadata", name: "Reporting entity", details: reportContext?.companyName ?? "Not available" },
+      { section: "Report Metadata", name: "Framework", details: reportContext?.reportingFramework ?? "Not configured" },
+      { section: "Report Metadata", name: "Jurisdiction", details: reportContext?.jurisdictionCode ?? "Not configured" },
+      { section: "Report Metadata", name: "Accounting basis", details: reportContext?.accountingBasis ?? "Not available" },
+      { section: "Report Metadata", name: "Functional currency", details: reportContext?.functionalCurrency ?? "Not available" },
+      { section: "Report Metadata", name: "Period", details: `${range.from} to ${range.to}` }
+    ];
     if (tab === "tb" && trialBalance) {
       trialBalance.lines.forEach((line: any) => rows.push({ section: "Trial Balance", code: line.code, name: line.name, debit: line.debit, credit: line.credit }));
     } else if (tab === "is" && incomeStatement) {
@@ -54,14 +135,111 @@ export default function ReportsPage() {
       cashFlow.operatingAdjustments.forEach((line: any) => rows.push({ section: "Operating Activities", name: line.label, amount: line.amount }));
       cashFlow.investingActivities.forEach((line: any) => rows.push({ section: "Investing Activities", name: line.label, amount: line.amount }));
       cashFlow.financingActivities.forEach((line: any) => rows.push({ section: "Financing Activities", name: line.label, amount: line.amount }));
+      rows.push({ section: "Effect of Exchange Rate Changes on Cash", amount: cashFlow.fxEffectOnCash });
       rows.push({ section: "Net Increase in Cash", amount: cashFlow.netIncreaseInCash });
+      rows.push({ section: "Cash at Start", amount: cashFlow.cashAtStart });
       rows.push({ section: "Cash at End", amount: cashFlow.cashAtEnd });
+      rows.push({ section: "Cash Reconciliation Difference", amount: cashFlow.reconciliationDifference });
+      cashFlow.nonCashInvestingAndFinancing?.forEach((line: any) => rows.push({ section: "Non-cash Investing/Financing", name: line.label, amount: line.amount }));
+      cashFlow.classificationExceptions?.forEach((line: string) => rows.push({ section: "Cash-flow Classification Exception", details: line }));
     } else if (tab === "notes" && notes) {
       rows.push({ section: "Accounting Policies", details: notes.accountingPoliciesNote });
       notes.propertyPlantEquipment.forEach((line: any) => rows.push({ section: "Property, Plant & Equipment", name: line.categoryName, amount: line.closingNbv, details: `Opening cost ${line.openingCost}; additions ${line.additions}; disposals ${line.disposalsAtCost}; revaluations ${line.revaluations}; depreciation ${line.depreciationCharge}` }));
       notes.inventory.forEach((line: any) => rows.push({ section: "Inventory", name: line.itemName, amount: line.totalValue, details: `Method ${line.valuationMethod}; quantity ${line.quantityOnHand}; average cost ${line.averageCost}` }));
       notes.tradeReceivablesAgeing.forEach((line: any) => rows.push({ section: "Trade Receivables Ageing", name: line.customerName, details: `Current ${line.current}; 30d ${line.days30}; 60d ${line.days60}; 90d+ ${line.days90Plus}` }));
       notes.tradePayablesAgeing.forEach((line: any) => rows.push({ section: "Trade Payables Ageing", name: line.supplierName, details: `Current ${line.current}; 30d ${line.days30}; 60d ${line.days60}; 90d+ ${line.days90Plus}` }));
+      notes.relatedPartyTransactions.forEach((line: any) => rows.push({ section: "Related Party Transactions", name: line.counterpartyCompanyName, amount: line.amount, details: `Direction ${line.direction}; status ${line.status}` }));
+      notes.segmentReporting.forEach((line: any) => rows.push({ section: "Segment Reporting", name: line.segmentName, amount: line.result, details: `Revenue ${line.revenue}; expense ${line.expense}` }));
+      notes.otherDisclosures.forEach((line: any) => rows.push({ section: "Other Disclosures", name: line.noteTitle, details: line.noteBody }));
+    } else if (tab === "coverage" && dataCoverage.length > 0) {
+      dataCoverage.forEach((item: any) => rows.push({
+        section: item.module, name: item.source, amount: item.recordCount,
+        details: `${item.availabilityStatus}; ${item.reconciliationStatus}`
+      }));
+    } else if (tab === "operations" && operational) {
+      [
+        ["Active inventory items", operational.activeInventoryItems],
+        ["Below reorder level", operational.belowReorderItems],
+        ["Out of stock", operational.outOfStockItems],
+        ["Inventory value", operational.inventoryValue],
+        ["Active fixed assets", operational.activeFixedAssets],
+        ["Fixed asset net book value", operational.fixedAssetNetBookValue],
+        ["Pending PO approvals", operational.pendingPurchaseOrderApprovals],
+        ["Active grants", operational.activeGrants],
+        ["Grant expense", operational.grantExpenseInFunctionalCurrency],
+        ["Active projects", operational.activeProjects],
+        ["Active project budgets", operational.activeProjectBudgets],
+        ["Open work orders", operational.openWorkOrders],
+        ["Open work order cost", operational.openWorkOrderCost],
+        ["Open fund centres", operational.openFundCentres],
+        ["Open appropriations", operational.openAppropriations],
+        ["Bank reconciliations awaiting certification", operational.bankAccountsAwaitingCertification],
+      ].forEach(([name, amount]: any) => rows.push({ section: "Operational Analytics", name, amount, details: operational.functionalCurrency }));
+      operational.approvedProcurementCommitments.forEach((line: any) => rows.push({ section: "Approved Procurement Commitments", name: line.currency, amount: line.approvedCommitments, details: `${line.purchaseOrders} purchase orders` }));
+      operational.postedPayroll.forEach((line: any) => rows.push({ section: "Posted Payroll", name: line.currency, amount: line.grossPay, details: `${line.postedRuns} runs; ${line.employeesPaid} employees; net ${line.netPay}` }));
+      operational.grantAwardsByCurrency.forEach((line: any) => rows.push({ section: "Grant Awards", name: line.currency, amount: line.amount }));
+      operational.grantBudgetsByCurrency.forEach((line: any) => rows.push({ section: "Grant Budgets", name: line.currency, amount: line.amount }));
+      operational.latestBankReconciliationDifferencesByCurrency.forEach((line: any) => rows.push({ section: "Latest Bank Reconciliation Difference", name: line.currency, amount: line.amount }));
+    } else if (tab === "forecast" && cashForecast) {
+      rows.push({ section: "Cash Forecast Metadata", name: "As of", details: cashForecast.asOf });
+      rows.push({ section: "Cash Forecast Metadata", name: "Basis", details: cashForecast.basis });
+      rows.push({ section: "Cash Forecast Metadata", name: "Opening cash", amount: cashForecast.openingCash });
+      cashForecast.weeks.forEach((week: any) => rows.push({ section: "Week " + week.week, name: "Cash forecast", amount: week.closing, details: "Inflow " + week.inflow + "; outflow " + week.outflow + "; net " + week.net }));
+      rows.push({ section: "Cash Forecast Summary", name: "Lowest projected closing cash", amount: cashForecast.lowestClosing });
+    } else if (tab === "comparative" && comparative) {
+      const currentContext = comparative.currentReportingContext;
+      const comparativeContext = comparative.comparativeReportingContext;
+      rows.push(
+        { section: "Current Period Framework", name: "Framework", details: currentContext?.reportingFramework ?? "Not configured" },
+        { section: "Current Period Framework", name: "Standard set", details: currentContext?.standardSetEdition ?? "Not versioned" },
+        { section: "Current Period Framework", name: "Profile coverage", details: currentContext?.frameworkCoverageStatus ?? "not-versioned" },
+        { section: "Comparative Period Framework", name: "Framework", details: comparativeContext?.reportingFramework ?? "Not configured" },
+        { section: "Comparative Period Framework", name: "Standard set", details: comparativeContext?.standardSetEdition ?? "Not versioned" },
+        { section: "Comparative Period Framework", name: "Profile coverage", details: comparativeContext?.frameworkCoverageStatus ?? "not-versioned" }
+      );
+      const current = comparative.current;
+      const prior = comparative.comparative;
+      const bridge = comparative.ifrs18OperatingExpenseComparativeBridge;
+      if (bridge) {
+        rows.push({ section: "IFRS 18 Comparative Reclassification", name: "Bridge status", details: bridge.status });
+        rows.push({ section: "IFRS 18 Comparative Reclassification", name: "Source fingerprint", details: bridge.sourceFingerprint });
+        bridge.lineAdjustments.forEach((line: any) => rows.push({
+          section: "IFRS 18 Comparative Reclassification", name: line.line,
+          amount: line.movement,
+          details: `Originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+        }));
+      }
+      const categoryBridge = comparative.ifrs18ProfitOrLossComparativeBridge;
+      if (categoryBridge) {
+        rows.push({ section: "IFRS 18 Profit-or-loss Category Reclassification", name: "Bridge status", details: categoryBridge.status });
+        rows.push({ section: "IFRS 18 Profit-or-loss Category Reclassification", name: "Source fingerprint", details: categoryBridge.sourceFingerprint });
+        categoryBridge.categoryAdjustments.forEach((line: any) => rows.push({
+          section: "IFRS 18 Profit-or-loss Category Reclassification", name: line.category,
+          amount: line.movement,
+          details: `Originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+        }));
+        categoryBridge.accountLineAdjustments.forEach((line: any) => rows.push({
+          section: "IFRS 18 Account-line Reclassification", name: line.accountCode + " — " + line.accountName,
+          amount: line.movement,
+          details: `Original category ${line.originallyReportedCategory ?? "unmapped"}; restated category ${line.restatedCategory ?? "unmapped"}; originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+        }));
+      }
+      const metrics = [
+        ["Revenue", current.incomeStatement.totalIncome, prior.incomeStatement.totalIncome],
+        ["Expenses", current.incomeStatement.totalExpense, prior.incomeStatement.totalExpense],
+        ["Net profit", current.incomeStatement.netProfit, prior.incomeStatement.netProfit],
+        ["Total assets", current.balanceSheet.totalAssets, prior.balanceSheet.totalAssets],
+        ["Total liabilities", current.balanceSheet.totalLiabilities, prior.balanceSheet.totalLiabilities],
+        ["Total equity", current.balanceSheet.totalEquity, prior.balanceSheet.totalEquity],
+        ["Operating cash flow", current.cashFlowStatement.netCashFromOperating, prior.cashFlowStatement.netCashFromOperating],
+        ["Investing cash flow", current.cashFlowStatement.netCashFromInvesting, prior.cashFlowStatement.netCashFromInvesting],
+        ["Financing cash flow", current.cashFlowStatement.netCashFromFinancing, prior.cashFlowStatement.netCashFromFinancing],
+        ["Cash at end", current.cashFlowStatement.cashAtEnd, prior.cashFlowStatement.cashAtEnd]
+      ] as [string, number, number][];
+      metrics.forEach(([name, currentValue, priorValue]) => rows.push({
+        section: "Comparative Statement Pack", name, amount: currentValue - priorValue,
+        details: `Current ${currentValue}; comparative ${priorValue}; variance ${currentValue - priorValue}`
+      }));
     }
     if (rows.length === 0) return;
     downloadCsv(`apexerp-${tab}-${range.from}-${range.to}`, rows, [
@@ -75,49 +253,415 @@ export default function ReportsPage() {
     ]);
   }
 
-  const currentReportLoaded = (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
+  async function downloadStatementDocument(format: "pdf" | "xlsx") {
+    if (!range.from || !range.to || range.from > range.to) return;
+    setError(null);
+    try {
+      const comparativeExport = tab === "comparative" && comparative;
+      let snapshotQuery = "";
+      if (comparativeExport && comparative.ifrs18OperatingExpenseComparativeBridge?.complete) {
+        const sealed = ifrs18Snapshot ?? (await api.post("/reports/ifrs18/operating-expense-disclosure-snapshots", {
+          compareFrom: compareRange.from, compareTo: compareRange.to,
+          currentFrom: range.from, currentTo: range.to
+        })).data;
+        setIfrs18Snapshot(sealed);
+        setSavedIfrs18Snapshots((previous: any[]) => [sealed, ...previous.filter(x => x.snapshotHash !== sealed.snapshotHash)]);
+        setComparative((previous: any) => previous ? { ...previous, ifrs18OperatingExpenseComparativeBridge: sealed.comparativeBridge } : previous);
+        snapshotQuery = `&snapshotHash=${encodeURIComponent(sealed.snapshotHash)}`;
+      }
+      const endpoint = comparativeExport
+        ? `/reports/comparative-statement-pack.${format}?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}${snapshotQuery}`
+        : `/reports/full-statement-pack.${format}?from=${range.from}&to=${range.to}`;
+      const response = await api.get(endpoint, { responseType: "blob" });
+      const mime = format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+      const blob = new Blob([response.data], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `ApexERP-Financial-Statements-${range.to.replaceAll("-", "")}.${format}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    }
+  }
+
+  async function openSavedIfrs18Snapshot(snapshot: any) {
+    const bridge = snapshot?.comparativeBridge;
+    if (!bridge) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const currentRange = { from: String(bridge.currentPeriodStart).slice(0, 10), to: String(bridge.currentPeriodEnd).slice(0, 10) };
+      const priorRange = { from: String(bridge.comparativePeriodStart).slice(0, 10), to: String(bridge.comparativePeriodEnd).slice(0, 10) };
+      const response = await api.get(`/reports/comparative-statement-pack?from=${currentRange.from}&to=${currentRange.to}&compareFrom=${priorRange.from}&compareTo=${priorRange.to}`);
+      setRange(currentRange);
+      setCompareRange(priorRange);
+      setComparative({
+        ...response.data,
+        ifrs18OperatingExpenseComparativeBridge: bridge,
+        ifrs18ProfitOrLossComparativeBridge: snapshot.profitOrLossComparativeBridge ?? response.data.ifrs18ProfitOrLossComparativeBridge
+      });
+      setIfrs18Snapshot(snapshot);
+      setLoadedKey(`${dateRangeKey(currentRange)}|${dateRangeKey(priorRange)}`);
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function sealIfrs18ComparativeSnapshot() {
+    if (!comparative?.ifrs18OperatingExpenseComparativeBridge?.complete) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const response = await api.post("/reports/ifrs18/operating-expense-disclosure-snapshots", {
+        compareFrom: compareRange.from, compareTo: compareRange.to,
+        currentFrom: range.from, currentTo: range.to
+      });
+      setIfrs18Snapshot(response.data);
+      setSavedIfrs18Snapshots((previous: any[]) => [response.data, ...previous.filter(x => x.snapshotHash !== response.data.snapshotHash)]);
+      setComparative((previous: any) => previous ? {
+        ...previous,
+        ifrs18OperatingExpenseComparativeBridge: response.data.comparativeBridge,
+        ifrs18ProfitOrLossComparativeBridge: response.data.profitOrLossComparativeBridge
+      } : previous);
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const expectedLoadedKey = tab === "comparative"
+    ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}`
+    : dateRangeKey(range);
+  const currentReportLoaded = loadedKey === expectedLoadedKey && (
+    (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
     (tab === "bs" && !!balanceSheet) || (tab === "equity" && !!equity) ||
-    (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes);
+    (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes) ||
+    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0) || (tab === "forecast" && !!cashForecast)
+  );
 
-
-  async function loadTb() { try { setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-  async function loadIs() { try { setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-  async function loadBs() { try { setBalanceSheet((await api.get(`/reports/balance-sheet?asOf=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-  async function loadEquity() { try { setEquity((await api.get(`/reports/statement-of-changes-in-equity?from=${range.from}&to=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-  async function loadCashFlow() { try { setCashFlow((await api.get(`/reports/cash-flow-statement?from=${range.from}&to=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-  async function loadNotes() { try { setNotes((await api.get(`/reports/notes?from=${range.from}&to=${range.to}`)).data); } catch (e) { setError(extractErrorMessage(e)); } }
-
-  function selectTab(t: Tab) {
+  async function selectTab(t: Tab) {
     setTab(t);
     setError(null);
-    if (t === "tb") loadTb();
-    if (t === "is") loadIs();
-    if (t === "bs") loadBs();
-    if (t === "equity") loadEquity();
-    if (t === "cashflow") loadCashFlow();
-    if (t === "notes") loadNotes();
+    setLoading(true);
+    setLoadedKey(null);
+    if (t === "tb") setTrialBalance(null);
+    if (t === "is") setIncomeStatement(null);
+    if (t === "bs") setBalanceSheet(null);
+    if (t === "equity") setEquity(null);
+    if (t === "cashflow") setCashFlow(null);
+    if (t === "notes") setNotes(null);
+    if (t === "comparative") { setComparative(null); setIfrs18Snapshot(null); setSavedIfrs18Snapshots([]); }
+    if (t === "operations") setOperational(null);
+    if (t === "coverage") setDataCoverage([]);
+    if (t === "forecast") setCashForecast(null);
+    try {
+      if (t === "tb") setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data);
+      if (t === "is") setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data);
+      if (t === "bs") setBalanceSheet((await api.get(`/reports/balance-sheet?asOf=${range.to}`)).data);
+      if (t === "equity") setEquity((await api.get(`/reports/statement-of-changes-in-equity?from=${range.from}&to=${range.to}`)).data);
+      if (t === "cashflow") setCashFlow((await api.get(`/reports/cash-flow-statement?from=${range.from}&to=${range.to}`)).data);
+      if (t === "notes") setNotes((await api.get(`/reports/notes?from=${range.from}&to=${range.to}`)).data);
+      if (t === "comparative") {
+        const [packResponse, snapshotsResponse] = await Promise.all([
+          api.get(`/reports/comparative-statement-pack?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}`),
+          api.get("/reports/ifrs18/operating-expense-disclosure-snapshots?take=20")
+        ]);
+        setComparative(packResponse.data);
+        setSavedIfrs18Snapshots(snapshotsResponse.data);
+      }
+      if (t === "operations") {
+        setOperational((await api.get("/reports/operational-summary")).data);
+      }
+      if (t === "coverage") {
+        setDataCoverage((await api.get("/reports/data-coverage")).data);
+      }
+      if (t === "forecast") {
+        setCashForecast((await api.get("/reports/cash-forecast?asOf=" + range.to + "&weeks=13")).data);
+      }
+      setLoadedKey(t === "comparative" ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}` : dateRangeKey(range));
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
     <AppShell>
-      <h1 className="text-2xl font-bold mb-1">Reporting & BI</h1>
-      <p className="text-slate-500 mb-6">The five Necessary Financial Reports, computed live from posted journals — not templates.</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+        <div>
+          <h1 className="text-2xl font-bold mb-1">Reporting & BI</h1>
+          <p className="text-slate-500">Financial statements, management analysis and comparative reporting from posted ledger data and connected ERP modules.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/reports/ifrs18-expenses" className="btn-secondary">IFRS 18 Operating Expenses</Link>
+          <Link href="/reports/frameworks" className="btn-secondary">Manage Accounting Frameworks</Link>
+        </div>
+      </div>
+      {reportContext && (
+        <div className="text-xs text-slate-500 mb-5">
+          <strong>{reportContext.companyName}</strong> · {reportContext.jurisdictionCode ?? "Jurisdiction not configured"} ·
+          {reportContext.reportingFramework ?? "Framework not configured"} ({reportContext.frameworkConfigurationStatus ?? "Status unknown"}) ·
+          {reportContext.standardSetEdition ?? "Standard set not versioned"} · profile {reportContext.frameworkProfileVersion ?? "—"} ·
+          coverage {reportContext.frameworkCoverageStatus ?? "not-versioned"} · {reportContext.frameworkProfileResolutionStatus ?? "Profile status unknown"} · {reportContext.frameworkComplianceStatus ?? "Not certified"} ·
+          {reportContext.accountingBasis} · {reportContext.functionalCurrency} functional currency · FY starts month {reportContext.fiscalYearStartMonth}
+        </div>
+      )}
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
       <div className="card mb-6 flex flex-wrap items-end gap-3">
-        <div><label className="label">From</label><input className="input" type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} /></div>
-        <div><label className="label">To / As Of</label><input className="input" type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} /></div>
-        <button className="btn-primary" onClick={() => selectTab(tab)}>Refresh</button>
-        <button className="btn-secondary" onClick={exportCurrentReport} disabled={!currentReportLoaded}>Export CSV</button>
+        <div><label className="label">From</label><input className="input" type="date" disabled={loading} value={range.from} onChange={(e) => changeRange({ ...range, from: e.target.value })} /></div>
+        <div><label className="label">To / As Of</label><input className="input" type="date" disabled={loading} value={range.to} onChange={(e) => changeRange({ ...range, to: e.target.value })} /></div>
+        {tab === "comparative" && <>
+          <div><label className="label">Compare from</label><input className="input" type="date" disabled={loading} value={compareRange.from} onChange={(e) => changeCompareRange({ ...compareRange, from: e.target.value })} /></div>
+          <div><label className="label">Compare to</label><input className="input" type="date" disabled={loading} value={compareRange.to} onChange={(e) => changeCompareRange({ ...compareRange, to: e.target.value })} /></div>
+        </>}
+        <button className="btn-primary" onClick={() => void selectTab(tab)} disabled={loading || !range.from || !range.to || range.from > range.to || (tab === "comparative" && (!compareRange.from || !compareRange.to || compareRange.from > compareRange.to))}>{loading ? "Loading…" : "Refresh"}</button>
+        {can("reports.export") && (
+          <>
+            <button className="btn-secondary" onClick={exportCurrentReport} disabled={!currentReportLoaded || loading}>Export CSV</button>
+            <button className="btn-secondary" onClick={() => void downloadStatementDocument("pdf")} disabled={loading || !range.from || !range.to || range.from > range.to || (tab === "comparative" && !comparative)}>{tab === "comparative" ? "Comparative Pack PDF" : "Full Pack PDF"}</button>
+            <button className="btn-secondary" onClick={() => void downloadStatementDocument("xlsx")} disabled={loading || !range.from || !range.to || range.from > range.to || (tab === "comparative" && !comparative)}>{tab === "comparative" ? "Comparative Pack Excel" : "Full Pack Excel"}</button>
+          </>
+        )}
       </div>
+      {loading && <p className="text-sm text-slate-500 mb-3" role="status">Generating report from the selected reporting period…</p>}
 
       <FinancialTrendPanel from={range.from} to={range.to} />
 
       <div className="flex flex-wrap gap-2 mb-6">
         {TABS.map((t) => (
-          <button key={t.key} className={tab === t.key ? "btn-primary" : "btn-secondary"} onClick={() => selectTab(t.key)}>{t.label}</button>
+          <button key={t.key} className={tab === t.key ? "btn-primary" : "btn-secondary"} onClick={() => void selectTab(t.key)} disabled={loading}>{t.label}</button>
         ))}
       </div>
+
+
+
+
+      {tab === "forecast" && cashForecast && (
+        <div className="space-y-4">
+          <div className="text-xs text-slate-500">13-week operational cash forecast as of {cashForecast.asOf}. This model uses current bank balances and outstanding AR/AP by due date. It excludes payroll, tax and other unscheduled cash flows; it is not a complete liquidity forecast.</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="card"><div className="text-xs text-slate-500">Opening cash</div><div className="text-xl font-semibold mt-1">{fmt(cashForecast.openingCash)}</div></div>
+            <div className="card"><div className="text-xs text-slate-500">Lowest projected closing cash</div><div className="text-xl font-semibold mt-1">{fmt(cashForecast.lowestClosing)}</div></div>
+            <div className="card"><div className="text-xs text-slate-500">Forecast horizon</div><div className="text-xl font-semibold mt-1">{cashForecast.weeks.length} weeks</div></div>
+          </div>
+          <div className="card overflow-x-auto">
+            <h2 className="font-semibold mb-3">Weekly cash forecast</h2>
+            <table className="table-base"><thead><tr><th>Week</th><th className="text-right">Inflows</th><th className="text-right">Outflows</th><th className="text-right">Net movement</th><th className="text-right">Closing cash</th></tr></thead>
+              <tbody>{cashForecast.weeks.map((week: any) => <tr key={week.week}><td>{week.week}</td><td className="text-right">{fmt(week.inflow)}</td><td className="text-right">{fmt(week.outflow)}</td><td className="text-right">{fmt(week.net)}</td><td className="text-right font-medium">{fmt(week.closing)}</td></tr>)}</tbody>
+            </table>
+          </div>
+          <div className="card text-sm"><strong>Forecast basis:</strong> {cashForecast.basis}</div>
+        </div>
+      )}
+
+      {tab === "coverage" && dataCoverage.length > 0 && (
+        <div className="card overflow-x-auto">
+          <h2 className="font-semibold mb-2">ERP reporting data-source coverage</h2>
+          <p className="text-xs text-slate-500 mb-4">This inventory shows whether each major module contains records and identifies the reconciliation bridge that must be checked. "Records present" does not mean complete, reconciled or compliant.</p>
+          <table className="table-base">
+            <thead><tr><th>Module</th><th>Source</th><th className="text-right">Records</th><th>Availability</th><th>Reconciliation / control required</th></tr></thead>
+            <tbody>
+              {dataCoverage.map((item: any, i: number) => (
+                <tr key={i}>
+                  <td className="font-medium">{item.module}</td>
+                  <td>{item.source}</td>
+                  <td className="text-right tabular-nums">{item.recordCount}</td>
+                  <td><span className={item.recordCount === 0 ? "text-amber-700" : "text-emerald-700"}>{item.availabilityStatus}</span></td>
+                  <td className="text-xs">{item.reconciliationStatus}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tab === "operations" && operational && (
+        <div className="space-y-5">
+          <div className="text-xs text-slate-500">Current snapshot generated {new Date(operational.generatedAtUtc).toLocaleString()} · Monetary totals labelled {operational.functionalCurrency} are in the company's functional currency. Procurement, payroll and grant awards remain grouped by their own currencies.</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {[
+              ["Inventory value", operational.inventoryValue],
+              ["Fixed asset NBV", operational.fixedAssetNetBookValue],
+              ["Active project budgets", operational.activeProjectBudgets],
+              ["Open work-order cost", operational.openWorkOrderCost],
+              ["Active grant expenditure", operational.grantExpenseInFunctionalCurrency],
+              ["Open appropriations", operational.openAppropriations]
+            ].map(([label, value]: any) => <div className="card" key={label}><div className="text-xs text-slate-500">{label}</div><div className="text-xl font-semibold mt-1">{fmt(value)}</div><div className="text-xs text-slate-400">{operational.functionalCurrency}</div></div>)}
+            {[
+              ["Inventory items", operational.activeInventoryItems],
+              ["Below reorder", operational.belowReorderItems],
+              ["Inventory valuation exceptions", operational.inventoryValuationExceptions],
+              ["Out of stock", operational.outOfStockItems],
+              ["Active fixed assets", operational.activeFixedAssets],
+              ["Pending PO approvals", operational.pendingPurchaseOrderApprovals],
+              ["Active grants", operational.activeGrants],
+              ["Active projects", operational.activeProjects],
+              ["Open work orders", operational.openWorkOrders],
+              ["Bank reconciliations awaiting certification", operational.bankAccountsAwaitingCertification]
+            ].map(([label, value]: any) => <div className="card" key={label}><div className="text-xs text-slate-500">{label}</div><div className="text-xl font-semibold mt-1">{value}</div></div>)}
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="card overflow-x-auto">
+              <h3 className="font-semibold mb-2">Outstanding approved procurement commitments</h3>
+              <table className="table-base"><thead><tr><th>Currency</th><th>Purchase orders</th><th className="text-right">Commitment</th></tr></thead><tbody>
+                {operational.approvedProcurementCommitments.map((line: any) => <tr key={line.currency}><td>{line.currency}</td><td>{line.purchaseOrders}</td><td className="text-right">{fmt(line.approvedCommitments)}</td></tr>)}
+                {operational.approvedProcurementCommitments.length === 0 && <tr><td colSpan={3}>No approved commitments.</td></tr>}
+              </tbody></table>
+            </div>
+            <div className="card overflow-x-auto">
+              <h3 className="font-semibold mb-2">Cumulative posted payroll</h3>
+              <table className="table-base"><thead><tr><th>Currency</th><th>Runs</th><th>Employees</th><th className="text-right">Gross</th><th className="text-right">Net</th></tr></thead><tbody>
+                {operational.postedPayroll.map((line: any) => <tr key={line.currency}><td>{line.currency}</td><td>{line.postedRuns}</td><td>{line.employeesPaid}</td><td className="text-right">{fmt(line.grossPay)}</td><td className="text-right">{fmt(line.netPay)}</td></tr>)}
+                {operational.postedPayroll.length === 0 && <tr><td colSpan={5}>No posted payroll runs.</td></tr>}
+              </tbody></table>
+            </div>
+            <div className="card overflow-x-auto">
+              <h3 className="font-semibold mb-2">Active grant funding and budgets</h3>
+              <table className="table-base"><thead><tr><th>Currency</th><th className="text-right">Awards</th><th className="text-right">Budgets</th></tr></thead><tbody>
+                {[...new Set([...operational.grantAwardsByCurrency.map((x: any) => x.currency), ...operational.grantBudgetsByCurrency.map((x: any) => x.currency)])].map((currency: any) => {
+                  const award = operational.grantAwardsByCurrency.find((x: any) => x.currency === currency)?.amount ?? 0;
+                  const budget = operational.grantBudgetsByCurrency.find((x: any) => x.currency === currency)?.amount ?? 0;
+                  return <tr key={currency}><td>{currency}</td><td className="text-right">{fmt(award)}</td><td className="text-right">{fmt(budget)}</td></tr>;
+                })}
+              </tbody></table>
+            </div>
+            <div className="card">
+              <h3 className="font-semibold mb-2">Inventory valuation split</h3>
+              <p className="text-xs text-slate-500 mb-2">{operational.inventoryValuationExceptions} item(s) have FIFO layer quantity mismatches or missing AVCO costs.</p>
+              <div className="flex justify-between text-sm py-1"><span>FIFO cost layers</span><span>{fmt(operational.fifoInventoryValue)}</span></div>
+              <div className="flex justify-between text-sm py-1"><span>AVCO moving average</span><span>{fmt(operational.avcoInventoryValue)}</span></div>
+              <div className="border-t mt-2 pt-2 flex justify-between font-semibold"><span>Total inventory</span><span>{fmt(operational.inventoryValue)}</span></div>
+            </div>
+          </div>
+          <div className="card">
+            <h3 className="font-semibold mb-2">Treasury and control indicators</h3>
+            <div className="text-sm font-medium mb-2">Latest bank reconciliation differences by bank-account currency</div>
+            {operational.latestBankReconciliationDifferencesByCurrency.map((line: any) => (
+              <div key={line.currency} className="flex justify-between text-sm py-1"><span>{line.currency}</span><span>{fmt(line.amount)}</span></div>
+            ))}
+            {operational.latestBankReconciliationDifferencesByCurrency.length === 0 && <div className="text-sm text-slate-500">No bank reconciliation snapshots available.</div>}
+            <div className="text-xs text-slate-500 mt-2">Differences are grouped by bank-account currency and are not added across currencies. These are aggregated indicators; they do not replace transaction-level reports, reconciliations, approvals or framework-specific statutory disclosures.</div>
+          </div>
+        </div>
+      )}
+
+      {tab === "comparative" && comparative && (
+        <div className="card overflow-x-auto">
+          <h2 className="font-semibold mb-1">Comparative financial statement summary</h2>
+          <p className="text-xs text-slate-500 mb-4">
+            Current: {comparative.currentPeriod.from.slice(0, 10)} to {comparative.currentPeriod.to.slice(0, 10)} ·
+            Comparative: {comparative.comparativePeriod.from.slice(0, 10)} to {comparative.comparativePeriod.to.slice(0, 10)}
+          </p>
+          <table className="table-base">
+            <thead><tr><th>Measure</th><th className="text-right">Current</th><th className="text-right">Comparative</th><th className="text-right">Variance</th><th className="text-right">Variance %</th></tr></thead>
+            <tbody>
+              {[
+                ["Revenue", comparative.current.incomeStatement.totalIncome, comparative.comparative.incomeStatement.totalIncome],
+                ["Expenses", comparative.current.incomeStatement.totalExpense, comparative.comparative.incomeStatement.totalExpense],
+                ["Net profit/(loss)", comparative.current.incomeStatement.netProfit, comparative.comparative.incomeStatement.netProfit],
+                ["Other comprehensive income", comparative.current.incomeStatement.totalOci, comparative.comparative.incomeStatement.totalOci],
+                ["Total comprehensive income", comparative.current.incomeStatement.totalComprehensiveIncome, comparative.comparative.incomeStatement.totalComprehensiveIncome],
+                ["Total assets", comparative.current.balanceSheet.totalAssets, comparative.comparative.balanceSheet.totalAssets],
+                ["Total liabilities", comparative.current.balanceSheet.totalLiabilities, comparative.comparative.balanceSheet.totalLiabilities],
+                ["Total equity", comparative.current.balanceSheet.totalEquity, comparative.comparative.balanceSheet.totalEquity],
+                ["Operating cash flow", comparative.current.cashFlowStatement.netCashFromOperating, comparative.comparative.cashFlowStatement.netCashFromOperating],
+                ["Investing cash flow", comparative.current.cashFlowStatement.netCashFromInvesting, comparative.comparative.cashFlowStatement.netCashFromInvesting],
+                ["Financing cash flow", comparative.current.cashFlowStatement.netCashFromFinancing, comparative.comparative.cashFlowStatement.netCashFromFinancing],
+                ["Cash at end of period", comparative.current.cashFlowStatement.cashAtEnd, comparative.comparative.cashFlowStatement.cashAtEnd],
+                ["Closing equity", comparative.current.statementOfChangesInEquity.totalClosing, comparative.comparative.statementOfChangesInEquity.totalClosing]
+              ].map(([label, current, prior]: any) => {
+                const variance = current - prior;
+                const percentage = prior === 0 ? null : (variance / Math.abs(prior)) * 100;
+                return <tr key={label}><td>{label}</td><td className="text-right">{fmt(current)}</td><td className="text-right">{fmt(prior)}</td><td className="text-right">{fmt(variance)}</td><td className="text-right">{percentage === null ? "—" : `${percentage.toFixed(2)}%`}</td></tr>;
+              })}
+            </tbody>
+          </table>
+          {comparative.ifrs18OperatingExpenseComparativeBridge && (
+            <section className="mt-6 border-t pt-4">
+              <h3 className="font-semibold mb-1">IFRS 18 operating-expense comparative reclassification</h3>
+              <p className="text-sm mb-2">{comparative.ifrs18OperatingExpenseComparativeBridge.status}</p>
+              <p className="text-xs text-slate-500 mb-3">
+                Original basis: {comparative.ifrs18OperatingExpenseComparativeBridge.originallyReported.basis} ·
+                Restated basis: {comparative.ifrs18OperatingExpenseComparativeBridge.restatedUnderCurrentPolicy.basis} ·
+                Source fingerprint: {comparative.ifrs18OperatingExpenseComparativeBridge.sourceFingerprint}
+              </p>
+              <table className="table-base">
+                <thead><tr><th>Presentation line</th><th className="text-right">Originally reported</th><th className="text-right">Restated</th><th className="text-right">Movement</th></tr></thead>
+                <tbody>{comparative.ifrs18OperatingExpenseComparativeBridge.lineAdjustments.map((line: any) => (
+                  <tr key={line.line}><td>{line.line}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
+                ))}</tbody>
+              </table>
+              {!comparative.ifrs18OperatingExpenseComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">This reclassification is incomplete and must not be treated as a final comparative disclosure.</p>}
+              {comparative.ifrs18OperatingExpenseComparativeBridge.complete &&
+                comparative.ifrs18ProfitOrLossComparativeBridge?.complete &&
+                can("reports.disclosures.manage") && (
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <button className="btn-primary" onClick={() => void sealIfrs18ComparativeSnapshot()} disabled={loading || !!ifrs18Snapshot}>
+                    {ifrs18Snapshot ? "Disclosure snapshot sealed" : "Seal immutable disclosure snapshot"}
+                  </button>
+                  {ifrs18Snapshot && <span className="text-xs text-slate-500">Snapshot hash: {ifrs18Snapshot.snapshotHash}</span>}
+                </div>
+              )}
+            </section>
+          )}
+          {comparative.ifrs18ProfitOrLossComparativeBridge && (
+            <section className="mt-6 border-t pt-4">
+              <h3 className="font-semibold mb-1">IFRS 18 profit-or-loss category comparative reclassification</h3>
+              <p className="text-sm mb-2">{comparative.ifrs18ProfitOrLossComparativeBridge.status}</p>
+              <p className="text-xs text-slate-500 mb-3">
+                Original operating profit/loss: {fmt(comparative.ifrs18ProfitOrLossComparativeBridge.originallyReported.operatingProfitOrLoss)} ·
+                Restated operating profit/loss: {fmt(comparative.ifrs18ProfitOrLossComparativeBridge.restatedUnderCurrentPolicy.operatingProfitOrLoss)} ·
+                Source fingerprint: {comparative.ifrs18ProfitOrLossComparativeBridge.sourceFingerprint}
+              </p>
+              <table className="table-base">
+                <thead><tr><th>IFRS 18 category</th><th className="text-right">Originally reported</th><th className="text-right">Restated</th><th className="text-right">Movement</th></tr></thead>
+                <tbody>{comparative.ifrs18ProfitOrLossComparativeBridge.categoryAdjustments.map((line: any) => (
+                  <tr key={line.category}><td>{line.category}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
+                ))}</tbody>
+              </table>
+              <h4 className="font-medium mt-4 mb-2">Account-level reclassification detail</h4>
+              <div className="overflow-x-auto">
+                <table className="table-base">
+                  <thead><tr><th>Account</th><th>Original category</th><th>Restated category</th><th className="text-right">Originally reported</th><th className="text-right">Restated</th><th className="text-right">Movement</th></tr></thead>
+                  <tbody>{comparative.ifrs18ProfitOrLossComparativeBridge.accountLineAdjustments.map((line: any) => (
+                    <tr key={line.accountId}><td>{line.accountCode} — {line.accountName}</td><td>{line.originallyReportedCategory ?? "Unmapped"}</td><td>{line.restatedCategory ?? "Unmapped"}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              {!comparative.ifrs18ProfitOrLossComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">Category reclassification is incomplete because the required approved classifications do not cover both policy periods.</p>}
+            </section>
+          )}
+          {savedIfrs18Snapshots.length > 0 && (
+            <section className="mt-6 border-t pt-4">
+              <h3 className="font-semibold mb-2">Saved IFRS 18 disclosure snapshots</h3>
+              <div className="overflow-x-auto">
+                <table className="table-base">
+                  <thead><tr><th>Sealed at (UTC)</th><th>Comparative period</th><th>Current period</th><th>Integrity hash</th><th></th></tr></thead>
+                  <tbody>{savedIfrs18Snapshots.map((snapshot: any) => (
+                    <tr key={snapshot.snapshotHash}>
+                      <td>{new Date(snapshot.createdAtUtc).toLocaleString()}</td>
+                      <td>{String(snapshot.comparativeBridge.comparativePeriodStart).slice(0, 10)} – {String(snapshot.comparativeBridge.comparativePeriodEnd).slice(0, 10)}</td>
+                      <td>{String(snapshot.comparativeBridge.currentPeriodStart).slice(0, 10)} – {String(snapshot.comparativeBridge.currentPeriodEnd).slice(0, 10)}</td>
+                      <td className="font-mono text-xs">{snapshot.snapshotHash.slice(0, 16)}…</td>
+                      <td><button className="btn-secondary" onClick={() => void openSavedIfrs18Snapshot(snapshot)} disabled={loading}>Open snapshot</button></td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            </section>
+          )}
+          <p className="text-xs text-slate-500 mt-3">Notes are included in both packs and are available through the Notes tab for each period. This summary does not replace framework-required line-by-line comparative disclosures.</p>
+        </div>
+      )}
 
       {tab === "tb" && trialBalance && (
         <div className="card overflow-x-auto">
@@ -200,8 +744,26 @@ export default function ReportsPage() {
             <div className="flex justify-between font-semibold"><span>Net Increase/(Decrease) in Cash</span><span>{fmt(cashFlow.netIncreaseInCash)}</span></div>
             <div className="flex justify-between text-sm"><span>Cash at Start of Period</span><span>{fmt(cashFlow.cashAtStart)}</span></div>
             <div className="flex justify-between text-sm font-semibold"><span>Cash at End of Period</span><span>{fmt(cashFlow.cashAtEnd)}</span></div>
-            {Math.abs(cashFlow.reconciliationDifference) > 0.01 && (
-              <div className="text-xs text-amber-600 mt-2">Reconciliation difference: {fmt(cashFlow.reconciliationDifference)} — check for accounts not yet tagged with a CashFlowCategory.</div>
+            {Math.abs(cashFlow.reconciliationDifference) > 0.01 ? (
+              <div className="text-xs text-amber-700 mt-2">Cash reconciliation difference: {fmt(cashFlow.reconciliationDifference)}. Investigate the classification exceptions and cash-equivalent account mapping before relying on this statement.</div>
+            ) : (
+              <div className="text-xs text-emerald-700 mt-2">Cash movement reconciles to the reported closing cash balance.</div>
+            )}
+            {(cashFlow.nonCashInvestingAndFinancing?.length ?? 0) > 0 && (
+              <div className="mt-4">
+                <h3 className="font-semibold mb-2">Non-cash investing and financing transactions</h3>
+                {cashFlow.nonCashInvestingAndFinancing.map((line: any, i: number) => (
+                  <div key={i} className="flex justify-between text-sm py-1"><span>{line.label}</span><span>{fmt(line.amount)}</span></div>
+                ))}
+              </div>
+            )}
+            {(cashFlow.classificationExceptions?.length ?? 0) > 0 && (
+              <div className="mt-4 rounded border border-amber-300 bg-amber-50 p-3">
+                <h3 className="font-semibold text-amber-800 mb-2">Cash-flow classification exceptions</h3>
+                <ul className="list-disc pl-5 text-sm text-amber-800">
+                  {cashFlow.classificationExceptions.map((item: string, i: number) => <li key={i}>{item}</li>)}
+                </ul>
+              </div>
             )}
           </div>
         </div>

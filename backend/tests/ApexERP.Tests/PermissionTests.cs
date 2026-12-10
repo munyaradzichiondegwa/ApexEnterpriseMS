@@ -126,6 +126,18 @@ namespace ApexERP.Tests
         }
 
         [Fact]
+        public void Embedded_workflows_use_owner_permissions_without_granting_approval_rights()
+        {
+            Assert.True(PermissionEvaluator.Has("[\"gl.read\",\"gl.write\"]", Permissions.GlRead));
+            Assert.True(PermissionEvaluator.Has("[\"ar.read\",\"ar.write\"]", Permissions.ArWrite));
+            Assert.True(PermissionEvaluator.Has("[\"cashbank.read\",\"cashbank.write\"]", Permissions.CashBankWrite));
+
+            Assert.False(PermissionEvaluator.Has("[\"cashbank.write\"]", Permissions.ControlsBankRecCertify));
+            Assert.False(PermissionEvaluator.Has("[\"cashbank.write\"]", Permissions.ControlsApprove));
+            Assert.False(PermissionEvaluator.Has("[\"gl.write\"]", Permissions.ControlsApprove));
+        }
+
+        [Fact]
         public void Every_catalogue_entry_is_known_and_unique()
         {
             Assert.All(Permissions.Catalogue, p => Assert.True(Permissions.IsKnown(p), p));

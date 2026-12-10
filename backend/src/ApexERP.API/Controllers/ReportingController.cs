@@ -1,5 +1,6 @@
 using ApexERP.Application.Security;
 using ApexERP.API.Authorization;
+using ApexERP.API.Services;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
@@ -8,6 +9,37 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
+    public sealed record CreateManagementPerformanceMeasureRequest(
+        string MeasureName, string Description, string ManagementUse, string ExternalCommunication,
+        string ComparableSubtotal, decimal ComparableSubtotalAmount, string Currency,
+        DateTime PeriodStart, DateTime PeriodEnd,
+        IReadOnlyList<ManagementPerformanceMeasureAdjustment> Reconciliation, decimal MeasureAmount);
+
+    public sealed record SaveIfrs18PresentationMappingsRequest(IReadOnlyDictionary<Guid, string> Mappings, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
+    public sealed record ApproveIfrs18PresentationMappingRequest(Guid MappingId);
+    public sealed record SaveIfrs18BusinessActivityProfileRequest(
+        bool? InvestsInAssetsAsMainBusinessActivity,
+        bool? ProvidesFinancingToCustomersAsMainBusinessActivity,
+        string InvestmentActivityRationale,
+        IReadOnlyList<string> InvestmentActivityEvidenceReferences,
+        string FinancingActivityRationale,
+        IReadOnlyList<string> FinancingActivityEvidenceReferences,
+        DateTime EffectiveFrom,
+        DateTime? EffectiveTo);
+    public sealed record ApproveIfrs18BusinessActivityProfileRequest(Guid ProfileId);
+    public sealed record SaveIfrs18OperatingExpenseMappingsRequest(
+        string Basis, IReadOnlyDictionary<Guid, Ifrs18ExpenseAllocation> Allocations,
+        DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
+    public sealed record ApproveIfrs18OperatingExpenseMappingRequest(Guid MappingId);
+    public sealed record SaveIfrs18OperatingExpensePolicyRequest(
+        string Basis, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
+    public sealed record ApproveIfrs18OperatingExpensePolicyRequest(Guid PolicyId);
+    public sealed record CreateIfrs18ExpenseDisclosureSnapshotRequest(DateTime CompareFrom, DateTime CompareTo, DateTime CurrentFrom, DateTime CurrentTo);
+
+
+    public sealed record ApproveManagementPerformanceMeasureRequest(
+        string MeasureName, DateTime PeriodStart, DateTime PeriodEnd);
+
     [Route("api/v1/reports")]
     public class ReportingController : ApiControllerBase
     {
@@ -16,15 +48,366 @@ namespace ApexERP.API.Controllers
         private readonly CashFlowStatementService _cashFlow;
         private readonly NotesToFinancialStatementsService _notes;
         private readonly ApexErpDbContext _db;
+        private readonly OperationalReportingService _operational;
+        private readonly ReportingFrameworkProfileService _frameworkProfiles;
+        private readonly ReconciliationService _reconciliation;
+        private readonly ManagementPerformanceMeasureService _managementPerformanceMeasures;
+        private readonly Ifrs18PresentationService _ifrs18Presentation;
+        private readonly Ifrs18OperatingExpensePresentationService _ifrs18ExpensePresentation;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
-            CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes, ApexErpDbContext db)
+            CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
+            OperationalReportingService operational, ReportingFrameworkProfileService frameworkProfiles,
+            ReconciliationService reconciliation, ManagementPerformanceMeasureService managementPerformanceMeasures,
+            Ifrs18PresentationService ifrs18Presentation,
+            Ifrs18OperatingExpensePresentationService ifrs18ExpensePresentation, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
             _cashFlow = cashFlow;
             _notes = notes;
+            _operational = operational;
+            _frameworkProfiles = frameworkProfiles;
+            _reconciliation = reconciliation;
+            _managementPerformanceMeasures = managementPerformanceMeasures;
+            _ifrs18Presentation = ifrs18Presentation;
+            _ifrs18ExpensePresentation = ifrs18ExpensePresentation;
             _db = db;
+        }
+
+
+        /// <summary>Lists company income/expense accounts and their explicit IFRS 18 presentation classifications.</summary>
+        [HttpGet("ifrs18/presentation-mappings")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18PresentationMappings([FromQuery] DateTime? asOf, CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.GetMappingsAsync(CompanyId, asOf, ct));
+
+        /// <summary>Updates explicit IFRS 18 account classifications; no account category is inferred.</summary>
+        [HttpPut("ifrs18/presentation-mappings")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> SaveIfrs18PresentationMappings(
+            [FromBody] SaveIfrs18PresentationMappingsRequest request, CancellationToken ct)
+        {
+            var result = await _ifrs18Presentation.CreateDraftsAsync(CompanyId, UserId, request.Mappings,
+                request.EffectiveFrom, request.EffectiveTo, request.Rationale, ct);
+            return Ok(result);
+        }
+
+        /// <summary>Independently approves a prepared IFRS 18 account classification.</summary>
+        [HttpPost("ifrs18/presentation-mappings/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveIfrs18PresentationMapping(
+            [FromBody] ApproveIfrs18PresentationMappingRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.ApproveDraftAsync(CompanyId, request.MappingId, UserId, ct));
+
+        /// <summary>Lists effective-dated main-business-activity declarations and their governance status.</summary>
+        [HttpGet("ifrs18/business-activities")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18BusinessActivityProfiles(CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.GetBusinessActivityProfilesAsync(CompanyId, ct));
+
+        /// <summary>Creates a draft declaration of the entity's IFRS 18 main business activities; affirmative declarations require evidence references.</summary>
+        [HttpPut("ifrs18/business-activities")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> SaveIfrs18BusinessActivityProfile(
+            [FromBody] SaveIfrs18BusinessActivityProfileRequest request, CancellationToken ct)
+        {
+            if (!request.InvestsInAssetsAsMainBusinessActivity.HasValue ||
+                !request.ProvidesFinancingToCustomersAsMainBusinessActivity.HasValue)
+                return BadRequest(new { error = "Explicit yes/no declarations are required for both main-business-activity assessments." });
+
+            var result = await _ifrs18Presentation.CreateBusinessActivityDraftAsync(
+                CompanyId, UserId,
+                request.InvestsInAssetsAsMainBusinessActivity.Value,
+                request.ProvidesFinancingToCustomersAsMainBusinessActivity.Value,
+                request.InvestmentActivityRationale, request.InvestmentActivityEvidenceReferences,
+                request.FinancingActivityRationale, request.FinancingActivityEvidenceReferences,
+                request.EffectiveFrom, request.EffectiveTo, ct);
+            return Ok(result);
+        }
+
+        /// <summary>Independently approves a prepared IFRS 18 main-business-activity declaration.</summary>
+        [HttpPost("ifrs18/business-activities/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveIfrs18BusinessActivityProfile(
+            [FromBody] ApproveIfrs18BusinessActivityProfileRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18Presentation.ApproveBusinessActivityDraftAsync(CompanyId, request.ProfileId, UserId, ct));
+
+        /// <summary>Returns IFRS 18 category totals and required subtotal calculations for posted GL activity.</summary>
+        [HttpGet("ifrs18/profit-or-loss-presentation")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18ProfitOrLossPresentation(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+            return Ok(await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct));
+        }
+
+        /// <summary>Lists the separately governed company-level IFRS 18 operating-expense presentation policies.</summary>
+        [HttpGet("ifrs18/operating-expense-policies")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18OperatingExpensePolicies(CancellationToken ct) =>
+            Ok(await _ifrs18ExpensePresentation.GetPoliciesAsync(CompanyId, ct));
+
+        /// <summary>Seals a complete, reconciled IFRS 18 comparative disclosure with a verifiable SHA-256 integrity hash.</summary>
+        [HttpPost("ifrs18/operating-expense-disclosure-snapshots")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> CreateIfrs18OperatingExpenseDisclosureSnapshot(
+            [FromBody] CreateIfrs18ExpenseDisclosureSnapshotRequest request, CancellationToken ct)
+        {
+            if (!IsValidPeriod(request.CompareFrom, request.CompareTo) ||
+                !IsValidPeriod(request.CurrentFrom, request.CurrentTo))
+                return BadRequest(new { error = "Both comparative and current periods must be valid date ranges." });
+            return Ok(await _ifrs18ExpensePresentation.CreateComparativeDisclosureSnapshotAsync(
+                CompanyId, UserId, request.CompareFrom, request.CompareTo,
+                request.CurrentFrom, request.CurrentTo, ct));
+        }
+
+        /// <summary>Lists the latest company-scoped sealed IFRS 18 comparative disclosure snapshots and verifies their integrity.</summary>
+        [HttpGet("ifrs18/operating-expense-disclosure-snapshots")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> ListIfrs18OperatingExpenseDisclosureSnapshots(
+            [FromQuery] int take = 25, CancellationToken ct = default)
+        {
+            return Ok(await _ifrs18ExpensePresentation.GetComparativeDisclosureSnapshotsAsync(
+                CompanyId, take, ct));
+        }
+
+        /// <summary>Retrieves a previously sealed IFRS 18 disclosure snapshot and verifies its integrity.</summary>
+        [HttpGet("ifrs18/operating-expense-disclosure-snapshots/{snapshotHash}")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18OperatingExpenseDisclosureSnapshot(
+            string snapshotHash, CancellationToken ct)
+        {
+            var snapshot = await _ifrs18ExpensePresentation.GetComparativeDisclosureSnapshotAsync(
+                CompanyId, snapshotHash, ct);
+            return snapshot == null ? NotFound() : Ok(snapshot);
+        }
+
+        /// <summary>Creates a company-level operating-expense presentation policy draft.</summary>
+        [HttpPut("ifrs18/operating-expense-policies")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> SaveIfrs18OperatingExpensePolicy(
+            [FromBody] SaveIfrs18OperatingExpensePolicyRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18ExpensePresentation.CreatePolicyDraftAsync(CompanyId, UserId,
+                request.Basis, request.EffectiveFrom, request.EffectiveTo, request.Rationale, ct));
+
+        /// <summary>Independently approves the company-level operating-expense presentation policy.</summary>
+        [HttpPost("ifrs18/operating-expense-policies/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveIfrs18OperatingExpensePolicy(
+            [FromBody] ApproveIfrs18OperatingExpensePolicyRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18ExpensePresentation.ApprovePolicyDraftAsync(CompanyId, request.PolicyId, UserId, ct));
+
+        /// <summary>Re-presents comparative operating expenses using the independently approved policy and allocations effective in the current period, retaining the original presentation and a source fingerprint.</summary>
+        [HttpGet("ifrs18/operating-expense-comparative-bridge")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18OperatingExpenseComparativeBridge(
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            [FromQuery] DateTime currentFrom, [FromQuery] DateTime currentTo, CancellationToken ct)
+        {
+            if (!IsValidPeriod(compareFrom, compareTo) || !IsValidPeriod(currentFrom, currentTo))
+                return BadRequest(new { error = "Both comparative and current policy periods must be valid date ranges." });
+            return Ok(await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, currentFrom, currentTo, ct));
+        }
+
+        /// <summary>Re-presents comparative profit-or-loss category amounts using the current period's approved IFRS 18 classifications and business-activity assessment.</summary>
+        [HttpGet("ifrs18/profit-or-loss-comparative-bridge")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18ProfitOrLossComparativeBridge(
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            [FromQuery] DateTime currentFrom, [FromQuery] DateTime currentTo, CancellationToken ct)
+        {
+            if (!IsValidPeriod(compareFrom, compareTo) || !IsValidPeriod(currentFrom, currentTo))
+                return BadRequest(new { error = "Both comparative and current periods must be valid date ranges." });
+            return Ok(await _ifrs18Presentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, currentFrom, currentTo, ct));
+        }
+
+        /// <summary>Lists governed nature/function allocations for operating-expense accounts.</summary>
+        [HttpGet("ifrs18/operating-expense-mappings")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18OperatingExpenseMappings(CancellationToken ct) =>
+            Ok(await _ifrs18ExpensePresentation.GetMappingsAsync(CompanyId, ct));
+
+        /// <summary>Creates effective-dated draft nature/function allocations; only approved Operating-category expense accounts are eligible.</summary>
+        [HttpPut("ifrs18/operating-expense-mappings")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> SaveIfrs18OperatingExpenseMappings(
+            [FromBody] SaveIfrs18OperatingExpenseMappingsRequest request, CancellationToken ct)
+        {
+            var result = await _ifrs18ExpensePresentation.CreateDraftsAsync(CompanyId, UserId,
+                request.Basis, request.Allocations, request.EffectiveFrom, request.EffectiveTo, request.Rationale, ct);
+            return Ok(result);
+        }
+
+        /// <summary>Independently approves a prepared nature/function expense allocation.</summary>
+        [HttpPost("ifrs18/operating-expense-mappings/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveIfrs18OperatingExpenseMapping(
+            [FromBody] ApproveIfrs18OperatingExpenseMappingRequest request, CancellationToken ct) =>
+            Ok(await _ifrs18ExpensePresentation.ApproveDraftAsync(CompanyId, request.MappingId, UserId, ct));
+
+        /// <summary>Returns ledger-derived operating-expense presentation and reconciled nature disclosures.</summary>
+        [HttpGet("ifrs18/operating-expense-presentation")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetIfrs18OperatingExpensePresentation(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+            return Ok(await _ifrs18ExpensePresentation.GetPresentationAsync(CompanyId, from, to, ct));
+        }
+
+        /// <summary>Lists IFRS 18 management-defined performance measures for an explicitly selected period.</summary>
+        [HttpGet("ifrs18/management-performance-measures")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetManagementPerformanceMeasures(
+            [FromQuery] DateTime periodStart, [FromQuery] DateTime periodEnd, CancellationToken ct)
+        {
+            if (!IsValidPeriod(periodStart, periodEnd))
+                return BadRequest(new { error = "A valid reporting period is required." });
+            return Ok(await _managementPerformanceMeasures.ListAsync(CompanyId, periodStart, periodEnd, ct));
+        }
+
+        /// <summary>Prepares an MPM reconciliation; preparation is distinct from independent approval.</summary>
+        [HttpPost("ifrs18/management-performance-measures")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> CreateManagementPerformanceMeasure(
+            [FromBody] CreateManagementPerformanceMeasureRequest request, CancellationToken ct)
+        {
+            var document = await _managementPerformanceMeasures.CreateDraftAsync(
+                CompanyId, request.MeasureName, request.Description, request.ManagementUse,
+                request.ExternalCommunication, request.ComparableSubtotal, request.ComparableSubtotalAmount,
+                request.Currency, request.PeriodStart, request.PeriodEnd, request.Reconciliation,
+                request.MeasureAmount, UserId, ct);
+            return CreatedAtAction(nameof(GetManagementPerformanceMeasures),
+                new { periodStart = request.PeriodStart, periodEnd = request.PeriodEnd }, document);
+        }
+
+        /// <summary>Approves an MPM reconciliation prepared by a different user.</summary>
+        [HttpPost("ifrs18/management-performance-measures/approve")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
+        public async Task<IActionResult> ApproveManagementPerformanceMeasure(
+            [FromBody] ApproveManagementPerformanceMeasureRequest request, CancellationToken ct)
+        {
+            var document = await _managementPerformanceMeasures.ApproveAsync(
+                CompanyId, request.MeasureName, request.PeriodStart, request.PeriodEnd, UserId, ct);
+            return Ok(document);
+        }
+
+        /// <summary>
+        /// Effective reporting identity for the selected legal entity. Framework is resolved from
+        /// the company's explicit jurisdiction configuration; absence is reported, never silently
+        /// defaulted to IFRS.
+        /// </summary>
+        [HttpGet("context")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetReportingContext([FromQuery] DateTime? asOf, CancellationToken ct)
+        {
+            var context = await BuildReportingContextAsync(asOf?.Date ?? DateTime.UtcNow.Date, ct);
+            return context == null
+                ? NotFound(new { error = "The selected reporting company was not found in the current tenant." })
+                : Ok(context);
+        }
+
+        /// <summary>
+        /// Resolves the accounting framework and its effective standards at the report's
+        /// reporting date. This is deliberately period-end based: a 2026 comparative must not
+        /// inherit a 2027 standard merely because the report is generated in 2027.
+        /// </summary>
+        private async Task<object?> BuildReportingContextAsync(DateTime asOfDate, CancellationToken ct)
+        {
+            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == CompanyId, ct);
+            if (company == null) return null;
+
+            var jurisdiction = company.TenantId.HasValue
+                ? await _db.TenantJurisdictions
+                    .Where(x => x.CompanyId == company.Id && x.TenantId == company.TenantId.Value)
+                    .OrderByDescending(x => x.IsPrimary)
+                    .ThenBy(x => x.CountryCode)
+                    .FirstOrDefaultAsync(ct)
+                : null;
+
+            ReportingFrameworkProfileDocument? effectiveFrameworkProfile = null;
+            var frameworkProfileResolutionStatus = jurisdiction == null
+                ? "Jurisdiction not configured"
+                : "No effective published framework profile";
+            if (jurisdiction != null && !string.IsNullOrWhiteSpace(jurisdiction.CountryCode) &&
+                !string.IsNullOrWhiteSpace(jurisdiction.ReportingFramework))
+            {
+                try
+                {
+                    effectiveFrameworkProfile = await _frameworkProfiles.GetEffectiveAsync(company.Id,
+                        jurisdiction.CountryCode, jurisdiction.ReportingFramework, asOfDate, ct);
+                    if (effectiveFrameworkProfile != null) frameworkProfileResolutionStatus = "Effective profile found";
+                }
+                catch (InvalidOperationException)
+                {
+                    frameworkProfileResolutionStatus = "Framework profile resolution failed; configuration requires review";
+                }
+            }
+
+            var effectiveStandards = jurisdiction != null && !string.IsNullOrWhiteSpace(jurisdiction.ReportingFramework)
+                ? await _frameworkProfiles.GetEffectiveStandardsAsync(company.Id, jurisdiction.CountryCode,
+                    jurisdiction.ReportingFramework, asOfDate, ct)
+                : Array.Empty<ReportingFrameworkStandardReference>();
+
+            return new
+            {
+                companyId = company.Id,
+                companyName = company.Name,
+                tenantId = company.TenantId,
+                reportingDate = asOfDate.Date,
+                jurisdictionCode = jurisdiction?.CountryCode,
+                reportingFramework = string.IsNullOrWhiteSpace(jurisdiction?.ReportingFramework)
+                    ? "Not configured"
+                    : jurisdiction.ReportingFramework,
+                frameworkConfigurationStatus = jurisdiction?.ConfigurationStatus ?? "Not configured",
+                frameworkProfileResolutionStatus,
+                frameworkProfileVersion = effectiveFrameworkProfile?.Version,
+                standardSetEdition = effectiveFrameworkProfile?.StandardSetEdition ?? "Not versioned",
+                frameworkCoverageStatus = effectiveFrameworkProfile?.CoverageStatus ?? "not-versioned",
+                frameworkLicensingStatus = effectiveFrameworkProfile?.LicensingStatus ?? "not-assessed",
+                effectiveStandards,
+                frameworkComplianceStatus = "Not certified",
+                functionalCurrency = company.FunctionalCurrency,
+                baseCurrency = company.BaseCurrency,
+                fiscalYearStartMonth = company.FiscalYearStartMonth,
+                accountingBasis = company.AccountingBasis.ToString(),
+                isPublicSectorEntity = company.IsPublicSectorEntity,
+                isNgoEntity = company.IsNgoEntity,
+                generatedAtUtc = DateTime.UtcNow
+            };
+        }
+
+        /// <summary>Company-scoped operational KPIs across inventory, assets, procurement, payroll, grants, projects, manufacturing and treasury.</summary>
+        /// <summary>Shows record availability and required reconciliation work across reporting source modules.</summary>
+        [HttpGet("data-coverage")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetDataCoverage(CancellationToken ct) =>
+            Ok(await _operational.GetDataCoverageAsync(CompanyId, ct));
+
+        [HttpGet("operational-summary")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetOperationalSummary(CancellationToken ct) =>
+            Ok(await _operational.GetSummaryAsync(CompanyId, ct));
+
+        /// <summary>
+        /// Company-scoped short-term cash forecast sourced from outstanding AR/AP due dates and
+        /// current bank balances. It is deliberately labelled as a limited operational forecast:
+        /// payroll, tax and other unscheduled cash flows are not included by the underlying model.
+        /// </summary>
+        [HttpGet("cash-forecast")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetCashForecast([FromQuery] DateTime? asOf, [FromQuery] int weeks = 13, CancellationToken ct = default)
+        {
+            if (weeks < 1 || weeks > 26)
+                return BadRequest(new { error = "Forecast horizon must be between 1 and 26 weeks." });
+            var forecast = await _reconciliation.ForecastAsync(CompanyId, asOf?.Date ?? DateTime.UtcNow.Date, weeks, ct);
+            return Ok(forecast);
         }
 
         [HttpGet("trial-balance")]
@@ -50,6 +433,8 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetIncomeStatement([FromQuery] DateTime from, [FromQuery] DateTime to)
         {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             var result = await _reports.GetIncomeStatementAsync(CompanyId, from, to);
             return Ok(result);
         }
@@ -68,6 +453,8 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetStatementOfChangesInEquity([FromQuery] DateTime from, [FromQuery] DateTime to)
         {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             var result = await _equity.GetStatementAsync(CompanyId, from, to);
             return Ok(result);
         }
@@ -77,6 +464,8 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetCashFlowStatement([FromQuery] DateTime from, [FromQuery] DateTime to)
         {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             var result = await _cashFlow.GetStatementAsync(CompanyId, from, to);
             return Ok(result);
         }
@@ -86,11 +475,14 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetNotes([FromQuery] DateTime from, [FromQuery] DateTime to)
         {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
             var result = await _notes.GetNotesAsync(CompanyId, from, to);
             return Ok(result);
         }
 
         [HttpPost("notes/disclosures")]
+        [HasPermission(Permissions.ReportsDisclosuresManage)]
         public async Task<IActionResult> AddDisclosureNote([FromBody] FinancialStatementNote note)
         {
             note.CompanyId = CompanyId;
@@ -111,17 +503,290 @@ namespace ApexERP.API.Controllers
             return Ok(await _reports.GetFinancialTrendAsync(CompanyId, from, to, ct));
         }
 
-        /// <summary>Full statutory pack in one call: all 5 necessary financial reports for a period.</summary>
+        /// <summary>Full financial statement pack for a selected reporting period.</summary>
         [HttpGet("full-statement-pack")]
         [HasPermission(Permissions.ReportsFinancialRead)]
-        public async Task<IActionResult> GetFullStatementPack([FromQuery] DateTime from, [FromQuery] DateTime to)
+        public async Task<IActionResult> GetFullStatementPack([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
         {
-            var balanceSheet = await _reports.GetBalanceSheetAsync(CompanyId, to);
-            var incomeStatement = await _reports.GetIncomeStatementAsync(CompanyId, from, to);
-            var equity = await _equity.GetStatementAsync(CompanyId, from, to);
-            var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to);
-            var notes = await _notes.GetNotesAsync(CompanyId, from, to);
-            return Ok(new { balanceSheet, incomeStatement, statementOfChangesInEquity = equity, cashFlowStatement = cashFlow, notes });
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+            var pack = await BuildStatementPackAsync(from, to, ct);
+            var reportingContext = await BuildReportingContextAsync(to.Date, ct);
+            return Ok(new
+            {
+                periodStart = from.Date,
+                periodEnd = to.Date,
+                generatedAtUtc = DateTime.UtcNow,
+                reportingContext,
+                balanceSheet = pack.BalanceSheet,
+                incomeStatement = pack.IncomeStatement,
+                statementOfChangesInEquity = pack.StatementOfChangesInEquity,
+                cashFlowStatement = pack.CashFlowStatement,
+                notes = pack.Notes,
+                managementPerformanceMeasures = pack.ManagementPerformanceMeasures,
+                ifrs18ProfitOrLossPresentation = pack.Ifrs18ProfitOrLossPresentation,
+                ifrs18OperatingExpensePresentation = pack.Ifrs18OperatingExpensePresentation
+            });
         }
+
+        /// <summary>
+        /// Current and explicitly selected comparative periods. No prior-period dates are
+        /// guessed: callers must supply both ranges so non-calendar fiscal years are handled safely.
+        /// </summary>
+        [HttpGet("comparative-statement-pack")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetComparativeStatementPack(
+            [FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
+                return BadRequest(new { error = "Both current and comparative periods must be valid date ranges of no more than ten years." });
+
+            var current = await BuildStatementPackAsync(from, to, ct);
+            var comparative = await BuildStatementPackAsync(compareFrom, compareTo, ct);
+            var currentReportingContext = await BuildReportingContextAsync(to.Date, ct);
+            var comparativeReportingContext = await BuildReportingContextAsync(compareTo.Date, ct);
+            var ifrs18OperatingExpenseComparativeBridge = await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, from, to, ct);
+            var ifrs18ProfitOrLossComparativeBridge = await _ifrs18Presentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, from, to, ct);
+            return Ok(new
+            {
+                generatedAtUtc = DateTime.UtcNow,
+                currentPeriod = new { from = from.Date, to = to.Date },
+                comparativePeriod = new { from = compareFrom.Date, to = compareTo.Date },
+                currentReportingContext,
+                comparativeReportingContext,
+                ifrs18OperatingExpenseComparativeBridge,
+                ifrs18ProfitOrLossComparativeBridge,
+                current,
+                comparative
+            });
+        }
+
+        /// <summary>Exports current and selected comparative statements, including the IFRS 18 reclassification bridge, as an Office Open XML workbook.</summary>
+        [HttpGet("comparative-statement-pack.xlsx")]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportComparativeStatementPackXlsx(
+            [FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            [FromQuery] string? snapshotHash, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
+                return BadRequest(new { error = "Both current and comparative periods must be valid date ranges." });
+            var current = await BuildStatementPackAsync(from, to, ct);
+            var comparative = await BuildStatementPackAsync(compareFrom, compareTo, ct);
+            var savedSnapshot = string.IsNullOrWhiteSpace(snapshotHash) ? null :
+                await _ifrs18ExpensePresentation.GetComparativeDisclosureSnapshotAsync(CompanyId, snapshotHash, ct);
+            if (!string.IsNullOrWhiteSpace(snapshotHash) && savedSnapshot == null) return NotFound();
+            if (savedSnapshot != null &&
+                (savedSnapshot.ComparativeBridge.ComparativePeriodStart != compareFrom.Date ||
+                 savedSnapshot.ComparativeBridge.ComparativePeriodEnd != compareTo.Date ||
+                 savedSnapshot.ComparativeBridge.CurrentPeriodStart != from.Date ||
+                 savedSnapshot.ComparativeBridge.CurrentPeriodEnd != to.Date))
+                return BadRequest(new { error = "The sealed IFRS 18 snapshot periods do not match the requested comparative export periods." });
+            var bridge = savedSnapshot?.ComparativeBridge ?? await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, from, to, ct);
+            var profitOrLossBridge = savedSnapshot?.ProfitOrLossComparativeBridge ??
+                await _ifrs18Presentation.GetComparativeBridgeAsync(
+                    CompanyId, compareFrom, compareTo, from, to, ct);
+            var sheets = new List<ReportingExportSheet>
+            {
+                ToSheet("Current Position", current.BalanceSheet),
+                ToSheet("Current Profit Loss", current.IncomeStatement),
+                ToSheet("Current Equity", current.StatementOfChangesInEquity),
+                ToSheet("Current Cash Flows", current.CashFlowStatement),
+                ToSheet("Current Notes", current.Notes),
+                ToSheet("Current IFRS18 MPMs", current.ManagementPerformanceMeasures),
+                ToSheet("Current IFRS18 P&L", current.Ifrs18ProfitOrLossPresentation),
+                ToSheet("Current IFRS18 Expenses", current.Ifrs18OperatingExpensePresentation),
+                ToSheet("Comparative Position", comparative.BalanceSheet),
+                ToSheet("Comparative Profit Loss", comparative.IncomeStatement),
+                ToSheet("Comparative Equity", comparative.StatementOfChangesInEquity),
+                ToSheet("Comparative Cash Flows", comparative.CashFlowStatement),
+                ToSheet("Comparative Notes", comparative.Notes),
+                ToSheet("Comparative IFRS18 MPMs", comparative.ManagementPerformanceMeasures),
+                ToSheet("Comparative IFRS18 P&L", comparative.Ifrs18ProfitOrLossPresentation),
+                ToSheet("Comparative IFRS18 Expenses", comparative.Ifrs18OperatingExpensePresentation),
+                ToSheet("Original IFRS18 P&L", profitOrLossBridge.OriginallyReported),
+                ToSheet("Restated IFRS18 P&L", profitOrLossBridge.RestatedUnderCurrentPolicy),
+                ToSheet("IFRS18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
+                ToSheet("IFRS18 Account Line Reclassification", profitOrLossBridge.AccountLineAdjustments),
+                ToSheet("Original IFRS18 Expenses", bridge.OriginallyReported),
+                ToSheet("Restated IFRS18 Expenses", bridge.RestatedUnderCurrentPolicy),
+                ToSheet("IFRS18 Reclassification", bridge.LineAdjustments),
+                ToSheet("Report Metadata", new { currentPeriodStart = from.Date, currentPeriodEnd = to.Date,
+                    comparativePeriodStart = compareFrom.Date, comparativePeriodEnd = compareTo.Date,
+                    expenseBridgeComplete = bridge.Complete, expenseBridgeStatus = bridge.Status,
+                    expenseBridgeFingerprint = bridge.SourceFingerprint,
+                    profitOrLossBridgeComplete = profitOrLossBridge.Complete,
+                    profitOrLossBridgeStatus = profitOrLossBridge.Status,
+                    profitOrLossBridgeFingerprint = profitOrLossBridge.SourceFingerprint,
+                    generatedAtUtc = DateTime.UtcNow })
+            };
+            var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
+            return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                $"ApexERP-Comparative-Financial-Statements-{to:yyyyMMdd}.xlsx");
+        }
+
+        /// <summary>Exports current and selected comparative statements, including the IFRS 18 reclassification bridge, as PDF.</summary>
+        [HttpGet("comparative-statement-pack.pdf")]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportComparativeStatementPackPdf(
+            [FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            [FromQuery] string? snapshotHash, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
+                return BadRequest(new { error = "Both current and comparative periods must be valid date ranges." });
+            var current = await BuildStatementPackAsync(from, to, ct);
+            var comparative = await BuildStatementPackAsync(compareFrom, compareTo, ct);
+            var savedSnapshot = string.IsNullOrWhiteSpace(snapshotHash) ? null :
+                await _ifrs18ExpensePresentation.GetComparativeDisclosureSnapshotAsync(CompanyId, snapshotHash, ct);
+            if (!string.IsNullOrWhiteSpace(snapshotHash) && savedSnapshot == null) return NotFound();
+            if (savedSnapshot != null &&
+                (savedSnapshot.ComparativeBridge.ComparativePeriodStart != compareFrom.Date ||
+                 savedSnapshot.ComparativeBridge.ComparativePeriodEnd != compareTo.Date ||
+                 savedSnapshot.ComparativeBridge.CurrentPeriodStart != from.Date ||
+                 savedSnapshot.ComparativeBridge.CurrentPeriodEnd != to.Date))
+                return BadRequest(new { error = "The sealed IFRS 18 snapshot periods do not match the requested comparative export periods." });
+            var bridge = savedSnapshot?.ComparativeBridge ?? await _ifrs18ExpensePresentation.GetComparativeBridgeAsync(
+                CompanyId, compareFrom, compareTo, from, to, ct);
+            var profitOrLossBridge = savedSnapshot?.ProfitOrLossComparativeBridge ??
+                await _ifrs18Presentation.GetComparativeBridgeAsync(
+                    CompanyId, compareFrom, compareTo, from, to, ct);
+            var sections = new (string Name, object Data)[]
+            {
+                ("Current Financial Position", current.BalanceSheet),
+                ("Current Profit or Loss", current.IncomeStatement),
+                ("Current Changes in Equity", current.StatementOfChangesInEquity),
+                ("Current Cash Flows", current.CashFlowStatement),
+                ("Current Notes", current.Notes),
+                ("Current IFRS 18 Management Performance Measures", current.ManagementPerformanceMeasures),
+                ("Current IFRS 18 Profit or Loss", current.Ifrs18ProfitOrLossPresentation),
+                ("Current IFRS 18 Operating Expenses", current.Ifrs18OperatingExpensePresentation),
+                ("Comparative Financial Position", comparative.BalanceSheet),
+                ("Comparative Profit or Loss", comparative.IncomeStatement),
+                ("Comparative Changes in Equity", comparative.StatementOfChangesInEquity),
+                ("Comparative Cash Flows", comparative.CashFlowStatement),
+                ("Comparative Notes", comparative.Notes),
+                ("Comparative IFRS 18 Management Performance Measures", comparative.ManagementPerformanceMeasures),
+                ("Comparative IFRS 18 Profit or Loss", comparative.Ifrs18ProfitOrLossPresentation),
+                ("Comparative IFRS 18 Operating Expenses", comparative.Ifrs18OperatingExpensePresentation),
+                ("Originally Reported IFRS 18 Profit or Loss", profitOrLossBridge.OriginallyReported),
+                ("Restated IFRS 18 Profit or Loss", profitOrLossBridge.RestatedUnderCurrentPolicy),
+                ("IFRS 18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
+                ("IFRS 18 Account Line Reclassification", profitOrLossBridge.AccountLineAdjustments),
+                ("IFRS 18 Profit or Loss Bridge Metadata", new { profitOrLossBridge.Complete, profitOrLossBridge.Status, profitOrLossBridge.SourceFingerprint }),
+                ("Originally Reported IFRS 18 Expenses", bridge.OriginallyReported),
+                ("Restated IFRS 18 Expenses", bridge.RestatedUnderCurrentPolicy),
+                ("IFRS 18 Comparative Reclassification", bridge.LineAdjustments),
+                ("Comparative Reclassification Metadata", new { bridge.Complete, bridge.Status, bridge.SourceFingerprint,
+                    currentPeriodStart = from.Date, currentPeriodEnd = to.Date,
+                    comparativePeriodStart = compareFrom.Date, comparativePeriodEnd = compareTo.Date })
+            };
+            var lines = new List<(string Field, string Value)>();
+            foreach (var (name, data) in sections)
+            {
+                lines.Add((name, ""));
+                foreach (var row in ReportingDocumentExportService.Flatten(
+                    System.Text.Json.JsonSerializer.SerializeToElement(data)))
+                    lines.Add((row.Field, row.Value));
+            }
+            var bytes = ReportingDocumentExportService.CreatePdf(
+                $"ApexERP Comparative Financial Statements | {from:yyyy-MM-dd} to {to:yyyy-MM-dd}", lines);
+            return File(bytes, "application/pdf",
+                $"ApexERP-Comparative-Financial-Statements-{to:yyyyMMdd}.pdf");
+        }
+
+        /// <summary>Exports the selected company-scoped financial statement pack as a genuine Office Open XML workbook.</summary>
+        [HttpGet("full-statement-pack.xlsx")]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportFullStatementPackXlsx([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+            var pack = await BuildStatementPackAsync(from, to, ct);
+            var context = await BuildReportingContextAsync(to.Date, ct);
+            var sheets = new List<ReportingExportSheet>
+            {
+                ToSheet("Financial Position", pack.BalanceSheet),
+                ToSheet("Profit or Loss", pack.IncomeStatement),
+                ToSheet("Changes in Equity", pack.StatementOfChangesInEquity),
+                ToSheet("Cash Flows", pack.CashFlowStatement),
+                ToSheet("Notes", pack.Notes),
+                ToSheet("IFRS 18 MPMs", pack.ManagementPerformanceMeasures),
+                ToSheet("IFRS 18 Profit or Loss", pack.Ifrs18ProfitOrLossPresentation),
+                ToSheet("IFRS 18 Operating Expenses", pack.Ifrs18OperatingExpensePresentation),
+                ToSheet("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
+            };
+            var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
+            return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                $"ApexERP-Financial-Statements-{to:yyyyMMdd}.xlsx");
+        }
+
+        /// <summary>Exports the same company-scoped financial statement pack as a readable PDF document.</summary>
+        [HttpGet("full-statement-pack.pdf")]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportFullStatementPackPdf([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+            var pack = await BuildStatementPackAsync(from, to, ct);
+            var context = await BuildReportingContextAsync(to.Date, ct);
+            var sections = new[]
+            {
+                ("Financial Position", (object)pack.BalanceSheet),
+                ("Profit or Loss", pack.IncomeStatement),
+                ("Changes in Equity", pack.StatementOfChangesInEquity),
+                ("Cash Flows", pack.CashFlowStatement),
+                ("Notes", pack.Notes),
+                ("IFRS 18 MPMs", pack.ManagementPerformanceMeasures),
+                ("IFRS 18 Profit or Loss", pack.Ifrs18ProfitOrLossPresentation),
+                ("IFRS 18 Operating Expenses", pack.Ifrs18OperatingExpensePresentation),
+                ("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
+            };
+            var lines = new List<(string Field, string Value)>();
+            foreach (var (name, data) in sections)
+            {
+                lines.Add((name, ""));
+                foreach (var row in ReportingDocumentExportService.Flatten(System.Text.Json.JsonSerializer.SerializeToElement(data)))
+                    lines.Add((row.Field, row.Value));
+            }
+            var bytes = ReportingDocumentExportService.CreatePdf($"ApexERP Financial Statements | {from:yyyy-MM-dd} to {to:yyyy-MM-dd}", lines);
+            return File(bytes, "application/pdf", $"ApexERP-Financial-Statements-{to:yyyyMMdd}.pdf");
+        }
+
+        private static ReportingExportSheet ToSheet<T>(string name, T data) =>
+            new(name, ReportingDocumentExportService.Flatten(System.Text.Json.JsonSerializer.SerializeToElement(data)));
+
+        private async Task<StatementPack> BuildStatementPackAsync(DateTime from, DateTime to, CancellationToken ct)
+        {
+            var balanceSheet = await _reports.GetBalanceSheetAsync(CompanyId, to, ct);
+            var incomeStatement = await _reports.GetIncomeStatementAsync(CompanyId, from, to, ct);
+            var equity = await _equity.GetStatementAsync(CompanyId, from, to, ct);
+            var cashFlow = await _cashFlow.GetStatementAsync(CompanyId, from, to, ct);
+            var notes = await _notes.GetNotesAsync(CompanyId, from, to, ct);
+            var managementPerformanceMeasures = await _managementPerformanceMeasures.ListAsync(CompanyId, from, to, ct);
+            var ifrs18ProfitOrLossPresentation = await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct);
+            var ifrs18OperatingExpensePresentation = await _ifrs18ExpensePresentation.GetPresentationAsync(CompanyId, from, to, ct);
+            return new StatementPack(balanceSheet, incomeStatement, equity, cashFlow, notes, managementPerformanceMeasures,
+                ifrs18ProfitOrLossPresentation, ifrs18OperatingExpensePresentation);
+        }
+
+        private sealed record StatementPack(
+            BalanceSheetResult BalanceSheet,
+            IncomeStatementResult IncomeStatement,
+            StatementOfChangesInEquityResult StatementOfChangesInEquity,
+            CashFlowStatementResult CashFlowStatement,
+            NotesToFinancialStatementsResult Notes,
+            IReadOnlyList<ManagementPerformanceMeasureDocument> ManagementPerformanceMeasures,
+            Ifrs18ProfitOrLossPresentation Ifrs18ProfitOrLossPresentation,
+            Ifrs18OperatingExpensePresentation Ifrs18OperatingExpensePresentation);
+
+        private static bool IsValidPeriod(DateTime from, DateTime to) =>
+            from != default && to != default && from.Date <= to.Date &&
+            (to.Date - from.Date).TotalDays <= 3660;
     }
 }

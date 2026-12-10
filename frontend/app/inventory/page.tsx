@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function InventoryPage() {
@@ -27,6 +28,7 @@ export default function InventoryPage() {
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">Inventory</h1>
       <p className="text-slate-500 mb-6">Perpetual stock with FIFO/AVCO costing and automatic GL posting.</p>
+      <RelatedWorkflowLink href="/automation" label="Inventory valuation & impairment" description="IAS 2 net realisable value assessments and inventory write-down approvals belong with inventory valuation." />
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

@@ -118,20 +118,27 @@ namespace ApexERP.API.Controllers
         public Task<IActionResult> SignOff(Guid id) => Run(async () => Ok(await _recon.SignOffAsync(CompanyId, id, UserId)));
 
         // ---- bank reconciliation certification ----
+        [HasPermission(Permissions.CashBankRead)]
         [HttpGet("bank-reconciliations")] public async Task<IActionResult> BankRecs() => Ok(await _recon.ListBankReconciliationsAsync(CompanyId));
+        [HasPermission(Permissions.CashBankWrite)]
         [HttpPost("bank-reconciliations")] public Task<IActionResult> PrepareBankRec(PrepareBankRecRequest r) => Run(async () => Ok(await _recon.PrepareBankReconciliationAsync(CompanyId, r.BankAccountId, r.StatementDate, r.StatementBalance, r.Notes, UserId)));
         [HttpPost("bank-reconciliations/{id:guid}/certify")] [HasPermission(Permissions.ControlsBankRecCertify)]
         public Task<IActionResult> Certify(Guid id, CertifyBankRecRequest r) => Run(async () => Ok(await _recon.CertifyBankReconciliationAsync(CompanyId, id, UserId, r.ReviewerNotes)));
 
         // ---- petty cash and forecast ----
+        [HasPermission(Permissions.CashBankRead)]
         [HttpGet("petty-cash/funds")] public async Task<IActionResult> Funds() => Ok(await _recon.ListFundsAsync(CompanyId));
+        [HasPermission(Permissions.CashBankWrite)]
         [HttpPost("petty-cash/funds")] public Task<IActionResult> CreateFund(CreateFundRequest r) => Run(async () => Ok(await _recon.CreateFundAsync(CompanyId, r.Name, r.GlAccountId, r.ImprestAmount, r.CustodianUserId, UserId)));
+        [HasPermission(Permissions.CashBankRead)]
         [HttpGet("petty-cash/vouchers")] public async Task<IActionResult> Vouchers() => Ok(await _recon.ListVouchersAsync(CompanyId));
+        [HasPermission(Permissions.CashBankWrite)]
         [HttpPost("petty-cash/vouchers")] public Task<IActionResult> CreateVoucher(CreateVoucherRequest r) => Run(async () => Ok(await _recon.CreateVoucherAsync(CompanyId, r.PettyCashFundId, r.VoucherDate, r.Amount, r.ExpenseAccountId, r.Description, UserId)));
         [HttpPost("petty-cash/vouchers/{id:guid}/approve")] [HasPermission(Permissions.ControlsApprove)]
         public Task<IActionResult> ApproveVoucher(Guid id) => Run(async () => Ok(await _recon.ApproveAndPostVoucherAsync(CompanyId, id, UserId)));
         [HttpPost("petty-cash/funds/{id:guid}/replenish")] [HasPermission(Permissions.ControlsApprove)]
         public Task<IActionResult> Replenish(Guid id, ReplenishRequest r) => Run(async () => Ok(await _recon.ReplenishFundAsync(CompanyId, id, r.BankGlAccountId, DateOrToday(r.Date), UserId)));
+        [HasPermission(Permissions.CashBankRead)]
         [HttpGet("cash-forecast")] public async Task<IActionResult> Forecast([FromQuery] DateTime? asOf, [FromQuery] int weeks = 13) => Ok(await _recon.ForecastAsync(CompanyId, DateOrToday(asOf), weeks));
 
         // ---- period-close checklist ----

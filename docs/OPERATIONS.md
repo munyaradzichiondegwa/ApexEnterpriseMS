@@ -61,6 +61,8 @@ This guide covers what a person running the system needs: first-time upgrade ste
 | `public-sector.procurement-evidence.verify` | Verify procurement evidence and internal authority (or delegate that authority) |
 | `integrations.manage` | Configure payment integrations and requeue dead letters |
 
+The shared accounting process workspace follows the owning module's default permissions rather than a separate `automation.*` grant: `gl.read/write` covers accruals and prepayments, `ar.read/write` covers IFRS 15 revenue contracts, `fixed-assets.read/write` covers IAS 36 impairment, and `inventory.read/write` covers IAS 2 valuation. Cash-management preparation and read operations use `cashbank.read/write`; independent bank certification and petty-cash approval/replenishment continue to require the Controls permissions above.
+
 The module permissions `automation.*`, `controls.*` and `integrations.*` also exist (read/write). Segregation-of-duties conflicts between these are checked when a role is created (header `X-Accept-SoD-Risk` records a justified exception).
 
 ## 3A. Procurement file governance

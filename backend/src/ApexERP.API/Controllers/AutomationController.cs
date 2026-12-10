@@ -31,54 +31,76 @@ namespace ApexERP.API.Controllers
         { _accruals = accruals; _prepayments = prepayments; _revenue = revenue; _impairment = impairment; _inventory = inventory; }
 
         // ---- accruals ----
+        [HasPermission(Permissions.GlRead)]
         [HttpGet("accruals")] public async Task<IActionResult> Accruals() => Ok(await _accruals.ListAsync(CompanyId));
+        [HasPermission(Permissions.GlRead)]
         [HttpGet("accruals/ageing")] public async Task<IActionResult> AccrualAgeing([FromQuery] DateTime? asOf) => Ok(await _accruals.AgeingAsync(CompanyId, DateOrToday(asOf)));
+        [HasPermission(Permissions.GlWrite)]
         [HttpPost("accruals")] public Task<IActionResult> CreateAccrual(CreateAccrualRequest r) => Run(async () =>
             Ok(await _accruals.CreateAsync(CompanyId, r.Description, r.Amount, r.Currency, r.AccrualDate, r.ExpenseAccountId, r.AccruedLiabilityAccountId, r.SupplierId, r.AutoReverse, r.CostCentreId, UserId)));
         [HttpPost("accruals/{id:guid}/approve")] [HasPermission(Permissions.ControlsApprove)]
         public Task<IActionResult> ApproveAccrual(Guid id) => Run(async () => Ok(await _accruals.ApproveAsync(CompanyId, id, UserId)));
+        [HasPermission(Permissions.GlWrite)]
         [HttpPost("accruals/{id:guid}/post")] public Task<IActionResult> PostAccrual(Guid id) => Run(async () => Ok(await _accruals.PostAsync(CompanyId, id, UserId)));
+        [HasPermission(Permissions.GlWrite)]
         [HttpPost("accruals/reverse-due")] public Task<IActionResult> ReverseDue([FromQuery] DateTime? asOf) => Run(async () => Ok(await _accruals.ReverseDueAsync(CompanyId, DateOrToday(asOf), UserId)));
+        [HasPermission(Permissions.GlWrite)]
         [HttpPost("accruals/{id:guid}/match/{invoiceId:guid}")] public Task<IActionResult> MatchAccrual(Guid id, Guid invoiceId) => Run(async () => Ok(await _accruals.MatchToInvoiceAsync(CompanyId, id, invoiceId, UserId)));
 
         // ---- prepayments ----
+        [HasPermission(Permissions.GlRead)]
         [HttpGet("prepayments")] public async Task<IActionResult> Prepayments() => Ok(await _prepayments.ListAsync(CompanyId));
+        [HasPermission(Permissions.GlRead)]
         [HttpGet("prepayments/{id:guid}/balance")] public Task<IActionResult> PrepaymentBalance(Guid id) => Run(async () => Ok(await _prepayments.BalanceAsync(CompanyId, id)));
+        [HasPermission(Permissions.GlWrite)]
         [HttpPost("prepayments")] public Task<IActionResult> CreatePrepayment(CreatePrepaymentRequest r) => Run(async () =>
             Ok(await _prepayments.CreateAsync(CompanyId, r.Description, r.TotalAmount, r.Currency, r.StartDate, r.Months, r.PrepaidAssetAccountId, r.ExpenseAccountId, r.SupplierId, r.CostCentreId, UserId)));
         [HttpPost("prepayments/{id:guid}/approve")] [HasPermission(Permissions.ControlsApprove)]
         public Task<IActionResult> ApprovePrepayment(Guid id) => Run(async () => Ok(await _prepayments.ApproveAsync(CompanyId, id, UserId)));
+        [HasPermission(Permissions.GlWrite)]
         [HttpPost("prepayments/run-due")] public Task<IActionResult> RunPrepayments([FromQuery] DateTime? asOf) => Run(async () => Ok(await _prepayments.RunDueAsync(CompanyId, DateOrToday(asOf), UserId)));
 
         // ---- revenue (IFRS 15) ----
+        [HasPermission(Permissions.ArRead)]
         [HttpGet("revenue/contracts")] public async Task<IActionResult> Contracts() => Ok(await _revenue.ListAsync(CompanyId));
+        [HasPermission(Permissions.ArRead)]
         [HttpGet("revenue/position")] public async Task<IActionResult> RevenuePosition() => Ok(await _revenue.PositionAsync(CompanyId));
+        [HasPermission(Permissions.ArWrite)]
         [HttpPost("revenue/contracts")] public Task<IActionResult> CreateContract(CreateContractRequest r) => Run(async () =>
             Ok(await _revenue.CreateContractAsync(CompanyId, r.ContractNo, r.CustomerId, r.StartDate, r.EndDate, r.TransactionPrice, r.Currency, r.ReceivableAccountId,
                 r.ContractLiabilityAccountId, r.ContractAssetAccountId, r.Obligations ?? new List<ObligationRequest>(), UserId)));
         [HttpPost("revenue/contracts/{id:guid}/approve")] [HasPermission(Permissions.ControlsApprove)]
         public Task<IActionResult> ApproveContract(Guid id) => Run(async () => Ok(await _revenue.ApproveAsync(CompanyId, id, UserId)));
+        [HasPermission(Permissions.ArWrite)]
         [HttpPost("revenue/contracts/{id:guid}/bill")] public Task<IActionResult> Bill(Guid id, BillContractRequest r) => Run(async () => Ok(await _revenue.BillAsync(CompanyId, id, r.Amount, DateOrToday(r.Date), UserId)));
+        [HasPermission(Permissions.ArWrite)]
         [HttpPost("revenue/contracts/{id:guid}/obligations/{obligationId:guid}/satisfy")]
         public Task<IActionResult> Satisfy(Guid id, Guid obligationId, SatisfyObligationRequest r) => Run(async () => Ok(await _revenue.SatisfyPointInTimeAsync(CompanyId, id, obligationId, DateOrToday(r.Date), UserId)));
         [HttpPost("revenue/contracts/{id:guid}/modify")] [HasPermission(Permissions.ControlsApprove)]
         public Task<IActionResult> Modify(Guid id, ModifyContractRequest r) => Run(async () => Ok(await _revenue.ModifyAsync(CompanyId, id, r.NewContractNo, r.AdditionalPrice, r.NewEnd, r.Note, UserId)));
+        [HasPermission(Permissions.ArWrite)]
         [HttpPost("revenue/recognise-due")] public Task<IActionResult> RecogniseDue([FromQuery] DateTime? asOf) => Run(async () => Ok(await _revenue.RecogniseDueAsync(CompanyId, DateOrToday(asOf), UserId)));
 
         // ---- impairment (IAS 36) ----
+        [HasPermission(Permissions.FixedAssetsRead)]
         [HttpGet("impairments")] public async Task<IActionResult> Impairments() => Ok(await _impairment.ListAsync(CompanyId));
+        [HasPermission(Permissions.FixedAssetsWrite)]
         [HttpPost("impairments")] public Task<IActionResult> AssessImpairment(AssessImpairmentRequest r) => Run(async () =>
             Ok(await _impairment.AssessAsync(CompanyId, r.FixedAssetId, r.AssessmentDate, r.FairValueLessCostsToSell, r.AnnualCashFlows, r.ValueInUse, r.DiscountRatePct, r.Indicators, r.Assumptions, r.LossAccountId, UserId)));
         [HttpPost("impairments/{id:guid}/approve")] [HasPermission(Permissions.ControlsApprove)]
         public Task<IActionResult> ApproveImpairment(Guid id) => Run(async () => Ok(await _impairment.ApproveAsync(CompanyId, id, UserId)));
+        [HasPermission(Permissions.FixedAssetsWrite)]
         [HttpPost("impairments/{id:guid}/post")] public Task<IActionResult> PostImpairment(Guid id) => Run(async () => Ok(await _impairment.PostAsync(CompanyId, id, UserId)));
 
         // ---- inventory valuation (IAS 2) ----
+        [HasPermission(Permissions.InventoryRead)]
         [HttpGet("inventory-valuation")] public async Task<IActionResult> InventoryAssessments() => Ok(await _inventory.ListAsync(CompanyId));
+        [HasPermission(Permissions.InventoryWrite)]
         [HttpPost("inventory-valuation")] public Task<IActionResult> AssessInventory(AssessInventoryRequest r) => Run(async () =>
             Ok(await _inventory.AssessAsync(CompanyId, r.InventoryItemId, r.AssessmentDate, r.EstimatedSellingPrice, r.CostsToSell, r.Kind, r.WriteOffQuantity, r.Reason, r.WriteDownExpenseAccountId, UserId)));
         [HttpPost("inventory-valuation/{id:guid}/approve")] [HasPermission(Permissions.ControlsApprove)]
         public Task<IActionResult> ApproveInventory(Guid id) => Run(async () => Ok(await _inventory.ApproveAsync(CompanyId, id, UserId)));
+        [HasPermission(Permissions.InventoryWrite)]
         [HttpPost("inventory-valuation/{id:guid}/post")] public Task<IActionResult> PostInventory(Guid id) => Run(async () => Ok(await _inventory.PostAsync(CompanyId, id, UserId)));
     }
 

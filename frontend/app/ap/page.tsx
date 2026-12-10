@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { PayablesControlsWorkspace } from "@/components/PayablesControlsWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function ApPage() {
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
-  const [tab, setTab] = useState<"invoices" | "suppliers">("invoices");
+  const [tab, setTab] = useState<"invoices" | "suppliers" | "controls">("invoices");
   const [error, setError] = useState<string | null>(null);
   const [newSupplier, setNewSupplier] = useState({ code: "", name: "", email: "", currency: "USD", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
 
@@ -31,8 +32,9 @@ export default function ApPage() {
       <h1 className="text-2xl font-bold mb-1">Accounts Payable</h1>
       <p className="text-slate-500 mb-6">Suppliers, purchase invoices with VAT input and WHT, and payments.</p>
 
+
       <div className="flex gap-2 mb-6">
-        {(["invoices", "suppliers"] as const).map((t) => (
+        {(["invoices", "suppliers", "controls"] as const).map((t) => (
           <button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
@@ -84,6 +86,8 @@ export default function ApPage() {
           </form>
         </div>
       )}
+      {tab === "controls" && <PayablesControlsWorkspace />}
+
     </AppShell>
   );
 }

@@ -1,0 +1,83 @@
+using System.Text.Json;
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class CashForecastIntegrationTests
+{
+    [PostgresFact]
+    public async Task Forecast_opening_cash_uses_posted_base_currency_bank_control_balances()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var usdBankGlId = Guid.NewGuid();
+        var eurBankGlId = Guid.NewGuid();
+        var incomeGlId = Guid.NewGuid();
+        var usdBankId = Guid.NewGuid();
+        var eurBankId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Cash Forecast Test Tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId,
+                TenantId = tenantId,
+                Name = "Cash Forecast Currency Test",
+                BaseCurrency = "USD",
+                FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId,
+                CompanyId = companyId,
+                Year = 2026,
+                PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1),
+                EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = usdBankGlId, CompanyId = companyId, Code = "1010", Name = "USD Bank", Type = GlAccountType.Asset, IsBankAccount = true },
+                new GlAccount { Id = eurBankGlId, CompanyId = companyId, Code = "1020", Name = "EUR Bank", Type = GlAccountType.Asset, IsBankAccount = true },
+                new GlAccount { Id = incomeGlId, CompanyId = companyId, Code = "4000", Name = "Opening Income", Type = GlAccountType.Income });
+            seed.BankAccounts.AddRange(
+                new BankAccount { Id = usdBankId, CompanyId = companyId, Name = "USD Account", AccountNo = "USD-001", BankName = "Test Bank", Currency = "USD", GlAccountId = usdBankGlId, CurrentBalance = 100m },
+                new BankAccount { Id = eurBankId, CompanyId = companyId, Name = "EUR Account", AccountNo = "EUR-001", BankName = "Test Bank", Currency = "EUR", GlAccountId = eurBankGlId, CurrentBalance = 200m });
+
+            var journal = new JournalEntry
+            {
+                CompanyId = companyId,
+                PeriodId = periodId,
+                EntryNo = "CASH-FORECAST-OPENING",
+                EntryDate = new DateTime(2026, 12, 2),
+                Source = JournalSource.Manual,
+                Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = usdBankGlId, Debit = 100m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 100m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = eurBankGlId, Debit = 200m, Currency = "EUR", ExchangeRate = 1.5m, BaseDebit = 300m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = incomeGlId, Credit = 400m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 400m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var service = new ReconciliationService(ctx, gl, governance, settings, audit);
+
+        var result = await service.ForecastAsync(companyId, new DateTime(2026, 12, 9), 13);
+        using var json = JsonDocument.Parse(JsonSerializer.Serialize(result));
+
+        Assert.Equal("USD", json.RootElement.GetProperty("Currency").GetString());
+        Assert.Equal(400m, json.RootElement.GetProperty("OpeningCash").GetDecimal());
+    }
+}

@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
+import { ReceivablesControlsWorkspace } from "@/components/ReceivablesControlsWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function ArPage() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [ageing, setAgeing] = useState<any[]>([]);
-  const [tab, setTab] = useState<"customers" | "invoices" | "ageing">("invoices");
+  const [tab, setTab] = useState<"customers" | "invoices" | "ageing" | "controls">("invoices");
   const [error, setError] = useState<string | null>(null);
   const [newCustomer, setNewCustomer] = useState({ code: "", name: "", email: "", currency: "USD", creditLimit: 0, paymentTermsDays: 30 });
 
@@ -32,9 +34,11 @@ export default function ArPage() {
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">Accounts Receivable</h1>
       <p className="text-slate-500 mb-6">Customers, sales invoices with VAT, receipts, and ageing analysis.</p>
+      <RelatedWorkflowLink href="/automation" label="Revenue contract accounting" description="IFRS 15 contract setup, performance obligations, billing and revenue recognition support the Accounts Receivable lifecycle." />
+
 
       <div className="flex gap-2 mb-6">
-        {(["invoices", "customers", "ageing"] as const).map((t) => (
+        {(["invoices", "customers", "ageing", "controls"] as const).map((t) => (
           <button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
@@ -103,6 +107,8 @@ export default function ArPage() {
           </table>
         </div>
       )}
+      {tab === "controls" && <ReceivablesControlsWorkspace />}
+
     </AppShell>
   );
 }
