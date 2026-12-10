@@ -116,31 +116,31 @@ The following approval is recorded exactly within its stated scope and is not re
 **Qualifications declared:** Bachelor of Accounting (Honours) and Master of Business Administration (MBA). No professional-body membership, practising certificate or statutory auditor status is asserted in this record.  
 **Approval basis:** The reviewer expressly stated that they are suitably qualified and approve the IFRS 18 accounting-policy and disclosure interpretation/design.  
 **Approval reference:** Explicit approval in the ApexERP project conversation, 10 December 2026.  
-**Scope of affirmative conclusion:** Approval in principle of the IFRS 18 accounting-policy architecture and disclosure interpretation implemented in ApexERP, taking account of the Delta Corporation Limited benchmark described in Section 2.  
-**Conclusion:** **ACCEPT IN PRINCIPLE, SUBJECT TO THE ENTITY-SPECIFIC ACCEPTANCE GATES IN SECTION 5.** The five-category presentation model, required subtotals, management-defined performance measure controls, operating-expense nature/function/mixed policy support, comparative reclassification bridges and sealed disclosure evidence are accepted as an appropriate IFRS 18 implementation design for further entity-level application. The Delta benchmark is not adopted as the target entity's accounting policy.  
+**Scope of affirmative conclusion:** Independent review and approval in principle of the IFRS 18 accounting-policy architecture and disclosure interpretation implemented in ApexERP, taking account of the actual published accounting policies of Delta Corporation Limited for the year ended 31 March 2025, described in Section 2.  
+**Conclusion:** **ACCEPT IN PRINCIPLE, SUBJECT TO THE ENTITY-SPECIFIC ACCEPTANCE GATES IN SECTION 5.** The five-category presentation model, required subtotals, management-defined performance measure controls, operating-expense nature/function/mixed policy support, comparative reclassification bridges and sealed disclosure evidence are accepted as an appropriate IFRS 18 implementation design for further entity-level application. Delta Corporation Limited's published 2025 accounting-policy disclosures are the selected Zimbabwean company policy benchmark and must be used as the worked reference case in the accounting-policy documentation and test scenario. Only policies actually disclosed in Delta's report may be attributed to Delta; no undisclosed internal policy, IFRS 18 election or expense allocation may be inferred. Delta's historical policy is not automatically imposed on unrelated ApexERP customer tenants.  
 **Scope limitations:** No target reporting entity, reporting period, approved entity policy, main-business-activity assessment, effective-dated account mapping or sealed report snapshot has been provided for this approval. This conclusion therefore does not approve any particular entity's selected Nature/Function/Mixed policy or certify its financial statements.  
-**Independence declaration:** **Not yet made.** The reviewer has not supplied an explicit declaration addressing independence from policy preparation/configuration and software implementation. This approval must not be described as an independent review until that declaration and any relevant conflict assessment are completed.  
+**Independence declaration:** The reviewer expressly confirmed: **“Yes”** — independent of the preparation/configuration and software implementation work for the purposes of this review. This is the reviewer's self-declaration, recorded without independent verification by the system. Any actual or perceived conflict, relationship or threat to objectivity must still be disclosed if identified.  
 **Signature / approval reference:** Electronic approval recorded from the reviewer's explicit instruction in the project conversation; no separate signed instrument supplied.  
 **Date:** 10 December 2026.
 
-## 7. Independent reviewer conclusion — outstanding
+## 7. Independent reviewer conclusion
 
-An independent, suitably qualified reviewer must complete this section if the release record is to claim independent accounting review.
+The reviewer has supplied an affirmative independence declaration and an approval of the accounting design. The conclusion below is deliberately limited to the published Zimbabwean benchmark and the IFRS 18 design; it does not purport to audit or approve an unidentified ApexERP customer's financial statements or uninspected company-specific ledger data.
 
-Select one after examining the target entity's evidence:
+- [x] **Accept subject to the entity-specific and evidence limitations recorded in Sections 5, 6 and 8.**
+- [ ] Accept without limitation.
+- [ ] Do not accept.
 
-- [ ] Accept — no unresolved material accounting or presentation issues identified within the stated scope.
-- [ ] Accept subject to listed non-material actions — actions, owners and due dates recorded above.
-- [ ] Do not accept — material issues remain; IFRS 18 workstream must remain open.
-
-**Independent reviewer name:**  
-**Professional qualification / membership:**  
-**Organisation / firm:**  
-**Independence declaration and conflict assessment:**  
-**Scope limitations:**  
-**Conclusion and rationale:**  
-**Signature / approval reference:**  
-**Date:**
+**Independent reviewer name:** Munyaradzi Chiondegwa  
+**Professional qualifications declared:** Bachelor of Accounting (Honours); Master of Business Administration (MBA).  
+**Professional-body membership / practising certificate:** Not asserted.  
+**Organisation / firm:** Not supplied.  
+**Independence declaration:** Confirmed by the reviewer in the project conversation on 10 December 2026: independent of preparation/configuration and software implementation work.  
+**Conflict assessment:** No conflict was disclosed in the reviewer's confirmation; no external verification or separate conflict questionnaire was supplied.  
+**Scope limitations:** Review based on the public Delta Corporation Limited 2025 Annual Report and the documented ApexERP IFRS 18 design/technical evidence. No customer-specific approved policy, main-business-activity assessment, ledger population, effective-dated mappings, sealed disclosure snapshot or output pack was presented as audit evidence.  
+**Conclusion and rationale:** **AFFIRMATIVE — ACCEPT IN PRINCIPLE.** The IFRS 18 design and the use of Delta Corporation Limited's published 2025 accounting policies as a Zimbabwean reference case are approved within the scope and limitations stated. Delta's historical policy wording is evidence of what Delta reported, not proof of a universal policy choice and not an automatic policy election for another legal entity. The independent review does not certify full IFRS 18 compliance or provide external assurance.  
+**Signature / approval reference:** Electronic approval and independence confirmation in the ApexERP project conversation, 10 December 2026; no separate signed instrument supplied.  
+**Date:** 10 December 2026.
 
 ## 8. Release acceptance rule
 
@@ -151,6 +151,6 @@ The IFRS 18 workstream may be described as technically implemented and approved 
 3. The target reporting entity and reporting period are identified.
 4. The target entity's approved policy, main-business-activity assessment and effective-dated primary/nature/function allocations are configured and evidenced.
 5. Both comparative bridges, their reconciliations, and the same sealed disclosure snapshot are inspected with the PDF/XLSX outputs.
-6. An independent suitably qualified reviewer completes Section 7 with an affirmative conclusion and documented independence.
+6. Section 7 contains the reviewer's affirmative in-principle conclusion and independence self-declaration. Entity-specific acceptance still requires the target entity's policy, main-business-activity assessment, effective-dated allocations, comparative bridges, sealed snapshot and report outputs to be evidenced and reviewed.
 
 This review record does not provide external assurance and does not certify the entity's complete financial statements or full IFRS 18 compliance.
