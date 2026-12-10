@@ -183,8 +183,6 @@ namespace ApexERP.Tests
             var companyB1 = Guid.NewGuid();
             var memberUserId = Guid.NewGuid();
             var unrelatedUserId = Guid.NewGuid();
-            Guid cashA1Id;
-            Guid cashB1Id;
 
             await using (var seed = db.NewContext(null))
             {
@@ -336,6 +334,8 @@ namespace ApexERP.Tests
             var companyB1 = Guid.NewGuid();
             var memberUserId = Guid.NewGuid();
             var unrelatedUserId = Guid.NewGuid();
+            Guid cashA1Id;
+            Guid cashB1Id;
 
             await using (var seed = db.NewContext(null))
             {
