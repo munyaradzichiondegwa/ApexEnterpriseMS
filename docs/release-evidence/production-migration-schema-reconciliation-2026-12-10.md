@@ -127,6 +127,21 @@ No migration-history rows were inserted on the rehearsal branch. No production D
 
 The complete migration-ID and operation inventory is now committed, and the production catalog snapshot is preserved. Targeted object comparisons establish both present-without-history effects and absent effects, but they do not yet establish equivalence for every operation. No migration is authorised for production application or history repair at this stage. The next audit pass must compare each operation's exact definition (including defaults, nullability, indexes, FK actions, check expressions, and raw SQL) against the snapshot, then run aggregate row preconditions for each proposed change on an isolated production clone.
 
+
+### Broader public-sector and statutory object presence
+
+A catalog existence pass across the public-sector, Zimbabwe statutory, and lifecycle migrations found these expected objects absent from production:
+
+- IPSAS 24: `PublicSectorBudgetAllocations`, `PublicSectorBudgetVersions`, `PublicSectorBudgetReconciliations`, `PublicSectorBudgetVersionLines`, `PublicSectorBudgetExecutionActuals`, `PublicSectorCashPeriodAttestations`, `PublicSectorExpectedCashSources`, `PublicSectorCashSourceSubmissions`, `PublicSectorCashSourceReconciliationLines`, `PublicSectorExpectedCashSourceRegisterAttestations`, `PublicSectorBudgetVarianceExplanations`, and the modified-cash recognition policy, mapping, and ledger-event tables.
+- Bank statement ingestion: `BankStatementImportBatches` and `BankStatementImportedTransactions`.
+- Zimbabwe DSWT: `ZimbabweDswtWithholdingRecords` and `ZimbabweDswtFilings`.
+- External cashbook ingestion: `ExternalCashbookImportBatches`, `ExternalCashbookImportedTransactions`, and `ExternalCashbookTransferPairs`.
+- Zimbabwe electronic commerce tax: `ZimbabweElectronicCommerceOperators`, `ZimbabweElectronicCommerceRevenueRecords`, and `ZimbabweElectronicCommerceFilings`.
+- Other: `PublicSectorGoodsReceiptAcceptances` and `CommitmentLedgerEntries`.
+
+`ProcurementLifecycleEvents` is present and its migration ID is recorded. The absence of the upstream IPSAS budget-version and execution-actual tables blocks dependent migrations such as budget execution, cash-period attestation, cashbook reversals, and related reconciliation/index changes. The absence of the ECOT revenue table blocks its index-rename migration. The bank-provider authentication and external-cashbook transfer migrations likewise depend on their missing source tables.
+
+
 ## Critical interpretation
 
 The current state is neither a clean database at the repository migration head nor a simple database missing every migration after a particular point. Some migration effects exist without corresponding history entries, while other effects are absent. This is consistent with schema changes having been applied through a mixture of migration execution and other deployment/manual paths, but the exact provenance is not established by catalog inspection alone.
