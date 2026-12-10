@@ -6193,8 +6193,12 @@ namespace ApexERP.Tests
             var calendar = new ZimbabweProcurementCalendarService(ctx);
             await calendar.Create2026DraftAsync(companyId, issuerId);
             await calendar.ApproveAsync(companyId, 2026, 1, reviewerId);
+            // Record the notice at its actual issue time, then advance the clock before
+            // accepting applications. The event timestamp must not be later than a valid
+            // application merely because the test seeded a historical Gazette publication date.
+            var nowUtc = new DateTime(2026, 11, 27, 10, 0, 0, DateTimeKind.Utc);
             var lifecycle = new ProcurementLifecycleService(ctx, calendar,
-                utcNow: () => new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc));
+                utcNow: () => nowUtc);
 
             var notice = await lifecycle.IssuePrequalificationNoticeAsync(companyId, tenderIdValue,
                 new DateOnly(2026, 11, 27), "PREQUAL-NOTICE-001", "CRITERIA/V1",
@@ -6216,6 +6220,9 @@ namespace ApexERP.Tests
                     "APPLICATION-EVIDENCE/BEFORE-NOTICE", applicantRecorderId,
                     "prequal-application-before-notice"));
 
+            // The notice is now recorded. Advance the controlled clock to the application
+            // period while preserving the real event chronology.
+            nowUtc = new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc);
             var application = await lifecycle.SubmitPrequalificationApplicationAsync(companyId, tenderIdValue,
                 vendorId, "APPLICATION-001", new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Utc),
                 "APPLICATION-EVIDENCE/001", applicantRecorderId, "prequal-application-001");
