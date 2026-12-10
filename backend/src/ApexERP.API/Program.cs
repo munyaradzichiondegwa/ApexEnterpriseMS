@@ -87,6 +87,7 @@ builder.Services.AddScoped<OperationalReportingService>();
 builder.Services.AddScoped<ReportingFrameworkProfileService>();
 builder.Services.AddScoped<ManagementPerformanceMeasureService>();
 builder.Services.AddScoped<Ifrs18PresentationService>();
+builder.Services.AddScoped<Ifrs18OperatingExpensePresentationService>();
 builder.Services.AddScoped<ManufacturingService>();
 builder.Services.AddScoped<SupplyChainService>();
 builder.Services.AddScoped<CrmService>();
