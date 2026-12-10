@@ -83,7 +83,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
             throw new InvalidOperationException("Provide a documented policy rationale of 20 to 2,000 characters.");
         return await _db.InTransactionAsync(async token =>
         {
-            await _db.AcquireTransactionLockAsync($"ifrs18-expense-policy:{companyId:N}", token);
+            await _db.AcquireTransactionLockAsync($"ifrs18-expense-presentation:{companyId:N}", token);
             if (!await _db.Companies.AnyAsync(x => x.Id == companyId, token))
                 throw new InvalidOperationException("Company not found in the selected tenant context.");
             var records = await ReadPolicies(companyId, token);
@@ -108,7 +108,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
             throw new InvalidOperationException("A company, policy and approver are required.");
         return await _db.InTransactionAsync(async token =>
         {
-            await _db.AcquireTransactionLockAsync($"ifrs18-expense-policy:{companyId:N}", token);
+            await _db.AcquireTransactionLockAsync($"ifrs18-expense-presentation:{companyId:N}", token);
             var records = await ReadPolicies(companyId, token);
             var index = records.FindIndex(x => x.Id == policyId);
             if (index < 0) throw new InvalidOperationException("Operating-expense policy draft not found in the selected company.");
@@ -171,10 +171,11 @@ public sealed class Ifrs18OperatingExpensePresentationService
                 throw new InvalidOperationException("Expense allocations may only reference expense accounts belonging to the selected company.");
 
             var policies = await ReadPolicies(companyId, token);
-            if (!policies.Any(x => x.Status == "Approved" && x.Basis == basis &&
+            var coveringPolicy = policies.SingleOrDefault(x => x.Status == "Approved" && x.Basis == basis &&
                 x.EffectiveFrom.Date <= effectiveFrom.Date &&
-                (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= (effectiveTo ?? effectiveFrom).Date)))
-                throw new InvalidOperationException("An independently approved company operating-expense policy with the same basis must cover the entire allocation period.");
+                (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= (effectiveTo ?? effectiveFrom).Date));
+            if (coveringPolicy == null || (!effectiveTo.HasValue && coveringPolicy.EffectiveTo.HasValue))
+                throw new InvalidOperationException("An independently approved company operating-expense policy with the same basis must cover the entire allocation period; open-ended allocations require an open-ended policy.");
             var primary = await _classification.GetMappingsAsync(companyId, effectiveFrom, token);
             foreach (var id in allocations.Keys)
             {
