@@ -20,6 +20,7 @@ public sealed class Ifrs18PresentationIntegrationTests
         var revenueId = Guid.NewGuid();
         var operatingExpenseId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
+        var capitalAssetId = Guid.NewGuid();
         var from = new DateTime(2027, 1, 1);
         var to = new DateTime(2027, 12, 31);
 
@@ -219,7 +220,8 @@ public sealed class Ifrs18PresentationIntegrationTests
                 new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income },
                 new GlAccount { Id = wagesId, CompanyId = companyId, Code = "5100", Name = "Wages", Type = GlAccountType.Expense },
                 new GlAccount { Id = inventoryId, CompanyId = companyId, Code = "5200", Name = "Inventory write-downs", Type = GlAccountType.Expense },
-                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset });
+                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset },
+                new GlAccount { Id = capitalAssetId, CompanyId = companyId, Code = "1500", Name = "Capitalised development asset", Type = GlAccountType.Asset });
             await seed.SaveChangesAsync();
         }
 
@@ -333,6 +335,40 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Equal(64, bridge.SourceFingerprint.Length);
         Assert.Contains(bridge.LineAdjustments, x => x.Line == "Administrative expenses" && x.Movement == -20m);
         Assert.Contains(bridge.LineAdjustments, x => x.Line == "EmployeeBenefits" && x.Movement == 20m);
+
+        var snapshot = await expensePresentation.CreateComparativeDisclosureSnapshotAsync(
+            companyId, preparer, from, to, currentFrom, currentTo);
+        Assert.Equal(companyId, snapshot.CompanyId);
+        Assert.Equal(64, snapshot.SnapshotHash.Length);
+        var retrievedSnapshot = await expensePresentation.GetComparativeDisclosureSnapshotAsync(
+            companyId, snapshot.SnapshotHash);
+        Assert.NotNull(retrievedSnapshot);
+        Assert.Equal(snapshot.SnapshotHash, retrievedSnapshot!.SnapshotHash);
+        Assert.Equal(snapshot.ComparativeBridge.SourceFingerprint,
+            retrievedSnapshot.ComparativeBridge.SourceFingerprint);
+
+        var storedSnapshot = await ctx.CompanySettings.SingleAsync(x =>
+            x.CompanyId == companyId && x.Key.EndsWith(snapshot.SnapshotHash));
+        storedSnapshot.Value += " ";
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            expensePresentation.GetComparativeDisclosureSnapshotAsync(companyId, snapshot.SnapshotHash));
+
+        // A qualifying cost capitalised to an asset is reclassified out of the operating-expense
+        // account. The report must reflect the posted credit to expense, not treat the asset debit as expense.
+        await gl.PostAsync(companyId, new DateTime(2027, 10, 1), JournalSource.Manual,
+            "Capitalise qualifying development expenditure", "IFRS18-CAPITALISED-COST-1",
+            new[]
+            {
+                new GlLineRequest(capitalAssetId, 10m, 0m, "USD", 1m),
+                new GlLineRequest(wagesId, 0m, 10m, "USD", 1m)
+            });
+        var afterCapitalisation = await expensePresentation.GetPresentationAsync(companyId, from, to);
+        Assert.True(afterCapitalisation.Reconciled);
+        Assert.Equal(40m, afterCapitalisation.OperatingExpenseTotal);
+        Assert.Equal(10m, Assert.Single(afterCapitalisation.NatureDisclosures.Where(x =>
+            x.Nature == Ifrs18ExpenseNatureCategories.EmployeeBenefits)).Amount);
+        Assert.NotEqual(report.SourceFingerprint, afterCapitalisation.SourceFingerprint);
     }
 
 }
