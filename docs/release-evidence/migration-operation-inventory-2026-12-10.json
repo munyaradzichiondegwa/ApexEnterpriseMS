@@ -459,6 +459,136 @@
         "PublicSectorBudgetReconciliations",
         "PublicSectorBudgetVersionLines"
       ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128040000_AddIpsas24BudgetExecutionActuals.cs",
+      "sourceSha": "ff173fd85699f281519b901e2e43e14b02102f6f",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 5,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorBudgetExecutionActuals"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128060000_AddIpsas24SettlementSources.cs",
+      "sourceSha": "6d13a9dbdaefc12298d4f86f83111814d59b0b53",
+      "operations": {
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "FundCentreId",
+        "ArInvoices",
+        "IX_ArInvoices_FundCentreId",
+        "FK_ArInvoices_FundCentres_FundCentreId"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128070000_AddIpsas24CashPeriodAttestations.cs",
+      "sourceSha": "a2ae35b1828b172a75eb844f8a910b95d9623b2f",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorCashPeriodAttestations"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128080000_AllowIpsas24SourceSplitAllocations.cs",
+      "sourceSha": "85913f1056a761676308e73bfa0f9ed7ad06e604",
+      "operations": {
+        "DropIndex": 1,
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "UX_PublicSectorBudgetExecutionActual_Source",
+        "PublicSectorBudgetExecutionActuals",
+        "UX_PublicSectorBudgetExecutionActual_SourceAllocation"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128090000_AddIpsas24ExpectedCashSources.cs",
+      "sourceSha": "6c7eaaff53f788c101d1b97ba4f30f36d5a2543e",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorExpectedCashSources"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128100000_AddIpsas24CashSourceSubmissions.cs",
+      "sourceSha": "388a8737bc2469cc01a2898473c2e31784669e43",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 3,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorCashSourceSubmissions"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128120000_AddIpsas24RecordReconciliation.cs",
+      "sourceSha": "5270611ea601a0a35bc81419a713f094ca25c30d",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 4,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "RecordLevelStatus",
+        "PublicSectorCashSourceSubmissions",
+        "RecordLevelSubmittedBy",
+        "RecordLevelSubmittedAt",
+        "RecordLevelReviewedBy",
+        "RecordLevelReviewedAt",
+        "RecordLevelReviewNote",
+        "PublicSectorCashSourceReconciliationLines"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128120000_PersistArApTaxPostingAccounts.cs",
+      "sourceSha": "e45210da9074c3ba09364beb2038d73662734dfc",
+      "operations": {},
+      "referencedIdentifiers": [
+        "VatOutputAccountId",
+        "ArInvoices",
+        "VatInputAccountId",
+        "ApInvoices",
+        "WhtPayableAccountId"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128130000_AddIpsas24SourceRegisterAttestation.cs",
+      "sourceSha": "47b24a1b7690fc356be90efdddf7c1331ca29444",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorExpectedCashSourceRegisterAttestations"
+      ]
+    },
+    {
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128140000_AddIpsas24VarianceExplanations.cs",
+      "sourceSha": "a6d6429727000d5166b8b266e8ef5234da1de9e7",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 3,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorBudgetVarianceExplanations"
+      ]
     }
   ]
 }
