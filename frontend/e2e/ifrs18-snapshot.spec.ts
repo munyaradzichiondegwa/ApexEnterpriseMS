@@ -129,11 +129,14 @@ test("seals, lists, reopens and exports the same IFRS 18 comparative snapshot", 
   await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
 });
 
-test("users without disclosure-management permission can read but cannot seal snapshots", async ({ page }) => {
-  await prepareAuthenticatedBrowser(page, ["reports.financial.read", "reports.export"]);
+test("read-only reporting users cannot seal snapshots or access export controls", async ({ page }) => {
+  await prepareAuthenticatedBrowser(page, ["reports.financial.read"]);
   await page.goto("/reports");
   await page.getByRole("button", { name: "Comparative Pack", exact: true }).click();
 
   await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Seal immutable disclosure snapshot" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Export CSV" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Comparative Pack PDF" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Comparative Pack Excel" })).toHaveCount(0);
 });
