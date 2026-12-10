@@ -61,6 +61,10 @@ export const PATH_MODULES: Record<string, string | null> = {
 /** Can the user open this page? Unknown paths (login, register, ...) are not gated here. */
 export function canView(pathname: string, granted: readonly string[] | null | undefined): boolean {
   const first = "/" + (pathname.split("/").filter(Boolean)[0] ?? "");
+  // The shared accounting process workspace is entered from its owning modules; the API
+  // independently enforces GL, AR, Fixed Assets or Inventory permissions per workflow.
+  if (first === "/automation")
+    return ["gl", "ar", "fixed-assets", "inventory"].some((module) => hasAnyInModule(granted, module));
   if (!(first in PATH_MODULES)) return true;
   const module = PATH_MODULES[first];
   return module === null || hasAnyInModule(granted, module);
