@@ -19,7 +19,7 @@ export default function AutomationPage() {
   const [tab, setTab] = useState<TabId>("accruals");
   return (
     <AppShell>
-      <PageHeader title="Accounting automation" subtitle="Accruals, prepayments, revenue contracts, impairment and inventory valuation. Each item is prepared by one person, approved by another, and only then posted to the ledger." />
+      <PageHeader title="Accounting process workspace" subtitle="Shared accounting workflows launched from their owning modules: accruals and prepayments (General Ledger), revenue contracts (Accounts Receivable), impairment (Fixed Assets), and inventory valuation (Inventory). Approval and posting controls remain enforced centrally." />
       <Tabs tabs={TABS} active={tab} onChange={setTab} />
       <Panel id="accruals" active={tab}><Accruals /></Panel>
       <Panel id="prepayments" active={tab}><Prepayments /></Panel>
