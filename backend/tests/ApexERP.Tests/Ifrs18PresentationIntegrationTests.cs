@@ -208,6 +208,7 @@ public sealed class Ifrs18PresentationIntegrationTests
         var revenueId = Guid.NewGuid();
         var wagesId = Guid.NewGuid();
         var inventoryId = Guid.NewGuid();
+        var financeExpenseId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
         var capitalAssetId = Guid.NewGuid();
         var from = new DateTime(2027, 1, 1);
@@ -223,6 +224,7 @@ public sealed class Ifrs18PresentationIntegrationTests
                 new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income },
                 new GlAccount { Id = wagesId, CompanyId = companyId, Code = "5100", Name = "Wages", Type = GlAccountType.Expense },
                 new GlAccount { Id = inventoryId, CompanyId = companyId, Code = "5200", Name = "Inventory write-downs", Type = GlAccountType.Expense },
+                new GlAccount { Id = financeExpenseId, CompanyId = companyId, Code = "5300", Name = "Finance costs", Type = GlAccountType.Expense },
                 new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset },
                 new GlAccount { Id = capitalAssetId, CompanyId = companyId, Code = "1500", Name = "Capitalised development asset", Type = GlAccountType.Asset });
             await seed.SaveChangesAsync();
@@ -258,8 +260,9 @@ public sealed class Ifrs18PresentationIntegrationTests
             {
                 [revenueId] = Ifrs18PresentationCategories.Operating,
                 [wagesId] = Ifrs18PresentationCategories.Operating,
-                [inventoryId] = Ifrs18PresentationCategories.Operating
-            }, from, to, "Approved entity policy classifies these accounts as operating.");
+                [inventoryId] = Ifrs18PresentationCategories.Operating,
+                [financeExpenseId] = Ifrs18PresentationCategories.Financing
+            }, from, to, "Operating and financing classifications are explicitly approved for this regression.");
         foreach (var draft in primaryDrafts)
             await classifications.ApproveDraftAsync(companyId, draft.Id, approver);
 
@@ -284,6 +287,8 @@ public sealed class Ifrs18PresentationIntegrationTests
                 new GlLineRequest(cashId, 50m, 0m, "USD", 1m),
                 new GlLineRequest(wagesId, 20m, 0m, "USD", 1m),
                 new GlLineRequest(inventoryId, 30m, 0m, "USD", 1m),
+                new GlLineRequest(financeExpenseId, 5m, 0m, "USD", 1m),
+                new GlLineRequest(cashId, 0m, 5m, "USD", 1m),
                 new GlLineRequest(revenueId, 0m, 100m, "USD", 1m)
             });
 
