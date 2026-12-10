@@ -18,8 +18,8 @@ namespace ApexERP.API.Controllers
     public sealed record SaveIfrs18PresentationMappingsRequest(IReadOnlyDictionary<Guid, string> Mappings, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
     public sealed record ApproveIfrs18PresentationMappingRequest(Guid MappingId);
     public sealed record SaveIfrs18BusinessActivityProfileRequest(
-        bool InvestsInAssetsAsMainBusinessActivity,
-        bool ProvidesFinancingToCustomersAsMainBusinessActivity,
+        bool? InvestsInAssetsAsMainBusinessActivity,
+        bool? ProvidesFinancingToCustomersAsMainBusinessActivity,
         string InvestmentActivityRationale,
         IReadOnlyList<string> InvestmentActivityEvidenceReferences,
         string FinancingActivityRationale,
@@ -100,10 +100,14 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> SaveIfrs18BusinessActivityProfile(
             [FromBody] SaveIfrs18BusinessActivityProfileRequest request, CancellationToken ct)
         {
+            if (!request.InvestsInAssetsAsMainBusinessActivity.HasValue ||
+                !request.ProvidesFinancingToCustomersAsMainBusinessActivity.HasValue)
+                return BadRequest(new { error = "Explicit yes/no declarations are required for both main-business-activity assessments." });
+
             var result = await _ifrs18Presentation.CreateBusinessActivityDraftAsync(
                 CompanyId, UserId,
-                request.InvestsInAssetsAsMainBusinessActivity,
-                request.ProvidesFinancingToCustomersAsMainBusinessActivity,
+                request.InvestsInAssetsAsMainBusinessActivity.Value,
+                request.ProvidesFinancingToCustomersAsMainBusinessActivity.Value,
                 request.InvestmentActivityRationale, request.InvestmentActivityEvidenceReferences,
                 request.FinancingActivityRationale, request.FinancingActivityEvidenceReferences,
                 request.EffectiveFrom, request.EffectiveTo, ct);
