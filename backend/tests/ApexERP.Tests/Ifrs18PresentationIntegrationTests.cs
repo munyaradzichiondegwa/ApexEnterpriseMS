@@ -227,6 +227,9 @@ public sealed class Ifrs18PresentationIntegrationTests
         var audit = new AuditService(ctx);
         var classifications = new Ifrs18PresentationService(ctx, audit);
         var expensePresentation = new Ifrs18OperatingExpensePresentationService(ctx, audit, classifications);
+        var noPolicyReport = await expensePresentation.GetPresentationAsync(companyId, from, to);
+        Assert.False(noPolicyReport.MappingComplete);
+        Assert.Contains(noPolicyReport.UnmappedAccounts, x => x.Contains("company-level operating-expense presentation policy", StringComparison.OrdinalIgnoreCase));
         var policyDraft = await expensePresentation.CreatePolicyDraftAsync(companyId, preparer,
             Ifrs18ExpensePresentationBasis.Function, from, to,
             "The approved entity policy presents operating expenses by function and disaggregates specified nature categories.");
