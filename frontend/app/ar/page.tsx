@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import Link from "next/link";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function ArPage() {
@@ -32,6 +33,11 @@ export default function ArPage() {
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">Accounts Receivable</h1>
       <p className="text-slate-500 mb-6">Customers, sales invoices with VAT, receipts, and ageing analysis.</p>
+      <section className="card mb-6">
+        <h2 className="font-semibold mb-1">Receivables controls &amp; credit risk</h2>
+        <p className="text-sm text-slate-600 mb-3">Credit limits and overrides, credit-note approval, expected credit loss and customer-statement reconciliation belong to the Accounts Receivable control cycle.</p>
+        <Link href="/receivables-controls" className="btn-secondary inline-flex">Open Receivables controls</Link>
+      </section>
 
       <div className="flex gap-2 mb-6">
         {(["invoices", "customers", "ageing"] as const).map((t) => (
