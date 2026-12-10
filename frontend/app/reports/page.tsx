@@ -218,6 +218,11 @@ export default function ReportsPage() {
           amount: line.movement,
           details: `Originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
         }));
+        categoryBridge.accountLineAdjustments.forEach((line: any) => rows.push({
+          section: "IFRS 18 Account-line Reclassification", name: line.accountCode + " — " + line.accountName,
+          amount: line.movement,
+          details: `Original category ${line.originallyReportedCategory ?? "unmapped"}; restated category ${line.restatedCategory ?? "unmapped"}; originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+        }));
       }
       const metrics = [
         ["Revenue", current.incomeStatement.totalIncome, prior.incomeStatement.totalIncome],
@@ -613,6 +618,15 @@ export default function ReportsPage() {
                   <tr key={line.category}><td>{line.category}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
                 ))}</tbody>
               </table>
+              <h4 className="font-medium mt-4 mb-2">Account-level reclassification detail</h4>
+              <div className="overflow-x-auto">
+                <table className="table-base">
+                  <thead><tr><th>Account</th><th>Original category</th><th>Restated category</th><th className="text-right">Originally reported</th><th className="text-right">Restated</th><th className="text-right">Movement</th></tr></thead>
+                  <tbody>{comparative.ifrs18ProfitOrLossComparativeBridge.accountLineAdjustments.map((line: any) => (
+                    <tr key={line.accountId}><td>{line.accountCode} — {line.accountName}</td><td>{line.originallyReportedCategory ?? "Unmapped"}</td><td>{line.restatedCategory ?? "Unmapped"}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
+                  ))}</tbody>
+                </table>
+              </div>
               {!comparative.ifrs18ProfitOrLossComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">Category reclassification is incomplete because the required approved classifications do not cover both policy periods.</p>}
             </section>
           )}
