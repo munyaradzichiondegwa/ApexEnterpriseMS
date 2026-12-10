@@ -114,7 +114,8 @@ namespace ApexERP.Tests
                 ("GetIfrs18OperatingExpenseMappings", Permissions.ReportsFinancialRead),
                 ("SaveIfrs18OperatingExpenseMappings", Permissions.ReportsDisclosuresManage),
                 ("ApproveIfrs18OperatingExpenseMapping", Permissions.ReportsDisclosuresManage),
-                ("GetIfrs18OperatingExpensePresentation", Permissions.ReportsFinancialRead)
+                ("GetIfrs18OperatingExpensePresentation", Permissions.ReportsFinancialRead),
+                ("GetIfrs18OperatingExpenseComparativeBridge", Permissions.ReportsFinancialRead)
             };
             foreach (var (actionName, expected) in checks)
             {
