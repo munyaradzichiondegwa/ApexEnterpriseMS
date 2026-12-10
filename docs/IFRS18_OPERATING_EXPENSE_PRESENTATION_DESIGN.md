@@ -1,6 +1,17 @@
 # IFRS 18 operating-expense presentation and disclosure design
 
-**Status: design and acceptance specification only — implementation not yet complete.**
+**Status: partial backend implementation on PR #61; full acceptance and independent accounting validation remain outstanding.**
+
+## Implementation status on PR #61 — 10 December 2026
+
+A backend implementation increment now exists:
+
+- Company-scoped, effective-dated expense-account allocation records with Nature, Function or Mixed basis, mandatory nature category, optional function line (required for Function basis), rationale and independent approval.
+- Draft creation is restricted to company expense accounts whose primary five-category IFRS 18 mapping is approved as Operating and covers the entire proposed period.
+- A reporting endpoint derives expense totals from posted/reversed GL lines for the selected company and period.
+- The response includes presentation lines, the nature-disclosure schedule, nature-to-presentation-line reconciliation rows, missing classifications and reconciliation differences.
+
+The following acceptance items remain open: a separate versioned policy object, comparative-period policy provenance/reclassification, integration into the full/comparative statement packs and PDF/XLSX exports, UI workflow, broader negative/tenant/permission/export regression coverage, and independent accounting review. The endpoint is not a certified statement or note. The full release gate below remains in force.
 
 ## Purpose
 
