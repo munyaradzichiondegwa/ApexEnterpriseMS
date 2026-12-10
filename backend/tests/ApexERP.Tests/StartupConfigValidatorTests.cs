@@ -113,13 +113,12 @@ namespace ApexERP.Tests
         [InlineData("postgresql://apex_app:example-password@db.example.test/neondb?sslmode=require")]
         [InlineData("postgres://apex_app:example-password@db.example.test/neondb?sslmode=require")]
         [InlineData("  postgresql://apex_app:example-password@db.example.test/neondb?sslmode=require")]
-        public void PostgreSql_uri_connection_strings_are_rejected_without_echoing_credentials(string connection)
+        public void PostgreSql_uri_connection_strings_are_accepted_for_safe_normalization(string connection)
         {
             var problems = StartupConfigValidator.Validate(
                 Config(connection: connection), isDevelopment: false);
 
-            var problem = Assert.Single(problems.Where(p => p.Contains("PostgreSQL URI")));
-            Assert.Contains("Npgsql keyword/value format", problem);
+            Assert.DoesNotContain(problems, p => p.Contains("PostgreSQL URI"));
             Assert.DoesNotContain("example-password", string.Join(" ", problems));
             Assert.DoesNotContain(connection, string.Join(" ", problems));
         }
