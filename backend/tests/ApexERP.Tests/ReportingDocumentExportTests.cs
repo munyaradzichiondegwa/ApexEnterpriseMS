@@ -92,7 +92,24 @@ public sealed class ReportingDocumentExportTests
                 new { line = "EmployeeBenefits", originallyReported = 0m, restated = 20m, movement = 20m }
             }
         };
-        var rows = ReportingDocumentExportService.Flatten(JsonSerializer.SerializeToElement(disclosure));
+        var profitOrLossBridge = new
+        {
+            complete = true,
+            status = "Profit-or-loss category comparative reclassification complete.",
+            sourceFingerprint = new string('b', 64),
+            originallyReported = new { operatingProfitOrLoss = -30m, categories = new[] { new { category = "Investing", amount = 100m } } },
+            restatedUnderCurrentPolicy = new { operatingProfitOrLoss = 70m, categories = new[] { new { category = "Operating", amount = 70m } } },
+            categoryAdjustments = new[]
+            {
+                new { category = "Operating", originallyReported = -30m, restated = 70m, movement = 100m },
+                new { category = "Investing", originallyReported = 100m, restated = 0m, movement = -100m }
+            }
+        };
+        var rows = ReportingDocumentExportService.Flatten(JsonSerializer.SerializeToElement(new
+        {
+            OperatingExpenseDisclosure = disclosure,
+            ProfitOrLossCategoryBridge = profitOrLossBridge
+        }));
         var xlsx = ReportingDocumentExportService.CreateXlsx(new[]
         {
             new ReportingExportSheet("IFRS18 Reclassification", rows)
@@ -108,7 +125,8 @@ public sealed class ReportingDocumentExportTests
         foreach (var required in new[]
         {
             "Administrative expenses", "EmployeeBenefits", "-20", "20",
-            new string('a', 64), "sourceFingerprint", "originallyReported", "restatedUnderCurrentPolicy"
+            new string('a', 64), new string('b', 64), "sourceFingerprint", "originallyReported",
+            "restatedUnderCurrentPolicy", "Operating", "Investing", "100", "-100"
         })
         {
             Assert.Contains(required, sheetXml);
