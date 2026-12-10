@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import RelatedWorkflowLink from "@/components/RelatedWorkflowLink";
 import Link from "next/link";
 import { api, extractErrorMessage } from "@/lib/api";
 
@@ -31,6 +32,7 @@ export default function ApPage() {
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">Accounts Payable</h1>
       <p className="text-slate-500 mb-6">Suppliers, purchase invoices with VAT input and WHT, and payments.</p>
+      <RelatedWorkflowLink href="/automation" label="Accruals & prepayments" description="Supplier-related accruals and prepaid expenses are accounting schedules that feed the General Ledger and Accounts Payable." />
       <section className="card mb-6">
         <h2 className="font-semibold mb-1">Payables controls &amp; supplier assurance</h2>
         <p className="text-sm text-slate-600 mb-3">Payment authorisation, supplier bank-change verification, three-way matching, supplier-statement reconciliation and withholding schedules are part of the Accounts Payable control cycle.</p>
