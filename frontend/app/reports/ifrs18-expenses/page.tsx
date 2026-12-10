@@ -61,7 +61,7 @@ export default function Ifrs18OperatingExpensesPage() {
     (!x.effectiveTo || new Date(x.effectiveTo).toISOString().slice(0, 10) >= (effectiveTo || effectiveFrom)) &&
     !mappings.some(existing => existing.accountId === x.accountId &&
       (existing.status === "Draft" || existing.status === "Approved") &&
-      existing.effectiveFrom.slice(0, 10) <= (effectiveTo || effectiveFrom) &&
+      existing.effectiveFrom.slice(0, 10) <= (effectiveTo || "9999-12-31") &&
       (!existing.effectiveTo || existing.effectiveTo.slice(0, 10) >= effectiveFrom))
   ), [primary, mappings, effectiveFrom, effectiveTo]);
 
