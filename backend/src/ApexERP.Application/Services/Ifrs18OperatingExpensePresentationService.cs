@@ -27,6 +27,9 @@ public static class Ifrs18ExpenseNatureCategories
 }
 
 public sealed record Ifrs18ExpenseAllocation(string NatureCategory, string? FunctionLine);
+public sealed record Ifrs18OperatingExpensePolicyRecord(
+    Guid Id, string Basis, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale,
+    string Status, Guid PreparedBy, DateTime PreparedAt, Guid? ApprovedBy, DateTime? ApprovedAt);
 public sealed record Ifrs18OperatingExpenseMappingRecord(
     Guid Id, Guid AccountId, string Basis, string NatureCategory, string? FunctionLine,
     DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale, string Status,
@@ -50,6 +53,7 @@ public sealed record Ifrs18OperatingExpensePresentation(
 public sealed class Ifrs18OperatingExpensePresentationService
 {
     private const string SettingsKey = "reporting.ifrs18.operating-expense-presentation.v1";
+    private const string PolicySettingsKey = "reporting.ifrs18.operating-expense-policy.v1";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly ApexErpDbContext _db;
     private readonly AuditService _audit;
@@ -58,6 +62,72 @@ public sealed class Ifrs18OperatingExpensePresentationService
     public Ifrs18OperatingExpensePresentationService(
         ApexErpDbContext db, AuditService audit, Ifrs18PresentationService classification)
     { _db = db; _audit = audit; _classification = classification; }
+
+    public async Task<IReadOnlyList<Ifrs18OperatingExpensePolicyRecord>> GetPoliciesAsync(
+        Guid companyId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty) throw new InvalidOperationException("A company is required.");
+        return await ReadPolicies(companyId, ct);
+    }
+
+    public async Task<Ifrs18OperatingExpensePolicyRecord> CreatePolicyDraftAsync(
+        Guid companyId, Guid actorId, string basis, DateTime effectiveFrom,
+        DateTime? effectiveTo, string rationale, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || actorId == Guid.Empty ||
+            !Ifrs18ExpensePresentationBasis.All.Contains(basis))
+            throw new InvalidOperationException("A company, preparer and valid Nature, Function or Mixed policy basis are required.");
+        if (effectiveFrom == default || (effectiveTo.HasValue && effectiveTo.Value.Date < effectiveFrom.Date))
+            throw new InvalidOperationException("A valid policy effective period is required.");
+        if (string.IsNullOrWhiteSpace(rationale) || rationale.Trim().Length < 20 || rationale.Length > 2000)
+            throw new InvalidOperationException("Provide a documented policy rationale of 20 to 2,000 characters.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"ifrs18-expense-policy:{companyId:N}", token);
+            if (!await _db.Companies.AnyAsync(x => x.Id == companyId, token))
+                throw new InvalidOperationException("Company not found in the selected tenant context.");
+            var records = await ReadPolicies(companyId, token);
+            if (records.Any(x => x.Status is "Draft" or "Approved" &&
+                DatesOverlap(effectiveFrom, effectiveTo, x.EffectiveFrom, x.EffectiveTo)))
+                throw new InvalidOperationException("An existing IFRS 18 operating-expense policy draft or approved policy overlaps the proposed effective period.");
+            var created = new Ifrs18OperatingExpensePolicyRecord(Guid.NewGuid(), basis,
+                effectiveFrom.Date, effectiveTo?.Date, rationale.Trim(), "Draft", actorId,
+                DateTime.UtcNow, null, null);
+            records.Add(created);
+            await SavePolicies(companyId, actorId, records,
+                "Reporting.IFRS18.OperatingExpensePolicy.DraftCreated",
+                new { created.Id, created.Basis, created.EffectiveFrom, created.EffectiveTo });
+            return created;
+        }, ct);
+    }
+
+    public async Task<Ifrs18OperatingExpensePolicyRecord> ApprovePolicyDraftAsync(
+        Guid companyId, Guid policyId, Guid approverId, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || policyId == Guid.Empty || approverId == Guid.Empty)
+            throw new InvalidOperationException("A company, policy and approver are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"ifrs18-expense-policy:{companyId:N}", token);
+            var records = await ReadPolicies(companyId, token);
+            var index = records.FindIndex(x => x.Id == policyId);
+            if (index < 0) throw new InvalidOperationException("Operating-expense policy draft not found in the selected company.");
+            var draft = records[index];
+            if (draft.Status != "Draft")
+                throw new InvalidOperationException("Only a draft operating-expense policy can be approved.");
+            if (draft.PreparedBy == approverId)
+                throw new InvalidOperationException("The policy preparer cannot approve their own policy.");
+            if (records.Any(x => x.Id != policyId && x.Status == "Approved" &&
+                DatesOverlap(draft.EffectiveFrom, draft.EffectiveTo, x.EffectiveFrom, x.EffectiveTo)))
+                throw new InvalidOperationException("The proposed policy approval overlaps another approved operating-expense policy.");
+            var approved = draft with { Status = "Approved", ApprovedBy = approverId, ApprovedAt = DateTime.UtcNow };
+            records[index] = approved;
+            await SavePolicies(companyId, approverId, records,
+                "Reporting.IFRS18.OperatingExpensePolicy.Approved",
+                new { approved.Id, approved.Basis, approved.EffectiveFrom, approved.EffectiveTo });
+            return approved;
+        }, ct);
+    }
 
     public async Task<IReadOnlyList<Ifrs18OperatingExpenseMappingRecord>> GetMappingsAsync(
         Guid companyId, CancellationToken ct = default)
@@ -100,6 +170,11 @@ public sealed class Ifrs18OperatingExpensePresentationService
             if (allocations.Keys.Any(id => !accountById.ContainsKey(id)))
                 throw new InvalidOperationException("Expense allocations may only reference expense accounts belonging to the selected company.");
 
+            var policies = await ReadPolicies(companyId, token);
+            if (!policies.Any(x => x.Status == "Approved" && x.Basis == basis &&
+                x.EffectiveFrom.Date <= effectiveFrom.Date &&
+                (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= (effectiveTo ?? effectiveFrom).Date)))
+                throw new InvalidOperationException("An independently approved company operating-expense policy with the same basis must cover the entire allocation period.");
             var primary = await _classification.GetMappingsAsync(companyId, effectiveFrom, token);
             foreach (var id in allocations.Keys)
             {
@@ -180,6 +255,9 @@ public sealed class Ifrs18OperatingExpensePresentationService
         var operatingAccounts = expenseAccounts.Where(x => HasPeriodClassification(x) &&
             primaryById[x.Id].Category == Ifrs18PresentationCategories.Operating).ToArray();
 
+        var policies = await ReadPolicies(companyId, ct);
+        var policy = policies.SingleOrDefault(x => x.Status == "Approved" &&
+            x.EffectiveFrom.Date <= from.Date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= to.Date));
         var records = await ReadMappings(companyId, ct);
         var applicable = records.Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= from.Date &&
             (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= to.Date))
@@ -206,7 +284,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
         {
             if (!applicable.TryGetValue(account.Id, out var allocation))
             { unmapped.Add($"{account.Code} — {account.Name}"); continue; }
-            if (basis != null && basis != allocation.Basis)
+            if (policy == null || policy.Basis != allocation.Basis)\n            { unmapped.Add($"{account.Code} — missing or inconsistent approved company presentation policy"); continue; }\n            if (basis != null && basis != allocation.Basis)
             { unmapped.Add($"{account.Code} — inconsistent presentation basis"); continue; }
             basis ??= allocation.Basis;
             var amount = movementById.GetValueOrDefault(account.Id);
@@ -225,7 +303,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
         var natureTotal = natures.Values.Sum();
         var presentationDifference = total - presentationTotal;
         var natureDifference = total - natureTotal;
-        var mappingComplete = unmapped.Count == 0 && operatingAccounts.All(x => applicable.ContainsKey(x.Id));
+        var mappingComplete = policy != null && unmapped.Count == 0 && operatingAccounts.All(x => applicable.ContainsKey(x.Id));
         var reconciled = mappingComplete && presentationDifference == 0m && natureDifference == 0m;
         var disclosures = natures.OrderBy(x => x.Key, StringComparer.Ordinal)
             .Select(x => new Ifrs18NatureDisclosure(x.Key, x.Value)).ToArray();
@@ -236,13 +314,34 @@ public sealed class Ifrs18OperatingExpensePresentationService
             reconciliation.Where(x => x.Nature == n.Key).Sum(x => x.Amount));
         reconciled = reconciled && natureLineDifference == 0m;
         return new Ifrs18OperatingExpensePresentation(companyId, from.Date, to.Date, company.FunctionalCurrency,
-            basis ?? "Unconfigured", total,
+            policy?.Basis ?? "Unconfigured", total,
             lines.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new Ifrs18ExpensePresentationLine(x.Key, x.Value)).ToArray(),
             disclosures, reconciliation, unmapped.OrderBy(x => x, StringComparer.Ordinal).ToArray(),
             presentationDifference, natureDifference, mappingComplete, reconciled,
             !mappingComplete ? "Incomplete: approved primary Operating classifications and effective-dated nature/function allocations are required for every operating-expense account."
                 : !reconciled ? "Failed reconciliation: presentation lines and nature disclosures must reconcile to posted operating-expense ledger balances."
                 : "Ledger-derived expense presentation reconciles. Accounting policy selection and independent financial-statement review remain required.");
+    }
+
+    private async Task<List<Ifrs18OperatingExpensePolicyRecord>> ReadPolicies(Guid companyId, CancellationToken ct)
+    {
+        var setting = await _db.CompanySettings.AsNoTracking().FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == PolicySettingsKey, ct);
+        if (setting == null) return new();
+        return JsonSerializer.Deserialize<List<Ifrs18OperatingExpensePolicyRecord>>(setting.Value, JsonOptions)
+            ?? throw new InvalidOperationException("Stored IFRS 18 operating-expense policy register is invalid.");
+    }
+
+    private async Task SavePolicies(Guid companyId, Guid actorId,
+        IReadOnlyList<Ifrs18OperatingExpensePolicyRecord> records, string eventName, object details)
+    {
+        var setting = await _db.CompanySettings.FirstOrDefaultAsync(
+            x => x.CompanyId == companyId && x.Key == PolicySettingsKey);
+        var json = JsonSerializer.Serialize(records, JsonOptions);
+        if (setting == null) _db.CompanySettings.Add(new CompanySetting { CompanyId = companyId, Key = PolicySettingsKey, Value = json });
+        else setting.Value = json;
+        _audit.Record(companyId, actorId, eventName, "Reporting", nameof(CompanySetting), Guid.Empty, null, details);
+        await _db.SaveChangesAsync();
     }
 
     private async Task<List<Ifrs18OperatingExpenseMappingRecord>> ReadMappings(Guid companyId, CancellationToken ct)
