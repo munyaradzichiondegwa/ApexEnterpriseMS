@@ -103,6 +103,23 @@ namespace ApexERP.Tests
             Assert.Equal(Permissions.ReportsFinancialRead,
                 presentation!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
         }
+        [Fact]
+        public void Ifrs18_business_activity_read_is_separate_from_preparation_and_approval()
+        {
+            var read = typeof(ReportingController).GetMethod("GetIfrs18BusinessActivityProfiles");
+            var save = typeof(ReportingController).GetMethod("SaveIfrs18BusinessActivityProfile");
+            var approve = typeof(ReportingController).GetMethod("ApproveIfrs18BusinessActivityProfile");
+
+            Assert.NotNull(read);
+            Assert.NotNull(save);
+            Assert.NotNull(approve);
+            Assert.Equal(Permissions.ReportsFinancialRead,
+                read!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                save!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.ReportsDisclosuresManage,
+                approve!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+        }
     }
 
     public class ReportingMpmPermissionTests
