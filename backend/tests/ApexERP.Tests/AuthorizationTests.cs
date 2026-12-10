@@ -122,7 +122,7 @@ namespace ApexERP.Tests
                 Assert.NotNull(method);
                 Assert.Equal(expected, method!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
             }
-            Assert.False(PermissionEvaluator.Has("[\\"reports.financial.read\\"]", Permissions.ReportsDisclosuresManage));
+            Assert.False(PermissionEvaluator.Has("[\"reports.financial.read\"]", Permissions.ReportsDisclosuresManage));
         }
 
         [Fact]
