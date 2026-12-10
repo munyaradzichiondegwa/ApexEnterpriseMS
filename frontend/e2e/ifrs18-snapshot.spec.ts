@@ -130,7 +130,7 @@ test("seals, lists, reopens and exports the same IFRS 18 comparative snapshot", 
 test("users without disclosure-management permission can read but cannot seal snapshots", async ({ page }) => {
   await prepareAuthenticatedBrowser(page, ["reports.financial.read", "reports.export"]);
   await page.goto("/reports");
-  await page.getByRole("button", { name: /Comparative Pack/ }).click();
+  await page.getByRole("button", { name: "Comparative Pack", exact: true }).click();
 
   await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Seal immutable disclosure snapshot" })).toHaveCount(0);
