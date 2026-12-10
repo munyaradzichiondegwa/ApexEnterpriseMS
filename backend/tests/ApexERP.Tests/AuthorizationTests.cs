@@ -120,7 +120,8 @@ namespace ApexERP.Tests
                 ("ExportComparativeStatementPackXlsx", Permissions.ReportsExport),
                 ("ExportComparativeStatementPackPdf", Permissions.ReportsExport),
                 ("CreateIfrs18OperatingExpenseDisclosureSnapshot", Permissions.ReportsDisclosuresManage),
-                ("GetIfrs18OperatingExpenseDisclosureSnapshot", Permissions.ReportsFinancialRead)
+                ("GetIfrs18OperatingExpenseDisclosureSnapshot", Permissions.ReportsFinancialRead),
+                ("ListIfrs18OperatingExpenseDisclosureSnapshots", Permissions.ReportsFinancialRead)
             };
             foreach (var (actionName, expected) in checks)
             {
