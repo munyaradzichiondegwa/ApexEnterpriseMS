@@ -6,11 +6,18 @@
 
 ## 1. Database connection-string safety
 
-The API startup validator now rejects `postgres://` and `postgresql://` values for `ConnectionStrings:Default` before Npgsql receives them. Npgsql expects keyword/value syntax. Passing a URI to its connection-string parser can produce an exception that includes the original value; early rejection prevents that parser path from disclosing a credential-bearing URI in logs.
+The API now normalises standard `postgres://` and `postgresql://` URIs into Npgsql keyword/value strings before the value reaches `NpgsqlConnectionStringBuilder`. Npgsql does not accept a PostgreSQL URI as its connection-string format; passing one directly can raise a parser exception while constructing the data source.
 
-The validation message names the required format without echoing the supplied value. Regression tests cover both URI schemes and assert that neither the password nor the complete URI appears in validation output.
+The normalizer:
+- decodes percent-encoded username, password and database path components;
+- maps supported URI options such as `sslmode`, `channel_binding`, `application_name` and `connect_timeout`;
+- requires TLS for production URI connections (defaulting to `Require` if no mode is supplied and rejecting downgrade modes);
+- rejects unsupported or duplicate URI options with a sanitized error; and
+- never includes the original URI or credential in its exception messages.
 
-**Operational boundary:** this source change does not change Render environment variables, the database credential, or any password. The existing connection string must be represented in Npgsql keyword/value form while preserving its existing host, database, username, password and TLS requirements. Do not paste a live connection string into tickets, logs or this repository.
+Regression tests verify that the existing password survives normalization, that production TLS is enforced, and that malformed/unsupported URI values are not echoed. Existing Npgsql keyword/value strings continue to work.
+
+**Operational boundary:** this source change does not change Render environment variables, the database credential, or any password. It allows the current URI-form secret to be consumed without asking the operator to disclose or replace it. Do not paste a live connection string into tickets, logs or this repository.
 
 ## 2. Approved legacy tenant provisioning migration parity
 
@@ -63,7 +70,7 @@ This branch does not:
 - change the Render connection string;
 - claim that a successful disposable CI backup/PITR fixture is production recovery acceptance.
 
-Production RLS activation remains gated on complete schema/history reconciliation, a dedicated runtime role without `BYPASSRLS`, positive and negative tests with that exact role, and target-specific recovery evidence. The production connection-string format correction must be applied through the approved Render configuration process without rotating or replacing the existing password.
+Production RLS activation remains gated on complete schema/history reconciliation, a dedicated runtime role without `BYPASSRLS`, positive and negative tests with that exact role, and target-specific recovery evidence. The source normalizer consumes the existing PostgreSQL URI without rotating or replacing the password. The Render service's key-only environment audit also found a misspelled `ASPNETCORE_ENVIRONMEN` key and no correctly spelled `ASPNETCORE_ENVIRONMENT` key; correct that setting through the approved Render configuration process when the application deployment is ready.
 
 ## 6. Verification
 
