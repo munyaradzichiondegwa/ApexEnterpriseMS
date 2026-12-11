@@ -13,6 +13,28 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
     protected override void Up(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
+            DO $preflight$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1
+                    FROM public."JournalLines" jl
+                    LEFT JOIN public."JournalEntries" je
+                        ON je."Id" = jl."JournalEntryId"
+                    LEFT JOIN public."TaxCodes" tc
+                        ON tc."Id" = jl."TaxCodeId"
+                    WHERE jl."TaxCodeId" IS NOT NULL
+                      AND (
+                          je."Id" IS NULL
+                          OR tc."Id" IS NULL
+                          OR je."CompanyId" IS DISTINCT FROM tc."CompanyId"
+                      )
+                ) THEN
+                    RAISE EXCEPTION 'Existing journal-line tax-code references must resolve to a tax code belonging to the journal entry company.'
+                        USING ERRCODE = '23514';
+                END IF;
+            END;
+            $preflight$;
+
             ALTER TABLE "TaxAccountMappings"
                 ADD CONSTRAINT "FK_TaxAccountMappings_TaxCodes_TaxCodeId"
                 FOREIGN KEY ("TaxCodeId") REFERENCES "TaxCodes" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
