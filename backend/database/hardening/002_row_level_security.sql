@@ -28,6 +28,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS "UX_ApexRlsContextSigningKeys_Active"
     ON public."ApexRlsContextSigningKeys" ("IsActive") WHERE "IsActive";
 REVOKE ALL ON TABLE public."ApexRlsContextSigningKeys" FROM PUBLIC;
 
+-- Reject weak or stale signing material before enabling any policy.
+DO $apex$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM public."ApexRlsContextSigningKeys"
+        WHERE octet_length("Secret") < 32
+    ) THEN
+        RAISE EXCEPTION 'RLS signing keys must contain at least 32 bytes; rotate the key before enabling RLS.';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public."ApexRlsContextSigningKeys"'::regclass
+          AND conname = 'CK_ApexRlsContextSigningKeys_SecretLength'
+    ) THEN
+        ALTER TABLE public."ApexRlsContextSigningKeys"
+            ADD CONSTRAINT "CK_ApexRlsContextSigningKeys_SecretLength"
+            CHECK (octet_length("Secret") >= 32);
+    END IF;
+END
+$apex$;
+
 -- A runtime session can set custom GUCs, but cannot forge this HMAC. The signed
 -- payload binds tenant, company, user, bypass state and expiry as one indivisible context.
 CREATE OR REPLACE FUNCTION public.apex_rls_context_valid() RETURNS boolean
@@ -54,7 +76,7 @@ BEGIN
     WHERE "IsActive"
     ORDER BY "CreatedAt" DESC
     LIMIT 1;
-    IF signing_key IS NULL THEN
+    IF signing_key IS NULL OR octet_length(signing_key) < 32 THEN
         RETURN false;
     END IF;
     payload := concat_ws('|', 'v1', tenant_value, company_value, user_value, bypass_value, expires_value);
@@ -298,5 +320,23 @@ ALTER TABLE "__EFMigrationsHistory" FORCE ROW LEVEL SECURITY;
 -- no policy. The SECURITY DEFINER validator is the only reader.
 ALTER TABLE public."ApexRlsContextSigningKeys" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public."ApexRlsContextSigningKeys" FORCE ROW LEVEL SECURITY;
+
+-- The application role must never inspect or mutate migration history or signing material.
+-- Migrations and controlled administration use the separate database-owner identity.
+DO $apex$
+DECLARE runtime_role text := 'apex_app';
+BEGIN
+    EXECUTE 'REVOKE ALL ON TABLE public."__EFMigrationsHistory" FROM PUBLIC';
+    EXECUTE 'REVOKE ALL ON TABLE public."ApexRlsContextSigningKeys" FROM PUBLIC';
+
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = runtime_role) THEN
+        EXECUTE format('REVOKE ALL ON TABLE public."__EFMigrationsHistory" FROM %I', runtime_role);
+        EXECUTE format('REVOKE ALL ON TABLE public."ApexRlsContextSigningKeys" FROM %I', runtime_role);
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.apex_rls_context_valid() TO %I', runtime_role);
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.apex_rls_bypass_allowed() TO %I', runtime_role);
+        EXECUTE format('GRANT EXECUTE ON FUNCTION public.apex_rls_allowed(uuid) TO %I', runtime_role);
+    END IF;
+END
+$apex$;
 
 COMMIT;
