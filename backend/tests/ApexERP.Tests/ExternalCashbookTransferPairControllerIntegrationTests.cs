@@ -216,6 +216,45 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
             x.RequestType == "ExternalCashbookTransferPair").ToListAsync());
     }
 
+
+    [Theory]
+    [InlineData(24.0, "USD", "TRF-API-2026-001")]
+    [InlineData(25.0, "EUR", "TRF-API-2026-001")]
+    [InlineData(25.0, "USD", "WRONG-TRANSFER-REFERENCE")]
+    public async Task Proposal_rejects_amount_currency_or_reference_mismatches(
+        double amount, string currency, string transferReference)
+    {
+        await using var db = await TestDb.CreateAsync();
+        var fixture = await SeedAsync(db);
+        await using var proposerDb = db.NewContext(fixture.CompanyId, fixture.ProposerId);
+        var controller = Controller(proposerDb, fixture.CompanyId, fixture.ProposerId);
+        var result = await controller.Propose(new ProposeExternalCashbookTransferPairRequest(
+            fixture.OutgoingId, fixture.IncomingId, transferReference,
+            (decimal)amount, currency, "TRANSFER-EVIDENCE-MISMATCH", fixture.ApproverId), default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        await using var verify = db.NewContext(fixture.CompanyId);
+        Assert.Empty(await verify.ExternalCashbookTransferPairs.ToListAsync());
+        Assert.Empty(await verify.WorkflowRequests.Where(x =>
+            x.RequestType == "ExternalCashbookTransferPair").ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task A_source_uploader_cannot_be_nominated_as_the_independent_transfer_approver()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var fixture = await SeedAsync(db);
+        await using var proposerDb = db.NewContext(fixture.CompanyId, fixture.ProposerId);
+        var result = await Controller(proposerDb, fixture.CompanyId, fixture.ProposerId).Propose(
+            new ProposeExternalCashbookTransferPairRequest(fixture.OutgoingId, fixture.IncomingId,
+                fixture.TransferReference, 25m, "USD", "TRANSFER-EVIDENCE-SOURCE-APPROVER",
+                fixture.UploaderAId), default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        await using var verify = db.NewContext(fixture.CompanyId);
+        Assert.Empty(await verify.ExternalCashbookTransferPairs.ToListAsync());
+    }
+
     private static ExternalCashbookTransferPairController Controller(
         ApexErpDbContext db, Guid companyId, Guid userId)
     {
