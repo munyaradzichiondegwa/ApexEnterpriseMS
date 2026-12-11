@@ -21,9 +21,9 @@ The PostgreSQL URI normalisation fix is therefore deployed and the service is se
 
 Read-only catalog queries against the production Neon branch reported:
 
-- 60 EF Core migration source files in the repository, containing **61 distinct migration IDs** (one source file defines two migration classes).
+- 61 EF Core migration source files in the repository, containing **62 distinct migration IDs** (one source file defines two migration classes).
 - 10 rows in `__EFMigrationsHistory`.
-- **51 of the 61 migration IDs** are not recorded in the production migration history.
+- **52 of the 62 migration IDs** are not recorded in the production migration history.
 - 132 public tables, including `__EFMigrationsHistory`; 1,857 columns; 1,310 constraints; and 240 indexes.
 - 0 public tables with RLS enabled; 0 with FORCE ROW LEVEL SECURITY; 0 public RLS policies.
 - 6 non-internal public triggers, 5 public routines, and 0 public views.
@@ -32,7 +32,7 @@ Read-only catalog queries against the production Neon branch reported:
 - 4 Customer Organisations.
 - 4 Companies with non-null TenantId; 0 Companies without TenantId.
 
-The 51 missing migration-history entries must not be interpreted as 51 unapplied migrations. A targeted comparison confirms mixed drift: some changes from unrecorded migrations are already present, while other expected objects are absent.
+The 52 missing migration-history entries must not be interpreted as 52 unapplied migrations. A targeted comparison confirms mixed drift: some changes from unrecorded migrations are already present, while other expected objects are absent.
 
 ### Confirmed mixed-drift examples
 
@@ -279,7 +279,7 @@ Do not:
 ## Immediate next technical work
 
 - Obtain a complete schema-only snapshot and preserve it as an immutable review artifact.
-- Build an automated migration-operation inventory from all 60 migration source files.
+- Build an automated migration-operation inventory from all 61 migration source files.
 - Map every operation to live catalog state, including same-timestamp migrations with distinct IDs.
 - Investigate why several later effects are present while their migration IDs are absent.
 - Resolve missing objects and any data-dependent blockers on an isolated branch before generating production SQL.
@@ -502,7 +502,7 @@ The clone test completed with zero remaining PO or CompanySettings fixtures. Pro
 
 ### Migration inventory source-count clarification
 
-The checked-in inventory contains 60 distinct migration source paths and 61 migration IDs because `20261128320000_AddZimbabweTaxpayerTin.cs` intentionally contains two attributed migration classes: the taxpayer-TIN column migration and the DSWT filing workflow migration. The four additional `.Designer.cs` files are generated metadata for four existing migrations, not four additional Up/Down migration sources. The earlier statement of 60 repository migration source files is therefore correct; the inventory's 61 migration IDs are also correct. The duplicate path entry is intentional and must not be treated as a missing DSWT migration.
+The checked-in inventory now contains 61 distinct migration source paths and 62 migration IDs. `20261128320000_AddZimbabweTaxpayerTin.cs` intentionally contains two attributed migration classes: the taxpayer-TIN column migration and the DSWT filing workflow migration. The four additional `.Designer.cs` files are generated metadata for existing migrations, not additional Up/Down migration sources. The new `20261211120000_EnforceIpsas24TaxReferentialIntegrity` source adds the 62nd migration ID. The duplicate path entry is intentional and must not be treated as a missing DSWT migration.
 
 
 ### Migration rollback defects corrected and rehearsed
@@ -668,3 +668,18 @@ Complete the full external-cashbook lifecycle in the next consolidated work cycl
 
 Tax-allocation referential integrity remains a separate unresolved item: inspect real AR/AP and journal candidate keys before adding any FK or trigger. Do not invent polymorphic FKs or delete semantics.
 No production identities, credentials, source records or database state were used or changed. This is a source/test-coverage review, not a claim that the external cashbook adapter is certified or complete.
+
+
+## Live production recheck — 2026-12-11
+
+A second read-only check was run against the Neon default branch after the current PR head was prepared. It confirms the 10-row migration history and 132-table public schema recorded in the immutable 10 December snapshot; no production writes were made.
+
+- Actual production engine: PostgreSQL 18.7. The current GitHub clean-install workflow uses PostgreSQL 16, so a PostgreSQL 18.7 clone rehearsal remains a separate release gate.
+- The four legacy companies remain fully assigned: NevTech Technology, RMZ, Smith Holdings and Starnet each have one distinct non-null TenantId. This matches the platform-owner-approved one-company/one-tenant backfill restored in PR #62; the migration must not infer tenants from ParentCompanyId.
+- Production still has 10 recorded migration IDs, 132 public tables, zero RLS-enabled/forced tables and zero public RLS policies.
+- The live `apex_app` role remains non-superuser, NOBYPASSRLS and non-owner, but the existing grants still include table CRUD on all 132 public tables, including the four EF migration-history privileges. This is not the final runtime privilege posture.
+- The current branch hardening now explicitly revokes all runtime privileges on `__EFMigrationsHistory`, asserts that no SELECT/INSERT/UPDATE/DELETE privilege remains, and makes API RLS startup validation fail if the runtime role can access migration history. This correction must pass a fresh exact-head CI run and a PostgreSQL 18.7 RLS rehearsal before production provisioning.
+- Render's existing `ApexEnterpriseMS` service is currently live; recent `/health/ready` requests returned HTTP 200. This verifies the current deployed commit only, not the code in this PR.
+- The production branch remains unprotected in Neon. No branch-protection change, production DDL/DML, migration-history repair, role provisioning, RLS activation, credential change, merge or deployment was performed during this recheck.
+
+**Release decision:** do not deploy PR #63 yet. Migration/schema parity, the exact-head PostgreSQL 18.7 rehearsal, live managed-Neon backup/isolated-restore evidence, runtime-role privilege correction and independent production acceptance remain release gates.
