@@ -108,7 +108,12 @@ SELECT json_build_object(
     'ownedRlsTables', (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relrowsecurity AND c.relowner=r.oid),
     'historyRead', has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'SELECT'),
     'historyInsert', has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'INSERT'),
+    'historyUpdate', has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'UPDATE'),
+    'historyDelete', has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'DELETE'),
     'keyRead', has_table_privilege('apex_app', 'public."ApexRlsContextSigningKeys"', 'SELECT'),
+    'keyInsert', has_table_privilege('apex_app', 'public."ApexRlsContextSigningKeys"', 'INSERT'),
+    'keyUpdate', has_table_privilege('apex_app', 'public."ApexRlsContextSigningKeys"', 'UPDATE'),
+    'keyDelete', has_table_privilege('apex_app', 'public."ApexRlsContextSigningKeys"', 'DELETE'),
     'spatialRead', CASE WHEN to_regclass('public.spatial_ref_sys') IS NULL THEN false ELSE has_table_privilege('apex_app', 'public.spatial_ref_sys', 'SELECT') END,
     'spatialWrite', CASE WHEN to_regclass('public.spatial_ref_sys') IS NULL THEN false ELSE (
       has_table_privilege('apex_app', 'public.spatial_ref_sys', 'INSERT') OR
