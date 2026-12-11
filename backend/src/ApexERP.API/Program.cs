@@ -497,3 +497,6 @@ app.MapGet(
     }));
 
 app.Run();
+
+// Exposes the minimal-host entry point to WebApplicationFactory integration tests.
+public partial class Program { }
