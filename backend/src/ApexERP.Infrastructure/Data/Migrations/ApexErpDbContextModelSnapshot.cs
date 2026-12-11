@@ -435,6 +435,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                             t.HasCheckConstraint("CK_InvoiceTaxComponents_Amounts", "\"TaxableBase\" >= 0 AND \"Rate\" >= 0 AND \"Amount\" > 0");
                             t.HasCheckConstraint("CK_InvoiceTaxComponents_Kind", "\"InvoiceKind\" IN ('AR','AP')");
                             t.HasCheckConstraint("CK_InvoiceTaxComponents_TaxCode", "((\"TaxType\" = 0 AND \"TaxCodeId\" IS NOT NULL) OR (\"TaxType\" = 1 AND \"TaxCodeId\" IS NULL))");
+                            t.HasCheckConstraint("CK_InvoiceTaxComponents_LineKind", "((\"TaxType\" = 0 AND \"InvoiceLineId\" IS NOT NULL) OR (\"TaxType\" = 1 AND \"InvoiceLineId\" IS NULL))");
                         });
                 });
 
@@ -468,7 +469,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         {
                             t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Version", "\"VersionNumber\" > 0");
                             t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Period", "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" > \"EffectiveFrom\"");
-                            t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Separate", "\"Treatment\" <> 2 OR \"BudgetGlAccountId\" IS NOT NULL");
+                            t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Separate", "\"Treatment\" <> 2 OR (\"BudgetGlAccountId\" IS NOT NULL AND \"FundCentreId\" IS NOT NULL)");
                             t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_TaxCode", "((\"TaxType\" = 0 AND \"TaxCodeId\" IS NOT NULL) OR (\"TaxType\" = 1 AND \"TaxCodeId\" IS NULL))");
                         });
                 });
