@@ -164,6 +164,58 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
             (await verify.ExternalCashbookImportedTransactions.SingleAsync(x => x.Id == fixture.IncomingId)).Status);
     }
 
+
+    [PostgresFact]
+    public async Task Only_the_assigned_approver_can_decide_a_pending_transfer_pair()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var fixture = await SeedAsync(db);
+        IActionResult proposal;
+        await using (var proposerDb = db.NewContext(fixture.CompanyId, fixture.ProposerId))
+        {
+            proposal = await Controller(proposerDb, fixture.CompanyId, fixture.ProposerId).Propose(
+                new ProposeExternalCashbookTransferPairRequest(fixture.OutgoingId, fixture.IncomingId,
+                    fixture.TransferReference, 25m, "USD", "TRANSFER-EVIDENCE-WRONG-DECIDER",
+                    fixture.ApproverId), default);
+        }
+        var pair = Assert.IsType<ExternalCashbookTransferPair>(Assert.IsType<OkObjectResult>(proposal).Value);
+        await using (var wrongApproverDb = db.NewContext(fixture.CompanyId, fixture.ProposerId))
+        {
+            var result = await Controller(wrongApproverDb, fixture.CompanyId, fixture.ProposerId).Decide(
+                pair.Id, new DecideExternalCashbookTransferPairRequest(true,
+                    "Attempted decision by the proposer."), default);
+            Assert.IsType<BadRequestObjectResult>(result);
+        }
+        await using var verify = db.NewContext(fixture.CompanyId);
+        Assert.Equal(ExternalCashbookTransferPairStatus.PendingApproval,
+            (await verify.ExternalCashbookTransferPairs.SingleAsync(x => x.Id == pair.Id)).Status);
+        Assert.Empty(await verify.WorkflowApprovals.Where(x => x.WorkflowRequestId == pair.WorkflowRequestId).ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Concurrent_proposals_cannot_reserve_the_same_cashbook_source_rows_twice()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var fixture = await SeedAsync(db);
+        async Task<IActionResult> ProposeAsync(Guid actorId, string evidence)
+        {
+            await using var context = db.NewContext(fixture.CompanyId, actorId);
+            return await Controller(context, fixture.CompanyId, actorId).Propose(
+                new ProposeExternalCashbookTransferPairRequest(fixture.OutgoingId, fixture.IncomingId,
+                    fixture.TransferReference, 25m, "USD", evidence, fixture.ApproverId), default);
+        }
+
+        var results = await Task.WhenAll(
+            ProposeAsync(fixture.ProposerId, "TRANSFER-EVIDENCE-CONCURRENT-A"),
+            ProposeAsync(fixture.SecondProposerId, "TRANSFER-EVIDENCE-CONCURRENT-B"));
+        Assert.Single(results.OfType<OkObjectResult>());
+        Assert.Single(results.Where(x => x is BadRequestObjectResult || x is ConflictObjectResult));
+        await using var verify = db.NewContext(fixture.CompanyId);
+        Assert.Single(await verify.ExternalCashbookTransferPairs.ToListAsync());
+        Assert.Single(await verify.WorkflowRequests.Where(x =>
+            x.RequestType == "ExternalCashbookTransferPair").ToListAsync());
+    }
+
     private static ExternalCashbookTransferPairController Controller(
         ApexErpDbContext db, Guid companyId, Guid userId)
     {
@@ -191,6 +243,7 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
         var reviewerAId = Guid.NewGuid();
         var reviewerBId = Guid.NewGuid();
         var proposerId = Guid.NewGuid();
+        var secondProposerId = Guid.NewGuid();
         var approverId = Guid.NewGuid();
         var outgoingId = Guid.NewGuid();
         var incomingId = Guid.NewGuid();
@@ -219,6 +272,7 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
             TestUser(reviewerAId, companyId, roleId, "review-a"),
             TestUser(reviewerBId, companyId, roleId, "review-b"),
             TestUser(proposerId, companyId, roleId, "proposer"),
+            TestUser(secondProposerId, companyId, roleId, "proposer-b"),
             TestUser(approverId, companyId, roleId, "approver"));
         var bytesA = Encoding.UTF8.GetBytes("source-account-a");
         var bytesB = Encoding.UTF8.GetBytes("source-account-b");
@@ -238,7 +292,7 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
             CashbookRow(companyId, incomingId, batchBId, "IN-API-1", transferReference, "CASH-B", 0m, 25m));
         await seed.SaveChangesAsync();
 
-        return new Fixture(companyId, uploaderAId, proposerId, approverId,
+        return new Fixture(companyId, uploaderAId, proposerId, secondProposerId, approverId,
             outgoingId, incomingId, transferReference);
     }
 
@@ -308,6 +362,6 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
     }
 
     private sealed record Fixture(
-        Guid CompanyId, Guid UploaderAId, Guid ProposerId, Guid ApproverId,
+        Guid CompanyId, Guid UploaderAId, Guid ProposerId, Guid SecondProposerId, Guid ApproverId,
         Guid OutgoingId, Guid IncomingId, string TransferReference);
 }
