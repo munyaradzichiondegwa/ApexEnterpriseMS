@@ -27,7 +27,8 @@ CREATE FUNCTION pg_temp.assert_column(
     p_data_type text,
     p_nullable text,
     p_default_contains text DEFAULT NULL,
-    p_max_length integer DEFAULT NULL
+    p_max_length integer DEFAULT NULL,
+    p_expect_no_default boolean DEFAULT false
 ) RETURNS void
 LANGUAGE plpgsql
 AS $function$
@@ -58,6 +59,10 @@ BEGIN
         RAISE EXCEPTION 'Migration reconciliation: %.% has length %, expected %.',
             p_table, p_column, actual.character_maximum_length, p_max_length;
     END IF;
+    IF p_expect_no_default AND actual.column_default IS NOT NULL THEN
+        RAISE EXCEPTION 'Migration reconciliation: %.% unexpectedly has default %.',
+            p_table, p_column, actual.column_default;
+    END IF;
 END
 $function$;
 
@@ -77,6 +82,7 @@ BEGIN
       AND confrelid = p_referenced_table
       AND contype = 'f'
       AND confdeltype = 'r'
+      AND NOT condeferrable
       AND convalidated;
     IF matches <> 1 THEN
         RAISE EXCEPTION 'Migration reconciliation: FK % is absent or has an unexpected definition.', p_name;
@@ -100,6 +106,8 @@ BEGIN
       AND i.indrelid = p_table
       AND i.indisvalid
       AND i.indisready
+      AND i.indnkeyatts = 1
+      AND i.indnatts = 1
       AND position(quote_ident(p_column) IN pg_get_indexdef(i.indexrelid)) > 0;
     IF matches <> 1 THEN
         RAISE EXCEPTION 'Migration reconciliation: index % on %.% is absent or invalid.',
@@ -174,19 +182,19 @@ BEGIN
 
     PERFORM pg_temp.assert_column('Departments', 'IsActive', 'boolean', 'NO', 'true');
     PERFORM pg_temp.assert_column('PayrollRuns', 'Currency', 'text', 'NO', 'USD');
-    PERFORM pg_temp.assert_column('TaxCodes', 'EffectiveTo', 'timestamp with time zone', 'YES');
+    PERFORM pg_temp.assert_column('TaxCodes', 'EffectiveTo', 'timestamp with time zone', 'YES', NULL, NULL, true);
     PERFORM pg_temp.assert_column('Vendors', 'IsBlacklisted', 'boolean', 'NO', 'false');
-    PERFORM pg_temp.assert_column('Vendors', 'BlacklistedReason', 'text', 'YES');
-    PERFORM pg_temp.assert_column('Vendors', 'TaxClearanceValidTo', 'timestamp with time zone', 'YES');
-    PERFORM pg_temp.assert_column('Vendors', 'RegistrationValidTo', 'timestamp with time zone', 'YES');
+    PERFORM pg_temp.assert_column('Vendors', 'BlacklistedReason', 'text', 'YES', NULL, NULL, true);
+    PERFORM pg_temp.assert_column('Vendors', 'TaxClearanceValidTo', 'timestamp with time zone', 'YES', NULL, NULL, true);
+    PERFORM pg_temp.assert_column('Vendors', 'RegistrationValidTo', 'timestamp with time zone', 'YES', NULL, NULL, true);
 
-    PERFORM pg_temp.assert_column('ArInvoices', 'FundCentreId', 'uuid', 'YES');
-    PERFORM pg_temp.assert_column('ArInvoices', 'VatOutputAccountId', 'uuid', 'YES');
-    PERFORM pg_temp.assert_column('ApInvoices', 'FundCentreId', 'uuid', 'YES');
-    PERFORM pg_temp.assert_column('ApInvoices', 'VatInputAccountId', 'uuid', 'YES');
-    PERFORM pg_temp.assert_column('ApInvoices', 'WhtPayableAccountId', 'uuid', 'YES');
-    PERFORM pg_temp.assert_column('ArInvoiceLines', 'CostCentreId', 'uuid', 'YES');
-    PERFORM pg_temp.assert_column('ApInvoiceLines', 'CostCentreId', 'uuid', 'YES');
+    PERFORM pg_temp.assert_column('ArInvoices', 'FundCentreId', 'uuid', 'YES', NULL, NULL, true);
+    PERFORM pg_temp.assert_column('ArInvoices', 'VatOutputAccountId', 'uuid', 'YES', NULL, NULL, true);
+    PERFORM pg_temp.assert_column('ApInvoices', 'FundCentreId', 'uuid', 'YES', NULL, NULL, true);
+    PERFORM pg_temp.assert_column('ApInvoices', 'VatInputAccountId', 'uuid', 'YES', NULL, NULL, true);
+    PERFORM pg_temp.assert_column('ApInvoices', 'WhtPayableAccountId', 'uuid', 'YES', NULL, NULL, true);
+    PERFORM pg_temp.assert_column('ArInvoiceLines', 'CostCentreId', 'uuid', 'YES', NULL, NULL, true);
+    PERFORM pg_temp.assert_column('ApInvoiceLines', 'CostCentreId', 'uuid', 'YES', NULL, NULL, true);
 
     PERFORM pg_temp.assert_fk(
         'FK_ArInvoices_FundCentres_FundCentreId',
@@ -204,7 +212,7 @@ BEGIN
     PERFORM pg_temp.assert_index(
         'IX_ApInvoiceLines_CostCentreId', 'public."ApInvoiceLines"'::regclass, 'CostCentreId');
 
-    PERFORM pg_temp.assert_column('PurchaseOrders', 'Currency', 'character varying', 'YES', NULL, 3);
+    PERFORM pg_temp.assert_column('PurchaseOrders', 'Currency', 'character varying', 'YES', NULL, 3, true);
     IF NOT EXISTS (
         SELECT 1 FROM pg_trigger
         WHERE tgrelid = 'public."PurchaseOrders"'::regclass
