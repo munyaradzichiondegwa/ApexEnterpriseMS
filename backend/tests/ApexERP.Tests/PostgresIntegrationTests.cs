@@ -1256,6 +1256,30 @@ namespace ApexERP.Tests
                 Assert.Equal("23514", error.SqlState);
             }
 
+            // Database triggers enforce the same immutability boundary as EF Core; direct
+            // SQL cannot rewrite approved tax versions or posted tax/settlement evidence.
+            await AssertTaxIntegrityRejectedAsync($"""
+                UPDATE public."TaxAccountMappings"
+                SET "GlAccountId" = '{accounts["vatIn"].Id}'
+                WHERE "Id" = '{arMappingId}';
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                DELETE FROM public."PublicSectorTaxBudgetPolicies"
+                WHERE "Id" = '{policyId}';
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                UPDATE public."InvoiceTaxComponents"
+                SET "Amount" = 16
+                WHERE "Id" = '{arVat1}';
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                DELETE FROM public."SettlementComponentAllocations"
+                WHERE "Id" = '{arSettlementComponentId}';
+                """);
+
             await AssertTaxIntegrityRejectedAsync($"""
                 INSERT INTO public."TaxAccountMappings"
                     ("Id", "CompanyId", "TaxType", "Purpose", "TaxCodeId", "GlAccountId",
