@@ -741,3 +741,45 @@ Engineering progress is substantial, but this PR is not yet production-deployabl
 The latest read-only production observation remains PostgreSQL 18.7, 10 migration-history rows, 132 public tables, zero RLS-enabled tables and zero public RLS policies. apex_app still has migration-history table privileges on production; the revocation demonstrated above was on the rehearsal branch only.
 
 No production DDL/DML, migration-history insertion, RLS activation, role/grant change, credential change, merge or deployment was performed during this cycle. The production branch remains untouched.
+
+## Production recovery and deployment-path inspection — 11 December 2026
+
+### Neon production backup configuration
+
+Read-only inspection of the actual Neon production branch and project settings found:
+
+- Production branch ID: br-broad-butterfly-adcwvczy; it is the primary/default branch and is not protected.
+- PostgreSQL 18.7; PITR history retention is 21,600 seconds (six hours).
+- No automatic snapshot schedule is configured.
+- The only listed manual snapshot is “ApexERP pre-release audit checkpoint 2026-12-09”, created 9 December 2026. It is not a current pre-deployment backup.
+- The project is at its ten-branch limit. The previous attempt to create another rehearsal branch was refused by Neon; no existing branch was deleted to make room.
+
+Therefore the repository's CI backup/PITR drill and the PostgreSQL 18.7 rehearsal do not satisfy the live-production recovery gate. No current-production snapshot/restore with measured RPO/RTO has been completed. A pre-deployment snapshot and a sustainable automatic snapshot/retention policy must be agreed before production DDL or deployment. The existing six-hour PITR window must not be described as a measured RPO or RTO.
+
+### Render production deployment path
+
+The existing Render service ApexEnterpriseMS was inspected in My Workspace:
+
+- It deploys from the GitHub repository's main branch.
+- Auto-deploy is enabled on each commit.
+- The currently live deployment is commit 95baeb3ab38a36ed29d082262145b66d66520246 (PR #62).
+- The service uses the backend Dockerfile and /health/ready health check.
+- It is a single-instance free-plan web service; maintenance mode is off.
+
+Consequently, merging PR #63 into main will automatically initiate a Render deployment. Do not merge until the migration and recovery gates pass. Do not issue a manual Render deploy after a merge; the configured auto-deploy is the release trigger. Post-deployment health and tenant-isolation verification must follow the deployment.
+
+### Current-production versus stale rehearsal catalog comparison
+
+A read-only catalog comparison was also run between production and the older runtime-schema rehearsal branch br-steep-base-ad1z676k. Both had 132 public tables, but the rehearsal branch was stale:
+
+- Production had 1,857 columns versus 1,844 on the rehearsal branch.
+- Production had 1,310 constraints versus 1,303.
+- Production had 240 indexes versus 237.
+- Production had six non-internal triggers versus five.
+- Production migration history had ten rows versus nine on the rehearsal branch.
+
+The production-only schema objects included CostCentreId on AP and AR invoice lines; FundCentreId on AR invoices; Departments.IsActive; GlAccounts.IsMonetary; PayrollRuns.Currency; PurchaseOrders.Currency; TaxCodes.EffectiveTo; vendor eligibility fields; JournalLines.TaxCodeId; the related cost-centre/fund-centre FKs and indexes; and the purchase-order currency immutability trigger. The missing history row on that rehearsal branch was 20261127190000_AddMonetaryAccountClassification, while production records that migration.
+
+This comparison is not a defect report against current production: it proves that br-steep-base-ad1z676k is not an exact current-production clone and must not be used as the final release rehearsal baseline. It also confirms that equal table counts do not establish schema parity. The full production snapshot remains the authority for the next operation-by-operation reconciliation.
+
+No production backup schedule, PITR retention, branch protection, Render configuration, service deployment, database schema, data, role, grant or credential was changed during this inspection.
