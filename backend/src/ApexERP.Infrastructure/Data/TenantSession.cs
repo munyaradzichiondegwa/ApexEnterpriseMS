@@ -208,7 +208,7 @@ namespace ApexERP.Infrastructure.Data
                               c.relname IN (
                                   'Companies', 'CustomerOrganisations', 'Users', '__EFMigrationsHistory',
                                   'ApexRlsContextSigningKeys',
-                                  'DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans',
+                                  'DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans', 'spatial_ref_sys',
                                   'ApInvoiceLines', 'ApPaymentAllocations', 'ApPaymentRunItems',
                                   'ApprovalChainTiers', 'ArInvoiceLines', 'ArReceiptAllocations',
                                   'AssetVerificationScans', 'BomLines', 'GoodsReceiptLines',
@@ -250,7 +250,7 @@ namespace ApexERP.Infrastructure.Data
                                         WHERE p.schemaname = current_schema()
                                           AND p.tablename = e.relname
                                     )
-                                    WHEN e.relname IN ('DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans') THEN NOT EXISTS (
+                                    WHEN e.relname IN ('DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans', 'spatial_ref_sys') THEN NOT EXISTS (
                                         SELECT 1 FROM pg_policies p
                                         WHERE p.schemaname = current_schema()
                                           AND p.tablename = e.relname
