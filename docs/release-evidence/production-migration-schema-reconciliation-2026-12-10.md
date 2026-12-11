@@ -786,7 +786,7 @@ No production backup schedule, PITR retention, branch protection, Render configu
 
 ## Full migration-source object-presence pass — 11 December 2026
 
-A source-level presence pass was completed across all 62 migration IDs in the 61 migration source files, comparing the standard EF Core Up operations and identifiable raw-SQL objects against the production catalog snapshot. The live catalog was rechecked and retained the snapshot totals: 132 tables, 1,857 columns, 1,310 constraints and 240 indexes. Production migration history remains ten rows; 52 migration IDs are unrecorded.
+A source-level presence pass was completed across all 63 migration IDs in the 62 migration source files, comparing the standard EF Core Up operations and identifiable raw-SQL objects against the production catalog snapshot. The live catalog was rechecked and retained the snapshot totals: 132 tables, 1,857 columns, 1,310 constraints and 240 indexes. Production migration history remains ten rows; 53 migration IDs are unrecorded.
 
 ### Nine unrecorded migrations whose principal schema effects are already present
 
@@ -806,7 +806,7 @@ These must be classified as effect-present/history-unrecorded, not replayed or i
 
 These definitions were checked against live PostgreSQL catalog metadata, including FK delete actions, index definitions and the purchase-order trigger/function definition. The source provenance of effects applied without migration-history records is still unknown; do not repair history by inference.
 
-### Forty-three unrecorded migrations with one or more material effects absent
+### Forty-four unrecorded migrations with one or more material effects absent
 
 The following IDs have missing schema effects in production. Some are dependent migrations whose prerequisite tables or columns are also absent; they must be rehearsed and applied in dependency order, not individually or by blindly replaying the entire chain:
 
@@ -853,6 +853,7 @@ The following IDs have missing schema effects in production. Some are dependent 
 - 20261202210000_AddCommitmentLedgerEntries
 - 20261210110000_ProtectIfrs18ExpenseDisclosureSnapshots
 - 20261211120000_EnforceIpsas24TaxReferentialIntegrity
+- 20261211160000_EnablePostgisExtension
 
 The absence classifications include the commitment-realisation prerequisite, workflow company scope, the public-sector budget/actual/reconciliation chain, expected cash-source and attestation tables, tax allocation tables, bank statement and external-cashbook imports, provider authentication, transfer pairs, DSWT/ECOT workflows, goods-receipt acceptance, cashbook reversal linkage, commitment ledger and IFRS 18 snapshot guard. In particular, the tax referential-integrity migration cannot be applied to production before its four tax-allocation tables exist.
 
@@ -871,4 +872,11 @@ The tenant-administrator invitation FK initially appeared absent when compared u
 
 ### What this pass does and does not establish
 
-This closes the object-presence classification across the 62 migration IDs: ten IDs are recorded, nine unrecorded IDs have their principal schema effects present, and 43 unrecorded IDs have one or more material effects absent. It does **not** close full semantic parity. The remaining engineering pass must compare every present object's complete definition and every raw SQL/data transformation and Down path, reconcile migration dependencies, and rehearse the final ordered package on a fresh current-production clone. No migration-history row may be inserted merely because an effect is present.
+This closes the object-presence classification across the 63 migration IDs: ten IDs are recorded, nine unrecorded IDs have their principal schema effects present, and 44 unrecorded IDs have one or more material effects absent. It does **not** close full semantic parity. The remaining engineering pass must compare every present object's complete definition and every raw SQL/data transformation and Down path, reconcile migration dependencies, and rehearse the final ordered package on a fresh current-production clone. No migration-history row may be inserted merely because an effect is present.
+### PostGIS prerequisite added to the release migration chain
+
+The production deployment gate requires PostGIS. A live production catalog query showed that the extension files are available (postgis default version 3.6.4) but the extension is not installed, and no production columns currently use geometry/geography types. Migration `20261211160000_EnablePostgisExtension` has therefore been added to PR #63. Its Up path checks that the extension is available and installs it in `public`; its Down path drops the extension without `CASCADE`, so it cannot silently remove dependent spatial objects. The migration job now uses a PostGIS-capable PostgreSQL 16 image and removes image-initialized extensions from the disposable test database before running the migration lifecycle. The complete rollback/reapply check now expects 63 migrations.
+
+The isolated recovery workflow has also been corrected on this branch: it uses PostgreSQL 18 client tools, a PostgreSQL 18/PostGIS 3.6.4 restore target matching Neon, authenticated source-catalog metadata, exact source/restore table, migration, RLS and extension comparisons, and measured RPO/RTO. It no longer treats PostGIS installed by the restore image as proof that the source had PostGIS, nor does it require a nonzero policy count merely to test backup fidelity. The production acceptance gate remains stricter and will reject current production evidence until PostGIS is installed and tenant RLS policies are enabled.
+
+The daily GitHub backup workflow is present on main, but no scheduled run or successful backup/restore artifact was found for the current main commit. Its corrected version is in PR #63; actual production backup/restore evidence must be generated and reviewed before deployment. Neon itself still has no automatic snapshot schedule and retains six hours of PITR history.
