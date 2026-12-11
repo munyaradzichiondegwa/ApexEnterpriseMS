@@ -169,14 +169,14 @@ history_after_payroll_rejection="$(psql --no-psqlrc --tuples-only --no-align --h
 
 # A cross-company posting-account reference must also stop reconciliation.
 psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" \
-  --command 'UPDATE public."GlAccounts" SET "CompanyId" = ''00000000-0000-0000-0000-000000000002'''
+  --command "UPDATE public.\"GlAccounts\" SET \"CompanyId\" = '00000000-0000-0000-0000-000000000002'"
 if bash "$ROOT/scripts/reconcile-production-migration-history.sh" > /tmp/apexerp-reconcile-company.log 2>&1; then
   echo "FAIL: reconciliation accepted a cross-company invoice account reference" >&2
   exit 1
 fi
 grep -q 'Invoice company-scope preflight found' /tmp/apexerp-reconcile-company.log
 psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" \
-  --command 'UPDATE public."GlAccounts" SET "CompanyId" = ''00000000-0000-0000-0000-000000000001'''
+  --command "UPDATE public.\"GlAccounts\" SET \"CompanyId\" = '00000000-0000-0000-0000-000000000001'"
 history_after_company_rejection="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
 [[ "$history_after_company_rejection" == "10" ]] || { echo "FAIL: company-scope rejection changed migration history" >&2; exit 1; }
 
