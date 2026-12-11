@@ -390,8 +390,8 @@ public sealed class Ifrs18PresentationIntegrationTests
             x.Nature == Ifrs18ExpenseNatureCategories.EmployeeBenefits)).Amount);
         Assert.Equal(34m, Assert.Single(report.NatureDisclosures.Where(x =>
             x.Nature == Ifrs18ExpenseNatureCategories.InventoryWriteDown)).Amount);
-        Assert.Equal(36m, Assert.Single(report.PresentationLines.Where(x => x.Line == "Administrative expenses")).Amount);
-        Assert.Equal(34m, Assert.Single(report.PresentationLines.Where(x => x.Line == "Cost of sales")).Amount);
+        Assert.Equal(36m, Assert.Single(report.PresentationLines, x => x.Line == "Administrative expenses").Amount);
+        Assert.Equal(34m, Assert.Single(report.PresentationLines, x => x.Line == "Cost of sales").Amount);
         Assert.Equal(36m, Assert.Single(report.NatureFunctionReconciliation.Where(x =>
             x.Nature == Ifrs18ExpenseNatureCategories.EmployeeBenefits &&
             x.PresentationLine == "Administrative expenses")).Amount);
