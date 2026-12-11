@@ -68,6 +68,7 @@ dotnet ef database update \
   --project "$ROOT/backend/src/ApexERP.Infrastructure" \
   --startup-project "$ROOT/backend/src/ApexERP.API" \
   --context ApexErpDbContext \
+  --configuration Release \
   --no-build
 
 scalar 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"' > "$actual_ids"
