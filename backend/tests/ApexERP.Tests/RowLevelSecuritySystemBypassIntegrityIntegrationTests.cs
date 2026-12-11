@@ -68,6 +68,7 @@ public sealed class RowLevelSecuritySystemBypassIntegrityIntegrationTests
 
         var rlsSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql");
         await db.ExecuteDatabaseAsync(rlsSql);
+        await db.SeedRlsContextSigningKeyAsync();
         var role = "apex_rls_system_" + Guid.NewGuid().ToString("N");
         await db.CreateReadOnlyRlsRoleAsync(role);
         await db.ExecuteDatabaseAsync($"GRANT INSERT ON TABLE \"WorkflowApprovals\" TO \"{role}\"");
@@ -81,12 +82,22 @@ public sealed class RowLevelSecuritySystemBypassIntegrityIntegrationTests
                 setRole.CommandText = $"SET ROLE \"{role}\"";
                 await setRole.ExecuteNonQueryAsync();
             }
-            await using (var setBypass = connection.CreateCommand())
+            // An ordinary runtime role can set a custom GUC, but that must not
+            // manufacture a valid cross-tenant system context.
+            await using (var forgedBypass = connection.CreateCommand())
             {
-                setBypass.CommandText = "SELECT set_config('app.rls_bypass', 'on', false)";
-                await setBypass.ExecuteNonQueryAsync();
+                forgedBypass.CommandText = "SELECT set_config('app.rls_bypass', 'on', false)";
+                await forgedBypass.ExecuteNonQueryAsync();
             }
 
+            await using (var count = connection.CreateCommand())
+            {
+                count.CommandText = "SELECT COUNT(*) FROM \"WorkflowApprovals\"";
+                Assert.Equal(0L, Convert.ToInt64(await count.ExecuteScalarAsync()));
+            }
+
+            // Only the server-side signing key can authorize a system-bypass context.
+            await TestDb.SetRlsContextAsync(connection, null, null, null, bypass: true);
             await using (var count = connection.CreateCommand())
             {
                 count.CommandText = "SELECT COUNT(*) FROM \"WorkflowApprovals\"";
