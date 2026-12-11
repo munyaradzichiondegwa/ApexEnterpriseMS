@@ -468,3 +468,18 @@ The `20261202210000_AddCommitmentLedgerEntries` migration was rehearsed after th
 - The test ended with an intentional rollback marker; post-test counts were zero commitments and zero ledger entries.
 
 Production currently has zero commitments, but it does not have `Commitments.RealisedAmount` or `CommitmentLedgerEntries`. The ledger migration cannot be applied independently of the prerequisite commitment-realisation migration. The zero-row aggregate observation supports further clone rehearsal, not automatic production history repair or immediate production application. Production remains unchanged with 10 migration-history rows and zero public RLS policies.
+
+
+### Additional isolated rehearsal: IPSAS 24 modified-cash recognition policy and ledger schema
+
+The `20261128260000_AddIpsas24ModifiedCashRecognition` migration was rehearsed after the budget-version, budget-version-line, commitment-realisation, and commitment-ledger foundations existed on the clone.
+
+Created and catalog-verified:
+
+- `ModifiedCashRecognitionPolicies`: effective/reporting period checks, non-negative recognition window, positive version, restrictive budget-version FK, unique company/version identity, and supporting index.
+- `ModifiedCashRecognitionMappings`: restrictive policy and budget-version-line FKs, unique company/policy/source-event-kind mapping, and supporting indexes.
+- `ModifiedCashRecognitionLedgerEvents`: positive amount check, restrictive policy/commitment/self-reversal FKs, unique source-event identity, one-reversal filtered unique index, and commitment/status/date plus FK indexes.
+
+Rollback-only tests accepted a valid policy, rejected a negative post-period recognition window, and rejected a duplicate policy version. All temporary policy and budget-version fixtures were rolled back. The migration defines no lifecycle trigger in this file, so application workflow, certification, and append-only behaviour must be verified in the service/domain layer or by later migrations; the table DDL test does not imply those controls exist.
+
+Production recheck: all three modified-cash tables and the commitment ledger table remain absent; the production Commitments table has zero rows and lacks the prerequisite `RealisedAmount` column. Production migration history remains 10 rows and public RLS policies remain zero. No production changes were made.
