@@ -1,6 +1,7 @@
 -- ApexERP PostgreSQL row-level security (APEXERP spec 10.3). OPT-IN.
 -- Apply the tenant identity migration and complete the approved legacy tenant backfill before enabling this policy.
--- The API must stamp app.tenant_id and app.company_id for an authenticated tenant request.
+-- The API stamps tenant/company/user context and an HMAC signature on each connection.
+-- Raw custom-GUC values are not trusted: every policy validates the signature before using them.
 -- System access is available only inside an explicit SystemAccessScope or CrossTenantScope.
 -- The API database role must not be a superuser and must not have BYPASSRLS.
 --
@@ -13,17 +14,77 @@
 
 BEGIN;
 
-CREATE OR REPLACE FUNCTION apex_rls_allowed(row_company uuid) RETURNS boolean
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- The signing key is readable only by the database owner and the SECURITY DEFINER
+-- validation function. The runtime role must never receive SELECT on this table.
+CREATE TABLE IF NOT EXISTS public."ApexRlsContextSigningKeys" (
+    "KeyId" text PRIMARY KEY,
+    "Secret" bytea NOT NULL,
+    "IsActive" boolean NOT NULL DEFAULT false,
+    "CreatedAt" timestamp with time zone NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "UX_ApexRlsContextSigningKeys_Active"
+    ON public."ApexRlsContextSigningKeys" ("IsActive") WHERE "IsActive";
+REVOKE ALL ON TABLE public."ApexRlsContextSigningKeys" FROM PUBLIC;
+
+-- A runtime session can set custom GUCs, but cannot forge this HMAC. The signed
+-- payload binds tenant, company, user, bypass state and expiry as one indivisible context.
+CREATE OR REPLACE FUNCTION public.apex_rls_context_valid() RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public AS $$
+DECLARE
+    tenant_value text := COALESCE(current_setting('app.tenant_id', true), '');
+    company_value text := COALESCE(current_setting('app.company_id', true), '');
+    user_value text := COALESCE(current_setting('app.user_id', true), '');
+    bypass_value text := CASE WHEN COALESCE(current_setting('app.rls_bypass', true), 'off') = 'on' THEN 'on' ELSE 'off' END;
+    expires_value text := COALESCE(current_setting('app.context_expires_at', true), '');
+    supplied_signature text := COALESCE(current_setting('app.context_signature', true), '');
+    signing_key bytea;
+    payload text;
+BEGIN
+    IF supplied_signature = '' OR expires_value !~ '^[0-9]{1,12}$' THEN
+        RETURN false;
+    END IF;
+    IF expires_value::bigint <= floor(extract(epoch FROM statement_timestamp()))::bigint THEN
+        RETURN false;
+    END IF;
+    SELECT "Secret" INTO signing_key
+    FROM public."ApexRlsContextSigningKeys"
+    WHERE "IsActive"
+    ORDER BY "CreatedAt" DESC
+    LIMIT 1;
+    IF signing_key IS NULL THEN
+        RETURN false;
+    END IF;
+    payload := concat_ws('|', 'v1', tenant_value, company_value, user_value, bypass_value, expires_value);
+    RETURN lower(supplied_signature) =
+        encode(public.hmac(convert_to(payload, 'UTF8'), signing_key, 'sha256'), 'hex');
+EXCEPTION WHEN OTHERS THEN
+    RETURN false;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.apex_rls_bypass_allowed() RETURNS boolean
 LANGUAGE sql STABLE AS $$
-    SELECT coalesce(current_setting('app.rls_bypass', true), '') = 'on'
-        OR (
-            row_company IS NOT NULL
-            AND row_company = nullif(current_setting('app.company_id', true), '')::uuid
-            AND EXISTS (
-                SELECT 1
-                FROM "Companies" c
-                WHERE c."Id" = row_company
-                  AND c."TenantId" = nullif(current_setting('app.tenant_id', true), '')::uuid
+    SELECT public.apex_rls_context_valid()
+       AND COALESCE(current_setting('app.rls_bypass', true), 'off') = 'on'
+$$;
+
+CREATE OR REPLACE FUNCTION public.apex_rls_allowed(row_company uuid) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+    SELECT public.apex_rls_context_valid()
+        AND (
+            public.apex_rls_bypass_allowed()
+            OR (
+                row_company IS NOT NULL
+                AND row_company = nullif(current_setting('app.company_id', true), '')::uuid
+                AND EXISTS (
+                    SELECT 1
+                    FROM "Companies" c
+                    WHERE c."Id" = row_company
+                      AND c."TenantId" = nullif(current_setting('app.tenant_id', true), '')::uuid
+                )
             )
         )
 $$;
@@ -35,16 +96,18 @@ ALTER TABLE "Companies" FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS apex_tenant_isolation ON "Companies";
 CREATE POLICY apex_tenant_isolation ON "Companies"
     USING (
-        coalesce(current_setting('app.rls_bypass', true), '') = 'on'
+        public.apex_rls_bypass_allowed()
         OR (
-            "TenantId" IS NOT NULL
+            public.apex_rls_context_valid()
+            AND "TenantId" IS NOT NULL
             AND "TenantId" = nullif(current_setting('app.tenant_id', true), '')::uuid
         )
     )
     WITH CHECK (
-        coalesce(current_setting('app.rls_bypass', true), '') = 'on'
+        public.apex_rls_bypass_allowed()
         OR (
-            "TenantId" IS NOT NULL
+            public.apex_rls_context_valid()
+            AND "TenantId" IS NOT NULL
             AND "TenantId" = nullif(current_setting('app.tenant_id', true), '')::uuid
         )
     );
@@ -54,12 +117,12 @@ ALTER TABLE "CustomerOrganisations" FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS apex_tenant_isolation ON "CustomerOrganisations";
 CREATE POLICY apex_tenant_isolation ON "CustomerOrganisations"
     USING (
-        coalesce(current_setting('app.rls_bypass', true), '') = 'on'
-        OR "Id" = nullif(current_setting('app.tenant_id', true), '')::uuid
+        public.apex_rls_bypass_allowed()
+        OR (public.apex_rls_context_valid() AND "Id" = nullif(current_setting('app.tenant_id', true), '')::uuid)
     )
     WITH CHECK (
-        coalesce(current_setting('app.rls_bypass', true), '') = 'on'
-        OR "Id" = nullif(current_setting('app.tenant_id', true), '')::uuid
+        public.apex_rls_bypass_allowed()
+        OR (public.apex_rls_context_valid() AND "Id" = nullif(current_setting('app.tenant_id', true), '')::uuid)
     );
 
 -- Every company-owned table receives the same company + tenant check.
@@ -87,7 +150,7 @@ BEGIN
               AND column_name = 'TenantId' AND data_type = 'uuid'
         ) THEN
             EXECUTE format(
-                'CREATE POLICY apex_tenant_isolation ON %I.%I USING (coalesce(current_setting(''app.rls_bypass'', true), '''') = ''on'' OR (apex_rls_allowed("CompanyId") AND "TenantId" = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)) WITH CHECK (coalesce(current_setting(''app.rls_bypass'', true), '''') = ''on'' OR (apex_rls_allowed("CompanyId") AND "TenantId" = nullif(current_setting(''app.tenant_id'', true), '''')::uuid))',
+                'CREATE POLICY apex_tenant_isolation ON %I.%I USING (public.apex_rls_bypass_allowed() OR (apex_rls_allowed("CompanyId") AND "TenantId" = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)) WITH CHECK (public.apex_rls_bypass_allowed() OR (apex_rls_allowed("CompanyId") AND "TenantId" = nullif(current_setting(''app.tenant_id'', true), '''')::uuid))',
                 t.table_schema, t.table_name);
         ELSE
             EXECUTE format(
@@ -123,7 +186,7 @@ BEGIN
         EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', t.table_schema, t.table_name);
         EXECUTE format('DROP POLICY IF EXISTS apex_tenant_isolation ON %I.%I', t.table_schema, t.table_name);
         EXECUTE format(
-            'CREATE POLICY apex_tenant_isolation ON %I.%I USING (coalesce(current_setting(''app.rls_bypass'', true), '''') = ''on'' OR "TenantId" = nullif(current_setting(''app.tenant_id'', true), '''')::uuid) WITH CHECK (coalesce(current_setting(''app.rls_bypass'', true), '''') = ''on'' OR "TenantId" = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)',
+            'CREATE POLICY apex_tenant_isolation ON %I.%I USING (public.apex_rls_bypass_allowed() OR (public.apex_rls_context_valid() AND "TenantId" = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)) WITH CHECK (public.apex_rls_bypass_allowed() OR (public.apex_rls_context_valid() AND "TenantId" = nullif(current_setting(''app.tenant_id'', true), '''')::uuid))',
             t.table_schema, t.table_name);
     END LOOP;
 END $$;
@@ -138,11 +201,12 @@ DROP POLICY IF EXISTS apex_tenant_isolation ON "Users";
 DROP POLICY IF EXISTS apex_user_membership_access ON "Users";
 CREATE POLICY apex_user_membership_access ON "Users"
     USING (
-        coalesce(current_setting('app.rls_bypass', true), '') = 'on'
+        public.apex_rls_bypass_allowed()
         OR apex_rls_allowed("CompanyId")
         OR EXISTS (
             SELECT 1 FROM "CompanyMemberships" m
             WHERE m."UserId" = "Users"."Id"
+              AND public.apex_rls_context_valid()
               AND m."UserId" = nullif(current_setting('app.user_id', true), '')::uuid
               AND m."CompanyId" = nullif(current_setting('app.company_id', true), '')::uuid
               AND m."IsActive" = true
@@ -151,7 +215,7 @@ CREATE POLICY apex_user_membership_access ON "Users"
         )
     )
     WITH CHECK (
-        coalesce(current_setting('app.rls_bypass', true), '') = 'on'
+        public.apex_rls_bypass_allowed()
         OR apex_rls_allowed("CompanyId")
     );
 
@@ -199,12 +263,12 @@ BEGIN
               AND data_type = 'uuid'
         ) THEN
             EXECUTE format(
-                'CREATE POLICY apex_tenant_isolation ON %I USING (coalesce(current_setting(''app.rls_bypass'', true), '''') = ''on'' OR (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId"))) WITH CHECK (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId")) ',
+                'CREATE POLICY apex_tenant_isolation ON %I USING (public.apex_rls_bypass_allowed() OR (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId"))) WITH CHECK (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId")) ',
                 r.child_table, r.parent_table, r.child_table, r.parent_key, r.child_table,
                 r.parent_table, r.child_table, r.parent_key, r.child_table);
         ELSE
             EXECUTE format(
-                'CREATE POLICY apex_tenant_isolation ON %I USING (coalesce(current_setting(''app.rls_bypass'', true), '''') = ''on'' OR EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I)) WITH CHECK (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I))',
+                'CREATE POLICY apex_tenant_isolation ON %I USING (public.apex_rls_bypass_allowed() OR EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I)) WITH CHECK (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I))',
                 r.child_table, r.parent_table, r.parent_key,
                 r.parent_table, r.parent_key);
         END IF;
@@ -229,5 +293,10 @@ END $apex$;
 -- and therefore no access; migration tooling uses the separately privileged role.
 ALTER TABLE "__EFMigrationsHistory" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "__EFMigrationsHistory" FORCE ROW LEVEL SECURITY;
+
+-- Signing material is control-plane metadata: force RLS and deliberately create
+-- no policy. The SECURITY DEFINER validator is the only reader.
+ALTER TABLE public."ApexRlsContextSigningKeys" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public."ApexRlsContextSigningKeys" FORCE ROW LEVEL SECURITY;
 
 COMMIT;
