@@ -198,8 +198,36 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
     private sealed class TestApiFactory : WebApplicationFactory<Program>
     {
         private readonly string _connectionString;
+        private readonly string? _previousJwtSecret;
+        private readonly string? _previousConnectionString;
+        private readonly string? _previousJwtIssuer;
+        private readonly string? _previousJwtAudience;
 
-        public TestApiFactory(string connectionString) => _connectionString = connectionString;
+        public TestApiFactory(string connectionString)
+        {
+            _connectionString = connectionString;
+            // Minimal-host startup validates configuration before ConfigureWebHost callbacks
+            // are applied. Supply the required values through the same environment provider
+            // used by production, then restore the process environment when the host is disposed.
+            _previousJwtSecret = Environment.GetEnvironmentVariable("Jwt__Secret");
+            _previousConnectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Default");
+            _previousJwtIssuer = Environment.GetEnvironmentVariable("Jwt__Issuer");
+            _previousJwtAudience = Environment.GetEnvironmentVariable("Jwt__Audience");
+            Environment.SetEnvironmentVariable("Jwt__Secret", JwtSecret);
+            Environment.SetEnvironmentVariable("ConnectionStrings__Default", _connectionString);
+            Environment.SetEnvironmentVariable("Jwt__Issuer", Issuer);
+            Environment.SetEnvironmentVariable("Jwt__Audience", Issuer);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (!disposing) return;
+            Environment.SetEnvironmentVariable("Jwt__Secret", _previousJwtSecret);
+            Environment.SetEnvironmentVariable("ConnectionStrings__Default", _previousConnectionString);
+            Environment.SetEnvironmentVariable("Jwt__Issuer", _previousJwtIssuer);
+            Environment.SetEnvironmentVariable("Jwt__Audience", _previousJwtAudience);
+        }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
