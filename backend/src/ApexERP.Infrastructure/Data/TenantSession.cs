@@ -208,7 +208,7 @@ namespace ApexERP.Infrastructure.Data
                               c.relname IN (
                                   'Companies', 'CustomerOrganisations', 'Users', '__EFMigrationsHistory',
                                   'ApexRlsContextSigningKeys',
-                                  'DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans', 'spatial_ref_sys',
+                                  'DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans',
                                   'ApInvoiceLines', 'ApPaymentAllocations', 'ApPaymentRunItems',
                                   'ApprovalChainTiers', 'ArInvoiceLines', 'ArReceiptAllocations',
                                   'AssetVerificationScans', 'BomLines', 'GoodsReceiptLines',
@@ -235,6 +235,7 @@ namespace ApexERP.Infrastructure.Data
                                 JOIN pg_namespace all_ns ON all_ns.oid = all_tables.relnamespace
                                 WHERE all_ns.nspname = current_schema()
                                   AND all_tables.relkind IN ('r', 'p')
+                                  AND all_tables.relname <> 'spatial_ref_sys'
                             ) AS total_table_count,
                             COUNT(*)::bigint AS expected_table_count,
                             COUNT(*) FILTER (
@@ -250,7 +251,7 @@ namespace ApexERP.Infrastructure.Data
                                         WHERE p.schemaname = current_schema()
                                           AND p.tablename = e.relname
                                     )
-                                    WHEN e.relname IN ('DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans', 'spatial_ref_sys') THEN NOT EXISTS (
+                                    WHEN e.relname IN ('DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans') THEN NOT EXISTS (
                                         SELECT 1 FROM pg_policies p
                                         WHERE p.schemaname = current_schema()
                                           AND p.tablename = e.relname
@@ -325,7 +326,20 @@ namespace ApexERP.Infrastructure.Data
                                OR has_table_privilege(current_user, 'public.""__EFMigrationsHistory""', 'INSERT')
                                OR has_table_privilege(current_user, 'public.""__EFMigrationsHistory""', 'UPDATE')
                                OR has_table_privilege(current_user, 'public.""__EFMigrationsHistory""', 'DELETE')
-                           ) AS has_migration_history_access
+                           ) AS has_migration_history_access,
+                           (
+                               to_regclass('public.spatial_ref_sys') IS NOT NULL
+                               AND NOT has_table_privilege(current_user, 'public.spatial_ref_sys', 'SELECT')
+                           ) AS missing_spatial_ref_sys_select,
+                           (
+                               to_regclass('public.spatial_ref_sys') IS NOT NULL
+                               AND (
+                                   has_table_privilege(current_user, 'public.spatial_ref_sys', 'INSERT')
+                                   OR has_table_privilege(current_user, 'public.spatial_ref_sys', 'UPDATE')
+                                   OR has_table_privilege(current_user, 'public.spatial_ref_sys', 'DELETE')
+                                   OR has_table_privilege(current_user, 'public.spatial_ref_sys', 'TRUNCATE')
+                               )
+                           ) AS can_write_spatial_ref_sys
                     FROM pg_roles r
                     CROSS JOIN coverage
                     WHERE r.rolname = current_user";
@@ -346,6 +360,12 @@ namespace ApexERP.Infrastructure.Data
                 var signedContextValid = reader.GetBoolean(9);
                 var canReadContextKey = reader.GetBoolean(10);
                 var hasMigrationHistoryAccess = reader.GetBoolean(11);
+                var missingSpatialRefSysSelect = reader.GetBoolean(12);
+                var canWriteSpatialRefSys = reader.GetBoolean(13);
+
+                if (missingSpatialRefSysSelect || canWriteSpatialRefSys)
+                    throw new InvalidOperationException(
+                        "The runtime role must have read-only access to the managed PostGIS spatial reference catalogue.");
 
                 if (!signedContextValid || canReadContextKey || hasMigrationHistoryAccess)
                     throw new InvalidOperationException(
