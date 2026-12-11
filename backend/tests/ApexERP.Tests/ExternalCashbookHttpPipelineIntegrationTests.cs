@@ -69,23 +69,23 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
             seed.Roles.AddRange(
                 new Role
                 {
-                    Id = roleAId, TenantId = tenantId, CompanyId = companyAId,
+                    Id = roleAId, CompanyId = companyAId,
                     Name = "Cashbook reader A", PermissionsJson = permissionJson, IsSystemRole = false
                 },
                 new Role
                 {
-                    Id = roleBId, TenantId = tenantId, CompanyId = companyBId,
+                    Id = roleBId, CompanyId = companyBId,
                     Name = "Cashbook reader B", PermissionsJson = permissionJson, IsSystemRole = false
                 },
                 new Role
                 {
-                    Id = noPermissionRoleId, TenantId = tenantId, CompanyId = companyAId,
+                    Id = noPermissionRoleId, CompanyId = companyAId,
                     Name = "Cashbook no permission", PermissionsJson = noPermissionJson, IsSystemRole = false
                 });
             seed.Users.AddRange(
-                TestUser(userAId, tenantId, companyAId, roleAId, "entity-a"),
-                TestUser(userBId, tenantId, companyBId, roleBId, "entity-b"),
-                TestUser(noPermissionUserId, tenantId, companyAId, noPermissionRoleId, "no-permission"));
+                TestUser(userAId, companyAId, roleAId, "entity-a"),
+                TestUser(userBId, companyBId, roleBId, "entity-b"),
+                TestUser(noPermissionUserId, companyAId, noPermissionRoleId, "no-permission"));
             seed.SubscriptionPlans.Add(new SubscriptionPlan
             {
                 Id = planId, Code = "HTTP-TEST", Name = "HTTP test plan",
@@ -107,7 +107,7 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
             });
             seed.ExternalCashbookImportBatches.Add(new ExternalCashbookImportBatch
             {
-                Id = batchId, TenantId = tenantId, CompanyId = companyAId,
+                Id = batchId, CompanyId = companyAId,
                 SourceSystemCode = "IFMIS", SourceSystemName = "IFMIS",
                 SourceLedgerIdentifier = "LEDGER-HTTP", SourceAccountCode = "CASH-HTTP",
                 StatementReference = "HTTP-STATEMENT-001", Currency = "USD",
@@ -126,7 +126,7 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
             });
             seed.ExternalCashbookImportedTransactions.Add(new ExternalCashbookImportedTransaction
             {
-                CompanyId = companyAId, TenantId = tenantId, ImportBatchId = batchId,
+                CompanyId = companyAId, ImportBatchId = batchId,
                 ExternalTransactionId = "HTTP-1", TransactionDate = now.Date,
                 PostingDate = now.Date, SourceDocumentReference = "HTTP-REF-001",
                 Description = "HTTP scope fixture", Debit = 0m, Credit = 10m,
@@ -160,9 +160,9 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
             Assert.Equal(HttpStatusCode.Forbidden, deniedResponse.StatusCode);
     }
 
-    private static User TestUser(Guid id, Guid tenantId, Guid companyId, Guid roleId, string suffix) => new()
+    private static User TestUser(Guid id, Guid companyId, Guid roleId, string suffix) => new()
     {
-        Id = id, TenantId = tenantId, CompanyId = companyId, RoleId = roleId,
+        Id = id, CompanyId = companyId, RoleId = roleId,
         Email = $"http-pipeline.{suffix}@example.test", PasswordHash = "test-only",
         FirstName = "HTTP", LastName = suffix, IsActive = true
     };
