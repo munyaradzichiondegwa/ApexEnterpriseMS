@@ -66,7 +66,7 @@ namespace ApexERP.Domain.Entities
     /// <summary>Explicit allocation of a cash settlement to an invoice revenue/expense line or tax component.</summary>
     public class SettlementComponentAllocation : TenantEntity
     {
-        public string SettlementKind { get; set; } = string.Empty; // AR | AP
+        public string SettlementKind { get; set; } = string.Empty; // AR | AP | TX (WHT remittance)
         public Guid SettlementAllocationId { get; set; }
         public Guid InvoiceId { get; set; }
         public SettlementComponentKind ComponentKind { get; set; }
