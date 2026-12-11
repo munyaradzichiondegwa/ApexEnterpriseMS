@@ -483,3 +483,23 @@ Created and catalog-verified:
 Rollback-only tests accepted a valid policy, rejected a negative post-period recognition window, and rejected a duplicate policy version. All temporary policy and budget-version fixtures were rolled back. The migration defines no lifecycle trigger in this file, so application workflow, certification, and append-only behaviour must be verified in the service/domain layer or by later migrations; the table DDL test does not imply those controls exist.
 
 Production recheck: all three modified-cash tables and the commitment ledger table remain absent; the production Commitments table has zero rows and lacks the prerequisite `RealisedAmount` column. Production migration history remains 10 rows and public RLS policies remain zero. No production changes were made.
+
+
+### Targeted reconciliation: workflow scope, master-data defaults, PO currency and IFRS 18 snapshot immutability
+
+The next comparison covered low-volume additive migrations whose schema effects can be checked without touching production:
+
+- **Commitment realisation** (`20261127140000`): `Commitments.RealisedAmount` and its range check exist on the clone but not production. Production currently has zero commitment rows. This is a favourable precondition for the migration's zero default, but remains a prerequisite migration for the commitment ledger and must be included in the ordered reconciliation package.
+- **Department active state** (`20261127170000`): `Departments.IsActive` is present in production; production currently has zero departments. No schema action is needed for this effect.
+- **Monetary account classification** (`20261127190000`): `GlAccounts.IsMonetary` is present in production. One existing GL account is currently false. This is a business classification, not a value to infer from account code/name. Existing value is preserved; classification correctness needs accounting-owner review.
+- **Workflow approval company scope** (`20261127200000`): production lacks `WorkflowApprovals.CompanyId`, its index and company FK. Production currently has zero workflow approvals and zero workflow requests, so the parent-derived backfill has no existing rows to assign. Clone contains the completed migration effect, and its FK/index are verified. The migration remains ordered after the workflow/company foundation and must be rehearsed in the final reconciliation chain.
+- **Workflow request amount/fund centre** (`20261127210000`): production lacks both columns, FK and index; production currently has zero workflow requests. The clone has the two columns and fund-centre FK/index.
+- **Purchase order currency** (`20261202190000`): the nullable Currency column exists in production, but the immutable-currency trigger/function is absent. Production currently has zero purchase orders, so there are no historical currencies to reconstruct or validate. The clone trigger test accepted a valid three-letter currency, rejected a lowercase code, and rejected changing a recorded currency.
+- **IFRS 18 expense disclosure snapshot protection** (`20261210110000`): the append-only trigger is absent in production and present in the clone. A rollback-only clone test confirmed snapshot-keyed CompanySettings records reject both UPDATE and DELETE, while ordinary CompanySettings values remain updateable/deletable. No production CompanySettings rows were changed.
+- **Public-sector goods receipt acceptance** (`20261128360000`): the table is present on the clone with the expected evidence/quantity check and unique company/receipt-line index, but absent in production. Production preconditions and the complete goods-receipt parent/line linkage still need their own controlled verification before package application.
+
+The clone test completed with zero remaining PO or CompanySettings fixtures. Production aggregate counts were zero for Commitments, Departments, WorkflowApprovals, WorkflowRequests and PurchaseOrders; one GL account exists and has `IsMonetary=false`. No production DDL/DML was run.
+
+### Migration inventory source-count clarification
+
+The checked-in inventory contains 60 distinct migration source paths and 61 migration IDs because `20261128320000_AddZimbabweTaxpayerTin.cs` intentionally contains two attributed migration classes: the taxpayer-TIN column migration and the DSWT filing workflow migration. The four additional `.Designer.cs` files are generated metadata for four existing migrations, not four additional Up/Down migration sources. The earlier statement of 60 repository migration source files is therefore correct; the inventory's 61 migration IDs are also correct. The duplicate path entry is intentional and must not be treated as a missing DSWT migration.
