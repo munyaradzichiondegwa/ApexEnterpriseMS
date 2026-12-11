@@ -111,6 +111,20 @@ jobs:
           fi
       - name: Apply every migration to a clean database
         run: cd backend && dotnet ef database update -p src/ApexERP.Infrastructure -s src/ApexERP.API
+      - name: Generate idempotent production migration SQL for controlled Neon execution
+        run: |
+          cd backend
+          dotnet ef migrations script --idempotent -p src/ApexERP.Infrastructure -s src/ApexERP.API \
+            --context ApexErpDbContext --output "$RUNNER_TEMP/apexerp-production-migrations.sql"
+          test -s "$RUNNER_TEMP/apexerp-production-migrations.sql"
+          wc -c "$RUNNER_TEMP/apexerp-production-migrations.sql"
+          sha256sum "$RUNNER_TEMP/apexerp-production-migrations.sql"
+      - name: Upload idempotent production migration SQL
+        uses: actions/upload-artifact@v4
+        with:
+          name: apexerp-production-idempotent-migrations
+          path: ${{ runner.temp }}/apexerp-production-migrations.sql
+          retention-days: 14
       - name: Roll back the final reversible migration and reapply the complete chain
         run: |
           cd backend
