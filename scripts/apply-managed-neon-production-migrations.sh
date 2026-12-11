@@ -34,6 +34,10 @@ scalar() {
   psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "$1"
 }
 
+actual_target="$(scalar "SELECT current_database() || '|' || current_user || '|' || current_setting('neon.project_id', true) || '|' || current_setting('neon.branch_id', true)")"
+expected_target="neondb|neondb_owner|crimson-lab-38309546|br-broad-butterfly-adcwvczy"
+[ "$actual_target" = "$expected_target" ] || fail "connection is not the approved ApexERP production Neon branch"
+
 history_count="$(scalar 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
 if [ "$history_count" = "10" ]; then
   echo "[managed-neon-release] Reconciling the nine schema effects already present in the approved production snapshot."
