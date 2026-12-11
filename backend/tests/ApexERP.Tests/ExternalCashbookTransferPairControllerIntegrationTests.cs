@@ -212,8 +212,8 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
         Assert.Single(results, x => x is BadRequestObjectResult || x is ConflictObjectResult);
         await using var verify = db.NewContext(fixture.CompanyId);
         Assert.Single(await verify.ExternalCashbookTransferPairs.ToListAsync());
-        Assert.Single(await verify.WorkflowRequests.Where(x =>
-            x.RequestType == "ExternalCashbookTransferPair").ToListAsync());
+        Assert.Single(await verify.WorkflowRequests.ToListAsync(), x =>
+            x.RequestType == "ExternalCashbookTransferPair");
     }
 
 
