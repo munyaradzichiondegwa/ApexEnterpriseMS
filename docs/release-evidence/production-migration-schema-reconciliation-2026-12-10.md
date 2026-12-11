@@ -649,14 +649,22 @@ The transfer-pair API and its PostgreSQL integration test were reviewed together
 - The decision endpoint requires the assigned approver, an active company user, and separation from uploaders, authenticators, matchers and excluders. The workflow approval, workflow status and terminal pair status are persisted in the same transaction.
 - Database triggers prevent pending/approved transfer rows from being recognised as budget actuals and prevent an approved transfer leg from being reconciled as an ordinary cash-source line. Source rows remain unchanged; an approved pair is an elimination classification, not deletion or netting of cash movements.
 
-### Acceptance-test limitation
+### Controller-action acceptance coverage added — 11 December 2026
 
-The existing ExternalCashbookTransferPairTests test is a useful PostgreSQL persistence/trigger test: it seeds two authenticated batches, distinct source reviewers, a proposer and an approver; persists an approval workflow and approved pair; verifies both source rows remain imported; and verifies a later attempt to exclude a leg is rejected.
+Added `ExternalCashbookTransferPairControllerIntegrationTests`, using the real PostgreSQL migrations and disposable per-test databases. The tests instantiate the actual controller actions with isolated company/user claims and a real `ApexErpDbContext`; they exercise the controller's transaction and database-trigger paths.
 
-It does not invoke ExternalCashbookTransferPairController.Propose or .Decide, exercise authenticated HTTP claims/permission filters, prove the controller's independent-actor checks through the API, or test the rejection path and concurrent competing proposals. Its seeded workflow also begins with a pending workflow and directly persists the approval state in the test context. Therefore it is not sufficient evidence for the outstanding positive multi-actor API acceptance criterion.
+Coverage now includes:
+- Successful proposal by an independent proposer followed by approval by the specifically assigned independent approver; asserts workflow and pair terminal states, approval evidence, preserved source rows and no budget-actual creation.
+- Rejection by the assigned approver; asserts rejected workflow/pair states and unchanged source rows.
+- Rejection when a source uploader attempts to propose, when a source uploader is nominated as approver, when an approver belongs to another company, and when the proposer attempts to decide instead of the assigned approver.
+- Amount, currency and exact transfer-reference mismatch rejection, with no partial pair/workflow persistence.
+- Two concurrent proposals attempting to reserve the same source rows; exactly one proposal may succeed.
 
-### Next required test batch
+These are controller-action integration tests, **not** full HTTP-host tests: they do not execute ASP.NET routing, JWT signature validation, authorization filters or the `[HasPermission]` middleware pipeline. Those remain a distinct API-host acceptance item. They also do not yet cover cross-company source-row IDs as a seeded adversarial fixture, inactive approvers, every malformed debit/credit direction case, or a concurrent decision race.
 
-Add controller-level integration coverage using isolated test users and authenticated requests for: successful proposal by an actor distinct from both uploaders/authenticators; successful approval by the specifically assigned independent approver; proposer/source-actor self-approval rejection; inactive or wrong-company approver rejection; wrong-company source-row rejection; mismatched amount/reference/currency/direction rejection; rejection decision; and two concurrent proposals attempting to reserve the same source row. Assert workflow approvals, pair state, audit events, unchanged source rows and no budget-actual creation. Use only test identities and a disposable PostgreSQL database.
+### Remaining external-cashbook acceptance work
 
+Complete the full external-cashbook lifecycle in the next consolidated work cycle: approved source-register creation and documentary authority review; CSV upload and immutable-file verification; independent workflow review/authentication; bank, AR receipt and AP payment matching; exclusion; record-level cash reconciliation; transfer pairing; source-register completeness and budget-actual interactions. Add HTTP-host/JWT permission tests and adversarial company-scope, inactive-user, duplicate-match, reversal, period-continuity, concurrency and audit-evidence tests. Run all of these on disposable PostgreSQL, then run the complete backend, frontend, clean migration, rollback, RLS and recovery CI suite.
+
+Tax-allocation referential integrity remains a separate unresolved item: inspect real AR/AP and journal candidate keys before adding any FK or trigger. Do not invent polymorphic FKs or delete semantics.
 No production identities, credentials, source records or database state were used or changed. This is a source/test-coverage review, not a claim that the external cashbook adapter is certified or complete.
