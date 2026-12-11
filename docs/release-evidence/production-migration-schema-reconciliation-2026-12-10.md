@@ -590,3 +590,15 @@ Implications:
 - The single GL account's monetary classification remains an accounting-owner review item; its current false value is reported, not silently reclassified.
 
 These are point-in-time aggregate observations only. They do not change the mixed migration-history/schema provenance finding and do not replace the full schema-only snapshot, application tests, or controlled migration approvals.
+
+
+### Regression tests added for corrected migration behaviour
+
+Added PostgreSQL integration tests to `backend/tests/ApexERP.Tests/PostgresIntegrationTests.cs` for:
+
+- Rejecting duplicate withholding-tax mapping versions when `TaxCodeId IS NULL`.
+- Rejecting duplicate withholding tax-budget policy versions when `TaxCodeId IS NULL`.
+- Rolling back `20261128060000_AddIpsas24SettlementSources` and verifying its FK/column are removed.
+- Rolling back `20261128250000_ScopeBudgetReconciliations` and verifying the source-scope index is removed and the original description index is restored.
+
+The test project uses PostgreSQL 16 and the repository's real EF migration chain. The new integration tests have been committed but have not yet been executed by GitHub Actions; the audit branch is not considered CI-verified until the workflow completes successfully.
