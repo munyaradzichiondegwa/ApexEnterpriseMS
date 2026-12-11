@@ -15,46 +15,46 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
         migrationBuilder.Sql("""
             ALTER TABLE "TaxAccountMappings"
                 ADD CONSTRAINT "FK_TaxAccountMappings_TaxCodes_TaxCodeId"
-                FOREIGN KEY ("TaxCodeId") REFERENCES "TaxCodes" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("TaxCodeId") REFERENCES "TaxCodes" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
             ALTER TABLE "TaxAccountMappings"
                 ADD CONSTRAINT "FK_TaxAccountMappings_GlAccounts_GlAccountId"
-                FOREIGN KEY ("GlAccountId") REFERENCES "GlAccounts" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("GlAccountId") REFERENCES "GlAccounts" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
 
             ALTER TABLE "PublicSectorTaxBudgetPolicies"
                 ADD CONSTRAINT "FK_PublicSectorTaxBudgetPolicies_TaxCodes_TaxCodeId"
-                FOREIGN KEY ("TaxCodeId") REFERENCES "TaxCodes" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("TaxCodeId") REFERENCES "TaxCodes" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
             ALTER TABLE "PublicSectorTaxBudgetPolicies"
                 ADD CONSTRAINT "FK_PublicSectorTaxBudgetPolicies_GlAccounts_BudgetGlAccountId"
-                FOREIGN KEY ("BudgetGlAccountId") REFERENCES "GlAccounts" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("BudgetGlAccountId") REFERENCES "GlAccounts" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
             ALTER TABLE "PublicSectorTaxBudgetPolicies"
                 ADD CONSTRAINT "FK_PublicSectorTaxBudgetPolicies_FundCentres_FundCentreId"
-                FOREIGN KEY ("FundCentreId") REFERENCES "FundCentres" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("FundCentreId") REFERENCES "FundCentres" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
             ALTER TABLE "PublicSectorTaxBudgetPolicies"
                 ADD CONSTRAINT "FK_PublicSectorTaxBudgetPolicies_CostCentres_CostCentreId"
-                FOREIGN KEY ("CostCentreId") REFERENCES "CostCentres" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("CostCentreId") REFERENCES "CostCentres" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
 
             ALTER TABLE "InvoiceTaxComponents"
                 ADD CONSTRAINT "FK_InvoiceTaxComponents_TaxCodes_TaxCodeId"
-                FOREIGN KEY ("TaxCodeId") REFERENCES "TaxCodes" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("TaxCodeId") REFERENCES "TaxCodes" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
             ALTER TABLE "InvoiceTaxComponents"
                 ADD CONSTRAINT "FK_InvoiceTaxComponents_GlAccounts_GlAccountId"
-                FOREIGN KEY ("GlAccountId") REFERENCES "GlAccounts" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("GlAccountId") REFERENCES "GlAccounts" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
             ALTER TABLE "InvoiceTaxComponents"
                 ADD CONSTRAINT "FK_InvoiceTaxComponents_TaxAccountMappings_MappingId"
-                FOREIGN KEY ("TaxAccountMappingId") REFERENCES "TaxAccountMappings" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("TaxAccountMappingId") REFERENCES "TaxAccountMappings" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
             ALTER TABLE "InvoiceTaxComponents"
                 ADD CONSTRAINT "FK_InvoiceTaxComponents_JournalEntries_JournalEntryId"
-                FOREIGN KEY ("JournalEntryId") REFERENCES "JournalEntries" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("JournalEntryId") REFERENCES "JournalEntries" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
             ALTER TABLE "InvoiceTaxComponents"
                 ADD CONSTRAINT "FK_InvoiceTaxComponents_JournalLines_JournalLineId"
-                FOREIGN KEY ("JournalLineId") REFERENCES "JournalLines" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("JournalLineId") REFERENCES "JournalLines" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
 
             ALTER TABLE "SettlementComponentAllocations"
                 ADD CONSTRAINT "FK_SettlementComponentAllocations_InvoiceTaxComponents_TaxComponentId"
-                FOREIGN KEY ("TaxComponentId") REFERENCES "InvoiceTaxComponents" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("TaxComponentId") REFERENCES "InvoiceTaxComponents" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
             ALTER TABLE "JournalLines"
                 ADD CONSTRAINT "FK_JournalLines_TaxCodes_TaxCodeId"
-                FOREIGN KEY ("TaxCodeId") REFERENCES "TaxCodes" ("Id") ON DELETE RESTRICT;
+                FOREIGN KEY ("TaxCodeId") REFERENCES "TaxCodes" ("Id") ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
 
             CREATE OR REPLACE FUNCTION public.apex_validate_tax_account_mapping()
             RETURNS trigger
@@ -84,9 +84,9 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
             END;
             $$;
 
-            CREATE TRIGGER "TR_TaxAccountMappings_ValidateReferences"
-            BEFORE INSERT OR UPDATE OF "CompanyId", "TaxCodeId", "GlAccountId", "TaxType"
-            ON public."TaxAccountMappings"
+            CREATE CONSTRAINT TRIGGER "TR_TaxAccountMappings_ValidateReferences"
+            AFTER INSERT OR UPDATE ON public."TaxAccountMappings"
+            DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW EXECUTE FUNCTION public.apex_validate_tax_account_mapping();
 
             CREATE OR REPLACE FUNCTION public.apex_validate_tax_budget_policy()
@@ -135,9 +135,9 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
             END;
             $$;
 
-            CREATE TRIGGER "TR_PublicSectorTaxBudgetPolicies_ValidateReferences"
-            BEFORE INSERT OR UPDATE OF "CompanyId", "TaxType", "TaxCodeId", "BudgetGlAccountId", "FundCentreId", "CostCentreId"
-            ON public."PublicSectorTaxBudgetPolicies"
+            CREATE CONSTRAINT TRIGGER "TR_PublicSectorTaxBudgetPolicies_ValidateReferences"
+            AFTER INSERT OR UPDATE ON public."PublicSectorTaxBudgetPolicies"
+            DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW EXECUTE FUNCTION public.apex_validate_tax_budget_policy();
 
             CREATE OR REPLACE FUNCTION public.apex_validate_journal_line_tax_code()
@@ -168,9 +168,9 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
             END;
             $$;
 
-            CREATE TRIGGER "TR_JournalLines_ValidateTaxCode"
-            BEFORE INSERT OR UPDATE OF "JournalEntryId", "TaxCodeId"
-            ON public."JournalLines"
+            CREATE CONSTRAINT TRIGGER "TR_JournalLines_ValidateTaxCode"
+            AFTER INSERT OR UPDATE ON public."JournalLines"
+            DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW EXECUTE FUNCTION public.apex_validate_journal_line_tax_code();
 
             CREATE OR REPLACE FUNCTION public.apex_validate_invoice_tax_component()
@@ -311,10 +311,9 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
             END;
             $$;
 
-            CREATE TRIGGER "TR_InvoiceTaxComponents_ValidateReferences"
-            BEFORE INSERT OR UPDATE OF "CompanyId", "InvoiceKind", "InvoiceId", "InvoiceLineId", "TaxCodeId",
-                "TaxType", "GlAccountId", "TaxAccountMappingId", "MappingVersionNumber", "JournalEntryId", "JournalLineId"
-            ON public."InvoiceTaxComponents"
+            CREATE CONSTRAINT TRIGGER "TR_InvoiceTaxComponents_ValidateReferences"
+            AFTER INSERT OR UPDATE ON public."InvoiceTaxComponents"
+            DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW EXECUTE FUNCTION public.apex_validate_invoice_tax_component();
 
             CREATE OR REPLACE FUNCTION public.apex_validate_settlement_component_allocation()
@@ -464,10 +463,9 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
             END;
             $$;
 
-            CREATE TRIGGER "TR_SettlementComponentAllocations_ValidateReferences"
-            BEFORE INSERT OR UPDATE OF "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
-                "ComponentKind", "InvoiceLineId", "TaxComponentId"
-            ON public."SettlementComponentAllocations"
+            CREATE CONSTRAINT TRIGGER "TR_SettlementComponentAllocations_ValidateReferences"
+            AFTER INSERT OR UPDATE ON public."SettlementComponentAllocations"
+            DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW EXECUTE FUNCTION public.apex_validate_settlement_component_allocation();
             """);
     }
