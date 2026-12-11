@@ -153,6 +153,7 @@ jobs:
           tenant_policy_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM pg_policies WHERE schemaname = 'public';")"
           rls_enabled_tables="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relrowsecurity;")"
           rls_forced_tables="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relforcerowsecurity;")"
+          tenant_key_table_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(DISTINCT c.table_name) FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name AND t.table_type='BASE TABLE' WHERE c.table_schema='public' AND c.data_type='uuid' AND c.column_name IN ('CompanyId','TenantId');")"
           core_table_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('Companies','CustomerOrganisations','Users','JournalEntries','JournalLines','AuditLogs','PurchaseOrders');")"
           target_server_version="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command 'SHOW server_version;')"
           target_server_version_num="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command 'SHOW server_version_num;')"
@@ -169,6 +170,7 @@ jobs:
           export TENANT_POLICY_COUNT="$tenant_policy_count"
           export RLS_ENABLED_TABLES="$rls_enabled_tables"
           export RLS_FORCED_TABLES="$rls_forced_tables"
+          export TENANT_KEY_TABLE_COUNT="$tenant_key_table_count"
           export REQUIRED_CORE_TABLE_COUNT="$core_table_count"
           export TARGET_SERVER_VERSION="$target_server_version"
           export TARGET_SERVER_VERSION_NUM="$target_server_version_num"
@@ -188,6 +190,7 @@ jobs:
               "tenantPolicyCount": int(os.environ["TENANT_POLICY_COUNT"]),
               "rlsEnabledTables": int(os.environ["RLS_ENABLED_TABLES"]),
               "rlsForcedTables": int(os.environ["RLS_FORCED_TABLES"]),
+              "tenantKeyTableCount": int(os.environ["TENANT_KEY_TABLE_COUNT"]),
               "coreTableCount": int(os.environ["REQUIRED_CORE_TABLE_COUNT"]),
           }
           for key, actual in comparisons.items():
@@ -223,6 +226,7 @@ jobs:
               "tenantPolicyCount": comparisons["tenantPolicyCount"],
               "rlsEnabledTables": comparisons["rlsEnabledTables"],
               "rlsForcedTables": comparisons["rlsForcedTables"],
+              "tenantKeyTableCount": comparisons["tenantKeyTableCount"],
               "postgisInstalled": postgis_installed,
               "requiredCoreTableCount": comparisons["coreTableCount"],
               "sourceServerVersion": source["serverVersion"],
