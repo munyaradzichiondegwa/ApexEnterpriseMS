@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Cryptography;
+using System.Text;
 using ApexERP.Application.Security;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
@@ -85,6 +88,56 @@ namespace ApexERP.Tests
             await Execute(_serverConnection, $"GRANT CONNECT ON DATABASE \"{_name}\" TO \"{role}\"");
             await Execute(ConnectionString, $"GRANT USAGE ON SCHEMA public TO \"{role}\"");
             await Execute(ConnectionString, $"GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{role}\"");
+            await Execute(ConnectionString, $"REVOKE ALL ON TABLE public.\"ApexRlsContextSigningKeys\" FROM \"{role}\"");
+            await Execute(ConnectionString, $"GRANT EXECUTE ON FUNCTION public.apex_rls_context_valid() TO \"{role}\"");
+            await Execute(ConnectionString, $"GRANT EXECUTE ON FUNCTION public.apex_rls_bypass_allowed() TO \"{role}\"");
+            await Execute(ConnectionString, $"GRANT EXECUTE ON FUNCTION public.apex_rls_allowed(uuid) TO \"{role}\"");
+        }
+
+        internal const string RlsContextSigningKey = "ci-only-apexerp-rls-context-key-2026-12-11";
+
+        public async Task SeedRlsContextSigningKeyAsync()
+        {
+            await Execute(ConnectionString, $"""
+                UPDATE public."ApexRlsContextSigningKeys"
+                SET "IsActive" = false
+                WHERE "KeyId" <> 'ci-test';
+                INSERT INTO public."ApexRlsContextSigningKeys" ("KeyId", "Secret", "IsActive", "CreatedAt")
+                VALUES ('ci-test', convert_to('{RlsContextSigningKey}', 'UTF8'), true, now())
+                ON CONFLICT ("KeyId") DO UPDATE
+                SET "Secret" = EXCLUDED."Secret", "IsActive" = true, "CreatedAt" = now();
+                """);
+        }
+
+        internal static async Task SetRlsContextAsync(
+            NpgsqlConnection connection, Guid? tenant, Guid? company, Guid? user = null, bool bypass = false)
+        {
+            var tenantValue = tenant?.ToString("D") ?? string.Empty;
+            var companyValue = company?.ToString("D") ?? string.Empty;
+            var userValue = user?.ToString("D") ?? string.Empty;
+            var bypassValue = bypass ? "on" : "off";
+            var expiresValue = DateTimeOffset.UtcNow.AddMinutes(30).ToUnixTimeSeconds()
+                .ToString(CultureInfo.InvariantCulture);
+            var payload = string.Join("|", "v1", tenantValue, companyValue, userValue, bypassValue, expiresValue);
+            var signature = Convert.ToHexString(HMACSHA256.HashData(
+                Encoding.UTF8.GetBytes(RlsContextSigningKey), Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT set_config('app.company_id', @company, false),
+                       set_config('app.tenant_id', @tenant, false),
+                       set_config('app.user_id', @user, false),
+                       set_config('app.rls_bypass', @bypass, false),
+                       set_config('app.context_expires_at', @expires, false),
+                       set_config('app.context_signature', @signature, false)
+                """;
+            command.Parameters.AddWithValue("@company", companyValue);
+            command.Parameters.AddWithValue("@tenant", tenantValue);
+            command.Parameters.AddWithValue("@user", userValue);
+            command.Parameters.AddWithValue("@bypass", bypassValue);
+            command.Parameters.AddWithValue("@expires", expiresValue);
+            command.Parameters.AddWithValue("@signature", signature);
+            await command.ExecuteNonQueryAsync();
         }
 
         public async ValueTask DisposeAsync()
@@ -424,6 +477,7 @@ namespace ApexERP.Tests
 
             var rlsSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql");
             await db.ExecuteDatabaseAsync(rlsSql);
+            await db.SeedRlsContextSigningKeyAsync();
 
             var role = "apex_rls_" + Guid.NewGuid().ToString("N");
             await db.CreateReadOnlyRlsRoleAsync(role);
@@ -445,16 +499,8 @@ namespace ApexERP.Tests
                     return (long)(await command.ExecuteScalarAsync())!;
                 }
 
-                async Task SetContextAsync(Guid? tenant, Guid? company, Guid? user = null, bool bypass = false)
-                {
-                    await using var command = connection.CreateCommand();
-                    command.CommandText = "SELECT set_config('app.tenant_id', @tenant, false), set_config('app.company_id', @company, false), set_config('app.user_id', @user, false), set_config('app.rls_bypass', @bypass, false)";
-                    command.Parameters.AddWithValue("@tenant", tenant?.ToString() ?? string.Empty);
-                    command.Parameters.AddWithValue("@company", company?.ToString() ?? string.Empty);
-                    command.Parameters.AddWithValue("@user", user?.ToString() ?? string.Empty);
-                    command.Parameters.AddWithValue("@bypass", bypass ? "on" : "off");
-                    await command.ExecuteNonQueryAsync();
-                }
+                Task SetContextAsync(Guid? tenant, Guid? company, Guid? user = null, bool bypass = false) =>
+                    TestDb.SetRlsContextAsync(connection, tenant, company, user, bypass);
 
                 // A normal application role is not the table owner, is not a superuser and cannot bypass RLS.
                 await using (var roleCheck = connection.CreateCommand())
@@ -477,6 +523,14 @@ namespace ApexERP.Tests
                 Assert.Equal(0L, await CountAsync("AuditEvidenceReferences"));
                 Assert.Equal(0L, await CountAsync("JobExecutions"));
                 Assert.Equal(0L, await CountAsync("TenantLifecycleJobs"));
+
+                // Setting a raw bypass GUC must not create a valid signed system context.
+                await using (var forgedBypass = connection.CreateCommand())
+                {
+                    forgedBypass.CommandText = "SELECT set_config('app.rls_bypass', 'on', false)";
+                    await forgedBypass.ExecuteNonQueryAsync();
+                }
+                Assert.Equal(0L, await CountAsync("Companies"));
 
                 await SetContextAsync(tenantA, companyA1);
                 Assert.Equal(2L, await CountAsync("Companies"));                 // all legal entities in this tenant
