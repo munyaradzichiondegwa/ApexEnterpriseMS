@@ -546,3 +546,30 @@ On the clone, both indexes were rebuilt with `NULLS NOT DISTINCT`. Repeat duplic
 The tax-allocation domain entities currently expose scalar IDs rather than EF navigation relationships, and this migration creates no FK constraints for the mapping's GL account/tax code or the tax component's journal/mapping/account IDs. This is recorded as a separate referential-integrity design review item; the NULL-aware uniqueness correction does not imply those relationships are FK-enforced.
 
 Production does not contain any of the four tax-allocation tables. Production migration history remains 10 rows and public RLS policies remain zero. No production changes were made.
+
+
+### Bank statement import and tax allocation rehearsal extension
+
+**Bank statement import workflow**
+
+The clone contains both bank-statement import tables and the provider-authentication metadata/check added by the later migration. A rollback-only fixture test verified:
+
+- A valid draft statement batch satisfies period, original-byte length, balance equation, totals, and draft authentication-state checks.
+- An inconsistent closing balance is rejected.
+- A provider-authenticated batch is accepted only when the provider-verified SHA-256 matches the uploaded statement SHA-256 and required authentication evidence is present.
+- A provider hash mismatch is rejected.
+- A valid debit-only imported transaction is accepted.
+- A duplicate company/account transaction fingerprint is rejected.
+- A transaction with both debit and credit, invalid source-line number, and malformed fingerprint is rejected.
+
+All temporary bank account, batch, and transaction records were rolled back; aggregate fixture counts returned zero.
+
+**Tax allocation workflow**
+
+The four tax-allocation tables and their indexes/checks were installed on the clone from the migration's source definitions. Tests accepted a valid AR VAT mapping/component, valid separate tax-budget policy, and valid invoice-line settlement allocation. They rejected invalid purpose/tax-type pairing, duplicate mapping version, invalid invoice tax kind/code/amount, separate budget treatment without a GL account, and a tax remittance allocated to a non-tax component. The additional NULL-key uniqueness defect and its correction are recorded above.
+
+**Post-test state**
+
+The final clone aggregate query returned zero retained records for bank accounts/batches/transactions, tax mappings, tax policies, invoice tax components, settlement allocations, budget reconciliations, budget-version fixtures, source/submission fixtures, and DSWT reconciliation fixtures.
+
+Production recheck: migration history remains 10 rows; public RLS policies remain zero; bank statement import and tax allocation rehearsal tables remain absent. No production DDL or DML was performed.
