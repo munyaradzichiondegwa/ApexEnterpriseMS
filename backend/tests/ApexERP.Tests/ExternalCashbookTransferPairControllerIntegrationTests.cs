@@ -209,7 +209,7 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
             ProposeAsync(fixture.ProposerId, "TRANSFER-EVIDENCE-CONCURRENT-A"),
             ProposeAsync(fixture.SecondProposerId, "TRANSFER-EVIDENCE-CONCURRENT-B"));
         Assert.Single(results.OfType<OkObjectResult>());
-        Assert.Single(results.Where(x => x is BadRequestObjectResult || x is ConflictObjectResult));
+        Assert.Single(results, x => x is BadRequestObjectResult || x is ConflictObjectResult);
         await using var verify = db.NewContext(fixture.CompanyId);
         Assert.Single(await verify.ExternalCashbookTransferPairs.ToListAsync());
         Assert.Single(await verify.WorkflowRequests.Where(x =>
