@@ -3,24 +3,42 @@
 # Creates apex_app only when absent; never resets an existing database password.
 # Run after migrations and the RLS hardening script as the database owner.
 set -eu
-: "${PGHOST:?PGHOST is required}"
-: "${PGUSER:?PGUSER must be the schema/database owner}"
-: "${PGPASSWORD:?PGPASSWORD is required}"
-: "${PGDATABASE:?PGDATABASE is required}"
 : "${APEX_RLS_CONTEXT_HMAC_KEY:?APEX_RLS_CONTEXT_HMAC_KEY is required}"
 [ "${#APEX_RLS_CONTEXT_HMAC_KEY}" -ge 32 ] || { echo "[runtime-role] FAIL: APEX_RLS_CONTEXT_HMAC_KEY must contain at least 32 characters" >&2; exit 1; }
 
-ROLE_EXISTS="$(psql -v ON_ERROR_STOP=1 --tuples-only --no-align --dbname="$PGDATABASE" --command="SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'apex_app')")"
+if [ -n "${NEON_DIRECT_DATABASE_URL:-}" ]; then
+  : "${PRODUCTION_MIGRATION_CONFIRMATION:?Explicit production confirmation is required}"
+  [ "$PRODUCTION_MIGRATION_CONFIRMATION" = "APPLY_APEXERP_PRODUCTION_MIGRATIONS" ] || { echo "[runtime-role] FAIL: production confirmation mismatch" >&2; exit 1; }
+  case "$NEON_DIRECT_DATABASE_URL" in *neon.tech*) ;; *) echo "[runtime-role] FAIL: direct Neon hostname required" >&2; exit 1 ;; esac
+  case "$NEON_DIRECT_DATABASE_URL" in *-pooler*) echo "[runtime-role] FAIL: pooled Neon endpoint is not permitted" >&2; exit 1 ;; esac
+  case "$NEON_DIRECT_DATABASE_URL" in *sslmode=require*|*ssl=true*) ;; *) echo "[runtime-role] FAIL: TLS is required" >&2; exit 1 ;; esac
+  actual_target="$(psql "$NEON_DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 --tuples-only --no-align --command "SELECT current_database() || '|' || current_user || '|' || current_setting('neon.project_id', true) || '|' || current_setting('neon.branch_id', true)")"
+  expected_target="neondb|neondb_owner|crimson-lab-38309546|br-broad-butterfly-adcwvczy"
+  [ "$actual_target" = "$expected_target" ] || { echo "[runtime-role] FAIL: direct Neon target does not match the approved ApexERP production branch" >&2; exit 1; }
+  DB_NAME="neondb"
+  OWNER_NAME="neondb_owner"
+  PSQL=(psql "$NEON_DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1)
+else
+  : "${PGHOST:?PGHOST is required}"
+  : "${PGUSER:?PGUSER must be the schema/database owner}"
+  : "${PGPASSWORD:?PGPASSWORD is required}"
+  : "${PGDATABASE:?PGDATABASE is required}"
+  DB_NAME="$PGDATABASE"
+  OWNER_NAME="$PGUSER"
+  PSQL=(psql -v ON_ERROR_STOP=1 --dbname="$PGDATABASE")
+fi
+
+ROLE_EXISTS="$("${PSQL[@]}" --tuples-only --no-align --command="SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'apex_app')")"
 if [ "$ROLE_EXISTS" != "t" ]; then
   : "${APEX_RUNTIME_PASSWORD:?APEX_RUNTIME_PASSWORD is required only when apex_app does not yet exist}"
   [ "${#APEX_RUNTIME_PASSWORD}" -ge 32 ] || { echo "[runtime-role] FAIL: initial APEX_RUNTIME_PASSWORD must contain at least 32 characters" >&2; exit 1; }
 fi
 
-psql -v ON_ERROR_STOP=1 \
+"${PSQL[@]}" \
   --set=runtime_password="${APEX_RUNTIME_PASSWORD:-}" \
   --set=rls_context_key="$APEX_RLS_CONTEXT_HMAC_KEY" \
-  --set=db_name="$PGDATABASE" \
-  --set=owner_name="$PGUSER" <<'SQL'
+  --set=db_name="$DB_NAME" \
+  --set=owner_name="$OWNER_NAME" <<'SQL'
 SELECT format(
   'CREATE ROLE apex_app LOGIN PASSWORD %L NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION',
   :'runtime_password')
