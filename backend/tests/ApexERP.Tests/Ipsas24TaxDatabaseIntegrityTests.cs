@@ -163,6 +163,107 @@ public sealed class Ipsas24TaxDatabaseIntegrityTests
     }
 
     [PostgresFact]
+    public async Task Tax_allocation_migration_preserves_an_equivalent_preexisting_journal_line_tax_code_column_on_rollback()
+    {
+        const string baseline = "20261128230000_AddIpsas24InvoiceLineCostCentres";
+        const string taxAllocationMigration = "20261128240000_AddIpsas24TaxAllocationControls";
+        const string column = """
+            SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema='public' AND table_name='JournalLines' AND column_name='TaxCodeId';
+            """;
+        await using var db = await TestDb.CreateAsync(baseline);
+        await db.ExecuteDatabaseAsync(
+            """ALTER TABLE public."JournalLines" ADD COLUMN "TaxCodeId" uuid NULL;""");
+
+        await using var context = db.NewContext(null);
+        var migrator = context.Database.GetService<IMigrator>();
+        await migrator.MigrateAsync(taxAllocationMigration);
+
+        Assert.Equal(1L, await ScalarAsync(db, column));
+        Assert.Null(await ReadJournalLineTaxCodeCommentAsync(db));
+
+        await migrator.MigrateAsync(baseline);
+
+        Assert.Equal(1L, await ScalarAsync(db, column));
+        Assert.Null(await ReadJournalLineTaxCodeCommentAsync(db));
+    }
+
+    [PostgresFact]
+    public async Task Tax_allocation_migration_removes_only_the_journal_line_tax_code_column_it_created()
+    {
+        const string baseline = "20261128230000_AddIpsas24InvoiceLineCostCentres";
+        const string taxAllocationMigration = "20261128240000_AddIpsas24TaxAllocationControls";
+        const string column = """
+            SELECT COUNT(*) FROM information_schema.columns
+            WHERE table_schema='public' AND table_name='JournalLines' AND column_name='TaxCodeId';
+            """;
+        const string ownershipMarker =
+            "apexerp-migration-owned:20261128240000_AddIpsas24TaxAllocationControls";
+        await using var db = await TestDb.CreateAsync(baseline);
+        await using var context = db.NewContext(null);
+        var migrator = context.Database.GetService<IMigrator>();
+
+        await migrator.MigrateAsync(taxAllocationMigration);
+
+        Assert.Equal(1L, await ScalarAsync(db, column));
+        Assert.Equal(ownershipMarker, await ReadJournalLineTaxCodeCommentAsync(db));
+
+        await migrator.MigrateAsync(baseline);
+
+        Assert.Equal(0L, await ScalarAsync(db, column));
+        Assert.Null(await ReadJournalLineTaxCodeCommentAsync(db));
+    }
+
+    [PostgresFact]
+    public async Task Tax_allocation_migration_rejects_an_incompatible_preexisting_journal_line_tax_code_column()
+    {
+        const string baseline = "20261128230000_AddIpsas24InvoiceLineCostCentres";
+        const string taxAllocationMigration = "20261128240000_AddIpsas24TaxAllocationControls";
+        await using var db = await TestDb.CreateAsync(baseline);
+        await db.ExecuteDatabaseAsync(
+            """ALTER TABLE public."JournalLines" ADD COLUMN "TaxCodeId" text NULL;""");
+
+        await using var context = db.NewContext(null);
+        var migrator = context.Database.GetService<IMigrator>();
+        var error = await Assert.ThrowsAsync<PostgresException>(
+            () => migrator.MigrateAsync(taxAllocationMigration));
+
+        Assert.Equal("P0001", error.SqlState);
+        Assert.Equal("text", await ReadJournalLineTaxCodeDataTypeAsync(db));
+        Assert.Equal(0L, await ScalarAsync(db, """
+            SELECT COUNT(*) FROM information_schema.tables
+            WHERE table_schema='public' AND table_name='TaxAccountMappings';
+            """));
+    }
+
+    private static async Task<string?> ReadJournalLineTaxCodeCommentAsync(TestDb db)
+    {
+        await using var connection = new NpgsqlConnection(db.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT col_description(a.attrelid, a.attnum)
+            FROM pg_attribute a
+            WHERE a.attrelid = 'public."JournalLines"'::regclass
+              AND a.attname = 'TaxCodeId'
+              AND NOT a.attisdropped;
+            """;
+        return (string?)await command.ExecuteScalarAsync();
+    }
+
+    private static async Task<string?> ReadJournalLineTaxCodeDataTypeAsync(TestDb db)
+    {
+        await using var connection = new NpgsqlConnection(db.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT data_type FROM information_schema.columns
+            WHERE table_schema='public' AND table_name='JournalLines' AND column_name='TaxCodeId';
+            """;
+        return (string?)await command.ExecuteScalarAsync();
+    }
+
+    [PostgresFact]
     public async Task Tax_referential_integrity_migration_rolls_back_and_reapplies_cleanly()
     {
         const string baseline = "20261210110000_ProtectIfrs18ExpenseDisclosureSnapshots";
