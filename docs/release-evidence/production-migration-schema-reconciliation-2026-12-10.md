@@ -422,3 +422,36 @@ A rollback-only multi-object test exercised the transfer-pair guard's independen
 A positive multi-actor approval path cannot yet be tested with the existing clone user population: there is exactly one active user per company, while the transfer workflow requires distinct source uploaders, independent authenticators, and a proposer/approver who are not those actors. No artificial users or credentials were created. The positive workflow remains blocked on an authorised test identity set; the negative self-authentication guard is verified.
 
 Production recheck after this test: migration history remains 10 rows, public RLS policies remain zero, and all five bank/external-cashbook rehearsal tables remain absent. No production changes or migration-history insertions were made.
+
+
+### Additional isolated rehearsals: Zimbabwe DSWT filing, ECOT workflow, and AP payment reference
+
+**AP payment bank reference — `20261128310000_AddApPaymentBankReference`**
+
+- Added nullable text `ApPayments.BankReference` on the rehearsal clone.
+- The column is absent from production and is classified as an absent, nullable additive effect. No AP payment rows or values were changed.
+
+**Zimbabwe taxpayer TIN — `20261128320000_AddZimbabweTaxpayerTin`**
+
+- `Companies.ZimbabweTaxpayerTin` is already present on both the rehearsal clone and production.
+- Production has only 10 migration-history rows; the exact TIN migration ID is not assumed applied merely because the column exists. This is an effect-present/history-provenance case, not a reason to re-add the column or record the migration ID.
+
+**Zimbabwe DSWT filing workflow — `20261128330000_AddZimbabweDswtFilingWorkflow`**
+
+- Created `ZimbabweDswtFilings` with the migration's return identity, taxpayer, amounts, payload/hash, submission, acknowledgement, and payment-evidence fields.
+- Verified the tax-period/version, non-negative amount/count, and SHA-256/idempotency-key checks, plus the three unique indexes for company-period-version, idempotency key, and optional submission reference.
+- Rollback-only tests accepted a valid filing and rejected a filing with invalid period, amounts, and hash. No test rows remained.
+
+**Zimbabwe electronic-commerce tax workflow — `20261128340000_AddZimbabweElectronicCommerceTaxWorkflow`**
+
+- Created the operator, revenue-record, and filing tables with their source migration columns, restrictive operator/reversal FKs, amount/tax-rate/period/legacy-treatment checks, and unique/indexed source, reversal, period/version, and idempotency identities.
+- Applied `20261128350000_AlignEcotRevenueStatusIndex` after table creation, renaming the revenue period/status index to the final model name.
+- Rollback-only tests accepted a valid foreign operator and revenue record, rejected an unsupported tax rate, accepted a valid quarterly filing, and rejected a duplicate filing idempotency key.
+- All ECOT and DSWT filing test rows were absent after rollback.
+
+**Other public-sector goods-receipt acceptance**
+
+- `PublicSectorGoodsReceiptAcceptances` already exists on the rehearsal clone with the expected positive-quantity/evidence check, restrictive GoodsReceiptLine FK, unique company/line index, and supporting index. No additional DDL was applied for this table in this pass.
+- Its table is still absent from the production catalog in the prior production object-presence inventory; production application remains gated.
+
+Production recheck after these rehearsals: `Companies.ZimbabweTaxpayerTin` is present; `ApPayments.BankReference` is absent; migration history remains 10 rows; public RLS policies remain zero. No production DDL/DML or history changes were made.
