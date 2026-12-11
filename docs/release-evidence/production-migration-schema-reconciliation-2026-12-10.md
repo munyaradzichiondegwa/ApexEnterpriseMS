@@ -340,3 +340,30 @@ Applied and catalog-verified:
 Catalog inspection confirmed the new columns, check constraint, indexes, FK, and trigger/function definitions. The expected-source table and external-cashbook tables had no existing rehearsal rows, so the new external-registration check and approval transition have not yet been exercised with a complete valid source-register/workflow fixture. That behavioural test remains outstanding; catalog presence alone is not treated as lifecycle acceptance.
 
 The same clone remains free of temporary bank/cashbook import rows. Production was rechecked after the preceding bank/cashbook rehearsals and still has 10 migration-history rows, zero public RLS policies, and none of the four rehearsed bank/cashbook tables. No production changes or migration-history insertions were made.
+
+
+### Additional isolated rehearsals: provider-authenticated bank statements and cashbook transfer pairs
+
+**Provider-authenticated bank statement metadata — `20261128350000_AddBankStatementProviderAuthenticationMetadata`**
+
+- Added nullable `AuthenticationProviderCode` and `ProviderVerifiedSha256` to `BankStatementImportBatches`.
+- Replaced the authentication check constraint with the migration definition. The revised rule distinguishes manual authentication from provider methods and requires a non-empty provider code plus a provider-verified SHA-256 equal to the original statement hash for provider-authenticated statuses.
+- DDL completed on the clone. The import-batch table had no rows, so provider/manual authentication lifecycle behaviour has not yet been exercised with persisted evidence or a provider integration. This is schema rehearsal only.
+
+**External cashbook transfer-pair controls — `20261128350000_AddIpsas24CashbookTransferPairs`**
+
+- Created `ExternalCashbookTransferPairs` with the migration's decision and identity checks and restrictive FKs to both imported cashbook legs and the workflow request.
+- Created all seven supporting/unique indexes, including active-pair uniqueness for each leg and transfer reference.
+- Installed the four migration-defined guard functions and triggers: transfer-pair proposal/decision guard, approved-pair source-row guard, budget-actual exclusion guard, and record-level cash-source reconciliation guard.
+- Verified the table's columns, four check constraints, three FKs, seven indexes, four functions, and four triggers in the clone catalog. Primary-key constraint names were aligned with the migration identifiers after catalog inspection.
+- The transfer-pair trigger requires two independently authenticated source batches, matching transaction evidence, distinct accounts, a linked pending workflow, and independent approval. No complete two-leg/workflow fixture was created, so those end-to-end business rules remain untested. The structural objects are present; they are not being represented as fully behaviourally accepted.
+
+**Production and fixture checks**
+
+- Production still reports 10 migration-history rows, zero public RLS policies, and none of the bank statement, external cashbook, or transfer-pair tables.
+- The rehearsal clone contains no retained bank accounts, import batches, imported transactions, or transfer-pair rows. The previous rollback-only test assertions completed before the intentional rollback marker.
+- The provider-authentication and transfer-pair migrations share timestamp `20261128350000` but have distinct migration IDs and were treated as separate operations. Neither ID was inserted into migration history.
+
+### Rehearsal inventory count clarification
+
+The rehearsal inventory comprises **11 IPSAS 24 tables plus one Zimbabwe DSWT table (12 tables total)** from the earlier budget/source/attestation and DSWT rehearsals. The separate bank-statement and external-cashbook objects described above are additional rehearsed tables, not part of that 11-table IPSAS count.
