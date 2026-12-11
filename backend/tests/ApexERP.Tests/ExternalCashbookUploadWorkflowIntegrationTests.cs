@@ -19,6 +19,7 @@ public sealed class ExternalCashbookUploadWorkflowIntegrationTests
 {
     private static readonly DateTime PeriodStart = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime PeriodEnd = new(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime SourceRegisterPeriodEnd = new(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     private static ExternalCashbookImportController Controller(
         ApexErpDbContext db, Guid companyId, Guid userId)
@@ -38,7 +39,11 @@ public sealed class ExternalCashbookUploadWorkflowIntegrationTests
 
     private static async Task<IActionResult> UploadAsync(
         TestDb db, Guid companyId, Guid userId, Guid expectedCashSourceId,
-        byte[] bytes, string statementReference, string sourceSystemCode = "ERP-GL")
+        byte[] bytes, string statementReference, string sourceSystemCode = "ERP-GL",
+        DateTime? periodStart = null, DateTime? periodEnd = null,
+        decimal openingBalance = 100m, decimal closingBalance = 110m,
+        decimal totalDebits = 0m, decimal totalCredits = 10m,
+        string currency = "USD", bool creditsIncreaseBalance = true)
     {
         await using var context = db.NewContext(companyId, userId);
         using var stream = new MemoryStream(bytes);
@@ -48,8 +53,9 @@ public sealed class ExternalCashbookUploadWorkflowIntegrationTests
             ContentType = "text/csv"
         };
         var request = new UploadExternalCashbookRequest(
-            sourceSystemCode, "ERP General Ledger", "CASH-01", statementReference, "USD",
-            PeriodStart, PeriodEnd, 100m, 110m, 0m, 10m, 1, true,
+            sourceSystemCode, "ERP General Ledger", "CASH-01", statementReference, currency,
+            periodStart ?? PeriodStart, periodEnd ?? PeriodEnd,
+            openingBalance, closingBalance, totalDebits, totalCredits, 1, creditsIncreaseBalance,
             file, expectedCashSourceId, "LEDGER-01");
         return await Controller(context, companyId, userId).Upload(request, CancellationToken.None);
     }
@@ -139,7 +145,7 @@ public sealed class ExternalCashbookUploadWorkflowIntegrationTests
                 ClassificationBasis = "IPSAS cash economic classification",
                 EntityScope = "External cashbook upload workflow test",
                 PeriodStart = PeriodStart,
-                PeriodEnd = PeriodEnd,
+                PeriodEnd = SourceRegisterPeriodEnd,
                 AuthorityReference = "TEST-APPROPRIATION-2026",
                 ApprovedBy = sourceReviewerId,
                 ApprovedAt = DateTime.UtcNow
@@ -165,7 +171,7 @@ public sealed class ExternalCashbookUploadWorkflowIntegrationTests
             var sourceService = new PublicSectorService(sourceDb, new AuditService(sourceDb));
             var expected = await sourceService.CreateExpectedCashSourceAsync(
                 companyId, budgetVersionId, "ExternalCashbook", "CASH-01", "General ledger cashbook",
-                null, true, PeriodStart, PeriodEnd, sourcePreparerId,
+                null, true, PeriodStart, SourceRegisterPeriodEnd, sourcePreparerId,
                 externalSourceSystemCode: "ERP-GL",
                 externalLedgerIdentifier: "LEDGER-01",
                 externalAccountCode: "CASH-01",
@@ -306,5 +312,81 @@ public sealed class ExternalCashbookUploadWorkflowIntegrationTests
         var wrongSourceIdentity = await UploadAsync(
             db, companyId, uploaderId, expectedCashSourceId, csv, "STATEMENT-WRONG-SOURCE", "OTHER-ERP");
         Assert.IsType<BadRequestObjectResult>(wrongSourceIdentity);
+
+        var nextPeriodEnd = new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc);
+        var gapCsv = Encoding.UTF8.GetBytes(
+            "ExternalTransactionId,TransactionDate,PostingDate,SourceDocumentReference,Description,Debit,Credit,Currency,ExternalAccountCode,ReversalIndicator,OriginalTransactionId\n" +
+            "TX-GAP-001,2026-02-15T00:00:00Z,,EXT-GAP-001,Gap period receipt,0,10,USD,CASH-01,false,");
+        var periodGap = await UploadAsync(db, companyId, uploaderId, expectedCashSourceId,
+            gapCsv, "STATEMENT-PERIOD-GAP",
+            periodStart: PeriodEnd.AddDays(1), periodEnd: nextPeriodEnd,
+            openingBalance: 110m, closingBalance: 120m, totalCredits: 10m);
+        Assert.IsType<BadRequestObjectResult>(periodGap);
+
+        var wrongOpening = await UploadAsync(db, companyId, uploaderId, expectedCashSourceId,
+            gapCsv, "STATEMENT-OPENING-MISMATCH",
+            periodStart: PeriodEnd, periodEnd: nextPeriodEnd,
+            openingBalance: 109m, closingBalance: 119m, totalCredits: 10m);
+        Assert.IsType<BadRequestObjectResult>(wrongOpening);
+
+        var overlappingPeriod = await UploadAsync(db, companyId, uploaderId, expectedCashSourceId,
+            gapCsv, "STATEMENT-PERIOD-OVERLAP",
+            periodStart: PeriodStart.AddDays(15), periodEnd: nextPeriodEnd,
+            openingBalance: 110m, closingBalance: 120m, totalCredits: 10m);
+        Assert.IsType<BadRequestObjectResult>(overlappingPeriod);
+
+        var duplicateAcrossPeriods = await UploadAsync(db, companyId, uploaderId, expectedCashSourceId,
+            csv, "STATEMENT-DUPLICATE-TRANSACTION",
+            periodStart: PeriodEnd, periodEnd: nextPeriodEnd,
+            openingBalance: 110m, closingBalance: 120m, totalCredits: 10m);
+        Assert.IsType<BadRequestObjectResult>(duplicateAcrossPeriods);
+
+        var partialReversalCsv = Encoding.UTF8.GetBytes(
+            "ExternalTransactionId,TransactionDate,PostingDate,SourceDocumentReference,Description,Debit,Credit,Currency,ExternalAccountCode,ReversalIndicator,OriginalTransactionId\n" +
+            "TX-UPLOAD-REV-PARTIAL,2026-02-15T00:00:00Z,,EXT-REV-PARTIAL,Partial reversal,5,0,USD,CASH-01,true,TX-UPLOAD-001");
+        var partialReversal = await UploadAsync(db, companyId, uploaderId, expectedCashSourceId,
+            partialReversalCsv, "STATEMENT-PARTIAL-REVERSAL",
+            periodStart: PeriodEnd, periodEnd: nextPeriodEnd,
+            openingBalance: 110m, closingBalance: 105m, totalDebits: 5m, totalCredits: 0m);
+        Assert.IsType<BadRequestObjectResult>(partialReversal);
+
+        var fullReversalCsv = Encoding.UTF8.GetBytes(
+            "ExternalTransactionId,TransactionDate,PostingDate,SourceDocumentReference,Description,Debit,Credit,Currency,ExternalAccountCode,ReversalIndicator,OriginalTransactionId\n" +
+            "TX-UPLOAD-REV-001,2026-02-15T00:00:00Z,,EXT-REV-001,Full reversal,10,0,USD,CASH-01,true,TX-UPLOAD-001");
+        var fullReversal = await UploadAsync(db, companyId, uploaderId, expectedCashSourceId,
+            fullReversalCsv, "STATEMENT-FULL-REVERSAL",
+            periodStart: PeriodEnd, periodEnd: nextPeriodEnd,
+            openingBalance: 110m, closingBalance: 100m, totalDebits: 10m, totalCredits: 0m);
+        Assert.IsType<OkObjectResult>(fullReversal);
+
+        var thirdPeriodEnd = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc);
+        var duplicateReversalCsv = Encoding.UTF8.GetBytes(
+            "ExternalTransactionId,TransactionDate,PostingDate,SourceDocumentReference,Description,Debit,Credit,Currency,ExternalAccountCode,ReversalIndicator,OriginalTransactionId\n" +
+            "TX-UPLOAD-REV-002,2026-03-15T00:00:00Z,,EXT-REV-002,Duplicate reversal,10,0,USD,CASH-01,true,TX-UPLOAD-001");
+        var duplicateReversal = await UploadAsync(db, companyId, uploaderId, expectedCashSourceId,
+            duplicateReversalCsv, "STATEMENT-DUPLICATE-REVERSAL",
+            periodStart: nextPeriodEnd, periodEnd: thirdPeriodEnd,
+            openingBalance: 100m, closingBalance: 90m, totalDebits: 10m, totalCredits: 0m);
+        Assert.IsType<BadRequestObjectResult>(duplicateReversal);
+
+        var reversalOfReversalCsv = Encoding.UTF8.GetBytes(
+            "ExternalTransactionId,TransactionDate,PostingDate,SourceDocumentReference,Description,Debit,Credit,Currency,ExternalAccountCode,ReversalIndicator,OriginalTransactionId\n" +
+            "TX-UPLOAD-REV-003,2026-03-15T00:00:00Z,,EXT-REV-003,Reversal of reversal,0,10,USD,CASH-01,true,TX-UPLOAD-REV-001");
+        var reversalOfReversal = await UploadAsync(db, companyId, uploaderId, expectedCashSourceId,
+            reversalOfReversalCsv, "STATEMENT-REVERSAL-OF-REVERSAL",
+            periodStart: nextPeriodEnd, periodEnd: thirdPeriodEnd,
+            openingBalance: 100m, closingBalance: 110m, totalCredits: 10m, totalDebits: 0m);
+        Assert.IsType<BadRequestObjectResult>(reversalOfReversal);
+
+        await using var finalHistory = db.NewContext(companyId);
+        var acceptedBatches = await finalHistory.ExternalCashbookImportBatches
+            .OrderBy(x => x.PeriodStart).ToListAsync();
+        Assert.Equal(2, acceptedBatches.Count);
+        Assert.Equal(2, await finalHistory.ExternalCashbookImportedTransactions.CountAsync());
+        var acceptedReversal = await finalHistory.ExternalCashbookImportedTransactions
+            .SingleAsync(x => x.IsReversal);
+        Assert.Equal("TX-UPLOAD-001", acceptedReversal.OriginalTransactionId);
+        Assert.Equal(10m, acceptedReversal.Debit);
+        Assert.Equal(0m, acceptedReversal.Credit);
     }
 }
