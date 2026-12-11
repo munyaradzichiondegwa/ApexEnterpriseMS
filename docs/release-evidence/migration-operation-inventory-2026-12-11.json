@@ -1,8 +1,8 @@
 {
   "generatedFrom": "audit/migration-schema-parity-20261210",
   "branch": "audit/migration-schema-parity-20261210",
-  "sourceFileCount": 62,
-  "migrationIdCount": 63,
+  "sourceFileCount": 63,
+  "migrationIdCount": 64,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1404,6 +1404,48 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261211120000"
+    },
+    {
+      "migrationId": "20261211130000_EnforceInvoiceCompanyScopedReferences",
+      "className": "EnforceInvoiceCompanyScopedReferences",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261211130000_EnforceInvoiceCompanyScopedReferences.cs",
+      "sourceSha": "4835122e8607d12fa13ffd9f33595d0b0cb1cdb2",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ArInvoices",
+        "ApInvoices",
+        "ArInvoiceLines",
+        "ApInvoiceLines",
+        "FundCentres",
+        "CostCentres",
+        "GlAccounts",
+        "CompanyId",
+        "FundCentreId",
+        "VatOutputAccountId",
+        "VatInputAccountId",
+        "WhtPayableAccountId",
+        "CostCentreId",
+        "FK_ApInvoices_FundCentres_FundCentreId",
+        "FK_ArInvoices_GlAccounts_VatOutputAccountId",
+        "FK_ApInvoices_GlAccounts_VatInputAccountId",
+        "FK_ApInvoices_GlAccounts_WhtPayableAccountId",
+        "IX_ApInvoices_FundCentreId",
+        "IX_ArInvoices_VatOutputAccountId",
+        "IX_ApInvoices_VatInputAccountId",
+        "IX_ApInvoices_WhtPayableAccountId",
+        "apex_validate_ar_invoice_company_references",
+        "apex_validate_ap_invoice_company_references",
+        "apex_validate_ar_invoice_line_cost_centre_company",
+        "apex_validate_ap_invoice_line_cost_centre_company",
+        "TR_ArInvoices_ValidateCompanyReferences",
+        "TR_ApInvoices_ValidateCompanyReferences",
+        "TR_ArInvoiceLines_ValidateCostCentreCompany",
+        "TR_ApInvoiceLines_ValidateCostCentreCompany"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261211130000"
     },
     {
       "migrationId": "20261211160000_EnablePostgisExtension",
