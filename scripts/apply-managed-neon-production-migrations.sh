@@ -28,6 +28,7 @@ export Jwt__Secret="$JWT_SECRET"
 export Jwt__Issuer=ApexERP
 export Frontend__Origin="$FRONTEND_ORIGIN"
 export Database__ApplyMigrationsOnStartup=false
+export Jobs__Enabled=false
 export Security__RowLevelSecurity__Enabled=false
 
 scalar() {
