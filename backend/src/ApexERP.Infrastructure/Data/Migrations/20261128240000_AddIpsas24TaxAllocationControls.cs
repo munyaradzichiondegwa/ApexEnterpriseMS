@@ -40,7 +40,7 @@ public sealed class AddIpsas24TaxAllocationControls : Migration
                     COMMENT ON COLUMN public."JournalLines"."TaxCodeId"
                         IS 'apexerp-migration-owned:20261128240000_AddIpsas24TaxAllocationControls';
                 END IF;
-            END
+            END;
             $migration$;
             """);
 
@@ -216,7 +216,7 @@ public sealed class AddIpsas24TaxAllocationControls : Migration
                    ) = 'apexerp-migration-owned:20261128240000_AddIpsas24TaxAllocationControls' THEN
                     ALTER TABLE public."JournalLines" DROP COLUMN "TaxCodeId";
                 END IF;
-            END
+            END;
             $migration$;
             """);
     }
