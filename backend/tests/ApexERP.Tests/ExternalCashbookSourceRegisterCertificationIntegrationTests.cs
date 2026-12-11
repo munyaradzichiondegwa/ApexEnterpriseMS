@@ -21,6 +21,9 @@ public sealed class ExternalCashbookSourceRegisterCertificationIntegrationTests
         var companyId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
         var budgetVersionId = Guid.NewGuid();
+        var fundCentreId = Guid.NewGuid();
+        var glAccountId = Guid.NewGuid();
+        var budgetLineId = Guid.NewGuid();
         var preparerId = Guid.NewGuid();
         var sourceReviewerId = Guid.NewGuid();
         var uploaderId = Guid.NewGuid();
@@ -72,6 +75,19 @@ public sealed class ExternalCashbookSourceRegisterCertificationIntegrationTests
                 NewUser(reconciliationReviewerId, "reconciliation-reviewer"),
                 NewUser(attestationPreparerId, "attestation-preparer"),
                 NewUser(certifierId, "certifier"));
+            seed.GlAccounts.Add(new GlAccount
+            {
+                Id = glAccountId, CompanyId = companyId, Code = "CASH-01",
+                Name = "External cashbook mapped income", Type = GlAccountType.Income,
+                Currency = "USD", IsActive = true, IsPostable = true,
+                CashFlowCategory = CashFlowCategory.Operating
+            });
+            seed.FundCentres.Add(new FundCentre
+            {
+                Id = fundCentreId, CompanyId = companyId, Code = "VOTE-01",
+                Name = "Cashbook test vote", Level = FundCentreLevel.Vote,
+                FinancialYear = 2026, AppropriationAmount = 100m
+            });
             seed.PublicSectorBudgetVersions.Add(new PublicSectorBudgetVersion
             {
                 Id = budgetVersionId,
@@ -89,6 +105,13 @@ public sealed class ExternalCashbookSourceRegisterCertificationIntegrationTests
                 AuthorityReference = "TEST-APPROPRIATION-2026",
                 ApprovedBy = sourceReviewerId,
                 ApprovedAt = DateTime.UtcNow
+            });
+            seed.PublicSectorBudgetVersionLines.Add(new PublicSectorBudgetVersionLine
+            {
+                Id = budgetLineId, CompanyId = companyId, BudgetVersionId = budgetVersionId,
+                FundCentreId = fundCentreId, GlAccountId = glAccountId, LineNumber = 1,
+                Description = "External cashbook receipts", ClassificationCode = "REV-01",
+                Amount = 100m
             });
             await seed.SaveChangesAsync();
         }
@@ -113,13 +136,16 @@ public sealed class ExternalCashbookSourceRegisterCertificationIntegrationTests
         const string csvHeader =
             "ExternalTransactionId,TransactionDate,PostingDate,SourceDocumentReference,Description,Debit,Credit,Currency,ExternalAccountCode,ReversalIndicator,OriginalTransactionId";
         var bytes = Encoding.UTF8.GetBytes(csvHeader + "\n" +
-            "TX-001,2026-01-15T00:00:00Z,,EXT-REF-001,Receipt,0,10,USD,CASH-01,false,");
+            "TX-001,2026-01-15T00:00:00Z,,EXT-REF-001,Receipt,0,10,USD,CASH-01,false,\n" +
+            "TX-002,2026-01-20T00:00:00Z,,EXT-REF-002,Excluded movement,0,5,USD,CASH-01,false,");
         var parsed = ExternalCashbookCsvParser.Parse(bytes, "USD", periodStart, periodEnd,
-            0m, 10m, 100m, 110m, 1, true);
-        var parsedRow = Assert.Single(parsed.Transactions);
+            0m, 15m, 100m, 115m, 2, true);
+        var parsedRow = parsed.Transactions.Single(x => x.ExternalTransactionId == "TX-001");
+        var excludedParsedRow = parsed.Transactions.Single(x => x.ExternalTransactionId == "TX-002");
         var batchId = Guid.NewGuid();
         var workflowId = Guid.NewGuid();
         var rowId = Guid.NewGuid();
+        var excludedRowId = Guid.NewGuid();
         var batchHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
         await using (var importSeed = db.NewContext(companyId, uploaderId))
@@ -132,7 +158,7 @@ public sealed class ExternalCashbookSourceRegisterCertificationIntegrationTests
                 ReferenceId = batchId,
                 ReferenceTable = nameof(ExternalCashbookImportBatch),
                 SubmittedBy = uploaderId,
-                Amount = 10m,
+                Amount = 15m,
                 Status = WorkflowStatus.Approved,
                 CreatedBy = uploaderId
             });
@@ -162,10 +188,10 @@ public sealed class ExternalCashbookSourceRegisterCertificationIntegrationTests
                 PeriodStart = periodStart,
                 PeriodEnd = periodEnd,
                 OpeningBalance = 100m,
-                ClosingBalance = 110m,
+                ClosingBalance = 115m,
                 TotalDebits = 0m,
-                TotalCredits = 10m,
-                TransactionCount = 1,
+                TotalCredits = 15m,
+                TransactionCount = 2,
                 OriginalFileName = "cashbook.csv",
                 MediaType = "text/csv",
                 ParserVersion = ExternalCashbookCsvParser.ParserVersion,
@@ -199,23 +225,51 @@ public sealed class ExternalCashbookSourceRegisterCertificationIntegrationTests
                 OriginalTransactionId = parsedRow.OriginalTransactionId,
                 SourceLineNumber = parsedRow.SourceLineNumber,
                 TransactionFingerprint = parsedRow.TransactionFingerprint,
+                Status = ExternalCashbookTransactionStatus.Imported,
+                CreatedBy = uploaderId
+            });
+            importSeed.ExternalCashbookImportedTransactions.Add(new ExternalCashbookImportedTransaction
+            {
+                Id = excludedRowId, CompanyId = companyId, ImportBatchId = batchId,
+                ExternalTransactionId = excludedParsedRow.ExternalTransactionId,
+                TransactionDate = excludedParsedRow.TransactionDate,
+                PostingDate = excludedParsedRow.PostingDate,
+                SourceDocumentReference = excludedParsedRow.SourceDocumentReference,
+                Description = excludedParsedRow.Description,
+                Debit = excludedParsedRow.Debit, Credit = excludedParsedRow.Credit,
+                Currency = excludedParsedRow.Currency, ExternalAccountCode = excludedParsedRow.ExternalAccountCode,
+                IsReversal = excludedParsedRow.IsReversal, OriginalTransactionId = excludedParsedRow.OriginalTransactionId,
+                SourceLineNumber = excludedParsedRow.SourceLineNumber,
+                TransactionFingerprint = excludedParsedRow.TransactionFingerprint,
                 Status = ExternalCashbookTransactionStatus.Excluded,
                 ExclusionReason = "Separately evidenced non-budget cash movement",
-                ExcludedBy = exclusionOfficerId,
-                ExcludedAt = DateTime.UtcNow,
-                CreatedBy = uploaderId
+                ExcludedBy = exclusionOfficerId, ExcludedAt = DateTime.UtcNow, CreatedBy = uploaderId
             });
             await importSeed.SaveChangesAsync();
         }
 
         var submission = await service.CreateCashSourceSubmissionAsync(
-            companyId, expected.Id, 1, 10m, 100m, 110m, "USD",
+            companyId, expected.Id, 2, 15m, 100m, 115m, "USD",
             "Authenticated external cashbook control reconciliation", preparerId);
         await service.SubmitCashSourceSubmissionAsync(companyId, submission.Id, preparerId);
         await service.ReviewCashSourceSubmissionAsync(companyId, submission.Id, sourceReviewerId,
             true, "Source count, control total and balances independently confirmed.");
+        var actual = await service.CreateBudgetExecutionActualAsync(
+            companyId, budgetVersionId, budgetLineId,
+            PublicSectorBudgetActualEventKind.CashReceipt,
+            PublicSectorBudgetActualSourceKind.ExternalCashbookTransaction,
+            rowId, parsedRow.TransactionDate, CashFlowCategory.Operating,
+            reconciliationPreparerId);
+        await service.SubmitBudgetExecutionActualAsync(companyId, actual.Id, reconciliationPreparerId);
+        var certifiedActual = await service.CertifyBudgetExecutionActualAsync(
+            companyId, actual.Id, certifierId);
+        Assert.Equal(PublicSectorBudgetActualStatus.Certified, certifiedActual.Status);
+        Assert.Equal(10m, certifiedActual.SourceAmount);
+
         await service.AddCashSourceReconciliationLineAsync(companyId, submission.Id,
-            rowId, "EXT-REF-001", null, true,
+            rowId, "EXT-REF-001", actual.Id, false, null, reconciliationPreparerId);
+        await service.AddCashSourceReconciliationLineAsync(companyId, submission.Id,
+            excludedRowId, "EXT-REF-002", null, true,
             "Excluded under approved cash classification workpaper WP-EXT-001.",
             reconciliationPreparerId);
         await service.SubmitCashSourceRecordReconciliationAsync(
@@ -238,5 +292,11 @@ public sealed class ExternalCashbookSourceRegisterCertificationIntegrationTests
         Assert.Equal(certifierId, certified.CertifiedBy);
         Assert.NotNull(certified.CertifiedAt);
         Assert.True(await service.HasCompleteCashSourceRegisterAsync(companyId, budgetVersionId));
+        await using var verify = db.NewContext(companyId);
+        Assert.Equal(2, await verify.PublicSectorCashSourceReconciliationLines
+            .CountAsync(x => x.CashSourceSubmissionId == submission.Id));
+        Assert.Single(await verify.PublicSectorBudgetExecutionActuals
+            .Where(x => x.SourceRecordId == rowId && x.Status == PublicSectorBudgetActualStatus.Certified)
+            .ToListAsync());
     }
 }
