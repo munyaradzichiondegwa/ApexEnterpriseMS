@@ -367,3 +367,18 @@ The same clone remains free of temporary bank/cashbook import rows. Production w
 ### Rehearsal inventory count clarification
 
 The rehearsal inventory comprises **11 IPSAS 24 tables plus one Zimbabwe DSWT table (12 tables total)** from the earlier budget/source/attestation and DSWT rehearsals. The separate bank-statement and external-cashbook objects described above are additional rehearsed tables, not part of that 11-table IPSAS count.
+
+
+### Additional isolated rehearsal: IPSAS 24 cashbook reversal-source linkage
+
+The `20261202110000_LinkIpsas24CashbookReversals` migration was rehearsed only after the external-cashbook import tables, source-registration columns, provider-authentication metadata, and transfer-pair controls had been created on the isolated clone.
+
+- Added nullable `ReversalSourceRecordId` to `PublicSectorBudgetExecutionActuals`.
+- Added the restrictive FK to `ExternalCashbookImportedTransactions`.
+- Added the filtered unique index so one imported reversal row cannot be consumed by multiple budget actuals.
+- Replaced `apex_guard_budget_execution_actual()` with the migration's expanded reversal guard, which checks the source reversal pair, matching amount/currency/account, company and budget-period boundaries, authenticated batch identity, workflow evidence, and non-reuse of source rows.
+- Catalog inspection confirmed the new column, FK, filtered unique index, and preserved budget-actual constraints/indexes.
+
+No actual, cashbook, or workflow fixtures were created for this step. The expanded reversal trigger's positive and negative business paths remain untested end to end; this is a dependency-complete schema rehearsal only. It does not authorise production application.
+
+Production recheck remains unchanged: 10 migration-history rows, zero public RLS policies, and no external-cashbook import tables. No production changes or history insertions were made.
