@@ -455,3 +455,16 @@ Production recheck after this test: migration history remains 10 rows, public RL
 - Its table is still absent from the production catalog in the prior production object-presence inventory; production application remains gated.
 
 Production recheck after these rehearsals: `Companies.ZimbabweTaxpayerTin` is present; `ApPayments.BankReference` is absent; migration history remains 10 rows; public RLS policies remain zero. No production DDL/DML or history changes were made.
+
+
+### Additional isolated rehearsal: append-only commitment subledger
+
+The `20261202210000_AddCommitmentLedgerEntries` migration was rehearsed after the commitment realisation column was present on the clone.
+
+- Created `CommitmentLedgerEntries` with the source migration's amount check, restrictive commitment FK, commitment lookup index, and unique company/commitment/sequence index.
+- Installed the append-only UPDATE/DELETE guard, statement-level TRUNCATE guard, and tenant/aggregate reconciliation insert guard.
+- The migration's legacy opening-balance backfill ran against zero commitments on the clone and inserted zero rows. No historic amount or actor was invented.
+- A rollback-only test created a temporary commitment, confirmed an inconsistent opening-balance ledger entry was rejected, accepted a correctly reconciled first `Created` event, and confirmed update, delete, and truncate were blocked. An adjustment inconsistent with the commitment aggregate was also rejected.
+- The test ended with an intentional rollback marker; post-test counts were zero commitments and zero ledger entries.
+
+Production currently has zero commitments, but it does not have `Commitments.RealisedAmount` or `CommitmentLedgerEntries`. The ledger migration cannot be applied independently of the prerequisite commitment-realisation migration. The zero-row aggregate observation supports further clone rehearsal, not automatic production history repair or immediate production application. Production remains unchanged with 10 migration-history rows and zero public RLS policies.
