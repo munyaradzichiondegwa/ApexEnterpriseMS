@@ -1568,5 +1568,126 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.Equal(0L, reader.GetInt64(4));
         }
 
+
+        [PostgresFact]
+        public async Task Tax_mapping_versions_enforce_unique_null_tax_code_keys()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var tenantId = Guid.NewGuid();
+            var companyId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(null))
+            {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation
+                {
+                    Id = tenantId,
+                    Name = "Tax mapping uniqueness tenant"
+                });
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId,
+                    TenantId = tenantId,
+                    Name = "Tax mapping uniqueness company",
+                    BaseCurrency = "USD",
+                    FunctionalCurrency = "USD"
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            var accountId = Guid.NewGuid();
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."TaxAccountMappings"
+                    ("Id", "CompanyId", "TaxType", "Purpose", "TaxCodeId", "GlAccountId",
+                     "VersionNumber", "EffectiveFrom", "Status", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{companyId}', 1, 'AP-WHT-PAYABLE', NULL,
+                     '{accountId}', 1, '2026-01-01T00:00:00Z', 0, NOW());
+                """);
+
+            var duplicateMapping = await Assert.ThrowsAsync<PostgresException>(() =>
+                db.ExecuteDatabaseAsync($"""
+                    INSERT INTO public."TaxAccountMappings"
+                        ("Id", "CompanyId", "TaxType", "Purpose", "TaxCodeId", "GlAccountId",
+                         "VersionNumber", "EffectiveFrom", "Status", "CreatedAt")
+                    VALUES
+                        ('{Guid.NewGuid()}', '{companyId}', 1, 'AP-WHT-PAYABLE', NULL,
+                         '{accountId}', 1, '2026-01-01T00:00:00Z', 0, NOW());
+                    """));
+            Assert.Equal("23505", duplicateMapping.SqlState);
+
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."PublicSectorTaxBudgetPolicies"
+                    ("Id", "CompanyId", "TaxType", "TaxCodeId", "Treatment", "VersionNumber",
+                     "EffectiveFrom", "Status", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{companyId}', 1, NULL, 0, 1,
+                     '2026-01-01T00:00:00Z', 0, NOW());
+                """);
+
+            var duplicatePolicy = await Assert.ThrowsAsync<PostgresException>(() =>
+                db.ExecuteDatabaseAsync($"""
+                    INSERT INTO public."PublicSectorTaxBudgetPolicies"
+                        ("Id", "CompanyId", "TaxType", "TaxCodeId", "Treatment", "VersionNumber",
+                         "EffectiveFrom", "Status", "CreatedAt")
+                    VALUES
+                        ('{Guid.NewGuid()}', '{companyId}', 1, NULL, 0, 1,
+                         '2026-01-01T00:00:00Z', 0, NOW());
+                    """));
+            Assert.Equal("23505", duplicatePolicy.SqlState);
+        }
+
+        [PostgresFact]
+        public async Task Ipsas24_settlement_source_migration_rolls_back_its_own_foreign_key_name()
+        {
+            await using var db = await TestDb.CreateAsync();
+            await using var ctx = db.NewContext(null);
+            var migrator = ctx.Database.GetService<IMigrator>();
+
+            await migrator.MigrateAsync("20261128040000_AddIpsas24BudgetExecutionActuals");
+
+            await using var connection = new NpgsqlConnection(db.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT
+                    (SELECT COUNT(*) FROM information_schema.columns
+                     WHERE table_schema = 'public' AND table_name = 'ArInvoices'
+                       AND column_name = 'FundCentreId'),
+                    (SELECT COUNT(*) FROM pg_constraint
+                     WHERE conname = 'FK_ArInvoices_FundCentres_FundCentreId');
+                """;
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(0L, reader.GetInt64(0));
+            Assert.Equal(0L, reader.GetInt64(1));
+        }
+
+        [PostgresFact]
+        public async Task Ipsas24_budget_reconciliation_migration_restores_the_original_index_on_rollback()
+        {
+            await using var db = await TestDb.CreateAsync();
+            await using var ctx = db.NewContext(null);
+            var migrator = ctx.Database.GetService<IMigrator>();
+
+            await migrator.MigrateAsync("20261128240000_AddIpsas24TaxAllocationControls");
+
+            await using var connection = new NpgsqlConnection(db.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT
+                    (SELECT COUNT(*) FROM pg_indexes
+                     WHERE schemaname = 'public'
+                       AND indexname = 'UX_PublicSectorBudgetRecon_SourceScope'),
+                    (SELECT COUNT(*) FROM pg_indexes
+                     WHERE schemaname = 'public'
+                       AND indexname = 'UX_PublicSectorBudgetRecon_Description');
+                """;
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(0L, reader.GetInt64(0));
+            Assert.Equal(1L, reader.GetInt64(1));
+        }
+
     }
 }
