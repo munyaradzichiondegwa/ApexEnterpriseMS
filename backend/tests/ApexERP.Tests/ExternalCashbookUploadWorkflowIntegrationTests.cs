@@ -335,8 +335,11 @@ public sealed class ExternalCashbookUploadWorkflowIntegrationTests
             openingBalance: 110m, closingBalance: 120m, totalCredits: 10m);
         Assert.IsType<BadRequestObjectResult>(overlappingPeriod);
 
+        var duplicateAcrossPeriodsCsv = Encoding.UTF8.GetBytes(
+            "ExternalTransactionId,TransactionDate,PostingDate,SourceDocumentReference,Description,Debit,Credit,Currency,ExternalAccountCode,ReversalIndicator,OriginalTransactionId\\n" +
+            "TX-UPLOAD-001,2026-02-15T00:00:00Z,,EXT-REF-001,Duplicate external identity,0,10,USD,CASH-01,false,");
         var duplicateAcrossPeriods = await UploadAsync(db, companyId, uploaderId, expectedCashSourceId,
-            csv, "STATEMENT-DUPLICATE-TRANSACTION",
+            duplicateAcrossPeriodsCsv, "STATEMENT-DUPLICATE-TRANSACTION",
             periodStart: PeriodEnd, periodEnd: nextPeriodEnd,
             openingBalance: 110m, closingBalance: 120m, totalCredits: 10m);
         Assert.IsType<BadRequestObjectResult>(duplicateAcrossPeriods);
