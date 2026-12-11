@@ -29,7 +29,49 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'apex_app')
 
 GRANT CONNECT ON DATABASE :"db_name" TO apex_app;
 GRANT USAGE ON SCHEMA public TO apex_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO apex_app;
+-- Grant application CRUD only on application-owned tables. PostGIS spatial_ref_sys
+-- is a Neon-managed global catalogue and must remain read-only to the API role.
+DO $runtime_table_grants$
+DECLARE
+  table_row record;
+  spatial_ref_owner text;
+BEGIN
+  FOR table_row IN
+    SELECT schemaname, tablename
+    FROM pg_tables
+    WHERE schemaname = 'public'
+      AND tablename <> 'spatial_ref_sys'
+  LOOP
+    EXECUTE format(
+      'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I TO apex_app',
+      table_row.schemaname, table_row.tablename);
+  END LOOP;
+
+  IF to_regclass('public.spatial_ref_sys') IS NOT NULL THEN
+    SELECT pg_get_userbyid(relowner) INTO spatial_ref_owner
+    FROM pg_class WHERE oid = 'public.spatial_ref_sys'::regclass;
+
+    IF has_table_privilege('apex_app', 'public.spatial_ref_sys', 'INSERT')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'UPDATE')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'DELETE')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'TRUNCATE') THEN
+      IF spatial_ref_owner = current_user OR pg_has_role(current_user, spatial_ref_owner, 'MEMBER') THEN
+        EXECUTE 'REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.spatial_ref_sys FROM apex_app';
+      ELSE
+        RAISE EXCEPTION 'Cannot revoke write access to Neon-managed spatial_ref_sys; provision apex_app as read-only before enabling RLS.';
+      END IF;
+    END IF;
+
+    IF NOT has_table_privilege('apex_app', 'public.spatial_ref_sys', 'SELECT') THEN
+      IF spatial_ref_owner = current_user OR pg_has_role(current_user, spatial_ref_owner, 'MEMBER') THEN
+        EXECUTE 'GRANT SELECT ON TABLE public.spatial_ref_sys TO apex_app';
+      ELSE
+        RAISE EXCEPTION 'Cannot grant read access to Neon-managed spatial_ref_sys; provision apex_app with SELECT before enabling RLS.';
+      END IF;
+    END IF;
+  END IF;
+END
+$runtime_table_grants$;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO apex_app;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO apex_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
@@ -78,6 +120,15 @@ BEGIN
      OR has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'UPDATE')
      OR has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'DELETE') THEN
     RAISE EXCEPTION 'apex_app must not access EF migration history';
+  END IF;
+
+  IF to_regclass('public.spatial_ref_sys') IS NOT NULL AND (
+       has_table_privilege('apex_app', 'public.spatial_ref_sys', 'INSERT')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'UPDATE')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'DELETE')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'TRUNCATE')
+  ) THEN
+    RAISE EXCEPTION 'apex_app must have read-only access to the managed PostGIS spatial_ref_sys catalogue';
   END IF;
 
   IF (SELECT count(*) FROM public."ApexRlsContextSigningKeys" WHERE "IsActive") <> 1 THEN
