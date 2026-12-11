@@ -690,7 +690,7 @@ A second read-only check was run against the Neon default branch after the curre
 
 The branch now contains a layered acceptance suite for the external-cashbook lifecycle:
 
-- **ExternalCashbookUploadWorkflowIntegrationTests:** upload validation, immutable original bytes/hash, source-registration binding, independent workflow authentication and duplicate/period/reversal controls.
+- **ExternalCashbookUploadWorkflowIntegrationTests:** upload validation, immutable original bytes/hash, source-registration binding, independent workflow authentication, cross-period transaction-identity protection, chronological/non-overlapping period enforcement, exact period-boundary continuity, opening-balance continuity, and full original-linked reversals (rejecting partial, duplicate and reversal-of-reversal cases).
 - **ExternalCashbookImportLifecycleControllerIntegrationTests:** authenticated-row matching to posted bank transactions, AR receipts and AP payments, duplicate-source protection, and independent exclusion with audit evidence.
 - **ExternalCashbookSourceRegisterCertificationIntegrationTests:** approved expected-source registration, documentary authority review, source submission and independent review, certified budget actual, record-level allocation/exclusion reconciliation, and final expected-source-register certification.
 - **ExternalCashbookTransferPairControllerIntegrationTests:** independent proposal and approval/rejection, source-actor segregation, cross-company approver rejection, exact amount/currency/reference validation, same-direction rejection, cross-company source-row rejection, inactive assigned-approver rejection, concurrent proposal reservation and concurrent decision race.
