@@ -635,3 +635,28 @@ No FK or trigger was added in this audit-only pass. Adding a guessed FK could re
 The application layer does contain important company-scoped validation paths: AP invoice posting resolves tax codes and tax-account mappings within the active company and validates the selected GL account; the public-sector tax mapping/policy endpoints likewise check company ownership and active account/dimension records. These checks are useful defence-in-depth but are not substitutes for database referential integrity: direct SQL, another service path, or a future code regression can bypass them, and the review has not yet established equivalent coverage for every write path.
 
 This review is source-level only. It does not prove the live production schema contains or lacks these constraints, and it does not alter the production reconciliation finding, production data, migration history, roles or RLS status.
+
+## External-cashbook transfer workflow acceptance review — 11 December 2026
+
+The transfer-pair API and its PostgreSQL integration test were reviewed together.
+
+### Controls present in the implementation
+
+- Proposals resolve both source rows and both import batches within the authenticated company, acquire deterministic transaction and batch locks, and reload the rows after locking.
+- Both batches must be independently authenticated; each source row must remain unmatched, non-reversal, within its authenticated period, and consistent with its batch's account identity and currency.
+- The two rows must have the exact same transfer reference and amount, opposite cash-flow directions under each account's declared debit/credit convention, and distinct source cash accounts.
+- The proposer cannot be either batch uploader or source authenticator. The nominated approver must be an active company user and independent of the proposer and source actors.
+- The decision endpoint requires the assigned approver, an active company user, and separation from uploaders, authenticators, matchers and excluders. The workflow approval, workflow status and terminal pair status are persisted in the same transaction.
+- Database triggers prevent pending/approved transfer rows from being recognised as budget actuals and prevent an approved transfer leg from being reconciled as an ordinary cash-source line. Source rows remain unchanged; an approved pair is an elimination classification, not deletion or netting of cash movements.
+
+### Acceptance-test limitation
+
+The existing ExternalCashbookTransferPairTests test is a useful PostgreSQL persistence/trigger test: it seeds two authenticated batches, distinct source reviewers, a proposer and an approver; persists an approval workflow and approved pair; verifies both source rows remain imported; and verifies a later attempt to exclude a leg is rejected.
+
+It does not invoke ExternalCashbookTransferPairController.Propose or .Decide, exercise authenticated HTTP claims/permission filters, prove the controller's independent-actor checks through the API, or test the rejection path and concurrent competing proposals. Its seeded workflow also begins with a pending workflow and directly persists the approval state in the test context. Therefore it is not sufficient evidence for the outstanding positive multi-actor API acceptance criterion.
+
+### Next required test batch
+
+Add controller-level integration coverage using isolated test users and authenticated requests for: successful proposal by an actor distinct from both uploaders/authenticators; successful approval by the specifically assigned independent approver; proposer/source-actor self-approval rejection; inactive or wrong-company approver rejection; wrong-company source-row rejection; mismatched amount/reference/currency/direction rejection; rejection decision; and two concurrent proposals attempting to reserve the same source row. Assert workflow approvals, pair state, audit events, unchanged source rows and no budget-actual creation. Use only test identities and a disposable PostgreSQL database.
+
+No production identities, credentials, source records or database state were used or changed. This is a source/test-coverage review, not a claim that the external cashbook adapter is certified or complete.
