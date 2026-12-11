@@ -679,7 +679,7 @@ namespace ApexERP.Tests
 
                 await using (var setRole = connection.CreateCommand())
                 {
-                    setRole.CommandText = $"SET ROLE \\"{runtimeRole}\\"";
+                    setRole.CommandText = "SET ROLE \"" + runtimeRole + "\"";
                     await setRole.ExecuteNonQueryAsync();
                 }
 
