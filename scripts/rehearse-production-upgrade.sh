@@ -304,6 +304,12 @@ from datetime import datetime, timezone
 with open(os.environ["RECOVERY_FILE"], encoding="utf-8") as handle:
     recovery = json.load(handle)
 
+restore_started = datetime.fromisoformat(recovery["restoreStartedAtUtc"].replace("Z", "+00:00"))
+verified_at = datetime.now(timezone.utc)
+measured_rto = int((verified_at - restore_started).total_seconds())
+if measured_rto < 0:
+    raise SystemExit("negative end-to-end recovery interval indicates clock or timestamp ordering failure")
+
 evidence = {
     "evidenceVersion": 1,
     "migrationRehearsalSucceeded": True,
@@ -356,12 +362,19 @@ evidence = {
     "backupCompletedAtUtc": os.environ["BACKUP_COMPLETED_AT_UTC"],
     "workflowRunUrl": os.environ["WORKFLOW_RUN_URL"],
     "measuredRpoSeconds": int(recovery["measuredRpoSeconds"]),
-    "measuredRtoSeconds": int(recovery["measuredRtoSeconds"]),
+    "measuredRestoreDurationSeconds": int(recovery["measuredRestoreDurationSeconds"]),
+    "measuredRtoSeconds": measured_rto,
+    "rpoMeasurementScope": recovery["rpoMeasurementScope"],
+    "rtoMeasurementScope": "restore start through successful RLS-enabled API readiness; includes migration reconciliation, EF migrations, RLS hardening, runtime-role provisioning and API boot",
+    "backupCadence": recovery["backupCadence"],
+    "pointInTimeRecoveryAvailable": bool(recovery["pointInTimeRecoveryAvailable"]),
     "sourceExtensionsMatched": bool(recovery["extensionsMatched"]),
     "sourceRestoreSucceeded": bool(recovery["restoreSucceeded"]),
-    "verifiedAtUtc": datetime.now(timezone.utc).isoformat()
+    "verifiedAtUtc": verified_at.isoformat()
 }
 
+if evidence["measuredRtoSeconds"] < evidence["measuredRestoreDurationSeconds"]:
+    raise SystemExit("End-to-end RTO cannot be shorter than the restore operation.")
 if evidence["migrationCount"] != evidence["expectedMigrationCount"]:
     raise SystemExit("Applied migration count differs from the source migration inventory.")
 if evidence["rlsEnabledTables"] < evidence["tenantKeyTableCount"]:

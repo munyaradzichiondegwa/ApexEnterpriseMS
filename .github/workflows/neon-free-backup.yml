@@ -222,8 +222,8 @@ jobs:
           backup_completed = datetime.datetime.strptime(os.environ["BACKUP_COMPLETED_AT_UTC"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
           restore_started = datetime.datetime.fromtimestamp(int(os.environ["RESTORE_STARTED_EPOCH"]), datetime.timezone.utc)
           rpo = int((restore_started - backup_completed).total_seconds())
-          rto = int(os.environ["RESTORE_COMPLETED_EPOCH"]) - int(os.environ["RESTORE_STARTED_EPOCH"])
-          if rpo < 0 or rto < 0:
+          restore_duration = int(os.environ["RESTORE_COMPLETED_EPOCH"]) - int(os.environ["RESTORE_STARTED_EPOCH"])
+          if rpo < 0 or restore_duration < 0:
               raise SystemExit("negative recovery interval indicates clock or timestamp ordering failure")
           evidence = {
               "schemaVersion": 1,
@@ -234,7 +234,10 @@ jobs:
               "restoreStartedAtUtc": utc(os.environ["RESTORE_STARTED_EPOCH"]),
               "restoreCompletedAtUtc": utc(os.environ["RESTORE_COMPLETED_EPOCH"]),
               "measuredRpoSeconds": rpo,
-              "measuredRtoSeconds": rto,
+              "measuredRestoreDurationSeconds": restore_duration,
+              "rpoMeasurementScope": "age of the consistent logical backup at restore start in this controlled test; not the maximum loss window under daily scheduling",
+              "backupCadence": "daily encrypted logical backup",
+              "pointInTimeRecoveryAvailable": False,
               "restoredTableCount": comparisons["allTableCount"],
               "publicTableCount": comparisons["publicTableCount"],
               "migrationCount": comparisons["migrationCount"],
