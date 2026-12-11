@@ -533,6 +533,26 @@ namespace ApexERP.Tests
                 Assert.Equal(0L, await CountAsync("Companies"));
 
                 await SetContextAsync(tenantA, companyA1);
+
+                // Changing tenant or company GUCs after signing invalidates the complete context.
+                await using (var forgedTenant = connection.CreateCommand())
+                {
+                    forgedTenant.CommandText = "SELECT set_config('app.tenant_id', @tenant, false)";
+                    forgedTenant.Parameters.AddWithValue("@tenant", tenantB.ToString("D"));
+                    await forgedTenant.ExecuteNonQueryAsync();
+                }
+                Assert.Equal(0L, await CountAsync("Companies"));
+
+                await SetContextAsync(tenantA, companyA1);
+                await using (var forgedCompany = connection.CreateCommand())
+                {
+                    forgedCompany.CommandText = "SELECT set_config('app.company_id', @company, false)";
+                    forgedCompany.Parameters.AddWithValue("@company", companyB1.ToString("D"));
+                    await forgedCompany.ExecuteNonQueryAsync();
+                }
+                Assert.Equal(0L, await CountAsync("GlAccounts"));
+
+                await SetContextAsync(tenantA, companyA1);
                 Assert.Equal(2L, await CountAsync("Companies"));                 // all legal entities in this tenant
                 Assert.Equal(1L, await CountAsync("CustomerOrganisations"));    // only this tenant
                 Assert.Equal(1L, await CountAsync("GlAccounts"));                // only the selected company
