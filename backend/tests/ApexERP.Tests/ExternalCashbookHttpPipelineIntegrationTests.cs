@@ -158,6 +158,23 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
             CreateToken(noPermissionUserId, companyAId, tenantId, noPermissionRoleId,
                 "Cashbook no permission", noPermissionJson)))
             Assert.Equal(HttpStatusCode.Forbidden, deniedResponse.StatusCode);
+
+        // Exercise the write endpoint through the real authorization filter as well.
+        // A missing bearer token is rejected before the action, a same-tenant company
+        // switch cannot act on another entity's batch, and a user without the permission
+        // cannot submit the batch for review.
+        var submitReviewPath = $"/api/v1/ipsas24/external-cashbooks/imports/{batchId:D}/submit-review";
+        using (var unauthenticatedPost = await client.PostAsync(submitReviewPath, content: null))
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthenticatedPost.StatusCode);
+
+        using (var companyBPost = await PostWithTokenAsync(client, submitReviewPath,
+            CreateToken(userBId, companyBId, tenantId, roleBId, "Cashbook reader B", permissionJson)))
+            Assert.Equal(HttpStatusCode.NotFound, companyBPost.StatusCode);
+
+        using (var deniedPost = await PostWithTokenAsync(client, submitReviewPath,
+            CreateToken(noPermissionUserId, companyAId, tenantId, noPermissionRoleId,
+                "Cashbook no permission", noPermissionJson)))
+            Assert.Equal(HttpStatusCode.Forbidden, deniedPost.StatusCode);
     }
 
     private static User TestUser(Guid id, Guid companyId, Guid roleId, string suffix) => new()
@@ -170,6 +187,13 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
     private static async Task<HttpResponseMessage> GetWithTokenAsync(HttpClient client, string path, string token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<HttpResponseMessage> PostWithTokenAsync(HttpClient client, string path, string token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await client.SendAsync(request);
     }
