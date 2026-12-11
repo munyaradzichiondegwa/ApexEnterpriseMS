@@ -128,5 +128,7 @@ public sealed class ExternalCashbookImportConcurrencyIntegrationTests
         Assert.NotNull(batch.ReviewWorkflowId);
         Assert.Single(await verify.WorkflowRequests.Where(x =>
             x.RequestType == "ExternalCashbookImportBatch" && x.ReferenceId == batchId).ToListAsync());
+        Assert.Single(await verify.AuditLogs.Where(x => x.EntityId == batchId &&
+            x.Action == "ExternalCashbookImportBatch.SubmittedForIndependentReview").ToListAsync());
     }
 }

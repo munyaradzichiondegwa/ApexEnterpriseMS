@@ -296,6 +296,10 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     UserId, batch.TotalDebits + batch.TotalCredits, null,
                     batch.StatementReference, token);
                 batch.ReviewWorkflowId = workflow.Id;
+                _audit.Record(CompanyId, UserId, "ExternalCashbookImportBatch.SubmittedForIndependentReview",
+                    "PublicSector", nameof(ExternalCashbookImportBatch), batch.Id,
+                    new { batch.Status, ReviewWorkflowId = (Guid?)null },
+                    new { batch.Status, batch.ReviewWorkflowId, WorkflowStatus = workflow.Status });
                 await _db.SaveChangesAsync(token);
                 return Ok(new { batch.Id, batch.Status, batch.ReviewWorkflowId });
             }, ct);
