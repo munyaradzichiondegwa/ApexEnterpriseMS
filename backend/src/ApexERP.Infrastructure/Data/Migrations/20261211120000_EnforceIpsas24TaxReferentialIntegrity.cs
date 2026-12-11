@@ -328,8 +328,33 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
                 v_component_invoice_id uuid;
                 v_component_invoice_kind text;
                 v_component_tax_type integer;
+                v_component_tax_code_id uuid;
+                v_component_amount numeric;
+                v_component_gl_account_id uuid;
+                v_component_mapping_id uuid;
+                v_component_mapping_version integer;
+                v_mapping_status integer;
+                v_mapping_tax_type integer;
+                v_mapping_tax_code_id uuid;
+                v_mapping_gl_account_id uuid;
+                v_mapping_version integer;
+                v_mapping_purpose text;
                 v_bank_reconciled boolean;
                 v_bank_journal_entry_id uuid;
+                v_bank_transaction_date timestamptz;
+                v_bank_debit numeric;
+                v_bank_credit numeric;
+                v_bank_account_id uuid;
+                v_bank_account_company_id uuid;
+                v_bank_gl_account_id uuid;
+                v_bank_currency text;
+                v_bank_journal_company_id uuid;
+                v_bank_journal_status integer;
+                v_bank_leg numeric;
+                v_remittance_total numeric;
+                v_component_total numeric;
+                v_invoice_currency text;
+                v_invoice_date timestamptz;
             BEGIN
                 IF NEW."SettlementKind" = 'AR' THEN
                     SELECT a."ArInvoiceId", r."CompanyId"
@@ -422,35 +447,175 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
                     END IF;
 
                 ELSIF NEW."SettlementKind" = 'TX' THEN
-                    SELECT b."CompanyId", b."IsReconciled", b."JournalEntryId"
-                    INTO v_allocation_company_id, v_bank_reconciled, v_bank_journal_entry_id
+                    IF NEW."ComponentKind" <> 1 OR NEW."TaxComponentId" IS NULL OR NEW."InvoiceLineId" IS NOT NULL THEN
+                        RAISE EXCEPTION 'WHT remittance must allocate a tax component, not an invoice line.'
+                            USING ERRCODE = '23514';
+                    END IF;
+
+                    -- Lock both the bank movement and tax component. The locks serialize direct-SQL
+                    -- remittance attempts as well as API requests, so cumulative limits cannot race.
+                    SELECT b."CompanyId", b."IsReconciled", b."JournalEntryId",
+                           b."TransactionDate", b."Debit", b."Credit", b."BankAccountId"
+                    INTO v_allocation_company_id, v_bank_reconciled, v_bank_journal_entry_id,
+                         v_bank_transaction_date, v_bank_debit, v_bank_credit, v_bank_account_id
                     FROM public."BankTransactions" b
                     WHERE b."Id" = NEW."SettlementAllocationId"
-                    FOR KEY SHARE;
+                    FOR UPDATE;
 
                     IF NOT FOUND OR v_allocation_company_id IS DISTINCT FROM NEW."CompanyId"
-                       OR NOT v_bank_reconciled OR v_bank_journal_entry_id IS NULL THEN
-                        RAISE EXCEPTION 'Tax remittance allocation must reference a reconciled outgoing bank transaction in the same company.'
+                       OR NOT v_bank_reconciled OR v_bank_journal_entry_id IS NULL
+                       OR v_bank_debit <= 0 OR v_bank_credit <> 0 THEN
+                        RAISE EXCEPTION 'Tax remittance allocation must reference a reconciled outgoing debit-only bank transaction in the same company.'
                             USING ERRCODE = '23514';
                     END IF;
 
-                    SELECT i."CompanyId" INTO v_invoice_company_id
-                    FROM public."ApInvoices" i WHERE i."Id" = NEW."InvoiceId" FOR KEY SHARE;
-                    IF NOT FOUND OR v_invoice_company_id IS DISTINCT FROM NEW."CompanyId" THEN
-                        RAISE EXCEPTION 'WHT remittance invoice must be an AP invoice in the same company.'
+                    SELECT j."CompanyId", j."Status"
+                    INTO v_bank_journal_company_id, v_bank_journal_status
+                    FROM public."JournalEntries" j
+                    WHERE j."Id" = v_bank_journal_entry_id
+                    FOR KEY SHARE;
+
+                    IF NOT FOUND OR v_bank_journal_company_id IS DISTINCT FROM NEW."CompanyId"
+                       OR v_bank_journal_status <> 1 THEN
+                        RAISE EXCEPTION 'WHT remittance bank transaction must link to a posted journal in the same company.'
                             USING ERRCODE = '23514';
                     END IF;
 
-                    SELECT c."CompanyId", c."InvoiceId", c."InvoiceKind", c."TaxType"
-                    INTO v_component_company_id, v_component_invoice_id, v_component_invoice_kind, v_component_tax_type
+                    SELECT a."CompanyId", a."GlAccountId", a."Currency"
+                    INTO v_bank_account_company_id, v_bank_gl_account_id, v_bank_currency
+                    FROM public."BankAccounts" a
+                    WHERE a."Id" = v_bank_account_id
+                    FOR KEY SHARE;
+
+                    IF NOT FOUND OR v_bank_account_company_id IS DISTINCT FROM NEW."CompanyId" THEN
+                        RAISE EXCEPTION 'WHT remittance bank account must belong to the same company.'
+                            USING ERRCODE = '23514';
+                    END IF;
+
+                    SELECT COALESCE(SUM(l."Credit" - l."Debit"), 0)
+                    INTO v_bank_leg
+                    FROM public."JournalLines" l
+                    WHERE l."JournalEntryId" = v_bank_journal_entry_id
+                      AND l."GlAccountId" = v_bank_gl_account_id;
+
+                    IF v_bank_leg <> v_bank_debit THEN
+                        RAISE EXCEPTION 'WHT remittance bank-account journal credit must reconcile exactly to the outgoing bank transaction.'
+                            USING ERRCODE = '23514';
+                    END IF;
+
+                    SELECT i."CompanyId", i."Currency", i."InvoiceDate"
+                    INTO v_invoice_company_id, v_invoice_currency, v_invoice_date
+                    FROM public."ApInvoices" i
+                    WHERE i."Id" = NEW."InvoiceId"
+                    FOR KEY SHARE;
+
+                    IF NOT FOUND OR v_invoice_company_id IS DISTINCT FROM NEW."CompanyId"
+                       OR v_invoice_currency IS DISTINCT FROM v_bank_currency THEN
+                        RAISE EXCEPTION 'WHT remittance invoice must be an AP invoice in the same company and currency as the remittance bank account.'
+                            USING ERRCODE = '23514';
+                    END IF;
+
+                    SELECT c."CompanyId", c."InvoiceId", c."InvoiceKind", c."TaxType",
+                           c."TaxCodeId", c."Amount", c."GlAccountId",
+                           c."TaxAccountMappingId", c."MappingVersionNumber"
+                    INTO v_component_company_id, v_component_invoice_id, v_component_invoice_kind,
+                         v_component_tax_type, v_component_tax_code_id, v_component_amount,
+                         v_component_gl_account_id, v_component_mapping_id, v_component_mapping_version
                     FROM public."InvoiceTaxComponents" c
-                    WHERE c."Id" = NEW."TaxComponentId" FOR KEY SHARE;
+                    WHERE c."Id" = NEW."TaxComponentId"
+                    FOR UPDATE;
 
                     IF NOT FOUND OR v_component_company_id IS DISTINCT FROM NEW."CompanyId"
                        OR v_component_invoice_id IS DISTINCT FROM NEW."InvoiceId"
                        OR v_component_invoice_kind IS DISTINCT FROM 'AP'
-                       OR v_component_tax_type <> 1 THEN
-                        RAISE EXCEPTION 'Tax remittance must allocate the WHT component of the same AP invoice and company.'
+                       OR v_component_tax_type <> 1 OR v_component_tax_code_id IS NOT NULL THEN
+                        RAISE EXCEPTION 'Tax remittance must allocate the code-less WHT component of the same AP invoice and company.'
+                            USING ERRCODE = '23514';
+                    END IF;
+
+                    SELECT m."Status", m."TaxType", m."TaxCodeId", m."GlAccountId",
+                           m."VersionNumber", m."Purpose"
+                    INTO v_mapping_status, v_mapping_tax_type, v_mapping_tax_code_id,
+                         v_mapping_gl_account_id, v_mapping_version, v_mapping_purpose
+                    FROM public."TaxAccountMappings" m
+                    WHERE m."Id" = v_component_mapping_id
+                      AND m."CompanyId" = NEW."CompanyId"
+                    FOR KEY SHARE;
+
+                    IF NOT FOUND OR v_mapping_status <> 2
+                       OR v_mapping_tax_type <> 1 OR v_mapping_tax_code_id IS NOT NULL
+                       OR v_mapping_gl_account_id IS DISTINCT FROM v_component_gl_account_id
+                       OR v_mapping_version <> v_component_mapping_version
+                       OR v_mapping_purpose IS DISTINCT FROM 'AP-WHT-PAYABLE'
+                       OR v_invoice_date < (SELECT m."EffectiveFrom" FROM public."TaxAccountMappings" m WHERE m."Id" = v_component_mapping_id)
+                       OR EXISTS (SELECT 1 FROM public."TaxAccountMappings" m
+                           WHERE m."Id" = v_component_mapping_id
+                             AND m."EffectiveTo" IS NOT NULL AND v_invoice_date >= m."EffectiveTo") THEN
+                        RAISE EXCEPTION 'WHT remittance requires the exact approved, effective AP-WHT-PAYABLE mapping version.'
+                            USING ERRCODE = '23514';
+                    END IF;
+
+                    IF NOT EXISTS (
+                        SELECT 1 FROM public."PublicSectorTaxBudgetPolicies" p
+                        WHERE p."CompanyId" = NEW."CompanyId"
+                          AND p."TaxType" = 1 AND p."TaxCodeId" IS NULL
+                          AND p."Status" = 2
+                          AND p."EffectiveFrom" <= v_bank_transaction_date
+                          AND (p."EffectiveTo" IS NULL OR p."EffectiveTo" > v_bank_transaction_date)
+                    ) THEN
+                        RAISE EXCEPTION 'An approved effective WHT budget-treatment policy is required for the remittance date.'
+                            USING ERRCODE = '23514';
+                    END IF;
+
+                    SELECT COALESCE(SUM(s."AmountApplied"), 0)
+                    INTO v_component_total
+                    FROM public."SettlementComponentAllocations" s
+                    WHERE s."CompanyId" = NEW."CompanyId"
+                      AND s."SettlementKind" = 'TX'
+                      AND s."TaxComponentId" = NEW."TaxComponentId";
+
+                    IF v_component_total > v_component_amount THEN
+                        RAISE EXCEPTION 'Cumulative WHT remittances cannot exceed the original tax component amount.'
+                            USING ERRCODE = '23514';
+                    END IF;
+
+                    SELECT COALESCE(SUM(s."AmountApplied"), 0)
+                    INTO v_remittance_total
+                    FROM public."SettlementComponentAllocations" s
+                    WHERE s."CompanyId" = NEW."CompanyId"
+                      AND s."SettlementKind" = 'TX'
+                      AND s."SettlementAllocationId" = NEW."SettlementAllocationId";
+
+                    IF v_remittance_total <> v_bank_debit THEN
+                        RAISE EXCEPTION 'WHT remittance component allocations must reconcile exactly to the outgoing bank transaction amount.'
+                            USING ERRCODE = '23514';
+                    END IF;
+
+                    IF EXISTS (
+                        SELECT 1
+                        FROM (
+                            SELECT c."GlAccountId", SUM(s."AmountApplied") AS allocated_amount
+                            FROM public."SettlementComponentAllocations" s
+                            JOIN public."InvoiceTaxComponents" c ON c."Id" = s."TaxComponentId"
+                            WHERE s."CompanyId" = NEW."CompanyId"
+                              AND s."SettlementKind" = 'TX'
+                              AND s."SettlementAllocationId" = NEW."SettlementAllocationId"
+                            GROUP BY c."GlAccountId"
+                        ) allocation_by_account
+                        WHERE (
+                            SELECT COUNT(*) FROM public."JournalLines" l
+                            WHERE l."JournalEntryId" = v_bank_journal_entry_id
+                              AND l."GlAccountId" = allocation_by_account."GlAccountId"
+                              AND l."Debit" > l."Credit"
+                        ) <> 1
+                        OR (
+                            SELECT COALESCE(SUM(l."Debit" - l."Credit"), 0)
+                            FROM public."JournalLines" l
+                            WHERE l."JournalEntryId" = v_bank_journal_entry_id
+                              AND l."GlAccountId" = allocation_by_account."GlAccountId"
+                        ) <> allocation_by_account.allocated_amount
+                    ) THEN
+                        RAISE EXCEPTION 'Each WHT payable GL account allocation must reconcile exactly to one debit journal line.'
                             USING ERRCODE = '23514';
                     END IF;
 
