@@ -1,34 +1,109 @@
 using System.Data;
 using System.Data.Common;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace ApexERP.Infrastructure.Data
 {
     /// <summary>
-    /// Optional PostgreSQL row-level security (APEXERP spec 10.3). When Security:RowLevelSecurity:Enabled is true, every database
-    /// connection is told which customer organisation and company the request belongs to ("app.tenant_id" and
-    /// "app.company_id") and whether it is a system context
-    /// ("app.rls_bypass" = on only inside an explicit <see cref="SystemAccessScope"/> or <see cref="CrossTenantScope"/>). The
-    /// policies in backend/database/hardening/002_row_level_security.sql then make the database itself refuse rows from other
-    /// companies, even if application code forgot a filter. Off by default; the application-level query filters always apply.
+    /// Stamps each PostgreSQL connection with a short-lived, HMAC-signed tenant context.
+    /// PostgreSQL custom GUCs are user-settable, so RLS policies must never trust tenant,
+    /// company, user or bypass values unless this signature validates against the private
+    /// database signing-key table. System access is signed only while an explicit
+    /// SystemAccessScope or CrossTenantScope is active.
     /// </summary>
     public static class TenantSession
     {
+        private static byte[]? _contextSigningKey;
+        private static readonly object SigningKeyLock = new();
+
         public static bool Enabled { get; set; }
 
-        internal static (string CompanyId, string TenantId, string UserId, string Bypass) ValuesFor(ApexErpDbContext db) =>
-            (db.CurrentCompanyId?.ToString() ?? string.Empty,
-             db.CurrentTenantId?.ToString() ?? string.Empty,
-             db.CurrentUserId?.ToString() ?? string.Empty,
-             db.AllowSystemAccess || db.AllowCrossTenant ? "on" : "off");
+        public static void ConfigureContextSigningKey(string? signingKey)
+        {
+            if (!Enabled)
+            {
+                lock (SigningKeyLock)
+                {
+                    if (_contextSigningKey is not null)
+                        CryptographicOperations.ZeroMemory(_contextSigningKey);
+                    _contextSigningKey = null;
+                }
+                return;
+            }
 
-        public const string Sql = "SELECT set_config('app.company_id', @c, false), set_config('app.tenant_id', @t, false), set_config('app.user_id', @u, false), set_config('app.rls_bypass', @b, false)";
+            if (string.IsNullOrWhiteSpace(signingKey) || Encoding.UTF8.GetByteCount(signingKey) < 32)
+                throw new InvalidOperationException(
+                    "APEX_RLS_CONTEXT_HMAC_KEY must contain at least 32 UTF-8 bytes when PostgreSQL row-level security is enabled.");
 
-        // Settings are session-scoped because ordinary read requests are not wrapped in transactions.
-        // The interceptor re-stamps every pooled connection checkout and clears the session before it
-        // is returned to Npgsql's pool, so a previous request's identity or bypass cannot survive reuse.
-        public const string ResetSql = "SELECT set_config('app.company_id', '', false), set_config('app.tenant_id', '', false), set_config('app.user_id', '', false), set_config('app.rls_bypass', 'off', false)";
+            var replacement = Encoding.UTF8.GetBytes(signingKey);
+            lock (SigningKeyLock)
+            {
+                if (_contextSigningKey is not null)
+                    CryptographicOperations.ZeroMemory(_contextSigningKey);
+                _contextSigningKey = replacement;
+            }
+        }
+
+        private readonly record struct ContextValues(
+            string CompanyId,
+            string TenantId,
+            string UserId,
+            string Bypass,
+            string ExpiresAt,
+            string Signature);
+
+        private static ContextValues ValuesFor(ApexErpDbContext db)
+        {
+            byte[] key;
+            lock (SigningKeyLock)
+                key = _contextSigningKey is null
+                    ? throw new InvalidOperationException("The PostgreSQL RLS context-signing key has not been configured.")
+                    : (byte[])_contextSigningKey.Clone();
+
+            try
+            {
+                var company = db.CurrentCompanyId?.ToString("D") ?? string.Empty;
+                var tenant = db.CurrentTenantId?.ToString("D") ?? string.Empty;
+                var user = db.CurrentUserId?.ToString("D") ?? string.Empty;
+                var bypass = db.AllowSystemAccess || db.AllowCrossTenant ? "on" : "off";
+                var expires = DateTimeOffset.UtcNow.AddMinutes(30).ToUnixTimeSeconds()
+                    .ToString(CultureInfo.InvariantCulture);
+                var payload = string.Join("|", "v1", tenant, company, user, bypass, expires);
+                var signature = Convert.ToHexString(
+                    HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+                return new ContextValues(company, tenant, user, bypass, expires, signature);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+            }
+        }
+
+        public const string Sql = """
+            SELECT
+                set_config('app.company_id', @c, false),
+                set_config('app.tenant_id', @t, false),
+                set_config('app.user_id', @u, false),
+                set_config('app.rls_bypass', @b, false),
+                set_config('app.context_expires_at', @e, false),
+                set_config('app.context_signature', @s, false)
+            """;
+
+        // Session-scoped values are cleared before a pooled connection is returned.
+        // A blank signature makes the connection fail closed even if a GUC reset fails.
+        public const string ResetSql = """
+            SELECT
+                set_config('app.company_id', '', false),
+                set_config('app.tenant_id', '', false),
+                set_config('app.user_id', '', false),
+                set_config('app.rls_bypass', 'off', false),
+                set_config('app.context_expires_at', '', false),
+                set_config('app.context_signature', '', false)
+            """;
 
         internal static void Clear(DbConnection connection)
         {
@@ -48,46 +123,73 @@ namespace ApexERP.Infrastructure.Data
 
         internal static void Apply(DbConnection connection, ApexErpDbContext db)
         {
-            var (company, tenant, user, bypass) = ValuesFor(db);
+            var values = ValuesFor(db);
             using var cmd = connection.CreateCommand();
             cmd.CommandText = Sql;
-            AddParam(cmd, "@c", company); AddParam(cmd, "@t", tenant); AddParam(cmd, "@u", user); AddParam(cmd, "@b", bypass);
+            AddParam(cmd, "@c", values.CompanyId);
+            AddParam(cmd, "@t", values.TenantId);
+            AddParam(cmd, "@u", values.UserId);
+            AddParam(cmd, "@b", values.Bypass);
+            AddParam(cmd, "@e", values.ExpiresAt);
+            AddParam(cmd, "@s", values.Signature);
             cmd.ExecuteNonQuery();
         }
 
         internal static async Task ApplyAsync(DbConnection connection, ApexErpDbContext db, CancellationToken ct)
         {
-            var (company, tenant, user, bypass) = ValuesFor(db);
+            var values = ValuesFor(db);
             await using var cmd = connection.CreateCommand();
             cmd.CommandText = Sql;
-            AddParam(cmd, "@c", company); AddParam(cmd, "@t", tenant); AddParam(cmd, "@u", user); AddParam(cmd, "@b", bypass);
+            AddParam(cmd, "@c", values.CompanyId);
+            AddParam(cmd, "@t", values.TenantId);
+            AddParam(cmd, "@u", values.UserId);
+            AddParam(cmd, "@b", values.Bypass);
+            AddParam(cmd, "@e", values.ExpiresAt);
+            AddParam(cmd, "@s", values.Signature);
             await cmd.ExecuteNonQueryAsync(ct);
         }
 
         private static void AddParam(DbCommand cmd, string name, string value)
         {
-            var p = cmd.CreateParameter(); p.ParameterName = name; p.Value = value; cmd.Parameters.Add(p);
+            var parameter = cmd.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = value;
+            cmd.Parameters.Add(parameter);
         }
 
-        /// <summary>Re-sends the settings on the connection already in use (after the company or cross-tenant flag changed mid-request).</summary>
+        /// <summary>Re-signs the context after the company or cross-tenant flag changes mid-request.</summary>
         public static async Task RefreshAsync(ApexErpDbContext db, CancellationToken ct = default)
         {
             if (!Enabled) return;
-            var (company, tenant, user, bypass) = ValuesFor(db);
-            await db.Database.ExecuteSqlRawAsync(Sql.Replace("@c", "{0}").Replace("@t", "{1}").Replace("@u", "{2}").Replace("@b", "{3}"), new object[] { company, tenant, user, bypass }, ct);
+            var values = ValuesFor(db);
+            var sql = Sql.Replace("@c", "{0}", StringComparison.Ordinal)
+                .Replace("@t", "{1}", StringComparison.Ordinal)
+                .Replace("@u", "{2}", StringComparison.Ordinal)
+                .Replace("@b", "{3}", StringComparison.Ordinal)
+                .Replace("@e", "{4}", StringComparison.Ordinal)
+                .Replace("@s", "{5}", StringComparison.Ordinal);
+            await db.Database.ExecuteSqlRawAsync(sql,
+                new object[] { values.CompanyId, values.TenantId, values.UserId, values.Bypass, values.ExpiresAt, values.Signature }, ct);
         }
 
         public static void RefreshSync(ApexErpDbContext db)
         {
             if (!Enabled) return;
-            var (company, tenant, user, bypass) = ValuesFor(db);
-            db.Database.ExecuteSqlRaw(Sql.Replace("@c", "{0}").Replace("@t", "{1}").Replace("@u", "{2}").Replace("@b", "{3}"), company, tenant, user, bypass);
+            var values = ValuesFor(db);
+            var sql = Sql.Replace("@c", "{0}", StringComparison.Ordinal)
+                .Replace("@t", "{1}", StringComparison.Ordinal)
+                .Replace("@u", "{2}", StringComparison.Ordinal)
+                .Replace("@b", "{3}", StringComparison.Ordinal)
+                .Replace("@e", "{4}", StringComparison.Ordinal)
+                .Replace("@s", "{5}", StringComparison.Ordinal);
+            db.Database.ExecuteSqlRaw(sql,
+                values.CompanyId, values.TenantId, values.UserId, values.Bypass, values.ExpiresAt, values.Signature);
         }
 
         /// <summary>
-        /// Verifies that an RLS-enabled API is running with a least-privilege database identity.
-        /// The runtime role must not be superuser, have BYPASSRLS, own protected tables, or run
-        /// against a schema where the tenant-level RLS policies are missing.
+        /// Verifies that an RLS-enabled API is running with a non-owner, non-BYPASSRLS
+        /// identity; complete forced-RLS coverage; a valid signed context; and no ability
+        /// to read the database-side signing key.
         /// </summary>
         public static async Task ValidateRuntimeRoleAsync(ApexErpDbContext db, CancellationToken ct = default)
         {
@@ -105,6 +207,7 @@ namespace ApexERP.Infrastructure.Data
                           AND (
                               c.relname IN (
                                   'Companies', 'CustomerOrganisations', 'Users', '__EFMigrationsHistory',
+                                  'ApexRlsContextSigningKeys',
                                   'DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans',
                                   'ApInvoiceLines', 'ApPaymentAllocations', 'ApPaymentRunItems',
                                   'ApprovalChainTiers', 'ArInvoiceLines', 'ArReceiptAllocations',
@@ -142,7 +245,7 @@ namespace ApexERP.Infrastructure.Data
                             )::bigint AS unprotected_table_count,
                             COUNT(*) FILTER (
                                 WHERE CASE
-                                    WHEN e.relname = '__EFMigrationsHistory' THEN EXISTS (
+                                    WHEN e.relname IN ('__EFMigrationsHistory', 'ApexRlsContextSigningKeys') THEN EXISTS (
                                         SELECT 1 FROM pg_policies p
                                         WHERE p.schemaname = current_schema()
                                           AND p.tablename = e.relname
@@ -174,7 +277,28 @@ namespace ApexERP.Infrastructure.Data
                                           AND p.with_check IS NOT NULL
                                     )
                                 END
-                            )::bigint AS policy_gap_count
+                            )::bigint AS policy_gap_count,
+                            (
+                                SELECT COUNT(*)::bigint
+                                FROM pg_policies p
+                                WHERE p.schemaname = current_schema()
+                                  AND (
+                                      COALESCE(p.qual, '') ILIKE '%current_setting(''app.rls_bypass''%'
+                                      OR COALESCE(p.with_check, '') ILIKE '%current_setting(''app.rls_bypass''%'
+                                      OR (
+                                          (
+                                              COALESCE(p.qual, '') ILIKE '%current_setting(''app.tenant_id''%'
+                                              OR COALESCE(p.with_check, '') ILIKE '%current_setting(''app.tenant_id''%'
+                                              OR COALESCE(p.qual, '') ILIKE '%current_setting(''app.user_id''%'
+                                              OR COALESCE(p.with_check, '') ILIKE '%current_setting(''app.user_id''%'
+                                          )
+                                          AND COALESCE(p.qual, '') NOT ILIKE '%apex_rls_context_valid()%'
+                                          AND COALESCE(p.qual, '') NOT ILIKE '%apex_rls_allowed(%'
+                                          AND COALESCE(p.with_check, '') NOT ILIKE '%apex_rls_context_valid()%'
+                                          AND COALESCE(p.with_check, '') NOT ILIKE '%apex_rls_allowed(%'
+                                      )
+                                  )
+                            ) AS context_policy_gap_count
                         FROM expected e
                         JOIN pg_class c ON c.oid = e.oid
                     )
@@ -192,7 +316,10 @@ namespace ApexERP.Infrastructure.Data
                            coverage.expected_table_count,
                            coverage.protected_table_count,
                            coverage.unprotected_table_count,
-                           coverage.policy_gap_count
+                           coverage.policy_gap_count,
+                           coverage.context_policy_gap_count,
+                           public.apex_rls_context_valid() AS signed_context_valid,
+                           has_table_privilege(current_user, 'public.""ApexRlsContextSigningKeys""', 'SELECT') AS can_read_context_key
                     FROM pg_roles r
                     CROSS JOIN coverage
                     WHERE r.rolname = current_user";
@@ -209,13 +336,22 @@ namespace ApexERP.Infrastructure.Data
                 var protectedTableCount = reader.GetInt64(5);
                 var unprotectedTableCount = reader.GetInt64(6);
                 var policyGapCount = reader.GetInt64(7);
+                var contextPolicyGapCount = reader.GetInt64(8);
+                var signedContextValid = reader.GetBoolean(9);
+                var canReadContextKey = reader.GetBoolean(10);
+
+                if (!signedContextValid || canReadContextKey)
+                    throw new InvalidOperationException(
+                        "The runtime role must present a valid signed RLS context and must not be able to read the database-side signing key.");
+
                 if (expectedTableCount == 0 ||
                     expectedTableCount != totalTableCount ||
                     protectedTableCount != expectedTableCount ||
                     unprotectedTableCount != 0 ||
-                    policyGapCount != 0)
+                    policyGapCount != 0 ||
+                    contextPolicyGapCount != 0)
                     throw new InvalidOperationException(
-                        "Row-level security is enabled in configuration, but one or more tenant-owned, child, global-reference, or migration-history tables are not covered by the required forced-RLS policy.");
+                        "Row-level security is enabled in configuration, but one or more tenant-owned, child, global-reference, signing-key, or migration-history tables are not covered by the required forced-RLS policy.");
             }
             finally
             {
@@ -224,7 +360,7 @@ namespace ApexERP.Infrastructure.Data
         }
     }
 
-    /// <summary>Runs on every connection open and stamps the tenant settings before any query.</summary>
+    /// <summary>Runs on every connection open and stamps the signed tenant context before any query.</summary>
     public sealed class TenantSessionInterceptor : DbConnectionInterceptor
     {
         public override void ConnectionOpened(DbConnection connection, ConnectionEndEventData eventData)
@@ -290,7 +426,7 @@ namespace ApexERP.Infrastructure.Data
             _previousReason = db.SystemAccessReason;
             db.AllowSystemAccess = true;
             db.SystemAccessReason = reason;
-            TenantSession.RefreshSync(db);
+            TenantSession.RefreshSync(_db);
         }
 
         public void Dispose()
