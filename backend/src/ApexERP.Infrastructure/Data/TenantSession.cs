@@ -96,6 +96,81 @@ namespace ApexERP.Infrastructure.Data
             {
                 await using var command = db.Database.GetDbConnection().CreateCommand();
                 command.CommandText = @"
+                    WITH expected AS (
+                        SELECT c.oid, c.relname
+                        FROM pg_class c
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE n.nspname = current_schema()
+                          AND c.relkind IN ('r', 'p')
+                          AND (
+                              c.relname IN (
+                                  'Companies', 'CustomerOrganisations', 'Users', '__EFMigrationsHistory',
+                                  'DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans',
+                                  'ApInvoiceLines', 'ApPaymentAllocations', 'ApPaymentRunItems',
+                                  'ApprovalChainTiers', 'ArInvoiceLines', 'ArReceiptAllocations',
+                                  'AssetVerificationScans', 'BomLines', 'GoodsReceiptLines',
+                                  'GrantBudgetLines', 'JournalLines', 'PayrollLines',
+                                  'PerformanceObligations', 'PrepaymentScheduleLines',
+                                  'PurchaseOrderLines', 'RevenueScheduleLines', 'SalesOrderLines',
+                                  'SubAwardDisbursements', 'WorkflowApprovals'
+                              )
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM information_schema.columns col
+                                  WHERE col.table_schema = n.nspname
+                                    AND col.table_name = c.relname
+                                    AND col.column_name IN ('CompanyId', 'TenantId')
+                                    AND col.data_type = 'uuid'
+                              )
+                          )
+                    ),
+                    coverage AS (
+                        SELECT
+                            COUNT(*)::bigint AS expected_table_count,
+                            COUNT(*) FILTER (
+                                WHERE c.relrowsecurity AND c.relforcerowsecurity
+                            )::bigint AS protected_table_count,
+                            COUNT(*) FILTER (
+                                WHERE NOT c.relrowsecurity OR NOT c.relforcerowsecurity
+                            )::bigint AS unprotected_table_count,
+                            COUNT(*) FILTER (
+                                WHERE CASE
+                                    WHEN e.relname = '__EFMigrationsHistory' THEN EXISTS (
+                                        SELECT 1 FROM pg_policies p
+                                        WHERE p.schemaname = current_schema()
+                                          AND p.tablename = e.relname
+                                    )
+                                    WHEN e.relname IN ('DeploymentProfiles', 'JurisdictionProfiles', 'SubscriptionPlans') THEN NOT EXISTS (
+                                        SELECT 1 FROM pg_policies p
+                                        WHERE p.schemaname = current_schema()
+                                          AND p.tablename = e.relname
+                                          AND p.policyname = 'apex_global_read_only'
+                                          AND p.cmd = 'SELECT'
+                                          AND p.qual = 'true'
+                                    )
+                                    WHEN e.relname = 'Users' THEN NOT EXISTS (
+                                        SELECT 1 FROM pg_policies p
+                                        WHERE p.schemaname = current_schema()
+                                          AND p.tablename = e.relname
+                                          AND p.policyname = 'apex_user_membership_access'
+                                          AND p.cmd = 'ALL'
+                                          AND p.qual IS NOT NULL
+                                          AND p.with_check IS NOT NULL
+                                    )
+                                    ELSE NOT EXISTS (
+                                        SELECT 1 FROM pg_policies p
+                                        WHERE p.schemaname = current_schema()
+                                          AND p.tablename = e.relname
+                                          AND p.policyname = 'apex_tenant_isolation'
+                                          AND p.cmd = 'ALL'
+                                          AND p.qual IS NOT NULL
+                                          AND p.with_check IS NOT NULL
+                                    )
+                                END
+                            )::bigint AS policy_gap_count
+                        FROM expected e
+                        JOIN pg_class c ON c.oid = e.oid
+                    )
                     SELECT r.rolsuper,
                            r.rolbypassrls,
                            EXISTS (
@@ -106,16 +181,12 @@ namespace ApexERP.Infrastructure.Data
                                  AND c.relrowsecurity
                                  AND c.relowner = r.oid
                            ) AS owns_rls_table,
-                           (
-                               SELECT COUNT(*)
-                               FROM pg_class c
-                               JOIN pg_namespace n ON n.oid = c.relnamespace
-                               WHERE n.nspname = current_schema()
-                                 AND c.relname IN ('Companies', 'CustomerOrganisations', 'GlAccounts')
-                                 AND c.relrowsecurity
-                                 AND c.relforcerowsecurity
-                           ) AS protected_table_count
+                           coverage.expected_table_count,
+                           coverage.protected_table_count,
+                           coverage.unprotected_table_count,
+                           coverage.policy_gap_count
                     FROM pg_roles r
+                    CROSS JOIN coverage
                     WHERE r.rolname = current_user";
                 await using var reader = await command.ExecuteReaderAsync(ct);
                 if (!await reader.ReadAsync(ct))
@@ -125,9 +196,16 @@ namespace ApexERP.Infrastructure.Data
                     throw new InvalidOperationException(
                         "Row-level security requires a non-superuser runtime role that has no BYPASSRLS privilege and does not own protected tables.");
 
-                if (reader.GetInt64(3) != 3)
+                var expectedTableCount = reader.GetInt64(3);
+                var protectedTableCount = reader.GetInt64(4);
+                var unprotectedTableCount = reader.GetInt64(5);
+                var policyGapCount = reader.GetInt64(6);
+                if (expectedTableCount == 0 ||
+                    protectedTableCount != expectedTableCount ||
+                    unprotectedTableCount != 0 ||
+                    policyGapCount != 0)
                     throw new InvalidOperationException(
-                        "Row-level security is enabled in configuration, but Companies, CustomerOrganisations, and GlAccounts are not all protected with FORCE ROW LEVEL SECURITY.");
+                        "Row-level security is enabled in configuration, but one or more tenant-owned, child, global-reference, or migration-history tables are not covered by the required forced-RLS policy.");
             }
             finally
             {
