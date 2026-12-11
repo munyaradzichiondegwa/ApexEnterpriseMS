@@ -783,3 +783,92 @@ The production-only schema objects included CostCentreId on AP and AR invoice li
 This comparison is not a defect report against current production: it proves that br-steep-base-ad1z676k is not an exact current-production clone and must not be used as the final release rehearsal baseline. It also confirms that equal table counts do not establish schema parity. The full production snapshot remains the authority for the next operation-by-operation reconciliation.
 
 No production backup schedule, PITR retention, branch protection, Render configuration, service deployment, database schema, data, role, grant or credential was changed during this inspection.
+
+## Full migration-source object-presence pass — 11 December 2026
+
+A source-level presence pass was completed across all 62 migration IDs in the 61 migration source files, comparing the standard EF Core Up operations and identifiable raw-SQL objects against the production catalog snapshot. The live catalog was rechecked and retained the snapshot totals: 132 tables, 1,857 columns, 1,310 constraints and 240 indexes. Production migration history remains ten rows; 52 migration IDs are unrecorded.
+
+### Nine unrecorded migrations whose principal schema effects are already present
+
+These must be classified as effect-present/history-unrecorded, not replayed or inserted into migration history without provenance and exact-definition approval.
+
+| Migration | Production effect observed |
+|---|---|
+| 20261127170000_AddDepartmentActiveState | Departments.IsActive: boolean NOT NULL DEFAULT true. |
+| 20261127220000_AddPayrollRunCurrency | PayrollRuns.Currency: text NOT NULL DEFAULT 'USD'. |
+| 20261127230000_AddTaxCodeEffectiveEndDate | TaxCodes.EffectiveTo: nullable timestamp with time zone. |
+| 20261127250000_AddVendorEligibilityControls | Vendors.IsBlacklisted: boolean NOT NULL DEFAULT false; BlacklistedReason text nullable; TaxClearanceValidTo and RegistrationValidTo nullable timestamps with time zone. |
+| 20261127260000_RequirePayrollRunCurrency | The PayrollRuns.Currency non-null/default requirement is present. |
+| 20261128060000_AddIpsas24SettlementSources | ArInvoices.FundCentreId: nullable UUID, restrictive FK to FundCentres, and supporting index. |
+| 20261128120000_PersistArApTaxPostingAccounts | ArInvoices.VatOutputAccountId and ApInvoices.VatInputAccountId/WhtPayableAccountId: nullable UUIDs. |
+| 20261128230000_AddIpsas24InvoiceLineCostCentres | AP/AR invoice-line CostCentreId nullable UUIDs, restrictive CostCentres FKs and supporting indexes. |
+| 20261202190000_AddPurchaseOrderCurrency | PurchaseOrders.Currency: nullable varchar(3), with fn_guard_purchase_order_currency and TR_PurchaseOrders_CurrencyImmutable. The trigger enforces uppercase three-letter currency and prevents changing a recorded value. |
+
+These definitions were checked against live PostgreSQL catalog metadata, including FK delete actions, index definitions and the purchase-order trigger/function definition. The source provenance of effects applied without migration-history records is still unknown; do not repair history by inference.
+
+### Forty-three unrecorded migrations with one or more material effects absent
+
+The following IDs have missing schema effects in production. Some are dependent migrations whose prerequisite tables or columns are also absent; they must be rehearsed and applied in dependency order, not individually or by blindly replaying the entire chain:
+
+- 20261127140000_AddCommitmentRealisation
+- 20261127200000_TenantScopeWorkflowApprovals
+- 20261127210000_AddWorkflowApprovalAmountAndFundCentre
+- 20261128000000_AddExchangeRateProvenance
+- 20261128010000_AddLifecycleDispatchAttempts
+- 20261128020000_AddPublicSectorBudgetAllocations
+- 20261128030000_AddIpsas24BudgetComparison
+- 20261128040000_AddIpsas24BudgetExecutionActuals
+- 20261128070000_AddIpsas24CashPeriodAttestations
+- 20261128080000_AllowIpsas24SourceSplitAllocations
+- 20261128090000_AddIpsas24ExpectedCashSources
+- 20261128100000_AddIpsas24CashSourceSubmissions
+- 20261128120000_AddIpsas24RecordReconciliation
+- 20261128130000_AddIpsas24SourceRegisterAttestation
+- 20261128140000_AddIpsas24VarianceExplanations
+- 20261128150000_AllowIpsas24SourceSubmissionRevisions
+- 20261128160000_AddIpsas24RevenueExpenseReconciliation
+- 20261128170000_AddIpsas24BudgetAmendmentNature
+- 20261128180000_AddIpsas24ReconciliationActualIndex
+- 20261128190000_AddIpsas24CertifiedActualReversals
+- 20261128200000_AddIpsas24DisclosureReferences
+- 20261128210000_FixIpsas24NoDifferenceAttestationConstraint
+- 20261128220000_AddIpsas24CashFxProvenance
+- 20261128240000_AddIpsas24TaxAllocationControls
+- 20261128250000_ScopeBudgetReconciliations
+- 20261128260000_AddIpsas24ModifiedCashRecognition
+- 20261128270000_AddIpsas24BankStatementImports
+- 20261128280000_AddZimbabweDswtWithholdingRegister
+- 20261128290000_AddDswtApPaymentReconciliation
+- 20261128300000_AddDswtBankStatementReconciliation
+- 20261128310000_AddApPaymentBankReference
+- 20261128330000_AddIpsas24ExternalCashbookImports
+- 20261128330000_AddZimbabweDswtFilingWorkflow
+- 20261128340000_AddZimbabweElectronicCommerceTaxWorkflow
+- 20261128340000_GovernExternalCashbookSourceRegistration
+- 20261128350000_AddBankStatementProviderAuthenticationMetadata
+- 20261128350000_AddIpsas24CashbookTransferPairs
+- 20261128350000_AlignEcotRevenueStatusIndex
+- 20261128360000_AddPublicSectorGoodsReceiptAcceptance
+- 20261202110000_LinkIpsas24CashbookReversals
+- 20261202210000_AddCommitmentLedgerEntries
+- 20261210110000_ProtectIfrs18ExpenseDisclosureSnapshots
+- 20261211120000_EnforceIpsas24TaxReferentialIntegrity
+
+The absence classifications include the commitment-realisation prerequisite, workflow company scope, the public-sector budget/actual/reconciliation chain, expected cash-source and attestation tables, tax allocation tables, bank statement and external-cashbook imports, provider authentication, transfer pairs, DSWT/ECOT workflows, goods-receipt acceptance, cashbook reversal linkage, commitment ledger and IFRS 18 snapshot guard. In particular, the tax referential-integrity migration cannot be applied to production before its four tax-allocation tables exist.
+
+### PostgreSQL identifier-length normalization
+
+PostgreSQL 18.7 reports max_identifier_length = 63 bytes. Six source identifiers in the migration inventory exceed that limit and are stored under their first 63 bytes. The comparison now normalizes expected names before classifying objects. For example:
+
+- IX_PublicSectorCashSourceReconciliationLines_BudgetExecutionActualId → IX_PublicSectorCashSourceReconciliationLines_BudgetExecutionAct
+- IX_PublicSectorTaxBudgetPolicies_CompanyId_TaxType_TaxCodeId_VersionNumber → IX_PublicSectorTaxBudgetPolicies_CompanyId_TaxType_TaxCodeId_Ve
+- IX_ZimbabweDswtWithholdingRecords_CompanyId_TaxPeriodYear_TaxPeriodMonth_Status → IX_ZimbabweDswtWithholdingRecords_CompanyId_TaxPeriodYear_TaxPe
+- IX_ZimbabweDswtWithholdingRecords_CompanyId_BankStatementTransactionId → IX_ZimbabweDswtWithholdingRecords_CompanyId_BankStatementTransa
+- IX_ZimbabweDswtFilings_CompanyId_TaxYear_TaxPeriod_ReturnVersion → IX_ZimbabweDswtFilings_CompanyId_TaxYear_TaxPeriod_ReturnVersio
+- FK_SettlementComponentAllocations_InvoiceTaxComponents_TaxComponentId → FK_SettlementComponentAllocations_InvoiceTaxComponents_TaxCompo
+
+The tenant-administrator invitation FK initially appeared absent when compared using the untruncated source name; a direct production catalog query confirmed it exists under its PostgreSQL-truncated name and has the correct restrictive reference to CustomerOrganisations. The long tax FK was likewise confirmed on the PostgreSQL 18.7 rehearsal under its truncated name, with the expected restrictive reference. This is a naming-normalization issue, not permission to weaken or rename constraints.
+
+### What this pass does and does not establish
+
+This closes the object-presence classification across the 62 migration IDs: ten IDs are recorded, nine unrecorded IDs have their principal schema effects present, and 43 unrecorded IDs have one or more material effects absent. It does **not** close full semantic parity. The remaining engineering pass must compare every present object's complete definition and every raw SQL/data transformation and Down path, reconcile migration dependencies, and rehearse the final ordered package on a fresh current-production clone. No migration-history row may be inserted merely because an effect is present.
