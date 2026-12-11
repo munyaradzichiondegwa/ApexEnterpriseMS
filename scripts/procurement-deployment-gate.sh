@@ -3,6 +3,7 @@
 # Verifies deployment configuration, a detached-signature-approved manifest and
 # separately digest-pinned evidence files. It does not emulate provider acceptance.
 set -euo pipefail
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 
 fail() { echo "[procurement-gate] BLOCKED: $*" >&2; exit 1; }
 need() { local n="$1"; [[ -n "${!n:-}" ]] || fail "required configuration is missing: $n"; }
@@ -151,6 +152,7 @@ verify_accepted_control() {
 if [[ "$recovery_mode" == "managed_neon" ]]; then
   verify_accepted_control neonBackupRestore
   verify_accepted_control neonHistoryWindow
+  verify_accepted_control neonMigrationRehearsal
   history_hours="$(jq -r '.controls.neonHistoryWindow.historyWindowHours // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   [[ "$history_hours" == "$NEON_HISTORY_WINDOW_HOURS" ]] || fail "signed Neon history-window evidence does not match configured hours"
   jq -e '.controls.neonBackupRestore.backupSucceeded == true and
@@ -166,15 +168,58 @@ if [[ "$recovery_mode" == "managed_neon" ]]; then
     --argjson rpo "$(jq -r '.controls.neonBackupRestore.measuredRpoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
     --argjson rto "$(jq -r '.controls.neonBackupRestore.measuredRtoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
     '.databaseService == "neon-managed" and .backupSucceeded == true and .restoreSucceeded == true and
-     .restoredTableCount > 0 and .migrationCount > 0 and .tenantPolicyCount > 0 and
-     .tenantKeyTableCount > 0 and .rlsEnabledTables >= .tenantKeyTableCount and
-     .rlsForcedTables >= .tenantKeyTableCount and .extensionsMatched == true and
-     .postgisInstalled == true and .requiredCoreTableCount == 7 and
+     .restoredTableCount > 0 and .migrationCount > 0 and .tenantKeyTableCount > 0 and
+     .extensionsMatched == true and .requiredCoreTableCount == 7 and
      .workflowRunUrl == $run and .backupArtifactDigest == $artifact and
      .backupCompletedAtUtc == $backup and .measuredRpoSeconds == $rpo and .measuredRtoSeconds == $rto and
      (.restoreStartedAtUtc|type=="string" and length>0) and
      (.restoreCompletedAtUtc|type=="string" and length>0)' \
-    "$neon_evidence_path" >/dev/null || fail "signed Neon manifest fields do not match the measured recovery-evidence artifact"
+    "$neon_evidence_path" >/dev/null || fail "signed Neon backup/restore manifest fields do not match the measured recovery-evidence artifact"
+
+  jq -e '
+    .controls.neonMigrationRehearsal.workflowRunUrl == .controls.neonBackupRestore.workflowRunUrl and
+    .controls.neonMigrationRehearsal.backupArtifactDigest == .controls.neonBackupRestore.artifactDigest and
+    .controls.neonMigrationRehearsal.backupCompletedAtUtc == .controls.neonBackupRestore.backupCompletedAtUtc and
+    .controls.neonMigrationRehearsal.measuredRpoSeconds == .controls.neonBackupRestore.measuredRpoSeconds and
+    .controls.neonMigrationRehearsal.measuredRtoSeconds == .controls.neonBackupRestore.measuredRtoSeconds and
+    .controls.neonMigrationRehearsal.migrationCount > 0 and
+    .controls.neonMigrationRehearsal.reconciledMigrationCount == 9
+  ' "$PROCUREMENT_ACCEPTANCE_MANIFEST" >/dev/null || fail "signed migration-rehearsal metadata must match the same backup, restore and nine-migration reconciliation run"
+
+  neon_migration_evidence_file="$(jq -r '.controls.neonMigrationRehearsal.evidenceFile' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  neon_migration_evidence_path="$(realpath -e "$evidence_root/$neon_migration_evidence_file")"
+  expected_migration_count="$(jq -r '.migrationIdCount' "$repo_root/docs/release-evidence/migration-operation-inventory-2026-12-11.json")"
+  migration_rpo="$(jq -r '.controls.neonMigrationRehearsal.measuredRpoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  migration_rto="$(jq -r '.controls.neonMigrationRehearsal.measuredRtoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  migration_run="$(jq -r '.controls.neonMigrationRehearsal.workflowRunUrl' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  migration_artifact="$(jq -r '.controls.neonMigrationRehearsal.backupArtifactDigest' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  migration_backup="$(jq -r '.controls.neonMigrationRehearsal.backupCompletedAtUtc' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  migration_count="$(jq -r '.controls.neonMigrationRehearsal.migrationCount' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  reconciled_count="$(jq -r '.controls.neonMigrationRehearsal.reconciledMigrationCount' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
+  [[ "$migration_count" =~ ^[1-9][0-9]*$ && "$migration_count" == "$expected_migration_count" ]] || fail "Neon migration rehearsal must verify the exact repository migration inventory"
+  [[ "$reconciled_count" == "9" ]] || fail "Neon migration rehearsal must reconcile exactly nine effect-present migrations"
+  [[ "$migration_rpo" =~ ^(0|[1-9][0-9]*)$ && "$migration_rto" =~ ^(0|[1-9][0-9]*)$ ]] || fail "migration rehearsal RPO/RTO values must be non-negative integers"
+  jq -e --arg run "$migration_run" --arg artifact "$migration_artifact" --arg backup "$migration_backup" \
+    --argjson rpo "$migration_rpo" --argjson rto "$migration_rto" \
+    --argjson expected "$expected_migration_count" --argjson reconciled "$reconciled_count" \
+    --argjson source_history "$(jq -r '.migrationCount' "$neon_evidence_path")" '
+      .migrationRehearsalSucceeded == true and .productionDatabaseModified == false and
+      .sourceRestoreSucceeded == true and .sourceExtensionsMatched == true and
+      .sourceMigrationHistoryCount == $source_history and .sourceMigrationHistoryCount == 10 and
+      .reconciledMigrationCount == $reconciled and .reconciledMigrationCount == 9 and
+      .migrationCount == $expected and .expectedMigrationCount == $expected and
+      .payrollRowsBeforeMigration == 0 and .invoiceCompanyReferenceMismatches == 0 and
+      .companyTenantAssignmentsComplete == true and .missingTenantAssignments == 0 and
+      .crossTenantParentLinks == 0 and .tenantKeyTableCount > 0 and
+      .rlsEnabledTables >= .tenantKeyTableCount and .rlsForcedTables >= .tenantKeyTableCount and
+      .tenantPolicyCount > 0 and .postgisInstalled == true and
+      .runtimeRoleVerified == true and .signedRlsContextValid == true and
+      .forgedBypassRejected == true and .apiHealthStatus == 200 and
+      .workflowRunUrl == $run and .backupArtifactDigest == $artifact and
+      .backupCompletedAtUtc == $backup and .measuredRpoSeconds == $rpo and
+      .measuredRtoSeconds == $rto
+    ' "$neon_migration_evidence_path" >/dev/null || fail "Neon production-derived migration/RLS rehearsal evidence is incomplete or does not match the accepted backup/restore"
+
   measured_rpo="$(jq -r '.controls.neonBackupRestore.measuredRpoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   measured_rto="$(jq -r '.controls.neonBackupRestore.measuredRtoSeconds // empty' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   [[ "$measured_rpo" =~ ^(0|[1-9][0-9]*)$ ]] || fail "neonBackupRestore.measuredRpoSeconds must be a non-negative integer"

@@ -312,6 +312,8 @@ evidence = {
     "restoredCloneModified": True,
     "sourceMigrationHistoryCount": int(recovery["migrationCount"]),
     "reconciledMigrationCount": 9,
+    "payrollRowsBeforeMigration": 0,
+    "invoiceCompanyReferenceMismatches": 0,
     "reconciliationMigrationIds": [
         "20261127170000_AddDepartmentActiveState",
         "20261127220000_AddPayrollRunCurrency",
