@@ -503,3 +503,28 @@ The clone test completed with zero remaining PO or CompanySettings fixtures. Pro
 ### Migration inventory source-count clarification
 
 The checked-in inventory contains 60 distinct migration source paths and 61 migration IDs because `20261128320000_AddZimbabweTaxpayerTin.cs` intentionally contains two attributed migration classes: the taxpayer-TIN column migration and the DSWT filing workflow migration. The four additional `.Designer.cs` files are generated metadata for four existing migrations, not four additional Up/Down migration sources. The earlier statement of 60 repository migration source files is therefore correct; the inventory's 61 migration IDs are also correct. The duplicate path entry is intentional and must not be treated as a missing DSWT migration.
+
+
+### Migration rollback defects corrected and rehearsed
+
+The source review found two incorrect object names in `Down` methods:
+
+1. `20261128060000_AddIpsas24SettlementSources` created FK `FK_ArInvoices_FundCentres_FundCentreId`, but its rollback attempted to drop `FK_ArInvoice_FundCentre`.
+2. `20261128250000_ScopeBudgetReconciliations` created index `UX_PublicSectorBudgetRecon_SourceScope`, but its rollback attempted to drop `UX_PublicSectorBudgetRecon_ScopeDescription`.
+
+Both `Down` methods have been corrected on the audit branch. The clone contained the actual Up-side objects under the names declared by the migrations. I executed both corrected rollback sequences inside isolated PL/pgSQL exception subtransactions; both sequences reached their rollback sentinels without object-not-found errors, and their DDL was rolled back so the clone remained in the forward state.
+
+The same batch extended the clone rehearsal for IPSAS 24:
+
+- Revenue/expense amounts and the final no-difference attestation constraint.
+- Budget amendment nature check.
+- Disclosure reference columns.
+- Budget reconciliation source scope, statement period check and unique index.
+- DSWT bank-statement linkage columns and filtered unique indexes.
+- Source submission revision number, positive revision check, unique source/revision index, and revised reconciliation-actual uniqueness scope.
+
+Behavioural checks accepted a valid no-difference attestation, rejected an all-zero reconciliation without the attestation, rejected an invalid statement period and unsupported amendment nature, and rejected duplicate source-scope reconciliation identity. Source submissions accepted revisions 1 and 2, rejected revision 0, and the duplicate revision identity was rejected. One attempted UPDATE of an existing submission revision was blocked earlier by the pre-existing immutable-submission trigger; the check constraint was therefore tested with an invalid INSERT rather than misreported as an update-path check test.
+
+The clone's pre-existing AR/AP invoice-line CostCentreId columns, FKs and indexes were already present; they were not recreated. The ExchangeRates provenance and TenantLifecycleJobs.DispatchAttempts columns were also already present in the clone. This demonstrates why the rehearsal compares actual catalog state before applying each effect.
+
+All behavioural fixtures used rollback-only transactions. No production schema, data, roles, history, or credentials were changed.
