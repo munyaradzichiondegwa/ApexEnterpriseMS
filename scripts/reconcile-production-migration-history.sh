@@ -4,21 +4,21 @@
 set -euo pipefail
 
 fail() { echo "[migration-reconcile] FAIL: $*" >&2; exit 1; }
-: "\${PGHOST:?PGHOST is required}"
-: "\${PGUSER:?PGUSER is required}"
-: "\${PGPASSWORD:?PGPASSWORD is required}"
-: "\${PGDATABASE:?PGDATABASE is required}"
-: "\${MIGRATION_REHEARSAL_CONFIRMATION:?Explicit isolated-restore confirmation is required}"
-: "\${MIGRATION_REHEARSAL_DB_OWNER:?Expected database owner is required}"
+: "${PGHOST:?PGHOST is required}"
+: "${PGUSER:?PGUSER is required}"
+: "${PGPASSWORD:?PGPASSWORD is required}"
+: "${PGDATABASE:?PGDATABASE is required}"
+: "${MIGRATION_REHEARSAL_CONFIRMATION:?Explicit isolated-restore confirmation is required}"
+: "${MIGRATION_REHEARSAL_DB_OWNER:?Expected database owner is required}"
 
 [[ "$PGDATABASE" == "apexerp_restore" ]] || fail "database must be the isolated apexerp_restore database"
 [[ "$PGHOST" == "localhost" || "$PGHOST" == "127.0.0.1" ]] || fail "only a loopback PostgreSQL endpoint is permitted"
 [[ "$MIGRATION_REHEARSAL_CONFIRMATION" == "RESTORED_PRODUCTION_COPY_ONLY" ]] || fail "confirmation does not identify a restored production copy"
 
-actual_user="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "\${PGPORT:-5432}" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT current_user')"
+actual_user="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "${PGPORT:-5432}" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT current_user')"
 [[ "$actual_user" == "$MIGRATION_REHEARSAL_DB_OWNER" ]] || fail "connected role does not match the declared rehearsal database owner"
 
-psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "\${PGPORT:-5432}" --username "$PGUSER" --dbname "$PGDATABASE" <<'SQL'
+psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "${PGPORT:-5432}" --username "$PGUSER" --dbname "$PGDATABASE" <<'SQL'
 BEGIN;
 
 CREATE FUNCTION pg_temp.assert_column(
