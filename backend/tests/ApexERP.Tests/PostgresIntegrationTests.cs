@@ -89,9 +89,21 @@ namespace ApexERP.Tests
             await Execute(ConnectionString, $"GRANT USAGE ON SCHEMA public TO \"{role}\"");
             await Execute(ConnectionString, $"GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{role}\"");
             await Execute(ConnectionString, $"REVOKE ALL ON TABLE public.\"ApexRlsContextSigningKeys\" FROM \"{role}\"");
+            await Execute(ConnectionString, $"REVOKE ALL ON TABLE public.\"__EFMigrationsHistory\" FROM \"{role}\"");
             await Execute(ConnectionString, $"GRANT EXECUTE ON FUNCTION public.apex_rls_context_valid() TO \"{role}\"");
             await Execute(ConnectionString, $"GRANT EXECUTE ON FUNCTION public.apex_rls_bypass_allowed() TO \"{role}\"");
             await Execute(ConnectionString, $"GRANT EXECUTE ON FUNCTION public.apex_rls_allowed(uuid) TO \"{role}\"");
+        }
+
+        public async Task CreateRuntimeRlsRoleBeforeHardeningAsync(string role)
+        {
+            _rlsRole = role;
+            await Execute(_serverConnection, $"CREATE ROLE \"{role}\" NOLOGIN NOBYPASSRLS");
+            await Execute(_serverConnection, $"GRANT CONNECT ON DATABASE \"{_name}\" TO \"{role}\"");
+            await Execute(ConnectionString, $"GRANT USAGE ON SCHEMA public TO \"{role}\"");
+            // Simulate the current production runtime grants. The hardening script
+            // must revoke access to migration history and signing material.
+            await Execute(ConnectionString, $"GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{role}\"");
         }
 
         internal const string RlsContextSigningKey = "ci-only-apexerp-rls-context-key-2026-12-11";
@@ -635,6 +647,93 @@ namespace ApexERP.Tests
                 await reset.ExecuteNonQueryAsync();
                 NpgsqlConnection.ClearPool(connection);
             }
+        }
+
+        [PostgresFact]
+        public async Task Rls_runtime_validation_and_full_rollback_cover_every_public_table()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var runtimeRole = "apex_rls_runtime_" + Guid.NewGuid().ToString("N");
+            await db.CreateRuntimeRlsRoleBeforeHardeningAsync(runtimeRole);
+
+            var enableSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql")
+                .Replace("'apex_app'", $"'{runtimeRole}'", StringComparison.Ordinal);
+            await db.ExecuteDatabaseAsync(enableSql);
+            await db.SeedRlsContextSigningKeyAsync();
+
+            var shortKey = await Assert.ThrowsAsync<PostgresException>(() =>
+                db.ExecuteDatabaseAsync("""
+                    INSERT INTO public."ApexRlsContextSigningKeys" ("KeyId", "Secret", "IsActive", "CreatedAt")
+                    VALUES ('short-key-negative-test', convert_to('too-short', 'UTF8'), false, now());
+                    """));
+            Assert.Contains("CK_ApexRlsContextSigningKeys_SecretLength", shortKey.MessageText);
+
+            var tenantId = Guid.NewGuid();
+            var companyId = Guid.NewGuid();
+            var userId = Guid.NewGuid();
+            await using (var runtimeContext = db.NewContext(companyId, userId, tenantId))
+            {
+                await runtimeContext.Database.OpenConnectionAsync();
+                var connection = (NpgsqlConnection)runtimeContext.Database.GetDbConnection();
+                await TestDb.SetRlsContextAsync(connection, tenantId, companyId, userId);
+
+                await using (var setRole = connection.CreateCommand())
+                {
+                    setRole.CommandText = $"SET ROLE \\"{runtimeRole}\\"";
+                    await setRole.ExecuteNonQueryAsync();
+                }
+
+                await TenantSession.ValidateRuntimeRoleAsync(runtimeContext);
+
+                await using (var resetRole = connection.CreateCommand())
+                {
+                    resetRole.CommandText = "RESET ROLE";
+                    await resetRole.ExecuteNonQueryAsync();
+                }
+                await runtimeContext.Database.CloseConnectionAsync();
+            }
+
+            await db.ExecuteDatabaseAsync(
+                ReadRepositoryFile("backend/database/hardening/002_row_level_security_disable.sql"));
+
+            async Task<long> ScalarAsync(string sql)
+            {
+                await using var connection = new NpgsqlConnection(db.ConnectionString);
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                return Convert.ToInt64(await command.ExecuteScalarAsync());
+            }
+
+            Assert.Equal(0L, await ScalarAsync("""
+                SELECT COUNT(*)
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relkind IN ('r', 'p')
+                  AND (c.relrowsecurity OR c.relforcerowsecurity);
+                """));
+            Assert.Equal(0L, await ScalarAsync(
+                "SELECT COUNT(*) FROM pg_policies WHERE schemaname = 'public';"));
+            Assert.Equal(0L, await ScalarAsync("""
+                SELECT COUNT(*)
+                FROM pg_proc p
+                JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'public'
+                  AND p.proname IN ('apex_rls_context_valid', 'apex_rls_bypass_allowed', 'apex_rls_allowed');
+                """));
+            Assert.Equal(0L, await ScalarAsync("""
+                SELECT CASE WHEN to_regclass('public."ApexRlsContextSigningKeys"') IS NULL THEN 0 ELSE 1 END;
+                """));
+            Assert.Equal(0L, await ScalarAsync("""
+                SELECT CASE WHEN c.relrowsecurity OR c.relforcerowsecurity THEN 1 ELSE 0 END
+                FROM pg_class c
+                WHERE c.oid = 'public."__EFMigrationsHistory"'::regclass;
+                """));
+            Assert.Equal(0L, await ScalarAsync($"""
+                SELECT CASE WHEN has_table_privilege('{runtimeRole}', 'public."__EFMigrationsHistory"', 'SELECT')
+                    THEN 1 ELSE 0 END;
+                """));
         }
 
         private static string ReadRepositoryFile(string relativePath)
