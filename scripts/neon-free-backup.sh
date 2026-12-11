@@ -2,7 +2,7 @@
 # Neon Free-compatible daily logical backup. Neon-managed WAL/physical backups are not accessible here.
 set -euo pipefail
 fail() { echo "[neon-backup] FAIL: $*" >&2; exit 1; }
-for tool in psql pg_dump pg_restore openssl sha256sum; do command -v "$tool" >/dev/null 2>&1 || fail "missing required utility: $tool"; done
+for tool in psql pg_dump pg_restore openssl sha256sum python3; do command -v "$tool" >/dev/null 2>&1 || fail "missing required utility: $tool"; done
 : "${DATABASE_URL:?DATABASE_URL must contain the direct, unpooled Neon connection URI}"
 : "${BACKUP_PASSPHRASE:?BACKUP_PASSPHRASE is required}"
 [[ "${#BACKUP_PASSPHRASE}" -ge 24 ]] || fail "BACKUP_PASSPHRASE must contain at least 24 characters"
