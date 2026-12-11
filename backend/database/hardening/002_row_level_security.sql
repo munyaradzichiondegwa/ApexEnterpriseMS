@@ -300,12 +300,17 @@ END $apex$;
 DO $apex$
 DECLARE table_name text;
 BEGIN
-    FOREACH table_name IN ARRAY ARRAY['DeploymentProfiles','JurisdictionProfiles','SubscriptionPlans']
+    FOREACH table_name IN ARRAY ARRAY['DeploymentProfiles','JurisdictionProfiles','SubscriptionPlans','spatial_ref_sys']
     LOOP
-        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', table_name);
-        EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', table_name);
-        EXECUTE format('DROP POLICY IF EXISTS apex_global_read_only ON %I', table_name);
-        EXECUTE format('CREATE POLICY apex_global_read_only ON %I FOR SELECT USING (true)', table_name);
+        -- PostGIS spatial_ref_sys is a global coordinate-system catalogue, not tenant data.
+        -- Protect it with read-only RLS when the PostGIS extension is installed; deployments
+        -- that have not installed PostGIS yet remain valid and can apply this script safely.
+        IF to_regclass(format('public.%I', table_name)) IS NOT NULL THEN
+            EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', table_name);
+            EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', table_name);
+            EXECUTE format('DROP POLICY IF EXISTS apex_global_read_only ON %I', table_name);
+            EXECUTE format('CREATE POLICY apex_global_read_only ON %I FOR SELECT USING (true)', table_name);
+        END IF;
     END LOOP;
 END $apex$;
 
