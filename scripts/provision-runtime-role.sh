@@ -39,6 +39,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
   GRANT EXECUTE ON FUNCTIONS TO apex_app;
 
+-- Migration history is control-plane metadata. The runtime API never applies
+-- migrations and must not inspect or mutate the EF history table, even when RLS
+-- is temporarily disabled for a controlled schema operation.
+REVOKE ALL ON TABLE public."__EFMigrationsHistory" FROM apex_app, PUBLIC;
+
 -- The HMAC key is control-plane material. It is intentionally excluded from the
 -- runtime role's otherwise broad table grants and is read only by the validator.
 UPDATE public."ApexRlsContextSigningKeys"
