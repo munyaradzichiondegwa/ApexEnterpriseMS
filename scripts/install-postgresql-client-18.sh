@@ -16,6 +16,13 @@ echo "deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.or
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends postgresql-client-18
 
+client_bin="/usr/lib/postgresql/18/bin"
+[[ -x "$client_bin/pg_dump" && -x "$client_bin/pg_restore" && -x "$client_bin/psql" ]] || fail "PostgreSQL 18 client binaries were not installed"
+export PATH="$client_bin:$PATH"
+if [[ -n "${GITHUB_PATH:-}" ]]; then
+  printf '%s\\n' "$client_bin" >> "$GITHUB_PATH"
+fi
+
 for tool in psql pg_dump pg_restore; do
   version="$("$tool" --version)"
   [[ "$version" =~ PostgreSQL\)\ 18\. ]] || fail "$tool must be PostgreSQL 18; got: $version"
