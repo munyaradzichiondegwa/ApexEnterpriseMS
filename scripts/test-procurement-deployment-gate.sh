@@ -112,7 +112,9 @@ jq -n --arg now "$now" --arg backup_ago "$backup_ago" --arg restore_started "$re
   databaseService:"neon-managed",backupSucceeded:true,restoreSucceeded:true,
   backupCompletedAtUtc:$backup_ago,restoreStartedAtUtc:$restore_started,restoreCompletedAtUtc:$now,
   measuredRpoSeconds:3600,measuredRtoSeconds:120,restoredTableCount:162,
-  migrationCount:200,tenantPolicyCount:35,postgisInstalled:true,requiredCoreTableCount:7,
+  migrationCount:200,tenantPolicyCount:161,tenantKeyTableCount:139,
+  rlsEnabledTables:163,rlsForcedTables:163,extensionsMatched:true,
+  postgisInstalled:true,requiredCoreTableCount:7,sourceServerVersion:"18.7",restoreTargetServerVersion:"18.7",
   workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
   backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }' > "$tmp/evidence/neonBackupRestore.json"
@@ -140,6 +142,27 @@ unset POSTGRES_PASSWORD BACKUP_PASSPHRASE BACKUP_COPY_CMD BACKUP_PRUNE_CMD BACKU
 unset WAL_ARCHIVE_DESTINATION WAL_RETENTION_DAYS POSTGRES_WAL_ARCHIVE_COMMAND POSTGRES_WAL_RESTORE_COMMAND PHYSICAL_BACKUP_FETCH_CMD
 echo "TEST: managed Neon profile without self-hosted WAL configuration"
 bash "$GATE" >/dev/null
+cp "$tmp/evidence/neonBackupRestore.json" "$tmp/neonBackupRestore.baseline.json"
+refresh_neon_evidence_digest() {
+  local digest
+  digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1}')"
+  jq --arg digest "$digest" '.controls.neonBackupRestore.evidenceSha256=$digest' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+  mv "$tmp/manifest.next.json" "$tmp/manifest.json"
+  sign_manifest
+}
+jq '.rlsEnabledTables=138' "$tmp/neonBackupRestore.baseline.json" > "$tmp/evidence/neonBackupRestore.json"
+refresh_neon_evidence_digest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: incomplete tenant-table RLS enablement was accepted" >&2; exit 1; fi
+cp "$tmp/neonBackupRestore.baseline.json" "$tmp/evidence/neonBackupRestore.json"
+jq '.rlsForcedTables=138' "$tmp/neonBackupRestore.baseline.json" > "$tmp/evidence/neonBackupRestore.json"
+refresh_neon_evidence_digest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: incomplete tenant-table FORCE RLS coverage was accepted" >&2; exit 1; fi
+cp "$tmp/neonBackupRestore.baseline.json" "$tmp/evidence/neonBackupRestore.json"
+jq '.extensionsMatched=false' "$tmp/neonBackupRestore.baseline.json" > "$tmp/evidence/neonBackupRestore.json"
+refresh_neon_evidence_digest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: restore with extension drift was accepted" >&2; exit 1; fi
+cp "$tmp/neonBackupRestore.baseline.json" "$tmp/evidence/neonBackupRestore.json"
+refresh_neon_evidence_digest
 # A backup can become stale between its restore drill and a later deployment.
 export PRODUCTION_RPO_TARGET_SECONDS=3600
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: stale Neon backup was accepted at deployment time" >&2; exit 1; fi
