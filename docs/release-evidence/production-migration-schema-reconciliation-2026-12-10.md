@@ -602,3 +602,34 @@ Added PostgreSQL integration tests to `backend/tests/ApexERP.Tests/PostgresInteg
 - Rolling back `20261128250000_ScopeBudgetReconciliations` and verifying the source-scope index is removed and the original description index is restored.
 
 The test project uses PostgreSQL 16 and the repository's real EF migration chain. GitHub Actions pull-request run #48768260644 completed successfully on head `e5392ffdd3f62b98164146cbd07a9b3d82318fd7`; all three jobs passed: backend build and unit/PostgreSQL integration tests, frontend type-check/tests/build plus IFRS 18 Playwright acceptance, and migration drift/clean install/hardening/RLS/backup-recovery checks. This verifies the committed regression tests and current CI suite; it does not close the separate production schema reconciliation, full external-cashbook positive multi-actor workflow, target-specific RLS, or production-change approval gates.
+
+
+## Tax-allocation referential-integrity review — 11 December 2026
+
+A source-level review compared the tax-allocation migration `20261128240000_AddIpsas24TaxAllocationControls`, its domain entities, and the corresponding `ApexErpDbContext` model configuration.
+
+### Database-enforced controls confirmed
+
+- `InvoiceTaxComponents`: amount, invoice-kind and VAT/WHT tax-code-shape check constraints; unique company/invoice/journal-line/optional invoice-line index; mapping lookup index.
+- `TaxAccountMappings`: version, effective-period and supported-purpose/tax-type/code-shape checks; unique version key with PostgreSQL `NULLS NOT DISTINCT` semantics.
+- `PublicSectorTaxBudgetPolicies`: version, effective-period, separate-treatment and VAT/WHT tax-code-shape checks; unique version key with `NULLS NOT DISTINCT` semantics.
+- `SettlementComponentAllocations`: component-shape, positive-amount, settlement-kind and tax-remittance checks; allocation uniqueness and tax-component lookup indexes.
+
+The migration definitions and model configuration contain these controls. The current tax migration does **not** declare conventional foreign keys for the tax-code, GL-account, mapping, journal, fund-centre, cost-centre, invoice, invoice-line, settlement-allocation or tax-component identifiers. The presence of scalar UUID properties must not be reported as database referential integrity.
+
+### Referential-integrity classification
+
+| Identifier relationship | Classification | Required next verification |
+|---|---|---|
+| TaxAccountMapping → TaxCode / GL account | Candidate conventional FK, with nullable TaxCodeId intentionally used for code-less WHT | Confirm TaxCode and GL account ownership is company-consistent; prefer composite company-scoped FK where parent keys permit it. |
+| PublicSectorTaxBudgetPolicy → TaxCode / budget GL / Fund Centre / Cost Centre | Candidate conventional FKs | Verify optionality, company ownership, active-state rules and restrictive delete behaviour. |
+| InvoiceTaxComponent → TaxAccountMapping / GL account / JournalEntry / JournalLine | Candidate conventional FKs | Verify exact journal-line-to-entry relationship and company consistency; retain immutable historical mapping references. |
+| InvoiceTaxComponent → invoice / invoice line | Polymorphic AR/AP reference | A single ordinary FK cannot target both AR and AP tables. Enforce and test kind-specific existence and company matching in a database trigger or service transaction. |
+| SettlementComponentAllocation → settlement allocation / invoice | Polymorphic AR/AP reference | A single ordinary FK cannot target both receipt and payment allocation tables. Require kind-specific existence and company matching. |
+| SettlementComponentAllocation → InvoiceLine or TaxComponent | Discriminated component reference | Existing check constraint enforces exactly one identifier for the selected component kind, but not target-row existence. Test a trigger or transactional service invariant for existence and same-company scope. |
+
+### Decision and release impact
+
+No FK or trigger was added in this audit-only pass. Adding a guessed FK could reject valid AR/AP polymorphic references, break historical evidence, or impose incorrect delete semantics. The next implementation must inspect the actual AR/AP allocation and journal schemas, establish company-scoped candidate keys, then add only supported constraints with clean-install, rollback, positive and negative cross-company tests. Until that work is complete, these relationships remain an explicit integrity gap; application-level validation must not be described as database-enforced integrity.
+
+This review is source-level only. It does not prove the live production schema contains or lacks these constraints, and it does not alter the production reconciliation finding, production data, migration history, roles or RLS status.
