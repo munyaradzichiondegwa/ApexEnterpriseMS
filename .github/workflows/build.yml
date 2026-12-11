@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgis/postgis:16-3.6
         env:
           POSTGRES_USER: apexerp
           POSTGRES_PASSWORD: ci_only_password
@@ -61,7 +61,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgis/postgis:16-3.6
         env:
           POSTGRES_USER: apexerp
           POSTGRES_PASSWORD: ci_only_password
@@ -89,6 +89,9 @@ jobs:
       - run: dotnet restore backend/ApexERP.sln
       - name: Install EF tooling
         run: dotnet tool install --global dotnet-ef --version 8.*
+      - name: Remove image-initialized PostGIS extensions before migration lifecycle tests
+        run: |
+          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'DROP EXTENSION IF EXISTS postgis_tiger_geocoder CASCADE' -c 'DROP EXTENSION IF EXISTS postgis_topology CASCADE' -c 'DROP EXTENSION IF EXISTS postgis CASCADE'
       - name: Model and migrations agree (no drift)
         run: |
           cd backend
@@ -105,13 +108,13 @@ jobs:
         run: |
           cd backend
           applied_before="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
-          test "$applied_before" -eq 62
+          test "$applied_before" -eq 63
           dotnet ef database update 0 -p src/ApexERP.Infrastructure -s src/ApexERP.API
           remaining="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
           test "$remaining" -eq 0
           dotnet ef database update -p src/ApexERP.Infrastructure -s src/ApexERP.API
           reapplied="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
-          test "$reapplied" -eq 62
+          test "$reapplied" -eq 63
       - name: Hardening scripts are idempotent (run twice)
         run: |
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/001_append_only_guards.sql; done
