@@ -203,8 +203,10 @@ jobs:
           postgis_installed = any(extension["name"] == "postgis" for extension in restored_extensions)
           backup_completed = datetime.datetime.strptime(os.environ["BACKUP_COMPLETED_AT_UTC"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
           restore_started = datetime.datetime.fromtimestamp(int(os.environ["RESTORE_STARTED_EPOCH"]), datetime.timezone.utc)
-          rpo = max(0, int((restore_started - backup_completed).total_seconds()))
-          rto = max(0, int(os.environ["RESTORE_COMPLETED_EPOCH"]) - int(os.environ["RESTORE_STARTED_EPOCH"]))
+          rpo = int((restore_started - backup_completed).total_seconds())
+          rto = int(os.environ["RESTORE_COMPLETED_EPOCH"]) - int(os.environ["RESTORE_STARTED_EPOCH"])
+          if rpo < 0 or rto < 0:
+              raise SystemExit("negative recovery interval indicates clock or timestamp ordering failure")
           evidence = {
               "schemaVersion": 1,
               "databaseService": "neon-managed",
