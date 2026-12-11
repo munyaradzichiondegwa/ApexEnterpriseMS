@@ -248,7 +248,8 @@ public sealed class Ipsas24TaxDatabaseIntegrityTests
               AND a.attname = 'TaxCodeId'
               AND NOT a.attisdropped;
             """;
-        return (string?)await command.ExecuteScalarAsync();
+        var value = await command.ExecuteScalarAsync();
+        return value is null or DBNull ? null : Convert.ToString(value);
     }
 
     private static async Task<string?> ReadJournalLineTaxCodeDataTypeAsync(TestDb db)
