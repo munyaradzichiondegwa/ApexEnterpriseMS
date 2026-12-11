@@ -335,10 +335,11 @@ COMMIT;
 \endif
 SQL
 
+after_count="$(psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --tuples-only --no-align --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
 if [[ "$PRODUCTION_MIGRATION_DRY_RUN" == "true" ]]; then
+  [[ "$after_count" == "10" ]] || fail "dry-run must leave the production migration history at 10 rows; found $after_count"
   echo "[managed-neon-migration-reconcile] PASS: all production preflights passed; reconciliation transaction rolled back; no production migration-history rows were written."
 else
-  after_count="$(psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --tuples-only --no-align --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
   [[ "$after_count" == "19" ]] || fail "expected 19 migration-history rows after reconciliation; found $after_count"
   echo "[managed-neon-migration-reconcile] PASS: nine already-present schema effects were reconciled on the exact production Neon branch."
 fi
