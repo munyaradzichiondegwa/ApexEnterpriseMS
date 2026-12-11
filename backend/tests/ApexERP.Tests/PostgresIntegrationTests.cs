@@ -982,9 +982,21 @@ namespace ApexERP.Tests
         {
             await using var db = await TestDb.CreateAsync();
             var company = Guid.NewGuid();
+            var otherCompany = Guid.NewGuid();
             var customerId = Guid.NewGuid();
             var supplierId = Guid.NewGuid();
             var taxCodeId = Guid.NewGuid();
+            var otherTaxCodeId = Guid.NewGuid();
+            var otherGlAccountId = Guid.NewGuid();
+            var arMappingId = Guid.NewGuid();
+            var apMappingId = Guid.NewGuid();
+            var whtMappingId = Guid.NewGuid();
+            var policyId = Guid.NewGuid();
+            Guid arAllocationId;
+            Guid apAllocationId;
+            Guid arSettlementComponentId;
+            Guid arJournalEntryId;
+            Guid arJournalLineId;
             var accounts = new Dictionary<string, GlAccount>
             {
                 ["bank"] = new() { CompanyId = company, Code = "1000", Name = "Bank", Type = GlAccountType.Asset },
@@ -1016,7 +1028,7 @@ namespace ApexERP.Tests
                 seed.TaxAccountMappings.AddRange(
                     new TaxAccountMapping
                     {
-                        CompanyId = company, TaxType = TaxType.VAT, Purpose = "AR-VAT-OUTPUT",
+                        Id = arMappingId, CompanyId = company, TaxType = TaxType.VAT, Purpose = "AR-VAT-OUTPUT",
                         TaxCodeId = taxCodeId, GlAccountId = accounts["vatOut"].Id, VersionNumber = 1,
                         EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
                         SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
@@ -1024,7 +1036,7 @@ namespace ApexERP.Tests
                     },
                     new TaxAccountMapping
                     {
-                        CompanyId = company, TaxType = TaxType.VAT, Purpose = "AP-VAT-INPUT",
+                        Id = apMappingId, CompanyId = company, TaxType = TaxType.VAT, Purpose = "AP-VAT-INPUT",
                         TaxCodeId = taxCodeId, GlAccountId = accounts["vatIn"].Id, VersionNumber = 1,
                         EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
                         SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
@@ -1032,13 +1044,37 @@ namespace ApexERP.Tests
                     },
                     new TaxAccountMapping
                     {
-                        CompanyId = company, TaxType = TaxType.WHT, Purpose = "AP-WHT-PAYABLE",
+                        Id = whtMappingId, CompanyId = company, TaxType = TaxType.WHT, Purpose = "AP-WHT-PAYABLE",
                         TaxCodeId = null, GlAccountId = accounts["wht"].Id, VersionNumber = 1,
                         EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
                         SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
                         ApprovedBy = Guid.NewGuid(), ApprovedAt = effectiveFrom
                     });
+                seed.PublicSectorTaxBudgetPolicies.Add(new PublicSectorTaxBudgetPolicy
+                {
+                    Id = policyId, CompanyId = company, TaxType = TaxType.VAT, TaxCodeId = taxCodeId,
+                    Treatment = TaxBudgetTreatment.IncludeInBudgetActual, VersionNumber = 1,
+                    EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
+                    SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
+                    ApprovedBy = Guid.NewGuid(), ApprovedAt = effectiveFrom
+                });
                 await seed.SaveChangesAsync();
+            }
+
+            await using (var otherSeed = db.NewContext(otherCompany))
+            {
+                otherSeed.GlAccounts.Add(new GlAccount
+                {
+                    Id = otherGlAccountId, CompanyId = otherCompany, Code = "2100",
+                    Name = "Other-company VAT account", Type = GlAccountType.Liability
+                });
+                otherSeed.TaxCodes.Add(new TaxCode
+                {
+                    Id = otherTaxCodeId, CompanyId = otherCompany, Code = "VAT15",
+                    Name = "Other-company VAT 15%", Rate = 0.15m, Type = TaxType.VAT,
+                    IsActive = true, EffectiveFrom = effectiveFrom
+                });
+                await otherSeed.SaveChangesAsync();
             }
 
             Guid arInvoiceId;
@@ -1088,7 +1124,10 @@ namespace ApexERP.Tests
             {
                 var arTaxes = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AR" && x.InvoiceId == arInvoiceId).ToListAsync();
                 var apTaxes = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AP" && x.InvoiceId == apInvoiceId).ToListAsync();
-                arVat1 = arTaxes.Single(x => x.InvoiceLineId == arLine1Id).Id;
+                var arTaxEvidence = arTaxes.Single(x => x.InvoiceLineId == arLine1Id);
+                arVat1 = arTaxEvidence.Id;
+                arJournalEntryId = arTaxEvidence.JournalEntryId;
+                arJournalLineId = arTaxEvidence.JournalLineId;
                 arVat2 = arTaxes.Single(x => x.InvoiceLineId == arLine2Id).Id;
                 apVat1 = apTaxes.Single(x => x.InvoiceLineId == apLine1Id && x.TaxType == TaxType.VAT).Id;
                 apVat2 = apTaxes.Single(x => x.InvoiceLineId == apLine2Id && x.TaxType == TaxType.VAT).Id;
@@ -1147,14 +1186,17 @@ namespace ApexERP.Tests
             await using (var verify = db.NewContext(company))
             {
                 var arAllocation = await verify.ArReceiptAllocations.SingleAsync(x => x.ArInvoiceId == arInvoiceId);
+                arAllocationId = arAllocation.Id;
                 var arComponents = await verify.SettlementComponentAllocations.Where(x =>
                     x.CompanyId == company && x.SettlementKind == "AR" &&
                     x.SettlementAllocationId == arAllocation.Id).ToListAsync();
+                arSettlementComponentId = arComponents.First(x => x.ComponentKind == SettlementComponentKind.InvoiceLine).Id;
                 Assert.Equal(115m, arComponents.Sum(x => x.AmountApplied));
                 Assert.Equal(2, arComponents.Count(x => x.ComponentKind == SettlementComponentKind.InvoiceLine));
                 Assert.Equal(2, arComponents.Count(x => x.ComponentKind == SettlementComponentKind.TaxComponent));
 
                 var apAllocation = await verify.ApPaymentAllocations.SingleAsync(x => x.ApInvoiceId == apInvoiceId);
+                apAllocationId = apAllocation.Id;
                 var apComponents = await verify.SettlementComponentAllocations.Where(x =>
                     x.CompanyId == company && x.SettlementKind == "AP" &&
                     x.SettlementAllocationId == apAllocation.Id).ToListAsync();
@@ -1163,58 +1205,13 @@ namespace ApexERP.Tests
                 Assert.Equal(2, apComponents.Count(x => x.ComponentKind == SettlementComponentKind.TaxComponent));
                 Assert.DoesNotContain(apComponents, x => x.TaxComponentId == apWht);
             }
-        }
 
-        [PostgresFact]
-        public async Task Approved_tax_mappings_policies_and_posted_tax_settlement_evidence_are_immutable()
-        {
-            await using var db = await TestDb.CreateAsync();
-            var company = Guid.NewGuid();
-            var taxCodeId = Guid.NewGuid();
-            var mappingId = Guid.NewGuid();
-            var policyId = Guid.NewGuid();
-            var componentId = Guid.NewGuid();
-            var settlementId = Guid.NewGuid();
-            await using (var seed = db.NewContext(company))
-            {
-                seed.TaxAccountMappings.Add(new TaxAccountMapping
-                {
-                    Id = mappingId, CompanyId = company, TaxType = TaxType.VAT,
-                    Purpose = "AR-VAT-OUTPUT", TaxCodeId = taxCodeId, GlAccountId = Guid.NewGuid(),
-                    VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                    Status = TaxConfigurationStatus.Approved, SubmittedBy = Guid.NewGuid(),
-                    SubmittedAt = Oct15, ApprovedBy = Guid.NewGuid(), ApprovedAt = Oct15
-                });
-                seed.PublicSectorTaxBudgetPolicies.Add(new PublicSectorTaxBudgetPolicy
-                {
-                    Id = policyId, CompanyId = company, TaxType = TaxType.VAT, TaxCodeId = taxCodeId,
-                    Treatment = TaxBudgetTreatment.IncludeInBudgetActual, VersionNumber = 1,
-                    EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                    Status = TaxConfigurationStatus.Approved, SubmittedBy = Guid.NewGuid(),
-                    SubmittedAt = Oct15, ApprovedBy = Guid.NewGuid(), ApprovedAt = Oct15
-                });
-                seed.InvoiceTaxComponents.Add(new InvoiceTaxComponent
-                {
-                    Id = componentId, CompanyId = company, InvoiceKind = "AR", InvoiceId = Guid.NewGuid(),
-                    InvoiceLineId = Guid.NewGuid(), TaxCodeId = taxCodeId, TaxType = TaxType.VAT,
-                    TaxableBase = 100m, Rate = 0.15m, Amount = 15m, GlAccountId = Guid.NewGuid(),
-                    TaxAccountMappingId = mappingId, MappingVersionNumber = 1,
-                    JournalEntryId = Guid.NewGuid(), JournalLineId = Guid.NewGuid()
-                });
-                seed.SettlementComponentAllocations.Add(new SettlementComponentAllocation
-                {
-                    Id = settlementId, CompanyId = company, SettlementKind = "AR",
-                    SettlementAllocationId = Guid.NewGuid(), InvoiceId = Guid.NewGuid(),
-                    ComponentKind = SettlementComponentKind.InvoiceLine, InvoiceLineId = Guid.NewGuid(),
-                    AmountApplied = 10m
-                });
-                await seed.SaveChangesAsync();
-            }
-
+            // Approved mappings, budget policies, posted tax components and settlement
+            // evidence remain immutable after their valid source relationships exist.
             await using (var ctx = db.NewContext(company))
             {
-                var mapping = await ctx.TaxAccountMappings.SingleAsync(x => x.Id == mappingId);
-                mapping.GlAccountId = Guid.NewGuid();
+                var mapping = await ctx.TaxAccountMappings.SingleAsync(x => x.Id == arMappingId);
+                mapping.GlAccountId = accounts["vatIn"].Id;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
             await using (var ctx = db.NewContext(company))
@@ -1225,16 +1222,80 @@ namespace ApexERP.Tests
             }
             await using (var ctx = db.NewContext(company))
             {
-                var component = await ctx.InvoiceTaxComponents.SingleAsync(x => x.Id == componentId);
+                var component = await ctx.InvoiceTaxComponents.SingleAsync(x => x.Id == arVat1);
                 component.Amount = 16m;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
             await using (var ctx = db.NewContext(company))
             {
-                var allocation = await ctx.SettlementComponentAllocations.SingleAsync(x => x.Id == settlementId);
+                var allocation = await ctx.SettlementComponentAllocations.SingleAsync(x => x.Id == arSettlementComponentId);
                 allocation.AmountApplied = 11m;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
+
+            async Task AssertTaxIntegrityRejectedAsync(string sql)
+            {
+                var error = await Assert.ThrowsAsync<PostgresException>(() => db.ExecuteDatabaseAsync(sql));
+                Assert.Equal("23514", error.SqlState);
+            }
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."TaxAccountMappings"
+                    ("Id", "CompanyId", "TaxType", "Purpose", "TaxCodeId", "GlAccountId",
+                     "VersionNumber", "EffectiveFrom", "Status", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 0, 'AR-VAT-OUTPUT', '{taxCodeId}',
+                     '{otherGlAccountId}', 2, '2026-01-01T00:00:00Z', 0, NOW());
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."PublicSectorTaxBudgetPolicies"
+                    ("Id", "CompanyId", "TaxType", "TaxCodeId", "Treatment", "VersionNumber",
+                     "EffectiveFrom", "Status", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 0, '{otherTaxCodeId}', 0, 2,
+                     '2026-01-01T00:00:00Z', 0, NOW());
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."InvoiceTaxComponents"
+                    ("Id", "CompanyId", "InvoiceKind", "InvoiceId", "InvoiceLineId", "TaxCodeId",
+                     "TaxType", "TaxableBase", "Rate", "Amount", "GlAccountId", "TaxAccountMappingId",
+                     "MappingVersionNumber", "JournalEntryId", "JournalLineId", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'AP', '{arInvoiceId}', NULL, '{taxCodeId}',
+                     0, 100, 0.15, 15, '{accounts["vatOut"].Id}', '{arMappingId}', 1,
+                     '{arJournalEntryId}', '{arJournalLineId}', NOW());
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."InvoiceTaxComponents"
+                    ("Id", "CompanyId", "InvoiceKind", "InvoiceId", "InvoiceLineId", "TaxCodeId",
+                     "TaxType", "TaxableBase", "Rate", "Amount", "GlAccountId", "TaxAccountMappingId",
+                     "MappingVersionNumber", "JournalEntryId", "JournalLineId", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'AR', '{arInvoiceId}', '{apLine1Id}', '{taxCodeId}',
+                     0, 100, 0.15, 15, '{accounts["vatOut"].Id}', '{arMappingId}', 1,
+                     '{arJournalEntryId}', '{arJournalLineId}', NOW());
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'AR', '{apAllocationId}', '{arInvoiceId}',
+                     1, NULL, '{arVat1}', 1, NOW());
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'TX', '{apAllocationId}', '{apInvoiceId}',
+                     1, NULL, '{apWht}', 1, NOW());
+                """);
         }
 
         [PostgresFact]
