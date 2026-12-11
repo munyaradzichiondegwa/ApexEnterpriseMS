@@ -683,3 +683,61 @@ A second read-only check was run against the Neon default branch after the curre
 - The production branch remains unprotected in Neon. No branch-protection change, production DDL/DML, migration-history repair, role provisioning, RLS activation, credential change, merge or deployment was performed during this recheck.
 
 **Release decision:** do not deploy PR #63 yet. Migration/schema parity, the exact-head PostgreSQL 18.7 rehearsal, live managed-Neon backup/isolated-restore evidence, runtime-role privilege correction and independent production acceptance remain release gates.
+
+## Consolidated external-cashbook and IPSAS 24 controlled verification — 11 December 2026
+
+### External-cashbook lifecycle acceptance
+
+The branch now contains a layered acceptance suite for the external-cashbook lifecycle:
+
+- **ExternalCashbookUploadWorkflowIntegrationTests:** upload validation, immutable original bytes/hash, source-registration binding, independent workflow authentication and duplicate/period/reversal controls.
+- **ExternalCashbookImportLifecycleControllerIntegrationTests:** authenticated-row matching to posted bank transactions, AR receipts and AP payments, duplicate-source protection, and independent exclusion with audit evidence.
+- **ExternalCashbookSourceRegisterCertificationIntegrationTests:** approved expected-source registration, documentary authority review, source submission and independent review, certified budget actual, record-level allocation/exclusion reconciliation, and final expected-source-register certification.
+- **ExternalCashbookTransferPairControllerIntegrationTests:** independent proposal and approval/rejection, source-actor segregation, cross-company approver rejection, exact amount/currency/reference validation, same-direction rejection, cross-company source-row rejection, inactive assigned-approver rejection, concurrent proposal reservation and concurrent decision race.
+- **ExternalCashbookHttpPipelineIntegrationTests:** actual ASP.NET host, JWT validation, unauthenticated rejection, permission enforcement and company-level isolation within a shared tenant.
+- **ExternalCashbookImportConcurrencyIntegrationTests:** concurrent review submissions cannot create duplicate workflows.
+
+The transfer-pair test suite was extended with four additional adversarial cases on this branch. An xUnit analyzer warning in the existing concurrency assertion was also corrected. These latest changes still require a new exact-head CI run; the earlier 590-test result below predates them.
+
+### IPSAS 24 tax referential-integrity migration
+
+Added migration 20261211120000_EnforceIpsas24TaxReferentialIntegrity and the corresponding PostgreSQL integration tests.
+
+The migration adds 13 conventional foreign keys, six database validation/guard functions, nine triggers, and additional policy/component check constraints. The trigger layer enforces same-company and kind-specific AR/AP/journal/settlement references where a simple FK cannot express the polymorphic relationship. Approved tax configuration versions and posted tax/settlement evidence are protected from direct SQL mutation. The nullable code-less WHT mapping remains supported.
+
+### PostgreSQL 18.7 controlled rehearsal
+
+The exact migration Up and Down SQL was rehearsed on Neon PostgreSQL 18.7 using the existing production-derived migration-parity rehearsal branch br-lingering-water-adoiupss:
+
+- The migration Up applied successfully; Down removed its objects; Up was then reapplied successfully.
+- The final catalog contained all 13 expected FKs, all nine expected triggers and all six expected functions.
+- Rollback-only negative tests rejected a cross-company GL-account reference, a cross-company tax-code reference and a nonexistent tax-code reference. A valid code-less WHT mapping was accepted, and an approved mapping update was rejected. The test fixtures were rolled back; the tax tables retained zero rows.
+- The current RLS hardening script was then applied to this rehearsal branch. All 163 public tables present on that branch had both RLS enabled and forced; 161 policies were present.
+- The apex_app role was confirmed non-superuser and NOBYPASSRLS. It had no SELECT/INSERT/UPDATE/DELETE privilege on __EFMigrationsHistory and no SELECT privilege on ApexRlsContextSigningKeys.
+- A signed HMAC session as apex_app could see the selected legal entity but not another company's row; apex_rls_context_valid() returned true. The temporary test signing key was removed after the test.
+
+**Scope limitation:** this was a controlled PostgreSQL 18.7 rehearsal on an existing migration-parity clone, not a fresh clone of the current production branch. The rehearsal branch already contained 162 public tables before the RLS script created the signing-key table; current production was separately observed with 132 public tables. This rehearsal validates the new tax migration and the RLS hardening script on PostgreSQL 18.7, but it does not prove the complete 62-migration chain against a fresh current-production clone.
+
+### CI evidence and latest-head status
+
+GitHub Actions run [#48777234583](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48777234583) passed all three jobs on the prior head 7e64f9ddc0b012353224fcd6400102849290954a:
+
+- Backend: 590 passed, zero failed, zero skipped.
+- Frontend: typecheck, tests, production build, dependency audits and IFRS 18 browser/permission tests passed.
+- Migrations: model/migration drift, clean PostgreSQL 16 install, hardening idempotency, least-privilege runtime role, API boot with RLS, CI backup/PITR and restore checks passed.
+
+The subsequent test additions and analyzer correction are on a newer head and must receive their own complete CI run before acceptance.
+
+### Release decision and remaining production gates
+
+Engineering progress is substantial, but this PR is not yet production-deployable. The remaining gates are specific:
+
+1. Complete the operation-by-operation comparison of all 62 migration IDs and every Up/Down effect against the live production catalog, including columns, defaults, nullability, FK/delete actions, index predicates, functions and triggers. The inventory is an operation catalogue; it is not, by itself, proof that every production object matches.
+2. Rehearse the complete final migration chain and rollback against a fresh clone of the current production branch on PostgreSQL 18.7, reconciling the existing 10-row migration history without blindly inserting missing IDs or replaying already-present DDL.
+3. Complete managed-Neon backup and isolated-restore evidence for the actual production branch, including measured recovery point and recovery time.
+4. Verify the final runtime-role grants and tenant RLS context against the exact production-derived schema before enabling RLS or changing production role grants.
+5. Obtain final release acceptance, then deploy the verified commit and perform post-deployment health and tenant-isolation checks.
+
+The latest read-only production observation remains PostgreSQL 18.7, 10 migration-history rows, 132 public tables, zero RLS-enabled tables and zero public RLS policies. apex_app still has migration-history table privileges on production; the revocation demonstrated above was on the rehearsal branch only.
+
+No production DDL/DML, migration-history insertion, RLS activation, role/grant change, credential change, merge or deployment was performed during this cycle. The production branch remains untouched.
