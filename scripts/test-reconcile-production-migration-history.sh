@@ -15,12 +15,12 @@ export PGPORT
 }
 
 cleanup() {
-  dropdb --if-exists --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" apexerp_restore >/dev/null 2>&1 || true
+  dropdb --if-exists --maintenance-db=postgres --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" apexerp_restore >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 cleanup
-createdb --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --owner "$PGUSER" apexerp_restore
+createdb --maintenance-db=postgres --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --owner "$PGUSER" apexerp_restore
 
 psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname apexerp_restore <<'SQL'
 CREATE TABLE public."__EFMigrationsHistory" (
@@ -108,8 +108,9 @@ CREATE TRIGGER "TR_PurchaseOrders_CurrencyImmutable"
 BEFORE INSERT OR UPDATE ON public."PurchaseOrders"
 FOR EACH ROW EXECUTE FUNCTION public.fn_guard_purchase_order_currency();
 
-INSERT INTO public."Companies" ("Id", "TenantId")
-VALUES ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000011');
+INSERT INTO public."Companies" ("Id", "TenantId") VALUES
+    ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000011'),
+    ('00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000012');
 INSERT INTO public."FundCentres" ("Id", "CompanyId")
 VALUES ('00000000-0000-0000-0000-000000000021', '00000000-0000-0000-0000-000000000001');
 INSERT INTO public."CostCentres" ("Id", "CompanyId")
@@ -153,6 +154,32 @@ history_after_rejection="$(psql --no-psqlrc --tuples-only --no-align --host "$PG
 psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" \
   --command 'CREATE INDEX "IX_ArInvoices_FundCentreId" ON public."ArInvoices" ("FundCentreId")'
 
+# The payroll currency migration must not be reconciled when historical runs exist.
+psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" \
+  --command "INSERT INTO public.\"PayrollRuns\" (\"Id\",\"Currency\") VALUES ('00000000-0000-0000-0000-000000000091','USD')"
+if bash "$ROOT/scripts/reconcile-production-migration-history.sh" > /tmp/apexerp-reconcile-payroll.log 2>&1; then
+  echo "FAIL: reconciliation accepted populated historical payroll runs" >&2
+  exit 1
+fi
+grep -q 'PayrollRuns contains 1 rows' /tmp/apexerp-reconcile-payroll.log
+psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" \
+  --command 'DELETE FROM public."PayrollRuns"'
+history_after_payroll_rejection="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+[[ "$history_after_payroll_rejection" == "10" ]] || { echo "FAIL: payroll rejection changed migration history" >&2; exit 1; }
+
+# A cross-company posting-account reference must also stop reconciliation.
+psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" \
+  --command 'UPDATE public."GlAccounts" SET "CompanyId" = ''00000000-0000-0000-0000-000000000002'''
+if bash "$ROOT/scripts/reconcile-production-migration-history.sh" > /tmp/apexerp-reconcile-company.log 2>&1; then
+  echo "FAIL: reconciliation accepted a cross-company invoice account reference" >&2
+  exit 1
+fi
+grep -q 'Invoice company-scope preflight found' /tmp/apexerp-reconcile-company.log
+psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" \
+  --command 'UPDATE public."GlAccounts" SET "CompanyId" = ''00000000-0000-0000-0000-000000000001'''
+history_after_company_rejection="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+[[ "$history_after_company_rejection" == "10" ]] || { echo "FAIL: company-scope rejection changed migration history" >&2; exit 1; }
+
 bash "$ROOT/scripts/reconcile-production-migration-history.sh"
 
 history_after_success="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
@@ -161,4 +188,4 @@ history_after_success="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHO
   exit 1
 }
 
-echo "PASS: effect-present migrations are recorded only after exact schema/data preflight; a missing index fails closed and leaves history untouched."
+echo "PASS: missing schema effects, populated payroll history and cross-company references fail closed without changing migration history; valid schema is reconciled only on the isolated restore."
