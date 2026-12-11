@@ -126,6 +126,13 @@ namespace ApexERP.Infrastructure.Data
                     ),
                     coverage AS (
                         SELECT
+                            (
+                                SELECT COUNT(*)::bigint
+                                FROM pg_class all_tables
+                                JOIN pg_namespace all_ns ON all_ns.oid = all_tables.relnamespace
+                                WHERE all_ns.nspname = current_schema()
+                                  AND all_tables.relkind IN ('r', 'p')
+                            ) AS total_table_count,
                             COUNT(*)::bigint AS expected_table_count,
                             COUNT(*) FILTER (
                                 WHERE c.relrowsecurity AND c.relforcerowsecurity
@@ -181,6 +188,7 @@ namespace ApexERP.Infrastructure.Data
                                  AND c.relrowsecurity
                                  AND c.relowner = r.oid
                            ) AS owns_rls_table,
+                           coverage.total_table_count,
                            coverage.expected_table_count,
                            coverage.protected_table_count,
                            coverage.unprotected_table_count,
@@ -196,11 +204,13 @@ namespace ApexERP.Infrastructure.Data
                     throw new InvalidOperationException(
                         "Row-level security requires a non-superuser runtime role that has no BYPASSRLS privilege and does not own protected tables.");
 
-                var expectedTableCount = reader.GetInt64(3);
-                var protectedTableCount = reader.GetInt64(4);
-                var unprotectedTableCount = reader.GetInt64(5);
-                var policyGapCount = reader.GetInt64(6);
+                var totalTableCount = reader.GetInt64(3);
+                var expectedTableCount = reader.GetInt64(4);
+                var protectedTableCount = reader.GetInt64(5);
+                var unprotectedTableCount = reader.GetInt64(6);
+                var policyGapCount = reader.GetInt64(7);
                 if (expectedTableCount == 0 ||
+                    expectedTableCount != totalTableCount ||
                     protectedTableCount != expectedTableCount ||
                     unprotectedTableCount != 0 ||
                     policyGapCount != 0)
