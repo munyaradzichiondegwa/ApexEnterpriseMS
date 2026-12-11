@@ -107,19 +107,33 @@ jobs:
       - name: Roll back all migrations and reapply the complete chain
         run: |
           cd backend
-          expected_migrations="$(dotnet ef migrations list --no-connect -p src/ApexERP.Infrastructure -s src/ApexERP.API | grep -E '^[[:space:]]*[0-9]{14}_' | wc -l | tr -d ' ')"
+          dotnet ef migrations list --no-connect -p src/ApexERP.Infrastructure -s src/ApexERP.API \
+            | grep -E '^[[:space:]]*[0-9]{14}_[A-Za-z0-9_]+' \
+            | sed -E 's/^[[:space:]]*([0-9]{14}_[A-Za-z0-9_]+).*/\\1/' \
+            | sort -u > /tmp/apexerp-ef-migrations.txt
           applied_before="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+          expected_migrations="$(wc -l < /tmp/apexerp-ef-migrations.txt | tr -d ' ')"
+          echo "EF migration assembly discovered $expected_migrations migration IDs:"
+          cat /tmp/apexerp-ef-migrations.txt
           echo "Migration lifecycle check: applied=$applied_before expected=$expected_migrations"
           test "$expected_migrations" -gt 0
-          test "$applied_before" -eq "$expected_migrations"
-          dotnet ef database update 0 -p src/ApexERP.Infrastructure -s src/ApexERP.API
-          remaining="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
-          echo "Migration rollback check: remaining=$remaining expected=0"
-          test "$remaining" -eq 0
+          psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"' > /tmp/apexerp-applied-migrations.txt
+          diff -u /tmp/apexerp-ef-migrations.txt /tmp/apexerp-applied-migrations.txt
+          # The tenant-provisioning backfill is intentionally irreversible once access may
+          # have been granted. Never force a full-chain rollback to test ordinary Down paths.
+          # Exercise the final, explicitly reversible PostGIS migration in isolation instead.
+          dotnet ef database update 20261211120000_EnforceIpsas24TaxReferentialIntegrity -p src/ApexERP.Infrastructure -s src/ApexERP.API
+          rolled_back="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+          postgis_after_rollback="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_extension WHERE extname='postgis'")"
+          echo "PostGIS rollback check: history=$rolled_back expected=$((expected_migrations - 1)); extension=$postgis_after_rollback expected=0"
+          test "$rolled_back" -eq "$((expected_migrations - 1))"
+          test "$postgis_after_rollback" -eq 0
           dotnet ef database update -p src/ApexERP.Infrastructure -s src/ApexERP.API
           reapplied="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
-          echo "Migration reapply check: applied=$reapplied expected=$expected_migrations"
+          postgis_after_reapply="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_extension WHERE extname='postgis'")"
+          echo "PostGIS reapply check: history=$reapplied expected=$expected_migrations; extension=$postgis_after_reapply expected=1"
           test "$reapplied" -eq "$expected_migrations"
+          test "$postgis_after_reapply" -eq 1
       - name: Hardening scripts are idempotent (run twice)
         run: |
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/001_append_only_guards.sql; done
