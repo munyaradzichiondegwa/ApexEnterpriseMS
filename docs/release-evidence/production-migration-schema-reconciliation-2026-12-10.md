@@ -528,3 +528,21 @@ Behavioural checks accepted a valid no-difference attestation, rejected an all-z
 The clone's pre-existing AR/AP invoice-line CostCentreId columns, FKs and indexes were already present; they were not recreated. The ExchangeRates provenance and TenantLifecycleJobs.DispatchAttempts columns were also already present in the clone. This demonstrates why the rehearsal compares actual catalog state before applying each effect.
 
 All behavioural fixtures used rollback-only transactions. No production schema, data, roles, history, or credentials were changed.
+
+
+### Tax-allocation NULL uniqueness defect corrected
+
+A behavioural test of `20261128240000_AddIpsas24TaxAllocationControls` exposed a PostgreSQL uniqueness gap: both the tax-account mapping and public-sector tax-budget policy unique indexes include nullable `TaxCodeId`. Under the default PostgreSQL unique-index semantics, multiple rows with NULL in that key position were accepted. This allowed duplicate `AP-WHT-PAYABLE` mapping versions and duplicate withholding budget-policy versions for the same company/version.
+
+The correction is applied consistently on this audit branch:
+
+- `ApexErpDbContext.cs`: both unique index definitions now carry `Npgsql:NullsDistinct = false`.
+- `ApexErpDbContextModelSnapshot.cs`: both index annotations match the runtime model.
+- `20261128240000_AddIpsas24TaxAllocationControls.cs`: the two unique indexes are created with PostgreSQL `NULLS NOT DISTINCT` semantics.
+- `migration-operation-inventory-2026-12-10.json`: refreshed for the changed migration source and its two SQL operations.
+
+On the clone, both indexes were rebuilt with `NULLS NOT DISTINCT`. Repeat duplicate-withholding inserts for both tables were rejected by unique-violation enforcement. Index definitions were read back from PostgreSQL and explicitly show `NULLS NOT DISTINCT`. All test inserts rolled back; all four tax-allocation tables contain zero rows.
+
+The tax-allocation domain entities currently expose scalar IDs rather than EF navigation relationships, and this migration creates no FK constraints for the mapping's GL account/tax code or the tax component's journal/mapping/account IDs. This is recorded as a separate referential-integrity design review item; the NULL-aware uniqueness correction does not imply those relationships are FK-enforced.
+
+Production does not contain any of the four tax-allocation tables. Production migration history remains 10 rows and public RLS policies remain zero. No production changes were made.
