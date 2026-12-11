@@ -81,25 +81,25 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
                 {
                     Id = bankGlId, CompanyId = companyId, Code = "1000", Name = "Operating bank",
                     Type = GlAccountType.Asset, SubType = "BANK", Currency = "USD",
-                    CashFlowCategory = CashFlowCategory.CashAndCashEquivalents, IsActive = true, IsPostable = true
+                    CashFlowCategory = CashFlowCategory.CashAndCashEquivalents, IsActive = true
                 },
                 new GlAccount
                 {
                     Id = clearingGlId, CompanyId = companyId, Code = "2990", Name = "Cashbook clearing",
                     Type = GlAccountType.Liability, SubType = "CLEARING", Currency = "USD",
-                    IsActive = true, IsPostable = true
+                    IsActive = true
                 },
                 new GlAccount
                 {
                     Id = arGlId, CompanyId = companyId, Code = "1100", Name = "Receivables control",
                     Type = GlAccountType.Asset, SubType = "AR_CONTROL", Currency = "USD",
-                    IsActive = true, IsPostable = true
+                    IsActive = true
                 },
                 new GlAccount
                 {
                     Id = apGlId, CompanyId = companyId, Code = "2100", Name = "Payables control",
                     Type = GlAccountType.Liability, SubType = "AP_CONTROL", Currency = "USD",
-                    IsActive = true, IsPostable = true
+                    IsActive = true
                 });
             seed.BankAccounts.Add(new BankAccount
             {
