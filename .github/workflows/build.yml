@@ -107,14 +107,19 @@ jobs:
       - name: Roll back all migrations and reapply the complete chain
         run: |
           cd backend
+          expected_migrations="$(dotnet ef migrations list --no-connect -p src/ApexERP.Infrastructure -s src/ApexERP.API | grep -E '^[[:space:]]*[0-9]{14}_' | wc -l | tr -d ' ')"
           applied_before="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
-          test "$applied_before" -eq 63
+          echo "Migration lifecycle check: applied=$applied_before expected=$expected_migrations"
+          test "$expected_migrations" -gt 0
+          test "$applied_before" -eq "$expected_migrations"
           dotnet ef database update 0 -p src/ApexERP.Infrastructure -s src/ApexERP.API
           remaining="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+          echo "Migration rollback check: remaining=$remaining expected=0"
           test "$remaining" -eq 0
           dotnet ef database update -p src/ApexERP.Infrastructure -s src/ApexERP.API
           reapplied="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
-          test "$reapplied" -eq 63
+          echo "Migration reapply check: applied=$reapplied expected=$expected_migrations"
+          test "$reapplied" -eq "$expected_migrations"
       - name: Hardening scripts are idempotent (run twice)
         run: |
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/001_append_only_guards.sql; done
