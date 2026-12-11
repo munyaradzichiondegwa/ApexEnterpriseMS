@@ -43,6 +43,7 @@ SELECT jsonb_build_object(
   'tenantPolicyCount', (SELECT count(*) FROM pg_policies WHERE schemaname = 'public'),
   'rlsEnabledTables', (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity),
   'rlsForcedTables', (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relforcerowsecurity),
+  'tenantKeyTableCount', (SELECT count(DISTINCT c.table_name) FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name AND t.table_type='BASE TABLE' WHERE c.table_schema='public' AND c.data_type='uuid' AND c.column_name IN ('CompanyId','TenantId')),
   'coreTableCount', (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('Companies','CustomerOrganisations','Users','JournalEntries','JournalLines','AuditLogs','PurchaseOrders')),
   'extensions', (SELECT coalesce(jsonb_agg(jsonb_build_object('name', extname, 'version', extversion) ORDER BY extname), '[]'::jsonb) FROM pg_extension)
 )::text;" > "$metadata"
