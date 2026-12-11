@@ -142,16 +142,22 @@ public sealed class AddIpsas24TaxAllocationControls : Migration
                             table.CheckConstraint("CK_SettlementComponentAllocations_TaxRemittance", "\"SettlementKind\" <> 'TX' OR \"ComponentKind\" = 1");
             });
 
-        migrationBuilder.CreateIndex(name: "IX_TaxAccountMappings_CompanyId_Purpose_TaxCodeId_VersionNumber",
-            table: "TaxAccountMappings", columns: new[] { "CompanyId", "Purpose", "TaxCodeId", "VersionNumber" }, unique: true);
+        migrationBuilder.Sql("""
+            CREATE UNIQUE INDEX "IX_TaxAccountMappings_CompanyId_Purpose_TaxCodeId_VersionNumber"
+            ON "TaxAccountMappings" ("CompanyId", "Purpose", "TaxCodeId", "VersionNumber")
+            NULLS NOT DISTINCT;
+            """);
         migrationBuilder.CreateIndex(name: "IX_TaxAccountMappings_Effective", table: "TaxAccountMappings",
             columns: new[] { "CompanyId", "Purpose", "TaxCodeId", "EffectiveFrom", "EffectiveTo" });
         migrationBuilder.CreateIndex(name: "IX_InvoiceTaxComponents_InvoiceJournalLine",
             table: "InvoiceTaxComponents", columns: new[] { "CompanyId", "InvoiceKind", "InvoiceId", "JournalLineId", "InvoiceLineId" }, unique: true);
         migrationBuilder.CreateIndex(name: "IX_InvoiceTaxComponents_Mapping",
             table: "InvoiceTaxComponents", columns: new[] { "CompanyId", "TaxAccountMappingId", "InvoiceId" });
-        migrationBuilder.CreateIndex(name: "IX_PublicSectorTaxBudgetPolicies_CompanyId_TaxType_TaxCodeId_VersionNumber",
-            table: "PublicSectorTaxBudgetPolicies", columns: new[] { "CompanyId", "TaxType", "TaxCodeId", "VersionNumber" }, unique: true);
+        migrationBuilder.Sql("""
+            CREATE UNIQUE INDEX "IX_PublicSectorTaxBudgetPolicies_CompanyId_TaxType_TaxCodeId_VersionNumber"
+            ON "PublicSectorTaxBudgetPolicies" ("CompanyId", "TaxType", "TaxCodeId", "VersionNumber")
+            NULLS NOT DISTINCT;
+            """);
         migrationBuilder.CreateIndex(name: "IX_PublicSectorTaxBudgetPolicies_Effective",
             table: "PublicSectorTaxBudgetPolicies", columns: new[] { "CompanyId", "TaxType", "TaxCodeId", "EffectiveFrom", "EffectiveTo" });
         migrationBuilder.CreateIndex(name: "IX_SettlementComponentAllocations_Allocation",
