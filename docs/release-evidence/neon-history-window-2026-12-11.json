@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "databaseService": "neon-managed",
+  "projectName": "apexerp-ms",
+  "projectId": "crimson-lab-38309546",
+  "productionBranchId": "br-broad-butterfly-adcwvczy",
+  "historyRetentionSeconds": 21600,
+  "historyWindowHours": 6,
+  "observedAtUtc": "2026-12-11T16:29:31Z",
+  "verificationMethod": "Neon project configuration read; history_retention_seconds observed as 21600",
+  "pointInTimeRestoreDrillPerformed": false,
+  "backupWorkflowRunUrl": "https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48824684972",
+  "note": "This confirms the configured Neon history window only. It is not a point-in-time restore drill or proof of measured PITR RPO/RTO."
+}
