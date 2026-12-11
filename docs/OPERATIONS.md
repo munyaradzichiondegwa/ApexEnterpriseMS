@@ -24,7 +24,8 @@ This guide covers what a person running the system needs: first-time upgrade ste
 | `Auth:RefreshTokenCookieOnly` | API | `true` | The refresh token lives only in an HttpOnly cookie and is not returned in the response body. |
 | `Auth:CookieSameSite` | API | `Strict` | Use `None` only if the browser calls the API on a different site than the web app (not recommended; the web app proxies `/backend` so this is normally unnecessary). |
 | `Security:TrustForwardedHeaders` | API | `false` | `true` only when all traffic comes through a proxy you control; then the real client IP is used for rate limiting and the audit trail. |
-| `Security:RowLevelSecurity:Enabled` | API | `false` | Database-enforced company isolation. Read section 5 before enabling. |
+| `Security:RowLevelSecurity:Enabled` | API | `false` | Database-enforced tenant/company isolation. Requires the signed-context key below and the database-side key provisioned before enabling. Read section 5. |
+| `APEX_RLS_CONTEXT_HMAC_KEY` | API + database provisioner | unset | Private HMAC-SHA256 key (at least 32 UTF-8 bytes) binding tenant, company, user, bypass state and expiry. Store only in the deployment secret manager; never expose to the browser or logs. |
 | `Jobs:Enabled` | API | `true` | Background scheduler on or off for this instance. |
 | `FDMS_DEVICE_KEY_PEM` | environment | unset | ZIMRA fiscal device private key. Unset = invoices are recorded as **not fiscalised**. |
 | `NEXT_PUBLIC_API_URL`, `API_PROXY_TARGET` | web build | | Public API URL, and where the web server reaches the API to forward `/backend/*`. |
@@ -152,14 +153,21 @@ The production Compose profile provisions the dedicated `apex_app` non-owner, no
 
 ## 5. Row-level security (mandatory in production; optional for development)
 
-The production Compose profile forces RLS on and connects the API as the dedicated non-owner `apex_app` role. The API already filters every query by company. Row-level security makes **PostgreSQL itself** refuse other companies' rows even if code forgot a filter. To enable:
+Production uses PostgreSQL-enforced tenant/company isolation and connects the API through the dedicated non-owner `apex_app` role. RLS policies do not trust PostgreSQL custom session variables by themselves: each connection carries an HMAC-SHA256 signature over the tenant, company, user, bypass state and expiry. The database validates that signature using a private key stored in `ApexRlsContextSigningKeys`. The runtime role cannot read that table. A raw `SET app.rls_bypass = 'on'` or tenant/company GUC change must fail closed.
 
-1. Take a backup. Deploy this version with `Security__RowLevelSecurity__Enabled=true` (`RLS_ENABLED=true`).
-2. Run `psql -d apexerp -f backend/database/hardening/002_row_level_security.sql` as the table owner. (Undo: `002_row_level_security_disable.sql`.)
-3. Confirm sign-in, a few screens, and the nightly jobs. Code that legitimately reads across companies (group consolidation, inter-company postings, the e-mail uniqueness check) runs inside an explicit `CrossTenantScope` and keeps working.
-4. The database account the API uses **must not** be a superuser or have `BYPASSRLS`. Use a separate account for backups.
+**Do not change existing database passwords to enable RLS.** `scripts/provision-runtime-role.sh` creates `apex_app` only if it does not exist; it does not reset an existing role password. `APEX_RUNTIME_PASSWORD` is needed only for first-time role creation. `APEX_RLS_CONTEXT_HMAC_KEY` is a separate signing secret, not a database password.
 
-Enable the API flag first, then the policies; disable in the reverse order.
+### Enablement sequence
+
+1. Take a production backup and complete an isolated restore verification. Confirm the four existing companies still have their approved, distinct Customer Organisation assignments.
+2. Generate `APEX_RLS_CONTEXT_HMAC_KEY` (at least 32 UTF-8 bytes) in the deployment secret manager. Supply the same secret to the API service and the database provisioning job. Do not put it in source control, client configuration or logs.
+3. Apply the reviewed schema/migration reconciliation before enabling RLS. Do not run the EF migration chain blindly against a database with an incomplete migration history.
+4. As the database owner, run `backend/database/hardening/002_row_level_security.sql`. This installs/uses `pgcrypto`, creates the private signing-key table and signed-context validation functions, and applies forced RLS policies. The key table intentionally has no runtime policy.
+5. Run `scripts/provision-runtime-role.sh` as the database owner with `APEX_RLS_CONTEXT_HMAC_KEY`. It seeds the active database-side key, grants the required runtime permissions, revokes all access to the signing-key table, and verifies the role remains non-owner, non-superuser and `NOBYPASSRLS`.
+6. Set `Security__RowLevelSecurity__Enabled=true` on the API and configure its database connection to use `apex_app`. Startup verifies full forced-RLS coverage, policy context validation, a valid signed context, and that the runtime role cannot read the signing key. If any check fails, the API must not start.
+7. Verify `GET /health/ready`, tenant/company switching, background jobs, explicit cross-tenant system operations, and negative tests proving that forged bypass and tenant/company GUC changes return no protected rows.
+
+**Order matters:** apply and verify the database policies and signing key first; enable the API RLS flag only afterwards. For a controlled rollback, disable the API RLS flag first, then use `002_row_level_security_disable.sql` only under an approved incident/recovery procedure. Do not leave the API flag enabled while policies are disabled.
 
 ## 6. Monitoring and alerts
 
