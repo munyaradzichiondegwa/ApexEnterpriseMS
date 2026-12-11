@@ -186,10 +186,28 @@ BEGIN
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', r.child_table);
         EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', r.child_table);
         EXECUTE format('DROP POLICY IF EXISTS apex_tenant_isolation ON %I', r.child_table);
-        EXECUTE format(
-            'CREATE POLICY apex_tenant_isolation ON %I USING (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I)) WITH CHECK (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I))',
-            r.child_table, r.parent_table, r.parent_key,
-            r.parent_table, r.parent_key);
+
+        -- WorkflowApprovals is company-owned after its scope migration. It must
+        -- satisfy both its own company/tenant policy and the parent request's
+        -- company scope; parent-only visibility would expose mismatched child
+        -- CompanyId values through direct SQL.
+        IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = r.child_table
+              AND column_name = 'CompanyId'
+              AND data_type = 'uuid'
+        ) THEN
+            EXECUTE format(
+                'CREATE POLICY apex_tenant_isolation ON %I USING (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId")) WITH CHECK (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId"))',
+                r.child_table, r.parent_table, r.child_table, r.parent_key, r.child_table,
+                r.parent_table, r.child_table, r.parent_key, r.child_table);
+        ELSE
+            EXECUTE format(
+                'CREATE POLICY apex_tenant_isolation ON %I USING (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I)) WITH CHECK (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I))',
+                r.child_table, r.parent_table, r.parent_key,
+                r.parent_table, r.parent_key);
+        END IF;
     END LOOP;
 END $apex$;
 
