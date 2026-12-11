@@ -382,3 +382,28 @@ The `20261202110000_LinkIpsas24CashbookReversals` migration was rehearsed only a
 No actual, cashbook, or workflow fixtures were created for this step. The expanded reversal trigger's positive and negative business paths remain untested end to end; this is a dependency-complete schema rehearsal only. It does not authorise production application.
 
 Production recheck remains unchanged: 10 migration-history rows, zero public RLS policies, and no external-cashbook import tables. No production changes or history insertions were made.
+
+
+### IPSAS 24 dependency correction and end-to-end record-level reconciliation test
+
+A deeper execution-actual fixture exposed an important migration-order dependency: the final cashbook-reversal guard references fields introduced by earlier migrations that were not yet present in the rehearsal clone. The source files establish this order:
+
+1. `20261128080000_AllowIpsas24SourceSplitAllocations` replaces the original source uniqueness index with the source-allocation index.
+2. `20261128190000_AddIpsas24CertifiedActualReversals` adds `ReversalReason`, the filtered source-allocation index, the one-reversal index, and the certified-reversal guard.
+3. `20261128220000_AddIpsas24CashFxProvenance` adds source amount, FX date/source/reference, inverse-rate and approver provenance fields, the ExchangeRates approval fields, historical same-currency backfill logic, and the positive source-amount check.
+4. `20261202110000_LinkIpsas24CashbookReversals` adds the external cashbook reversal-source FK/index and the final guard that consumes those preceding fields.
+
+Those prerequisite effects were then rehearsed in the clone in that order. The FX backfill ran against zero actual rows; it did not invent historical business values. The final reversal guard was reinstalled only after the referenced fields existed.
+
+With the full prerequisite chain present, a rollback-only end-to-end record-level reconciliation test succeeded:
+
+- Created a temporary company-matched fund centre, budget version, budget version line, expected cash source, cash-source submission, and budget execution actual.
+- Advanced the expected source through Draft → PendingApproval → Approved.
+- Advanced the cash-source submission through Draft → PendingReview → Reviewed.
+- Inserted a valid record-level allocation line against the reviewed submission and budget actual.
+- Confirmed duplicate allocation to the same actual is rejected by uniqueness enforcement.
+- Confirmed reconciliation-line update and deletion are rejected by the append-only trigger.
+- Advanced record-level status NotStarted → PendingReview → Reviewed.
+- The test ended with an intentional rollback marker; aggregate post-test counts for all seven fixture classes were zero.
+
+This closes the previously recorded valid-parent reconciliation test gap for the database-level lifecycle and selected uniqueness/immutability rules. It does not validate application-service orchestration, real source-provider evidence, or tenant RLS. The external-cashbook registration and transfer-pair workflows still require their own complete multi-actor workflow fixtures.
