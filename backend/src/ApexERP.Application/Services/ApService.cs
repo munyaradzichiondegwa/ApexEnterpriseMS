@@ -89,6 +89,10 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A commitment-linked AP invoice must reference its purchase order.");
             }
 
+            if (fundCentreId.HasValue && !await _db.FundCentres.AnyAsync(f =>
+                f.Id == fundCentreId.Value && f.CompanyId == companyId && !f.IsClosed, ct))
+                throw new InvalidOperationException("Invoice fund centre is closed or does not belong to this company.");
+
             if (requestedLines.Count == 0)
                 throw new InvalidOperationException("An AP invoice must contain at least one line.");
             if (requestedLines.Any(line => string.IsNullOrWhiteSpace(line.Description) ||
