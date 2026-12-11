@@ -583,7 +583,7 @@
       "migrationId": "20261128060000_AddIpsas24SettlementSources",
       "className": "AddIpsas24SettlementSources",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128060000_AddIpsas24SettlementSources.cs",
-      "sourceSha": "6d13a9dbdaefc12298d4f86f83111814d59b0b53",
+      "sourceSha": "7a2256836f665f0613f6c5aae31e7d083d93a9e1",
       "operations": {
         "AddColumn": 1,
         "CreateIndex": 1,
@@ -951,7 +951,7 @@
       "migrationId": "20261128250000_ScopeBudgetReconciliations",
       "className": "ScopeBudgetReconciliations",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128250000_ScopeBudgetReconciliations.cs",
-      "sourceSha": "0ef5387cc79d200ce47801572a43799adfa79893",
+      "sourceSha": "a75d8c51ce517317fb601317b487350d59967115",
       "operations": {
         "AddColumn": 6,
         "DropIndex": 1,
