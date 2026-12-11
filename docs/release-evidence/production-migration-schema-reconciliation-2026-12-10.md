@@ -21,9 +21,9 @@ The PostgreSQL URI normalisation fix is therefore deployed and the service is se
 
 Read-only catalog queries against the production Neon branch reported:
 
-- 62 EF Core migration source files in the repository, containing **63 distinct migration IDs** (one source file defines two migration classes).
+- 63 EF Core migration source files in the repository, containing **64 distinct migration IDs** (one source file defines two migration classes).
 - 10 rows in `__EFMigrationsHistory`.
-- **53 of the 63 migration IDs** are not recorded in the production migration history.
+- **54 of the 64 migration IDs** are not recorded in the production migration history.
 - 132 public tables, including `__EFMigrationsHistory`; 1,857 columns; 1,310 constraints; and 240 indexes.
 - 0 public tables with RLS enabled; 0 with FORCE ROW LEVEL SECURITY; 0 public RLS policies.
 - 6 non-internal public triggers, 5 public routines, and 0 public views.
@@ -56,7 +56,7 @@ The 53 missing migration-history entries must not be interpreted as 52 unapplied
 ## Immutable schema evidence and source inventory
 
 - Full schema-only catalog snapshot: [`production-schema-snapshot-2026-12-10.json`](production-schema-snapshot-2026-12-10.json). It contains relation ownership and RLS flags, all public column definitions/defaults, constraints, indexes, non-internal triggers, routine signatures, policies, and table grants. It contains no business-row exports or credential values.
-- Migration operation inventory: [`migration-operation-inventory-2026-12-11.json`](migration-operation-inventory-2026-12-11.json). It enumerates all 63 migration IDs, source file paths and SHAs, Up-operation counts, and referenced identifiers. Same-timestamp migrations are retained as separate IDs; specifically, there are two at `20261128120000`, two at `20261128340000`, and three at `20261128350000`.
+- Migration operation inventory: [`migration-operation-inventory-2026-12-11.json`](migration-operation-inventory-2026-12-11.json). It enumerates all 64 migration IDs, source file paths and SHAs, Up-operation counts, and referenced identifiers. Same-timestamp migrations are retained as separate IDs; specifically, there are two at `20261128120000`, two at `20261128340000`, and three at `20261128350000`.
 
 ## Aggregate data preconditions (read-only)
 
@@ -279,7 +279,7 @@ Do not:
 ## Immediate next technical work
 
 - Obtain a complete schema-only snapshot and preserve it as an immutable review artifact.
-- Build an automated migration-operation inventory from all 62 migration source files.
+- Build an automated migration-operation inventory from all 63 migration source files.
 - Map every operation to live catalog state, including same-timestamp migrations with distinct IDs.
 - Investigate why several later effects are present while their migration IDs are absent.
 - Resolve missing objects and any data-dependent blockers on an isolated branch before generating production SQL.
@@ -502,7 +502,7 @@ The clone test completed with zero remaining PO or CompanySettings fixtures. Pro
 
 ### Migration inventory source-count clarification
 
-The checked-in inventory now contains 62 distinct migration source paths and 63 migration IDs. `20261128320000_AddZimbabweTaxpayerTin.cs` intentionally contains two attributed migration classes: the taxpayer-TIN column migration and the DSWT filing workflow migration. The four additional `.Designer.cs` files are generated metadata for existing migrations, not additional Up/Down migration sources. The `20261211120000_EnforceIpsas24TaxReferentialIntegrity` source adds the 62nd migration ID; `20261211160000_EnablePostgisExtension` adds the 63rd. The duplicate path entry is intentional and must not be treated as a missing DSWT migration.
+The checked-in inventory now contains 63 distinct migration source paths and 64 migration IDs. `20261128320000_AddZimbabweTaxpayerTin.cs` intentionally contains two attributed migration classes: the taxpayer-TIN column migration and the DSWT filing workflow migration. The four additional `.Designer.cs` files are generated metadata for existing migrations, not additional Up/Down migration sources. The `20261211120000_EnforceIpsas24TaxReferentialIntegrity` source adds the 62nd migration ID; `20261211130000_EnforceInvoiceCompanyScopedReferences` adds the 63rd; `20261211160000_EnablePostgisExtension` adds the 64th. The duplicate path entry is intentional and must not be treated as a missing DSWT migration.
 
 
 ### Migration rollback defects corrected and rehearsed
@@ -539,7 +539,7 @@ The correction is applied consistently on this audit branch:
 - `ApexErpDbContext.cs`: both unique index definitions now carry `Npgsql:NullsDistinct = false`.
 - `ApexErpDbContextModelSnapshot.cs`: both index annotations match the runtime model.
 - `20261128240000_AddIpsas24TaxAllocationControls.cs`: the two unique indexes are created with PostgreSQL `NULLS NOT DISTINCT` semantics.
-- `migration-operation-inventory-2026-12-10.json`: refreshed for the changed migration source and its two SQL operations.
+- `migration-operation-inventory-2026-12-11.json`: refreshed for the changed migration source and its two SQL operations.
 
 On the clone, both indexes were rebuilt with `NULLS NOT DISTINCT`. Repeat duplicate-withholding inserts for both tables were rejected by unique-violation enforcement. Index definitions were read back from PostgreSQL and explicitly show `NULLS NOT DISTINCT`. All test inserts rolled back; all four tax-allocation tables contain zero rows.
 
@@ -732,7 +732,7 @@ The subsequent test additions and analyzer correction are on a newer head and mu
 
 Engineering progress is substantial, but this PR is not yet production-deployable. The remaining gates are specific:
 
-1. Complete the operation-by-operation comparison of all 63 migration IDs and every Up/Down effect against the live production catalog, including columns, defaults, nullability, FK/delete actions, index predicates, functions and triggers. The inventory is an operation catalogue; it is not, by itself, proof that every production object matches.
+1. Complete the operation-by-operation comparison of all 64 migration IDs and every Up/Down effect against the live production catalog, including columns, defaults, nullability, FK/delete actions, index predicates, functions and triggers. The inventory is an operation catalogue; it is not, by itself, proof that every production object matches.
 2. Rehearse the complete final migration chain and rollback against a fresh clone of the current production branch on PostgreSQL 18.7, reconciling the existing 10-row migration history without blindly inserting missing IDs or replaying already-present DDL.
 3. Complete managed-Neon backup and isolated-restore evidence for the actual production branch, including measured recovery point and recovery time.
 4. Verify the final runtime-role grants and tenant RLS context against the exact production-derived schema before enabling RLS or changing production role grants.
@@ -786,7 +786,7 @@ No production backup schedule, PITR retention, branch protection, Render configu
 
 ## Full migration-source object-presence pass — 11 December 2026
 
-A source-level presence pass was completed across all 63 migration IDs in the 62 migration source files, comparing the standard EF Core Up operations and identifiable raw-SQL objects against the production catalog snapshot. The live catalog was rechecked and retained the snapshot totals: 132 tables, 1,857 columns, 1,310 constraints and 240 indexes. Production migration history remains ten rows; 53 migration IDs are unrecorded.
+A source-level presence pass was completed across all 64 migration IDs in the 63 migration source files, comparing the standard EF Core Up operations and identifiable raw-SQL objects against the production catalog snapshot. The live catalog was rechecked and retained the snapshot totals: 132 tables, 1,857 columns, 1,310 constraints and 240 indexes. Production migration history remains ten rows; 54 migration IDs are unrecorded.
 
 ### Nine unrecorded migrations whose principal schema effects are already present
 
@@ -872,7 +872,7 @@ The tenant-administrator invitation FK initially appeared absent when compared u
 
 ### What this pass does and does not establish
 
-This closes the object-presence classification across the 63 migration IDs: ten IDs are recorded, nine unrecorded IDs have their principal schema effects present, and 44 unrecorded IDs have one or more material effects absent. It does **not** close full semantic parity. The remaining engineering pass must compare every present object's complete definition and every raw SQL/data transformation and Down path, reconcile migration dependencies, and rehearse the final ordered package on a fresh current-production clone. No migration-history row may be inserted merely because an effect is present.
+This closes the object-presence classification across the 64 migration IDs: ten IDs are recorded, nine unrecorded IDs have their principal schema effects present, and 45 unrecorded IDs have one or more material effects absent. It does **not** close full semantic parity. The remaining engineering pass must compare every present object's complete definition and every raw SQL/data transformation and Down path, reconcile migration dependencies, and rehearse the final ordered package on a fresh current-production clone. No migration-history row may be inserted merely because an effect is present.
 ### PostGIS prerequisite added to the release migration chain
 
 The production deployment gate requires PostGIS. A live production catalog query showed that the extension files are available (postgis default version 3.6.4) but the extension is not installed, and no production columns currently use geometry/geography types. Migration `20261211160000_EnablePostgisExtension` has therefore been added to PR #63. Its Up path checks that the extension is available and installs it in `public`; its Down path drops the extension without `CASCADE`, so it cannot silently remove dependent spatial objects. The migration job now uses a PostGIS-capable PostgreSQL 16 image and removes image-initialized extensions from the disposable test database before running the migration lifecycle. The complete rollback/reapply check now expects 63 migrations.
@@ -890,7 +890,7 @@ The managed-Neon recovery evidence now records tenantKeyTableCount, rlsEnabledTa
 
 ## Exact live-production catalog revalidation — 11 December 2026
 
-A fresh read-only catalog comparison was run against the current Neon production branch and the 10 December snapshot. The comparison returned exact matches with no missing or extra definitions in every section: 1,857 columns, 1,310 constraints, 240 indexes, 6 triggers, 5 routines, 132 relations and 528 `apex_app` table grants. The PostgreSQL 18 `NOT NULL` constraint representation was normalized to the snapshot's CHECK classification, and schema qualification was normalized for trigger definitions. The live production branch still has zero RLS policies. This establishes that the 10 December snapshot remains an accurate description of the live catalog; it does not establish parity with the current 63-migration source chain.
+A fresh read-only catalog comparison was run against the current Neon production branch and the 10 December snapshot. The comparison returned exact matches with no missing or extra definitions in every section: 1,857 columns, 1,310 constraints, 240 indexes, 6 triggers, 5 routines, 132 relations and 528 `apex_app` table grants. The PostgreSQL 18 `NOT NULL` constraint representation was normalized to the snapshot's CHECK classification, and schema qualification was normalized for trigger definitions. The live production branch still has zero RLS policies. This establishes that the 10 December snapshot remains an accurate description of the live catalog; it does not establish parity with the current 64-migration source chain.
 
 The production branch still has only 10 migration-history rows and 132 public base tables. PostGIS is not installed, and RLS is not enabled. The current production catalog also does not contain the external-cashbook import/source-submission tables or the IPSAS 24 tax-allocation tables (`TaxAccountMappings`, `PublicSectorTaxBudgetPolicies`, `InvoiceTaxComponents`, and `SettlementComponentAllocations`). Those features therefore cannot be enabled by deploying application code alone; their migrations must be reconciled and applied in order.
 
