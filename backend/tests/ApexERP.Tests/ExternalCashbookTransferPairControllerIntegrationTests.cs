@@ -329,7 +329,7 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
         var pair = Assert.IsType<ExternalCashbookTransferPair>(
             Assert.IsType<OkObjectResult>(proposal).Value);
 
-        await using (var deactivate = db.NewContext(null))
+        await using (var deactivate = db.NewContext(fixture.CompanyId))
         {
             var approver = await deactivate.Users.SingleAsync(x => x.Id == fixture.ApproverId);
             approver.IsActive = false;
