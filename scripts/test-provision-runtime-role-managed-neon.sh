@@ -32,7 +32,7 @@ export APEX_RLS_CONTEXT_HMAC_KEY="ci-only-apexerp-rls-context-key-2026-12-11"
 bash "$SCRIPT"
 ! grep -q 'ALTER ROLE apex_app' "$MOCK_SQL_CAPTURE"
 grep -q 'CREATE ROLE apex_app' "$MOCK_SQL_CAPTURE"
-grep -q 'IF NOT EXISTS' "$MOCK_SQL_CAPTURE"
+grep -q 'WHERE NOT EXISTS' "$MOCK_SQL_CAPTURE"
 grep -q 'runtime_password' "$MOCK_SQL_CAPTURE"
 
 # Wrong branch and pooled endpoint are rejected before provisioning SQL executes.
