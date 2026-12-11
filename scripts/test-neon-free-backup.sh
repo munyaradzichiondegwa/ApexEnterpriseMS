@@ -30,7 +30,11 @@ cat > "$tmp/bin/psql" <<'SH'
 if [[ "$*" == *"SHOW server_version_num"* ]]; then
   printf '%s\n' "${MOCK_SERVER_VERSION_NUM:-180007}"
 else
-  printf '%s\n' "${MOCK_SOURCE_METADATA:-{}}"
+  if [[ -n "${MOCK_SOURCE_METADATA:-}" ]]; then
+    printf '%s\n' "$MOCK_SOURCE_METADATA"
+  else
+    printf '{}\n'
+  fi
 fi
 SH
 chmod +x "$tmp/bin/pg_dump" "$tmp/bin/pg_restore" "$tmp/bin/psql"
