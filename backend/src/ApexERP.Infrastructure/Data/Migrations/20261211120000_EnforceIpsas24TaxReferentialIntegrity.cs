@@ -465,7 +465,13 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
             DECLARE
                 v_allocation_invoice_id uuid;
                 v_allocation_company_id uuid;
+                v_allocation_amount numeric;
+                v_settlement_currency text;
+                v_settlement_journal_entry_id uuid;
                 v_invoice_company_id uuid;
+                v_invoice_status integer;
+                v_line_subtotal numeric;
+                v_parent_total numeric;
                 v_component_company_id uuid;
                 v_component_invoice_id uuid;
                 v_component_invoice_kind text;
@@ -499,12 +505,15 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
                 v_invoice_date timestamptz;
             BEGIN
                 IF NEW."SettlementKind" = 'AR' THEN
-                    SELECT a."ArInvoiceId", r."CompanyId"
-                    INTO v_allocation_invoice_id, v_allocation_company_id
+                    -- Lock the parent allocation, receipt and invoice. These row locks serialize
+                    -- direct-SQL writes as well as application requests for the same invoice.
+                    SELECT a."ArInvoiceId", a."AmountApplied", r."CompanyId", r."Currency", r."JournalEntryId"
+                    INTO v_allocation_invoice_id, v_allocation_amount, v_allocation_company_id,
+                         v_settlement_currency, v_settlement_journal_entry_id
                     FROM public."ArReceiptAllocations" a
                     JOIN public."ArReceipts" r ON r."Id" = a."ArReceiptId"
                     WHERE a."Id" = NEW."SettlementAllocationId"
-                    FOR KEY SHARE OF a, r;
+                    FOR UPDATE OF a, r;
 
                     IF NOT FOUND
                        OR v_allocation_invoice_id IS DISTINCT FROM NEW."InvoiceId"
@@ -513,26 +522,64 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
                             USING ERRCODE = '23514';
                     END IF;
 
-                    SELECT i."CompanyId" INTO v_invoice_company_id
-                    FROM public."ArInvoices" i WHERE i."Id" = NEW."InvoiceId" FOR KEY SHARE;
-                    IF NOT FOUND OR v_invoice_company_id IS DISTINCT FROM NEW."CompanyId" THEN
-                        RAISE EXCEPTION 'AR settlement invoice must belong to the same company.'
+                    SELECT i."CompanyId", i."Currency", i."Status"
+                    INTO v_invoice_company_id, v_invoice_currency, v_invoice_status
+                    FROM public."ArInvoices" i
+                    WHERE i."Id" = NEW."InvoiceId"
+                    FOR UPDATE;
+
+                    IF NOT FOUND OR v_invoice_company_id IS DISTINCT FROM NEW."CompanyId"
+                       OR v_settlement_currency IS DISTINCT FROM v_invoice_currency
+                       OR v_invoice_status NOT IN (1, 2, 3) THEN
+                        RAISE EXCEPTION 'AR settlement invoice must be posted or partially/fully paid in the same company and currency as its receipt.'
                             USING ERRCODE = '23514';
                     END IF;
 
-                    IF NEW."InvoiceLineId" IS NOT NULL AND NOT EXISTS (
-                        SELECT 1 FROM public."ArInvoiceLines" l
-                        WHERE l."Id" = NEW."InvoiceLineId" AND l."ArInvoiceId" = NEW."InvoiceId"
-                    ) THEN
-                        RAISE EXCEPTION 'AR settlement invoice line must belong to the referenced invoice.'
+                    SELECT j."CompanyId", j."Status"
+                    INTO v_bank_journal_company_id, v_bank_journal_status
+                    FROM public."JournalEntries" j
+                    WHERE j."Id" = v_settlement_journal_entry_id
+                    FOR KEY SHARE;
+
+                    IF NOT FOUND OR v_bank_journal_company_id IS DISTINCT FROM NEW."CompanyId"
+                       OR v_bank_journal_status <> 1 THEN
+                        RAISE EXCEPTION 'AR receipt must link to a posted journal in the same company.'
                             USING ERRCODE = '23514';
+                    END IF;
+
+                    IF NEW."InvoiceLineId" IS NOT NULL THEN
+                        SELECT l."LineSubtotal"
+                        INTO v_line_subtotal
+                        FROM public."ArInvoiceLines" l
+                        WHERE l."Id" = NEW."InvoiceLineId"
+                          AND l."ArInvoiceId" = NEW."InvoiceId"
+                        FOR UPDATE;
+
+                        IF NOT FOUND THEN
+                            RAISE EXCEPTION 'AR settlement invoice line must belong to the referenced invoice.'
+                                USING ERRCODE = '23514';
+                        END IF;
+
+                        SELECT COALESCE(SUM(s."AmountApplied"), 0)
+                        INTO v_component_total
+                        FROM public."SettlementComponentAllocations" s
+                        WHERE s."CompanyId" = NEW."CompanyId"
+                          AND s."SettlementKind" = 'AR'
+                          AND s."InvoiceLineId" = NEW."InvoiceLineId";
+
+                        IF v_component_total > v_line_subtotal THEN
+                            RAISE EXCEPTION 'Cumulative AR settlements cannot exceed the invoice-line revenue amount.'
+                                USING ERRCODE = '23514';
+                        END IF;
                     END IF;
 
                     IF NEW."TaxComponentId" IS NOT NULL THEN
-                        SELECT c."CompanyId", c."InvoiceId", c."InvoiceKind", c."TaxType"
-                        INTO v_component_company_id, v_component_invoice_id, v_component_invoice_kind, v_component_tax_type
+                        SELECT c."CompanyId", c."InvoiceId", c."InvoiceKind", c."TaxType", c."Amount"
+                        INTO v_component_company_id, v_component_invoice_id, v_component_invoice_kind,
+                             v_component_tax_type, v_component_amount
                         FROM public."InvoiceTaxComponents" c
-                        WHERE c."Id" = NEW."TaxComponentId" FOR KEY SHARE;
+                        WHERE c."Id" = NEW."TaxComponentId"
+                        FOR UPDATE;
 
                         IF NOT FOUND OR v_component_company_id IS DISTINCT FROM NEW."CompanyId"
                            OR v_component_invoice_id IS DISTINCT FROM NEW."InvoiceId"
@@ -541,15 +588,42 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
                             RAISE EXCEPTION 'AR settlement tax component must be VAT for the same AR invoice and company.'
                                 USING ERRCODE = '23514';
                         END IF;
+
+                        SELECT COALESCE(SUM(s."AmountApplied"), 0)
+                        INTO v_component_total
+                        FROM public."SettlementComponentAllocations" s
+                        WHERE s."CompanyId" = NEW."CompanyId"
+                          AND s."SettlementKind" = 'AR'
+                          AND s."TaxComponentId" = NEW."TaxComponentId";
+
+                        IF v_component_total > v_component_amount THEN
+                            RAISE EXCEPTION 'Cumulative AR settlements cannot exceed the posted VAT component amount.'
+                                USING ERRCODE = '23514';
+                        END IF;
+                    END IF;
+
+                    SELECT COALESCE(SUM(s."AmountApplied"), 0)
+                    INTO v_parent_total
+                    FROM public."SettlementComponentAllocations" s
+                    WHERE s."CompanyId" = NEW."CompanyId"
+                      AND s."SettlementKind" = 'AR'
+                      AND s."SettlementAllocationId" = NEW."SettlementAllocationId";
+
+                    IF v_parent_total IS DISTINCT FROM v_allocation_amount THEN
+                        RAISE EXCEPTION 'AR settlement component allocations must reconcile exactly to the receipt allocation amount.'
+                            USING ERRCODE = '23514';
                     END IF;
 
                 ELSIF NEW."SettlementKind" = 'AP' THEN
-                    SELECT a."ApInvoiceId", p."CompanyId"
-                    INTO v_allocation_invoice_id, v_allocation_company_id
+                    -- AP follows the same database-enforced allocation limits as AR. WHT is
+                    -- intentionally excluded here and can only be settled through the TX path.
+                    SELECT a."ApInvoiceId", a."AmountApplied", p."CompanyId", p."Currency", p."JournalEntryId"
+                    INTO v_allocation_invoice_id, v_allocation_amount, v_allocation_company_id,
+                         v_settlement_currency, v_settlement_journal_entry_id
                     FROM public."ApPaymentAllocations" a
                     JOIN public."ApPayments" p ON p."Id" = a."ApPaymentId"
                     WHERE a."Id" = NEW."SettlementAllocationId"
-                    FOR KEY SHARE OF a, p;
+                    FOR UPDATE OF a, p;
 
                     IF NOT FOUND
                        OR v_allocation_invoice_id IS DISTINCT FROM NEW."InvoiceId"
@@ -558,26 +632,64 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
                             USING ERRCODE = '23514';
                     END IF;
 
-                    SELECT i."CompanyId" INTO v_invoice_company_id
-                    FROM public."ApInvoices" i WHERE i."Id" = NEW."InvoiceId" FOR KEY SHARE;
-                    IF NOT FOUND OR v_invoice_company_id IS DISTINCT FROM NEW."CompanyId" THEN
-                        RAISE EXCEPTION 'AP settlement invoice must belong to the same company.'
+                    SELECT i."CompanyId", i."Currency", i."Status"
+                    INTO v_invoice_company_id, v_invoice_currency, v_invoice_status
+                    FROM public."ApInvoices" i
+                    WHERE i."Id" = NEW."InvoiceId"
+                    FOR UPDATE;
+
+                    IF NOT FOUND OR v_invoice_company_id IS DISTINCT FROM NEW."CompanyId"
+                       OR v_settlement_currency IS DISTINCT FROM v_invoice_currency
+                       OR v_invoice_status NOT IN (1, 2, 3) THEN
+                        RAISE EXCEPTION 'AP settlement invoice must be posted or partially/fully paid in the same company and currency as its payment.'
                             USING ERRCODE = '23514';
                     END IF;
 
-                    IF NEW."InvoiceLineId" IS NOT NULL AND NOT EXISTS (
-                        SELECT 1 FROM public."ApInvoiceLines" l
-                        WHERE l."Id" = NEW."InvoiceLineId" AND l."ApInvoiceId" = NEW."InvoiceId"
-                    ) THEN
-                        RAISE EXCEPTION 'AP settlement invoice line must belong to the referenced invoice.'
+                    SELECT j."CompanyId", j."Status"
+                    INTO v_bank_journal_company_id, v_bank_journal_status
+                    FROM public."JournalEntries" j
+                    WHERE j."Id" = v_settlement_journal_entry_id
+                    FOR KEY SHARE;
+
+                    IF NOT FOUND OR v_bank_journal_company_id IS DISTINCT FROM NEW."CompanyId"
+                       OR v_bank_journal_status <> 1 THEN
+                        RAISE EXCEPTION 'AP payment must link to a posted journal in the same company.'
                             USING ERRCODE = '23514';
+                    END IF;
+
+                    IF NEW."InvoiceLineId" IS NOT NULL THEN
+                        SELECT l."LineSubtotal"
+                        INTO v_line_subtotal
+                        FROM public."ApInvoiceLines" l
+                        WHERE l."Id" = NEW."InvoiceLineId"
+                          AND l."ApInvoiceId" = NEW."InvoiceId"
+                        FOR UPDATE;
+
+                        IF NOT FOUND THEN
+                            RAISE EXCEPTION 'AP settlement invoice line must belong to the referenced invoice.'
+                                USING ERRCODE = '23514';
+                        END IF;
+
+                        SELECT COALESCE(SUM(s."AmountApplied"), 0)
+                        INTO v_component_total
+                        FROM public."SettlementComponentAllocations" s
+                        WHERE s."CompanyId" = NEW."CompanyId"
+                          AND s."SettlementKind" = 'AP'
+                          AND s."InvoiceLineId" = NEW."InvoiceLineId";
+
+                        IF v_component_total > v_line_subtotal THEN
+                            RAISE EXCEPTION 'Cumulative AP settlements cannot exceed the posted invoice-line amount.'
+                                USING ERRCODE = '23514';
+                        END IF;
                     END IF;
 
                     IF NEW."TaxComponentId" IS NOT NULL THEN
-                        SELECT c."CompanyId", c."InvoiceId", c."InvoiceKind", c."TaxType"
-                        INTO v_component_company_id, v_component_invoice_id, v_component_invoice_kind, v_component_tax_type
+                        SELECT c."CompanyId", c."InvoiceId", c."InvoiceKind", c."TaxType", c."Amount"
+                        INTO v_component_company_id, v_component_invoice_id, v_component_invoice_kind,
+                             v_component_tax_type, v_component_amount
                         FROM public."InvoiceTaxComponents" c
-                        WHERE c."Id" = NEW."TaxComponentId" FOR KEY SHARE;
+                        WHERE c."Id" = NEW."TaxComponentId"
+                        FOR UPDATE;
 
                         IF NOT FOUND OR v_component_company_id IS DISTINCT FROM NEW."CompanyId"
                            OR v_component_invoice_id IS DISTINCT FROM NEW."InvoiceId"
@@ -586,6 +698,30 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
                             RAISE EXCEPTION 'AP settlement tax component must be VAT for the same AP invoice and company.'
                                 USING ERRCODE = '23514';
                         END IF;
+
+                        SELECT COALESCE(SUM(s."AmountApplied"), 0)
+                        INTO v_component_total
+                        FROM public."SettlementComponentAllocations" s
+                        WHERE s."CompanyId" = NEW."CompanyId"
+                          AND s."SettlementKind" = 'AP'
+                          AND s."TaxComponentId" = NEW."TaxComponentId";
+
+                        IF v_component_total > v_component_amount THEN
+                            RAISE EXCEPTION 'Cumulative AP settlements cannot exceed the posted VAT input component amount.'
+                                USING ERRCODE = '23514';
+                        END IF;
+                    END IF;
+
+                    SELECT COALESCE(SUM(s."AmountApplied"), 0)
+                    INTO v_parent_total
+                    FROM public."SettlementComponentAllocations" s
+                    WHERE s."CompanyId" = NEW."CompanyId"
+                      AND s."SettlementKind" = 'AP'
+                      AND s."SettlementAllocationId" = NEW."SettlementAllocationId";
+
+                    IF v_parent_total IS DISTINCT FROM v_allocation_amount THEN
+                        RAISE EXCEPTION 'AP settlement component allocations must reconcile exactly to the payment allocation amount.'
+                            USING ERRCODE = '23514';
                     END IF;
 
                 ELSIF NEW."SettlementKind" = 'TX' THEN
