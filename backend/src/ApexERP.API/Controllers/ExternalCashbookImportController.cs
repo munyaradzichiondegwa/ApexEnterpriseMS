@@ -282,6 +282,12 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     x.Id == id && x.CompanyId == CompanyId, token)
                     ?? throw new InvalidOperationException("External cashbook import batch not found.");
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
+
+                // The batch was read before acquiring the advisory lock. A concurrent submitter
+                // may have committed while this request waited, so refresh the tracked row before
+                // validating the transition. Without this reload, two requests could each create
+                // an approval workflow for the same import batch.
+                await _db.Entry(batch).ReloadAsync(token);
                 if (batch.Status != ExternalCashbookImportStatus.PendingIndependentReview ||
                     batch.UploadedBy != UserId || batch.ReviewWorkflowId.HasValue)
                     throw new InvalidOperationException("Only the uploader may submit an unsubmitted batch for independent source review.");
