@@ -102,9 +102,16 @@ jobs:
             exit 1
           fi
           dotnet ef migrations remove -p src/ApexERP.Infrastructure -s src/ApexERP.API --force
+          # EF tooling may leave the empty generated designer alongside the removed migration.
+          # Remove only this CI-owned probe so it cannot pollute the actual migration inventory.
+          rm -f src/ApexERP.Infrastructure/Data/Migrations/*CiDriftCheck*.cs
+          if dotnet ef migrations list --no-connect -p src/ApexERP.Infrastructure -s src/ApexERP.API | grep -q CiDriftCheck; then
+            echo "::error::Temporary CiDriftCheck migration leaked into the migration assembly."
+            exit 1
+          fi
       - name: Apply every migration to a clean database
         run: cd backend && dotnet ef database update -p src/ApexERP.Infrastructure -s src/ApexERP.API
-      - name: Roll back all migrations and reapply the complete chain
+      - name: Roll back the final reversible migration and reapply the complete chain
         run: |
           cd backend
           dotnet ef migrations list --no-connect -p src/ApexERP.Infrastructure -s src/ApexERP.API \
@@ -113,7 +120,9 @@ jobs:
             | sort -u > /tmp/apexerp-ef-migrations.txt
           applied_before="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
           expected_migrations="$(wc -l < /tmp/apexerp-ef-migrations.txt | tr -d ' ')"
-          echo "EF migration assembly discovered $expected_migrations migration IDs:"
+          inventory_migrations="$(jq -r '.migrationIdCount' ../docs/release-evidence/migration-operation-inventory-2026-12-11.json)"
+          echo "EF migration assembly discovered $expected_migrations migration IDs; inventory records $inventory_migrations"
+          test "$expected_migrations" -eq "$inventory_migrations"
           cat /tmp/apexerp-ef-migrations.txt
           echo "Migration lifecycle check: applied=$applied_before expected=$expected_migrations"
           test "$expected_migrations" -gt 0
