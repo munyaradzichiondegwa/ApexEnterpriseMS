@@ -2,8 +2,12 @@ name: Deploy managed Render, Vercel and Neon production
 
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
+    inputs:
+      confirm_production_release:
+        description: "Confirm the signed production acceptance and execute the controlled database/RLS/application release."
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,9 +18,10 @@ concurrency:
 
 jobs:
   production:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    name: Verify acceptance, deploy managed services and smoke-test
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production_release == true
+    name: Verify acceptance, migrate Neon, activate RLS, deploy and smoke-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     environment: production
     steps:
       - uses: actions/checkout@v4
@@ -49,7 +54,7 @@ jobs:
           SECURE_ERASURE_ACCEPTANCE_REQUIRED: ${{ vars.SECURE_ERASURE_ACCEPTANCE_REQUIRED }}
         run: |
           set -euo pipefail
-          : "${PRODUCTION_ACCEPTANCE_BUNDLE_B64:?Signed production acceptance bundle is required}"
+          : "$PRODUCTION_ACCEPTANCE_BUNDLE_B64"
           work="$RUNNER_TEMP/apexerp-managed-acceptance"
           install -d -m 700 "$work"
           printf '%s' "$PRODUCTION_ACCEPTANCE_BUNDLE_B64" | base64 --decode | tar -xz -C "$work"
@@ -59,13 +64,80 @@ jobs:
           export PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR="$work/evidence"
           bash scripts/procurement-deployment-gate.sh
 
-      - name: Trigger Render API deployment
+      - name: Check release secrets and Render auto-deploy safety
         env:
-          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          APEX_RLS_CONTEXT_HMAC_KEY: ${{ secrets.APEX_RLS_CONTEXT_HMAC_KEY }}
         run: |
           set -euo pipefail
-          [[ "$RENDER_DEPLOY_HOOK_URL" == https://* ]] || { echo "Render deploy hook is missing or not HTTPS" >&2; exit 1; }
-          curl --fail --silent --show-error --request POST --output /dev/null "$RENDER_DEPLOY_HOOK_URL"
+          : "$RENDER_API_KEY"
+          : "$APEX_RLS_CONTEXT_HMAC_KEY"
+          key_length="$(printf '%s' "$APEX_RLS_CONTEXT_HMAC_KEY" | wc -c | tr -d ' ')"
+          test "$key_length" -ge 32
+          service_id="srv-d9avajtaeets73a0ihs0"
+          service="$(curl --fail --silent --show-error \
+            --header "Authorization: Bearer $RENDER_API_KEY" \
+            --header "accept: application/json" \
+            "https://api.render.com/v1/services/$service_id")"
+          echo "$service" | jq -e '.autoDeployTrigger == "off"' >/dev/null || {
+            echo "::error::Render auto-deploy must be set to Off before production migration or merge."
+            exit 1
+          }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install PostgreSQL 18 client tools
+        run: bash scripts/install-postgresql-client-18.sh
+
+      - name: Apply reviewed Neon migrations, RLS and runtime-role controls
+        env:
+          NEON_DIRECT_DATABASE_URL: ${{ secrets.NEON_DIRECT_DATABASE_URL }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          FRONTEND_ORIGIN: ${{ secrets.FRONTEND_ORIGIN }}
+          APEX_RLS_CONTEXT_HMAC_KEY: ${{ secrets.APEX_RLS_CONTEXT_HMAC_KEY }}
+          PRODUCTION_MIGRATION_CONFIRMATION: APPLY_APEXERP_PRODUCTION_MIGRATIONS
+        run: bash scripts/apply-managed-neon-production-migrations.sh
+
+      - name: Configure Render signed-RLS runtime without deploying yet
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          APEX_RLS_CONTEXT_HMAC_KEY: ${{ secrets.APEX_RLS_CONTEXT_HMAC_KEY }}
+        run: |
+          set -euo pipefail
+          service_id="srv-d9avajtaeets73a0ihs0"
+          put_env() {
+            key="$1"
+            value="$2"
+            body="$(jq -n --arg value "$value" '{value: $value}')"
+            curl --fail --silent --show-error --request PUT \
+              --header "Authorization: Bearer $RENDER_API_KEY" \
+              --header "accept: application/json" \
+              --header "content-type: application/json" \
+              --data "$body" \
+              "https://api.render.com/v1/services/$service_id/env-vars/$key" \
+              --output /dev/null
+          }
+          put_env "APEX_RLS_CONTEXT_HMAC_KEY" "$APEX_RLS_CONTEXT_HMAC_KEY"
+          put_env "Security__RowLevelSecurity__Enabled" "true"
+          put_env "Database__ApplyMigrationsOnStartup" "false"
+
+      - name: Trigger Render deployment for this exact main commit
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          set -euo pipefail
+          service_id="srv-d9avajtaeets73a0ihs0"
+          response="$(curl --fail --silent --show-error --request POST \
+            --header "Authorization: Bearer $RENDER_API_KEY" \
+            --header "accept: application/json" \
+            --header "content-type: application/json" \
+            --data "$(jq -n --arg commitId "$GITHUB_SHA" '{commitId: $commitId}')" \
+            "https://api.render.com/v1/services/$service_id/deploys")"
+          deploy_id="$(jq -r '.id // .deploy.id // empty' <<<"$response")"
+          test -n "$deploy_id" || { echo "::error::Render did not return a deployment ID"; exit 1; }
+          echo "Render deployment started for commit $GITHUB_SHA (deploy $deploy_id)."
 
       - name: Trigger Vercel frontend deployment
         env:
@@ -81,8 +153,7 @@ jobs:
           FRONTEND_HEALTH_URL: ${{ secrets.FRONTEND_HEALTH_URL }}
         run: |
           set -euo pipefail
-          for name in API_HEALTH_URL FRONTEND_HEALTH_URL; do
-            value="${!name}"
-            [[ "$value" == https://* ]] || { echo "$name must be an HTTPS health endpoint" >&2; exit 1; }
-            curl --fail --silent --show-error --retry 30 --retry-delay 10 --retry-all-errors --retry-max-time 600 --output /dev/null "$value"
-          done
+          [[ "$API_HEALTH_URL" == https://* ]] || { echo "API_HEALTH_URL must be HTTPS" >&2; exit 1; }
+          [[ "$FRONTEND_HEALTH_URL" == https://* ]] || { echo "FRONTEND_HEALTH_URL must be HTTPS" >&2; exit 1; }
+          curl --fail --silent --show-error --retry 30 --retry-delay 10 --retry-all-errors --retry-max-time 600 --output /dev/null "$API_HEALTH_URL"
+          curl --fail --silent --show-error --retry 30 --retry-delay 10 --retry-all-errors --retry-max-time 600 --output /dev/null "$FRONTEND_HEALTH_URL"
