@@ -323,3 +323,20 @@ The migration effects below were rehearsed on the isolated Neon child branch `br
 - The bank-statement migration's structural and selected constraint tests passed, but the clone had no pre-existing bank accounts or bank transactions; the test therefore used a temporary bank-account parent and did not exercise matched-bank-transaction linkage.
 - The external-cashbook test covered the base import schema and immutable evidence triggers only. Later source-registration, provider-authentication, cashbook transfer-pair, reversal-link, and record-level reconciliation migrations remain separate dependent operations and must be reviewed/rehearsed in order. In particular, `20261202110000_LinkIpsas24CashbookReversals` must remain deferred until all external-cashbook columns and referenced source objects required by its trigger are present.
 - These clone tests do not establish tenant RLS or production migration parity. The production reconciliation gate remains open.
+
+
+### Additional isolated rehearsal: governed external cashbook source registration
+
+The `20261128340000_GovernExternalCashbookSourceRegistration` effect was rehearsed on the isolated Neon clone after the expected-cash-source register and base external-cashbook import tables existed.
+
+Applied and catalog-verified:
+
+- Twelve external source governance columns on `PublicSectorExpectedCashSources`, including source-system/ledger/account identity, currency and balance convention, source-owner details, authority evidence, and independent review fields. `SourceOwnerAuthorityReviewStatus` has the migration default `NotRequired`.
+- The migration's revised `apex_guard_expected_cash_source()` function, restricting source-owner authority review changes to the independent `PendingApproval` → `Approved` decision for an ExternalCashbook source.
+- `CK_ExpectedCashSource_ExternalRegistration`, requiring complete external source identity and owner evidence, and documentary authority review before an external cash source can be approved.
+- `ExpectedCashSourceId` and `SourceLedgerIdentifier` on `ExternalCashbookImportBatches`, with the migration's empty-string default for the ledger identifier.
+- Both expected-source indexes, the restrictive FK to `PublicSectorExpectedCashSources`, and the approved-register immutability function/trigger.
+
+Catalog inspection confirmed the new columns, check constraint, indexes, FK, and trigger/function definitions. The expected-source table and external-cashbook tables had no existing rehearsal rows, so the new external-registration check and approval transition have not yet been exercised with a complete valid source-register/workflow fixture. That behavioural test remains outstanding; catalog presence alone is not treated as lifecycle acceptance.
+
+The same clone remains free of temporary bank/cashbook import rows. Production was rechecked after the preceding bank/cashbook rehearsals and still has 10 migration-history rows, zero public RLS policies, and none of the four rehearsed bank/cashbook tables. No production changes or migration-history insertions were made.
