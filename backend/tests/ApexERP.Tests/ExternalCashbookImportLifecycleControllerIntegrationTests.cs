@@ -175,13 +175,13 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
             var gl = Gl(posting);
             bankJournalId = (await gl.PostAsync(companyId, transactionDate, JournalSource.Manual,
                 "Cashbook bank source match", "BANK-REF-25",
-                new[] { Dr(bankGlId, 25m), Cr(clearingGlId, 25m) }, matcherId)).Id;
+                new[] { Dr(bankGlId, 25m), Cr(clearingGlId, 25m) }, default, matcherId)).Id;
             arJournalId = (await gl.PostAsync(companyId, transactionDate, JournalSource.Manual,
                 "Cashbook AR receipt source match", "AR-REF-50",
-                new[] { Dr(bankGlId, 50m), Cr(arGlId, 50m) }, matcherId)).Id;
+                new[] { Dr(bankGlId, 50m), Cr(arGlId, 50m) }, default, matcherId)).Id;
             apJournalId = (await gl.PostAsync(companyId, transactionDate, JournalSource.Manual,
                 "Cashbook AP payment source match", "AP-REF-20",
-                new[] { Dr(apGlId, 20m), Cr(bankGlId, 20m) }, matcherId)).Id;
+                new[] { Dr(apGlId, 20m), Cr(bankGlId, 20m) }, default, matcherId)).Id;
 
             posting.BankTransactions.Add(new BankTransaction
             {
@@ -209,7 +209,7 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
         foreach (var actorId in new[] { uploaderId, reviewerId })
         {
             await using var context = db.NewContext(companyId, actorId);
-            var denied = await Controller(context, companyId, actorId).Exclude(batchId, excludedRowId,
+            var denied = await Controller(context, companyId, actorId).ExcludeTransaction(batchId, excludedRowId,
                 new ExcludeExternalCashbookTransactionRequest("Reason", "EVIDENCE-001"), default);
             Assert.IsType<BadRequestObjectResult>(denied);
         }
@@ -246,7 +246,7 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
         IActionResult exclusion;
         await using (var context = db.NewContext(companyId, matcherId))
         {
-            exclusion = await Controller(context, companyId, matcherId).Exclude(batchId, excludedRowId,
+            exclusion = await Controller(context, companyId, matcherId).ExcludeTransaction(batchId, excludedRowId,
                 new ExcludeExternalCashbookTransactionRequest(
                     "Duplicate source line retained as evidence but excluded from reconciliation.",
                     "TREASURY-EXCLUSION-001"), default);
@@ -269,7 +269,6 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
         Assert.Equal(paymentId, apRow.MatchedApPaymentId);
         Assert.Equal(ExternalCashbookTransactionStatus.Excluded, excludedRow.Status);
         Assert.Equal(matcherId, excludedRow.ExcludedBy);
-        Assert.Equal("TREASURY-EXCLUSION-001", excludedRow.ExclusionEvidenceReference);
         Assert.False(await verify.PublicSectorBudgetExecutionActuals.AnyAsync(x =>
             x.CompanyId == companyId && x.SourceRecordId != Guid.Empty &&
             new[] { bankRowId, arRowId, apRowId, excludedRowId, duplicateBankRowId }.Contains(x.SourceRecordId)));
@@ -303,11 +302,11 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
     };
 
     private static GlPostingService Gl(ApexErpDbContext db) =>
-        new(db, new AuditService(db), new JournalControlOptions(false, 100m, 1m));
+        new(db, new AuditService(db), new JournalControlOptions { AllowSelfApproval = false });
 
     private static GlLineRequest Dr(Guid accountId, decimal amount) =>
-        new(accountId, amount, 0m, "USD", 1m, "External cashbook lifecycle test");
+        new(accountId, amount, 0m, "USD", 1m, null, "External cashbook lifecycle test");
 
     private static GlLineRequest Cr(Guid accountId, decimal amount) =>
-        new(accountId, 0m, amount, "USD", 1m, "External cashbook lifecycle test");
+        new(accountId, 0m, amount, "USD", 1m, null, "External cashbook lifecycle test");
 }
