@@ -396,7 +396,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("CompanyId", "Purpose", "TaxCodeId", "VersionNumber").IsUnique();
+                    b.HasIndex("CompanyId", "Purpose", "TaxCodeId", "VersionNumber").IsUnique().HasAnnotation("Npgsql:NullsDistinct", false);
                     b.HasIndex("CompanyId", "Purpose", "TaxCodeId", "EffectiveFrom", "EffectiveTo").HasDatabaseName("IX_TaxAccountMappings_Effective");
                     b.ToTable("TaxAccountMappings", t =>
                         {
@@ -462,7 +462,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("CreatedBy").HasColumnType("uuid");
                     b.Property<Guid?>("UpdatedBy").HasColumnType("uuid");
                     b.HasKey("Id");
-                    b.HasIndex("CompanyId", "TaxType", "TaxCodeId", "VersionNumber").IsUnique();
+                    b.HasIndex("CompanyId", "TaxType", "TaxCodeId", "VersionNumber").IsUnique().HasAnnotation("Npgsql:NullsDistinct", false);
                     b.HasIndex("CompanyId", "TaxType", "TaxCodeId", "EffectiveFrom", "EffectiveTo").HasDatabaseName("IX_PublicSectorTaxBudgetPolicies_Effective");
                     b.ToTable("PublicSectorTaxBudgetPolicies", t =>
                         {
