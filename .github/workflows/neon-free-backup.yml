@@ -2,12 +2,17 @@ name: Neon Free database backup
 
 on:
   push:
-    branches: [main]
+    branches: [main, audit/migration-schema-parity-20261210]
     paths:
       - '.github/workflows/neon-free-backup.yml'
       - 'scripts/neon-free-backup.sh'
       - 'scripts/install-postgresql-client-18.sh'
       - 'scripts/test-neon-free-backup.sh'
+      - 'scripts/reconcile-production-migration-history.sh'
+      - 'scripts/rehearse-production-upgrade.sh'
+      - 'backend/src/ApexERP.Infrastructure/Data/Migrations/**'
+      - 'backend/database/hardening/**'
+      - 'docs/release-evidence/migration-operation-inventory-2026-12-11.json'
   schedule:
     - cron: "15 2 * * *"
   workflow_dispatch:
@@ -27,7 +32,7 @@ concurrency:
 
 jobs:
   backup:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210'
     name: Encrypted daily Neon logical backup
     runs-on: ubuntu-24.04
     outputs:
@@ -60,7 +65,7 @@ jobs:
           compression-level: 0
 
   restore-test:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210'
     name: Restore encrypted backup and emit measured recovery evidence
     needs: backup
     runs-on: ubuntu-24.04
@@ -247,12 +252,12 @@ jobs:
           PY
           rm -f /tmp/apexerp.dump
       - name: Setup .NET SDK for production-derived migration rehearsal
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations }}
+        if: ${{ github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
       - name: Rehearse full migration chain and RLS on the isolated production restore
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations }}
+        if: ${{ github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         env:
           PGHOST: 127.0.0.1
           PGPORT: 5432
@@ -266,7 +271,7 @@ jobs:
           WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash scripts/rehearse-production-upgrade.sh
       - name: Upload production-derived migration rehearsal evidence
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations }}
+        if: ${{ github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         uses: actions/upload-artifact@v4
         with:
           name: apexerp-neon-migration-rehearsal-${{ github.run_id }}
