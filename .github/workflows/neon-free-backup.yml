@@ -71,7 +71,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgis/postgis:18-3.6
+        image: postgres:18.7-trixie
         env:
           POSTGRES_USER: apex_restore
           POSTGRES_PASSWORD: ci_restore_only_password
@@ -95,11 +95,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          container_id="$(docker ps --filter "ancestor=postgis/postgis:18-3.6" --format '{{.ID}}' | head -n 1)"
+          container_id="$(docker ps --filter "ancestor=postgres:18.7-trixie" --format '{{.ID}}' | head -n 1)"
           test -n "$container_id"
           docker exec "$container_id" bash -euc '
             apt-get update
-            apt-get install -y --no-install-recommends ca-certificates curl gnupg postgresql-contrib-18
+            apt-get install -y --no-install-recommends ca-certificates curl gnupg postgresql-contrib-18 postgresql-18-postgis-3 postgresql-18-postgis-3-scripts
             install -d -m 0755 /etc/apt/keyrings
             curl -fsSL https://repo.pigsty.io/key -o /tmp/pigsty.key
             gpg --batch --dearmor -o /etc/apt/keyrings/pigsty.gpg /tmp/pigsty.key
@@ -108,15 +108,19 @@ jobs:
             apt-get install -y --no-install-recommends postgresql-18-pg-session-jwt
             test -f "$(pg_config --sharedir)/extension/pg_session_jwt.control"
             test -f "$(pg_config --sharedir)/extension/pgcrypto.control"
+            test -f "$(pg_config --sharedir)/extension/postgis.control"
             rm -rf /var/lib/apt/lists/* /tmp/pigsty.key
           '
+          server_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command 'SHOW server_version;')"
+          [[ "$server_version" == 18.7* ]]
           installed_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command "SELECT default_version FROM pg_available_extensions WHERE name = 'pg_session_jwt';")"
           test "$installed_version" = "0.5.0"
+          docker exec "$container_id" psql --username apex_restore --dbname apexerp_restore --set=ON_ERROR_STOP=1 --command 'CREATE EXTENSION pg_session_jwt WITH SCHEMA public' --command 'DROP EXTENSION pg_session_jwt'
       - name: Verify and remove image-default extensions before restoring source catalog
         shell: bash
         run: |
           set -euo pipefail
-          container_id="$(docker ps --filter "ancestor=postgis/postgis:18-3.6" --format '{{.ID}}' | head -n 1)"
+          container_id="$(docker ps --filter "ancestor=postgres:18.7-trixie" --format '{{.ID}}' | head -n 1)"
           test -n "$container_id"
           docker exec "$container_id" psql --username apex_restore --dbname apexerp_restore --set=ON_ERROR_STOP=1 <<'SQL'
           DO $drop$
