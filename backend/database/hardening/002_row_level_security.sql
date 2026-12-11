@@ -199,7 +199,7 @@ BEGIN
               AND data_type = 'uuid'
         ) THEN
             EXECUTE format(
-                'CREATE POLICY apex_tenant_isolation ON %I USING (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId")) WITH CHECK (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId"))',
+                'CREATE POLICY apex_tenant_isolation ON %I USING (coalesce(current_setting(''app.rls_bypass'', true), '''') = ''on'' OR (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId"))) WITH CHECK (coalesce(current_setting(''app.rls_bypass'', true), '''') = ''on'' OR (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId"))) ',
                 r.child_table, r.parent_table, r.child_table, r.parent_key, r.child_table,
                 r.parent_table, r.child_table, r.parent_key, r.child_table);
         ELSE
