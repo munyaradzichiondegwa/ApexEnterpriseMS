@@ -73,6 +73,13 @@ BEGIN
     RAISE EXCEPTION 'apex_app must not be able to read the RLS context signing key';
   END IF;
 
+  IF has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'SELECT')
+     OR has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'INSERT')
+     OR has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'UPDATE')
+     OR has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'DELETE') THEN
+    RAISE EXCEPTION 'apex_app must not access EF migration history';
+  END IF;
+
   IF (SELECT count(*) FROM public."ApexRlsContextSigningKeys" WHERE "IsActive") <> 1 THEN
     RAISE EXCEPTION 'exactly one active RLS context signing key is required';
   END IF;
