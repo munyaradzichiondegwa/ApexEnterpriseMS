@@ -300,11 +300,8 @@ END $apex$;
 DO $apex$
 DECLARE table_name text;
 BEGIN
-    FOREACH table_name IN ARRAY ARRAY['DeploymentProfiles','JurisdictionProfiles','SubscriptionPlans','spatial_ref_sys']
+    FOREACH table_name IN ARRAY ARRAY['DeploymentProfiles','JurisdictionProfiles','SubscriptionPlans']
     LOOP
-        -- PostGIS spatial_ref_sys is a global coordinate-system catalogue, not tenant data.
-        -- Protect it with read-only RLS when the PostGIS extension is installed; deployments
-        -- that have not installed PostGIS yet remain valid and can apply this script safely.
         IF to_regclass(format('public.%I', table_name)) IS NOT NULL THEN
             EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', table_name);
             EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', table_name);
@@ -313,6 +310,28 @@ BEGIN
         END IF;
     END LOOP;
 END $apex$;
+
+-- Neon owns PostGIS spatial_ref_sys through its managed cloud_admin role, so the
+-- application/database owner cannot alter that extension-owned relation or force RLS.
+-- It is a global coordinate-system catalogue, not tenant data. Keep it globally
+-- readable but strictly read-only to the API role, and validate that ACL invariant.
+DO $apex$
+DECLARE runtime_role text := 'apex_app';
+BEGIN
+    IF to_regclass('public.spatial_ref_sys') IS NOT NULL
+       AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = runtime_role) THEN
+        IF NOT has_table_privilege(runtime_role, 'public.spatial_ref_sys', 'SELECT') THEN
+            RAISE EXCEPTION 'The runtime role must be able to read the PostGIS spatial reference catalogue.';
+        END IF;
+        IF has_table_privilege(runtime_role, 'public.spatial_ref_sys', 'INSERT')
+           OR has_table_privilege(runtime_role, 'public.spatial_ref_sys', 'UPDATE')
+           OR has_table_privilege(runtime_role, 'public.spatial_ref_sys', 'DELETE')
+           OR has_table_privilege(runtime_role, 'public.spatial_ref_sys', 'TRUNCATE') THEN
+            RAISE EXCEPTION 'The runtime role must have read-only access to the managed PostGIS spatial reference catalogue.';
+        END IF;
+    END IF;
+END
+$apex$;
 
 -- Migration history is control-plane metadata. The runtime role has no policy
 -- and therefore no access; migration tooling uses the separately privileged role.
