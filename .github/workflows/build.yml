@@ -131,7 +131,7 @@ jobs:
           # The tenant-provisioning backfill is intentionally irreversible once access may
           # have been granted. Never force a full-chain rollback to test ordinary Down paths.
           # Exercise the final, explicitly reversible PostGIS migration in isolation instead.
-          dotnet ef database update 20261211120000_EnforceIpsas24TaxReferentialIntegrity -p src/ApexERP.Infrastructure -s src/ApexERP.API
+          dotnet ef database update 20261211130000_EnforceInvoiceCompanyScopedReferences -p src/ApexERP.Infrastructure -s src/ApexERP.API
           rolled_back="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
           postgis_after_rollback="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_extension WHERE extname='postgis'")"
           echo "PostGIS rollback check: history=$rolled_back expected=$((expected_migrations - 1)); extension=$postgis_after_rollback expected=0"
