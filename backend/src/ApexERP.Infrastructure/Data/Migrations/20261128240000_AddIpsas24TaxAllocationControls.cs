@@ -13,7 +13,36 @@ public sealed class AddIpsas24TaxAllocationControls : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.AddColumn<Guid>(name: "TaxCodeId", table: "JournalLines", type: "uuid", nullable: true);
+        migrationBuilder.Sql("""
+            DO $migration$
+            DECLARE
+                existing_column record;
+            BEGIN
+                SELECT c.data_type, c.udt_name, c.is_nullable, c.column_default,
+                       c.is_identity, c.is_generated
+                INTO existing_column
+                FROM information_schema.columns c
+                WHERE c.table_schema = 'public'
+                  AND c.table_name = 'JournalLines'
+                  AND c.column_name = 'TaxCodeId';
+
+                IF FOUND THEN
+                    IF existing_column.data_type <> 'uuid'
+                       OR existing_column.udt_name <> 'uuid'
+                       OR existing_column.is_nullable <> 'YES'
+                       OR existing_column.column_default IS NOT NULL
+                       OR existing_column.is_identity <> 'NO'
+                       OR existing_column.is_generated <> 'NEVER' THEN
+                        RAISE EXCEPTION 'Existing JournalLines.TaxCodeId does not match the expected nullable UUID column without a default.';
+                    END IF;
+                ELSE
+                    ALTER TABLE public."JournalLines" ADD COLUMN "TaxCodeId" uuid NULL;
+                    COMMENT ON COLUMN public."JournalLines"."TaxCodeId"
+                        IS 'apexerp-migration-owned:20261128240000_AddIpsas24TaxAllocationControls';
+                END IF;
+            END;
+            $migration$;
+            """);
 
         migrationBuilder.CreateTable(
             name: "TaxAccountMappings",
@@ -143,7 +172,8 @@ public sealed class AddIpsas24TaxAllocationControls : Migration
             });
 
         migrationBuilder.CreateIndex(name: "IX_TaxAccountMappings_CompanyId_Purpose_TaxCodeId_VersionNumber",
-            table: "TaxAccountMappings", columns: new[] { "CompanyId", "Purpose", "TaxCodeId", "VersionNumber" }, unique: true);
+            table: "TaxAccountMappings", columns: new[] { "CompanyId", "Purpose", "TaxCodeId", "VersionNumber" }, unique: true)
+            .Annotation("Npgsql:NullsDistinct", false);
         migrationBuilder.CreateIndex(name: "IX_TaxAccountMappings_Effective", table: "TaxAccountMappings",
             columns: new[] { "CompanyId", "Purpose", "TaxCodeId", "EffectiveFrom", "EffectiveTo" });
         migrationBuilder.CreateIndex(name: "IX_InvoiceTaxComponents_InvoiceJournalLine",
@@ -151,7 +181,8 @@ public sealed class AddIpsas24TaxAllocationControls : Migration
         migrationBuilder.CreateIndex(name: "IX_InvoiceTaxComponents_Mapping",
             table: "InvoiceTaxComponents", columns: new[] { "CompanyId", "TaxAccountMappingId", "InvoiceId" });
         migrationBuilder.CreateIndex(name: "IX_PublicSectorTaxBudgetPolicies_CompanyId_TaxType_TaxCodeId_VersionNumber",
-            table: "PublicSectorTaxBudgetPolicies", columns: new[] { "CompanyId", "TaxType", "TaxCodeId", "VersionNumber" }, unique: true);
+            table: "PublicSectorTaxBudgetPolicies", columns: new[] { "CompanyId", "TaxType", "TaxCodeId", "VersionNumber" }, unique: true)
+            .Annotation("Npgsql:NullsDistinct", false);
         migrationBuilder.CreateIndex(name: "IX_PublicSectorTaxBudgetPolicies_Effective",
             table: "PublicSectorTaxBudgetPolicies", columns: new[] { "CompanyId", "TaxType", "TaxCodeId", "EffectiveFrom", "EffectiveTo" });
         migrationBuilder.CreateIndex(name: "IX_SettlementComponentAllocations_Allocation",
@@ -166,6 +197,27 @@ public sealed class AddIpsas24TaxAllocationControls : Migration
         migrationBuilder.DropTable(name: "PublicSectorTaxBudgetPolicies");
         migrationBuilder.DropTable(name: "InvoiceTaxComponents");
         migrationBuilder.DropTable(name: "TaxAccountMappings");
-        migrationBuilder.DropColumn(name: "TaxCodeId", table: "JournalLines");
+        migrationBuilder.Sql("""
+            DO $migration$
+            DECLARE
+                column_number smallint;
+            BEGIN
+                SELECT a.attnum
+                INTO column_number
+                FROM pg_attribute a
+                WHERE a.attrelid = 'public."JournalLines"'::regclass
+                  AND a.attname = 'TaxCodeId'
+                  AND NOT a.attisdropped;
+
+                IF FOUND
+                   AND col_description(
+                       'public."JournalLines"'::regclass,
+                       column_number
+                   ) = 'apexerp-migration-owned:20261128240000_AddIpsas24TaxAllocationControls' THEN
+                    ALTER TABLE public."JournalLines" DROP COLUMN "TaxCodeId";
+                END IF;
+            END;
+            $migration$;
+            """);
     }
 }

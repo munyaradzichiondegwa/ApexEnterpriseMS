@@ -279,9 +279,15 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             return await _db.InTransactionAsync<IActionResult>(async token =>
             {
                 var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
-                    x.Id == id && x.CompanyId == CompanyId, token)
-                    ?? throw new InvalidOperationException("External cashbook import batch not found.");
+                    x.Id == id && x.CompanyId == CompanyId, token);
+                if (batch is null) return NotFound();
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
+
+                // The batch was read before acquiring the advisory lock. A concurrent submitter
+                // may have committed while this request waited, so refresh the tracked row before
+                // validating the transition. Without this reload, two requests could each create
+                // an approval workflow for the same import batch.
+                await _db.Entry(batch).ReloadAsync(token);
                 if (batch.Status != ExternalCashbookImportStatus.PendingIndependentReview ||
                     batch.UploadedBy != UserId || batch.ReviewWorkflowId.HasValue)
                     throw new InvalidOperationException("Only the uploader may submit an unsubmitted batch for independent source review.");
@@ -290,6 +296,10 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
                     UserId, batch.TotalDebits + batch.TotalCredits, null,
                     batch.StatementReference, token);
                 batch.ReviewWorkflowId = workflow.Id;
+                _audit.Record(CompanyId, UserId, "ExternalCashbookImportBatch.SubmittedForIndependentReview",
+                    "PublicSector", nameof(ExternalCashbookImportBatch), batch.Id,
+                    new { batch.Status, ReviewWorkflowId = (Guid?)null },
+                    new { batch.Status, batch.ReviewWorkflowId, WorkflowStatus = workflow.Status });
                 await _db.SaveChangesAsync(token);
                 return Ok(new { batch.Id, batch.Status, batch.ReviewWorkflowId });
             }, ct);

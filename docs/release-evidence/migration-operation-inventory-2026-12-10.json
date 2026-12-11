@@ -1,0 +1,1345 @@
+{
+  "generatedFrom": "audit/migration-schema-parity-20261210",
+  "branch": "audit/migration-schema-parity-20261210",
+  "sourceFileCount": 60,
+  "migrationIdCount": 61,
+  "migrations": [
+    {
+      "migrationId": "20260709065443_InitialCreate",
+      "className": "InitialCreate",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20260709065443_InitialCreate.cs",
+      "sourceSha": "1663865163e7674ba481e6997f047e4e7847fa0e",
+      "operations": {
+        "CreateTable": 76,
+        "CreateIndex": 33
+      },
+      "referencedIdentifiers": [
+        "AccountingPeriods",
+        "ApPayments",
+        "ApprovalChains",
+        "ArReceipts",
+        "AssetCategories",
+        "AssetRevaluations",
+        "AssetVerificationBatches",
+        "AuditLogs",
+        "BankAccounts",
+        "BankTransactions",
+        "Beneficiaries",
+        "BomHeaders",
+        "Commitments",
+        "Companies",
+        "CostCentres",
+        "CrmLeads",
+        "Customers",
+        "Departments",
+        "DepreciationEntries",
+        "Distributions",
+        "DividendDeclarations",
+        "Employees",
+        "ExchangeRates",
+        "FdmsSubmissions",
+        "FinancialStatementNotes",
+        "FundCentres",
+        "GlAccounts",
+        "GoodsReceipts",
+        "GrantCloseoutChecklists",
+        "Grants",
+        "InterCompanyRules",
+        "IntercompanyTransactions",
+        "InventoryCostLayers",
+        "InventoryItems",
+        "InventoryMovements",
+        "JournalEntries",
+        "LeaveRequests",
+        "NettingBatches",
+        "PayeTaxBands",
+        "PayrollRuns",
+        "Projects",
+        "PurchaseOrders",
+        "Roles",
+        "SalesOrders",
+        "Segments",
+        "StatisticalAccounts",
+        "SubAwardDisbursements",
+        "SubAwards",
+        "Suppliers",
+        "TaxCodes",
+        "TenderNotices",
+        "Timesheets",
+        "Vendors",
+        "Warehouses",
+        "WorkflowRequests",
+        "WorkOrders",
+        "ApPaymentAllocations",
+        "FK_ApPaymentAllocations_ApPayments_ApPaymentId",
+        "ApprovalChainTiers",
+        "FK_ApprovalChainTiers_ApprovalChains_ApprovalChainId",
+        "ArReceiptAllocations",
+        "FK_ArReceiptAllocations_ArReceipts_ArReceiptId",
+        "FixedAssets",
+        "FK_FixedAssets_AssetCategories_CategoryId",
+        "AssetVerificationScans",
+        "FK_AssetVerificationScans_AssetVerificationBatches_AssetVerifi~",
+        "BomLines",
+        "FK_BomLines_BomHeaders_BomHeaderId",
+        "ArInvoices",
+        "FK_ArInvoices_Customers_CustomerId",
+        "GoodsReceiptLines",
+        "FK_GoodsReceiptLines_GoodsReceipts_GoodsReceiptId",
+        "GrantBudgetLines",
+        "FK_GrantBudgetLines_Grants_GrantId",
+        "JournalLines",
+        "FK_JournalLines_JournalEntries_JournalEntryId",
+        "PayrollLines",
+        "FK_PayrollLines_PayrollRuns_PayrollRunId",
+        "ProjectTasks",
+        "FK_ProjectTasks_Projects_ProjectId",
+        "PurchaseOrderLines",
+        "FK_PurchaseOrderLines_PurchaseOrders_PurchaseOrderId",
+        "Users",
+        "FK_Users_Companies_CompanyId",
+        "FK_Users_Roles_RoleId",
+        "SalesOrderLines",
+        "FK_SalesOrderLines_SalesOrders_SalesOrderId",
+        "ApInvoices",
+        "FK_ApInvoices_Suppliers_SupplierId",
+        "TenderBids",
+        "FK_TenderBids_TenderNotices_TenderNoticeId",
+        "WorkflowApprovals",
+        "FK_WorkflowApprovals_WorkflowRequests_WorkflowRequestId",
+        "ArInvoiceLines",
+        "FK_ArInvoiceLines_ArInvoices_ArInvoiceId",
+        "ApInvoiceLines",
+        "FK_ApInvoiceLines_ApInvoices_ApInvoiceId",
+        "IX_ApInvoiceLines_ApInvoiceId",
+        "IX_ApInvoices_CompanyId_InvoiceNo",
+        "IX_ApInvoices_SupplierId",
+        "IX_ApPaymentAllocations_ApPaymentId",
+        "IX_ApprovalChainTiers_ApprovalChainId",
+        "IX_ArInvoiceLines_ArInvoiceId",
+        "IX_ArInvoices_CompanyId_InvoiceNo",
+        "IX_ArInvoices_CustomerId",
+        "IX_ArReceiptAllocations_ArReceiptId",
+        "IX_AssetVerificationScans_AssetVerificationBatchId",
+        "IX_BomLines_BomHeaderId",
+        "IX_Customers_CompanyId_Code",
+        "IX_Employees_CompanyId_EmployeeNo",
+        "IX_FixedAssets_CategoryId",
+        "IX_FundCentres_CompanyId_Code_FinancialYear",
+        "IX_GlAccounts_CompanyId_Code",
+        "IX_GoodsReceiptLines_GoodsReceiptId",
+        "IX_GrantBudgetLines_GrantId",
+        "IX_Grants_CompanyId_GrantNo",
+        "IX_InventoryItems_CompanyId_Sku",
+        "IX_JournalEntries_CompanyId_EntryNo",
+        "IX_JournalLines_JournalEntryId",
+        "IX_PayrollLines_PayrollRunId",
+        "IX_ProjectTasks_ProjectId",
+        "IX_PurchaseOrderLines_PurchaseOrderId",
+        "IX_SalesOrderLines_SalesOrderId",
+        "IX_Segments_CompanyId_Code",
+        "IX_Suppliers_CompanyId_Code",
+        "IX_TenderBids_TenderNoticeId",
+        "IX_TenderNotices_CompanyId_TenderNo",
+        "IX_Users_CompanyId_Email",
+        "IX_Users_RoleId",
+        "IX_WorkflowApprovals_WorkflowRequestId"
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20260709065443"
+    },
+    {
+      "migrationId": "20261024120000_AuditHardeningPhase1And2",
+      "className": "AuditHardeningPhase1And2",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261024120000_AuditHardeningPhase1And2.cs",
+      "sourceSha": "fa86cd6f942a7a490b5d744299d35aa9553b770b",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 4,
+        "AddCheckConstraint": 2
+      },
+      "referencedIdentifiers": [
+        "ExceptionItems",
+        "IX_AccountingPeriods_CompanyId_Year_PeriodNo",
+        "AccountingPeriods",
+        "IX_ExceptionItems_CompanyId_Status_Category",
+        "IX_IntercompanyTransactions_SourceArInvoiceId",
+        "IntercompanyTransactions",
+        "IX_JournalEntries_ReversalOfId",
+        "JournalEntries",
+        "CK_JournalLines_Amounts",
+        "JournalLines",
+        "CK_JournalLines_ExchangeRate"
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261024120000"
+    },
+    {
+      "migrationId": "20261105120000_AppendOnlyDatabaseGuards",
+      "className": "AppendOnlyDatabaseGuards",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261105120000_AppendOnlyDatabaseGuards.cs",
+      "sourceSha": "514375a94323892a518bf7c8eb656bfe89465d9f",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261105120000"
+    },
+    {
+      "migrationId": "20261124084104_ControlsAndAutomation",
+      "className": "ControlsAndAutomation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261124084104_ControlsAndAutomation.cs",
+      "sourceSha": "4af4e50cfc31381deeb0f17b1e75c51b32d4b17e",
+      "operations": {
+        "AddColumn": 20,
+        "CreateTable": 36,
+        "CreateIndex": 27
+      },
+      "referencedIdentifiers": [
+        "FailedLoginCount",
+        "Users",
+        "LockedUntil",
+        "PasswordChangedAt",
+        "BankAccountNo",
+        "Suppliers",
+        "BankBranch",
+        "BankName",
+        "PaymentHold",
+        "AllowedSourcesCsv",
+        "GlAccounts",
+        "IsPostable",
+        "ParentAssetId",
+        "FixedAssets",
+        "AuthorisedAt",
+        "ApPayments",
+        "AuthorisedBy",
+        "PaymentRunId",
+        "PreparedBy",
+        "WithholdingCertificateNo",
+        "MatchNotes",
+        "ApInvoices",
+        "MatchOverriddenBy",
+        "MatchStatus",
+        "PurchaseOrderId",
+        "SupplierInvoiceNo",
+        "AccountingPolicyVersions",
+        "AccrualSchedules",
+        "ApPaymentRuns",
+        "ApprovalDelegations",
+        "ApprovalMatrixTiers",
+        "ArCreditNotes",
+        "AuditEvidenceReferences",
+        "BankReconciliations",
+        "CompanySettings",
+        "ControlExceptions",
+        "ControlTestResults",
+        "CreditLimitOverrides",
+        "EclLossRates",
+        "EclProvisionRuns",
+        "IdempotencyRecords",
+        "ImpairmentAssessments",
+        "IntegrationEndpoints",
+        "IntegrationMessages",
+        "InventoryNrvAssessments",
+        "JobExecutions",
+        "MaterialityConfigurations",
+        "MfaRecoveryCodes",
+        "PeriodCloseTasks",
+        "PettyCashFunds",
+        "PettyCashVouchers",
+        "PrepaymentSchedules",
+        "ReconciliationRuns",
+        "RefreshTokens",
+        "RevenueContracts",
+        "SoDConflictRules",
+        "StatutoryRates",
+        "SupplierBankChanges",
+        "ApPaymentRunItems",
+        "FK_ApPaymentRunItems_ApPaymentRuns_ApPaymentRunId",
+        "PrepaymentScheduleLines",
+        "FK_PrepaymentScheduleLines_PrepaymentSchedules_PrepaymentSched~",
+        "PerformanceObligations",
+        "FK_PerformanceObligations_RevenueContracts_RevenueContractId",
+        "RevenueScheduleLines",
+        "FK_RevenueScheduleLines_PerformanceObligations_PerformanceObli~",
+        "IX_ApInvoices_CompanyId_SupplierId_SupplierInvoiceNo",
+        "IX_AccountingPolicyVersions_CompanyId_Area_Version",
+        "IX_ApPaymentRunItems_ApPaymentRunId",
+        "IX_ApPaymentRuns_CompanyId_RunNo",
+        "IX_ApprovalDelegations_CompanyId_DelegateUserId_ValidTo",
+        "IX_ApprovalMatrixTiers_CompanyId_EntityType_UpToAmount",
+        "IX_ArCreditNotes_CompanyId_CreditNoteNo",
+        "IX_AuditEvidenceReferences_CompanyId_EntityType_EntityId",
+        "IX_CompanySettings_CompanyId_Key",
+        "IX_ControlExceptions_CompanyId_Fingerprint",
+        "IX_ControlExceptions_CompanyId_Status_Severity",
+        "IX_EclLossRates_CompanyId_FromDays",
+        "IX_IdempotencyRecords_CompanyId_Scope_Key",
+        "IX_IntegrationMessages_CompanyId_Provider_ExternalRef",
+        "IX_IntegrationMessages_Status_NextAttemptAt",
+        "IX_JobExecutions_CompanyId_JobCode_RunKey",
+        "IX_MaterialityConfigurations_CompanyId_Version",
+        "IX_MfaRecoveryCodes_UserId_CodeHash",
+        "IX_PerformanceObligations_RevenueContractId",
+        "IX_PeriodCloseTasks_CompanyId_PeriodId_Code",
+        "IX_PrepaymentScheduleLines_PrepaymentScheduleId",
+        "IX_ReconciliationRuns_CompanyId_Area_AsOfDate",
+        "IX_RefreshTokens_TokenHash",
+        "IX_RefreshTokens_UserId_FamilyId",
+        "IX_RevenueContracts_CompanyId_ContractNo",
+        "IX_RevenueScheduleLines_PerformanceObligationId",
+        "IX_StatutoryRates_CompanyId_Code_EffectiveFrom"
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261124084104"
+    },
+    {
+      "migrationId": "20261126165020_AddCustomerOrganisationTenantFoundation",
+      "className": "AddCustomerOrganisationTenantFoundation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261126165020_AddCustomerOrganisationTenantFoundation.cs",
+      "sourceSha": "f02122c9841074fada8ab001cf4c8ff62db1bf68",
+      "operations": {
+        "AddColumn": 1,
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "TenantId",
+        "Companies",
+        "CustomerOrganisations",
+        "IX_Companies_TenantId",
+        "IX_CustomerOrganisations_RegistrationNumber",
+        "FK_Companies_CustomerOrganisations_TenantId"
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261126165020"
+    },
+    {
+      "migrationId": "20261127120000_AddEnterprisePlatformFoundation",
+      "className": "AddEnterprisePlatformFoundation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127120000_AddEnterprisePlatformFoundation.cs",
+      "sourceSha": "7197e38732584a7ffdc54bb98ee14affcc761b42",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261127120000"
+    },
+    {
+      "migrationId": "20261127130000_BackfillApprovedLegacyTenantProvisioning",
+      "className": "BackfillApprovedLegacyTenantProvisioning",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127130000_BackfillApprovedLegacyTenantProvisioning.cs",
+      "sourceSha": "c5a300d2e1b450c9d06664aec5d716898047ae43",
+      "operations": {
+        "Sql": 7
+      },
+      "referencedIdentifiers": [],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261127130000"
+    },
+    {
+      "migrationId": "20261127140000_AddCommitmentRealisation",
+      "className": "AddCommitmentRealisation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127140000_AddCommitmentRealisation.cs",
+      "sourceSha": "ac32d8cb4aa0f6e08a896065fe40811d2bf944fa",
+      "operations": {
+        "AddColumn": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "RealisedAmount",
+        "Commitments",
+        "CK_Commitments_RealisedAmount"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127140000"
+    },
+    {
+      "migrationId": "20261127170000_AddDepartmentActiveState",
+      "className": "AddDepartmentActiveState",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127170000_AddDepartmentActiveState.cs",
+      "sourceSha": "6e53ce7217d50eb0602802acf25d97a2ea5c24b4",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "IsActive",
+        "Departments"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127170000"
+    },
+    {
+      "migrationId": "20261127190000_AddMonetaryAccountClassification",
+      "className": "AddMonetaryAccountClassification",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127190000_AddMonetaryAccountClassification.cs",
+      "sourceSha": "6d95f1832321019c29cbb22d042358c4dae3a7d0",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "IsMonetary",
+        "GlAccounts"
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261127190000"
+    },
+    {
+      "migrationId": "20261127200000_TenantScopeWorkflowApprovals",
+      "className": "TenantScopeWorkflowApprovals",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127200000_TenantScopeWorkflowApprovals.cs",
+      "sourceSha": "27f5a36b09e0662abd382db2190add8bcffdf971",
+      "operations": {
+        "AddColumn": 1,
+        "Sql": 1,
+        "AlterColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "CompanyId",
+        "WorkflowApprovals",
+        "IX_WorkflowApprovals_CompanyId",
+        "FK_WorkflowApprovals_Companies_CompanyId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127200000"
+    },
+    {
+      "migrationId": "20261127210000_AddWorkflowApprovalAmountAndFundCentre",
+      "className": "AddWorkflowApprovalAmountAndFundCentre",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127210000_AddWorkflowApprovalAmountAndFundCentre.cs",
+      "sourceSha": "eaff88ad83ff27e49461e9a4f9ef62154945ae1a",
+      "operations": {
+        "AddColumn": 2,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "Amount",
+        "WorkflowRequests",
+        "FundCentreId",
+        "IX_WorkflowRequests_FundCentreId",
+        "FK_WorkflowRequests_FundCentres_FundCentreId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127210000"
+    },
+    {
+      "migrationId": "20261127220000_AddPayrollRunCurrency",
+      "className": "AddPayrollRunCurrency",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127220000_AddPayrollRunCurrency.cs",
+      "sourceSha": "4a3d9c15e3c22269fbd3a47e917246b5fd25b09b",
+      "operations": {
+        "Sql": 1,
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "Currency",
+        "PayrollRuns"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127220000"
+    },
+    {
+      "migrationId": "20261127230000_AddTaxCodeEffectiveEndDate",
+      "className": "AddTaxCodeEffectiveEndDate",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127230000_AddTaxCodeEffectiveEndDate.cs",
+      "sourceSha": "b4c329ad751428bae5e2939073f03013cfb178d4",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "EffectiveTo",
+        "TaxCodes"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127230000"
+    },
+    {
+      "migrationId": "20261127250000_AddVendorEligibilityControls",
+      "className": "AddVendorEligibilityControls",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127250000_AddVendorEligibilityControls.cs",
+      "sourceSha": "b7fa2d446bad099ec50811de8111d23bca31ce19",
+      "operations": {
+        "AddColumn": 4
+      },
+      "referencedIdentifiers": [
+        "IsBlacklisted",
+        "Vendors",
+        "BlacklistedReason",
+        "TaxClearanceValidTo",
+        "RegistrationValidTo"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127250000"
+    },
+    {
+      "migrationId": "20261127260000_RequirePayrollRunCurrency",
+      "className": "RequirePayrollRunCurrency",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127260000_RequirePayrollRunCurrency.cs",
+      "sourceSha": "b99c1a6a101cc50b79b5b9e5f999049712f132f9",
+      "operations": {
+        "AlterColumn": 1
+      },
+      "referencedIdentifiers": [
+        "Currency",
+        "PayrollRuns"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261127260000"
+    },
+    {
+      "migrationId": "20261128000000_AddExchangeRateProvenance",
+      "className": "AddExchangeRateProvenance",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128000000_AddExchangeRateProvenance.cs",
+      "sourceSha": "34aa41e657225b55324564df45dfa9482fea0527",
+      "operations": {
+        "AddColumn": 2
+      },
+      "referencedIdentifiers": [
+        "RateSource",
+        "ExchangeRates",
+        "SourceReference"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128000000"
+    },
+    {
+      "migrationId": "20261128010000_AddLifecycleDispatchAttempts",
+      "className": "AddLifecycleDispatchAttempts",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128010000_AddLifecycleDispatchAttempts.cs",
+      "sourceSha": "cd72c7314c1ee8ff39ebe7b5cc6b8bf36764be65",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "DispatchAttempts",
+        "TenantLifecycleJobs"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128010000"
+    },
+    {
+      "migrationId": "20261128020000_AddPublicSectorBudgetAllocations",
+      "className": "AddPublicSectorBudgetAllocations",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128020000_AddPublicSectorBudgetAllocations.cs",
+      "sourceSha": "4437a737f4afaf7a30a4f79cd94ea1f4cf4adaa8",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 5
+      },
+      "referencedIdentifiers": [
+        "PublicSectorBudgetAllocations",
+        "FK_PublicSectorBudgetAllocations_CostCentres_CostCentreId",
+        "FK_PublicSectorBudgetAllocations_FundCentres_FundCentreId",
+        "FK_PublicSectorBudgetAllocations_GlAccounts_GlAccountId",
+        "UX_PublicSectorBudgetAllocation_Dimension",
+        "UX_PublicSectorBudgetAllocation_Unassigned",
+        "IX_PublicSectorBudgetAllocations_CostCentreId",
+        "IX_PublicSectorBudgetAllocations_FundCentreId",
+        "IX_PublicSectorBudgetAllocations_GlAccountId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128020000"
+    },
+    {
+      "migrationId": "20261128030000_AddIpsas24BudgetComparison",
+      "className": "AddIpsas24BudgetComparison",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128030000_AddIpsas24BudgetComparison.cs",
+      "sourceSha": "299c348198ffcd367669dcf2fa5292658fb479e5",
+      "operations": {
+        "CreateTable": 3,
+        "CreateIndex": 7
+      },
+      "referencedIdentifiers": [
+        "PublicSectorBudgetVersions",
+        "PublicSectorBudgetReconciliations",
+        "PublicSectorBudgetVersionLines"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128030000"
+    },
+    {
+      "migrationId": "20261128040000_AddIpsas24BudgetExecutionActuals",
+      "className": "AddIpsas24BudgetExecutionActuals",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128040000_AddIpsas24BudgetExecutionActuals.cs",
+      "sourceSha": "ff173fd85699f281519b901e2e43e14b02102f6f",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 5,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorBudgetExecutionActuals"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128040000"
+    },
+    {
+      "migrationId": "20261128060000_AddIpsas24SettlementSources",
+      "className": "AddIpsas24SettlementSources",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128060000_AddIpsas24SettlementSources.cs",
+      "sourceSha": "7a2256836f665f0613f6c5aae31e7d083d93a9e1",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "FundCentreId",
+        "ArInvoices",
+        "IX_ArInvoices_FundCentreId",
+        "FK_ArInvoices_FundCentres_FundCentreId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128060000"
+    },
+    {
+      "migrationId": "20261128070000_AddIpsas24CashPeriodAttestations",
+      "className": "AddIpsas24CashPeriodAttestations",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128070000_AddIpsas24CashPeriodAttestations.cs",
+      "sourceSha": "a2ae35b1828b172a75eb844f8a910b95d9623b2f",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorCashPeriodAttestations"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128070000"
+    },
+    {
+      "migrationId": "20261128080000_AllowIpsas24SourceSplitAllocations",
+      "className": "AllowIpsas24SourceSplitAllocations",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128080000_AllowIpsas24SourceSplitAllocations.cs",
+      "sourceSha": "85913f1056a761676308e73bfa0f9ed7ad06e604",
+      "operations": {
+        "DropIndex": 1,
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "UX_PublicSectorBudgetExecutionActual_Source",
+        "PublicSectorBudgetExecutionActuals",
+        "UX_PublicSectorBudgetExecutionActual_SourceAllocation"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128080000"
+    },
+    {
+      "migrationId": "20261128090000_AddIpsas24ExpectedCashSources",
+      "className": "AddIpsas24ExpectedCashSources",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128090000_AddIpsas24ExpectedCashSources.cs",
+      "sourceSha": "6c7eaaff53f788c101d1b97ba4f30f36d5a2543e",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorExpectedCashSources"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128090000"
+    },
+    {
+      "migrationId": "20261128100000_AddIpsas24CashSourceSubmissions",
+      "className": "AddIpsas24CashSourceSubmissions",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128100000_AddIpsas24CashSourceSubmissions.cs",
+      "sourceSha": "388a8737bc2469cc01a2898473c2e31784669e43",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 3,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorCashSourceSubmissions"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128100000"
+    },
+    {
+      "migrationId": "20261128120000_AddIpsas24RecordReconciliation",
+      "className": "AddIpsas24RecordReconciliation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128120000_AddIpsas24RecordReconciliation.cs",
+      "sourceSha": "5270611ea601a0a35bc81419a713f094ca25c30d",
+      "operations": {
+        "AddColumn": 6,
+        "CreateTable": 1,
+        "CreateIndex": 4,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "RecordLevelStatus",
+        "PublicSectorCashSourceSubmissions",
+        "RecordLevelSubmittedBy",
+        "RecordLevelSubmittedAt",
+        "RecordLevelReviewedBy",
+        "RecordLevelReviewedAt",
+        "RecordLevelReviewNote",
+        "PublicSectorCashSourceReconciliationLines"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128120000"
+    },
+    {
+      "migrationId": "20261128120000_PersistArApTaxPostingAccounts",
+      "className": "PersistArApTaxPostingAccounts",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128120000_PersistArApTaxPostingAccounts.cs",
+      "sourceSha": "e45210da9074c3ba09364beb2038d73662734dfc",
+      "operations": {
+        "AddColumn": 3
+      },
+      "referencedIdentifiers": [
+        "VatOutputAccountId",
+        "ArInvoices",
+        "VatInputAccountId",
+        "ApInvoices",
+        "WhtPayableAccountId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128120000"
+    },
+    {
+      "migrationId": "20261128130000_AddIpsas24SourceRegisterAttestation",
+      "className": "AddIpsas24SourceRegisterAttestation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128130000_AddIpsas24SourceRegisterAttestation.cs",
+      "sourceSha": "47b24a1b7690fc356be90efdddf7c1331ca29444",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorExpectedCashSourceRegisterAttestations"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128130000"
+    },
+    {
+      "migrationId": "20261128140000_AddIpsas24VarianceExplanations",
+      "className": "AddIpsas24VarianceExplanations",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128140000_AddIpsas24VarianceExplanations.cs",
+      "sourceSha": "a6d6429727000d5166b8b266e8ef5234da1de9e7",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 3,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "PublicSectorBudgetVarianceExplanations"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128140000"
+    },
+    {
+      "migrationId": "20261128150000_AllowIpsas24SourceSubmissionRevisions",
+      "className": "AllowIpsas24SourceSubmissionRevisions",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128150000_AllowIpsas24SourceSubmissionRevisions.cs",
+      "sourceSha": "0880ab3f143c9a2fb431cd6f91cffcaff190e9f0",
+      "operations": {
+        "AddColumn": 1,
+        "AddCheckConstraint": 1,
+        "DropIndex": 2,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "SubmissionRevision",
+        "PublicSectorCashSourceSubmissions",
+        "CK_PublicSectorCashSourceSubmission_Revision",
+        "UX_PublicSectorCashSourceSubmission_Source",
+        "UX_PublicSectorCashSourceSubmission_Revision",
+        "UX_CashSourceReconciliationLine_Actual",
+        "PublicSectorCashSourceReconciliationLines"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128150000"
+    },
+    {
+      "migrationId": "20261128160000_AddIpsas24RevenueExpenseReconciliation",
+      "className": "AddIpsas24RevenueExpenseReconciliation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128160000_AddIpsas24RevenueExpenseReconciliation.cs",
+      "sourceSha": "94fe72ba7334d23c36a0bdeb94ae11523ca14991",
+      "operations": {
+        "AddColumn": 2,
+        "DropCheckConstraint": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "RevenueAmount",
+        "PublicSectorBudgetReconciliations",
+        "ExpenseAmount",
+        "CK_PublicSectorBudgetRecon_NonZero"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128160000"
+    },
+    {
+      "migrationId": "20261128170000_AddIpsas24BudgetAmendmentNature",
+      "className": "AddIpsas24BudgetAmendmentNature",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128170000_AddIpsas24BudgetAmendmentNature.cs",
+      "sourceSha": "5e6a0988de77c354eb43a240f1def249207382e4",
+      "operations": {
+        "AddColumn": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "AmendmentNature",
+        "PublicSectorBudgetVersions",
+        "CK_PublicSectorBudgetVersion_AmendmentNature"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128170000"
+    },
+    {
+      "migrationId": "20261128180000_AddIpsas24ReconciliationActualIndex",
+      "className": "AddIpsas24ReconciliationActualIndex",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128180000_AddIpsas24ReconciliationActualIndex.cs",
+      "sourceSha": "fd094c1f05979d5b973e1677e85e1b3e3d3a395d",
+      "operations": {
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "IX_PublicSectorCashSourceReconciliationLines_BudgetExecutionActualId",
+        "PublicSectorCashSourceReconciliationLines"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128180000"
+    },
+    {
+      "migrationId": "20261128190000_AddIpsas24CertifiedActualReversals",
+      "className": "AddIpsas24CertifiedActualReversals",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128190000_AddIpsas24CertifiedActualReversals.cs",
+      "sourceSha": "9c3353a9003e43d100c27231781b9acd4694c725",
+      "operations": {
+        "AddColumn": 1,
+        "DropIndex": 1,
+        "CreateIndex": 2,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ReversalReason",
+        "PublicSectorBudgetExecutionActuals",
+        "UX_PublicSectorBudgetExecutionActual_SourceAllocation",
+        "UX_PublicSectorBudgetExecutionActual_OneReversal"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128190000"
+    },
+    {
+      "migrationId": "20261128200000_AddIpsas24DisclosureReferences",
+      "className": "AddIpsas24DisclosureReferences",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128200000_AddIpsas24DisclosureReferences.cs",
+      "sourceSha": "3da62c06cecf8392f1fd8b3efa596fb9cbe63b67",
+      "operations": {
+        "AddColumn": 4
+      },
+      "referencedIdentifiers": [
+        "NoteReference",
+        "PublicSectorBudgetVersionLines",
+        "TreasuryClassificationCode",
+        "CommentReference",
+        "PublicSectorBudgetVarianceExplanations",
+        "IsNoDifferenceAttestation",
+        "PublicSectorBudgetReconciliations"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128200000"
+    },
+    {
+      "migrationId": "20261128210000_FixIpsas24NoDifferenceAttestationConstraint",
+      "className": "FixIpsas24NoDifferenceAttestationConstraint",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128210000_FixIpsas24NoDifferenceAttestationConstraint.cs",
+      "sourceSha": "a6fa7c7ab55d00de6e0782852c3bb4d74b9501c5",
+      "operations": {
+        "DropCheckConstraint": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "CK_PublicSectorBudgetRecon_NonZero",
+        "PublicSectorBudgetReconciliations"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128210000"
+    },
+    {
+      "migrationId": "20261128220000_AddIpsas24CashFxProvenance",
+      "className": "AddIpsas24CashFxProvenance",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128220000_AddIpsas24CashFxProvenance.cs",
+      "sourceSha": "b6f97044c5bb08b28c6d2826edd3d8ab2ae03160",
+      "operations": {
+        "AddColumn": 9,
+        "Sql": 1,
+        "AlterColumn": 2,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "SourceAmount",
+        "PublicSectorBudgetExecutionActuals",
+        "ExchangeRateDate",
+        "ExchangeRateSource",
+        "ExchangeRateSourceReference",
+        "ExchangeRateIsInverse",
+        "ExchangeRateApprovedBy",
+        "ExchangeRateApprovedAt",
+        "ApprovedBy",
+        "ExchangeRates",
+        "ApprovedAt",
+        "CK_PublicSectorBudgetExecutionActual_SourceAmount"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128220000"
+    },
+    {
+      "migrationId": "20261128230000_AddIpsas24InvoiceLineCostCentres",
+      "className": "AddIpsas24InvoiceLineCostCentres",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128230000_AddIpsas24InvoiceLineCostCentres.cs",
+      "sourceSha": "955fae8690bb08987200e7d7999d9934707eb064",
+      "operations": {
+        "AddColumn": 2,
+        "CreateIndex": 2,
+        "AddForeignKey": 2
+      },
+      "referencedIdentifiers": [
+        "CostCentreId",
+        "ArInvoiceLines",
+        "ApInvoiceLines",
+        "IX_ArInvoiceLines_CostCentreId",
+        "IX_ApInvoiceLines_CostCentreId",
+        "FK_ArInvoiceLines_CostCentres_CostCentreId",
+        "FK_ApInvoiceLines_CostCentres_CostCentreId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128230000"
+    },
+    {
+      "migrationId": "20261128240000_AddIpsas24TaxAllocationControls",
+      "className": "AddIpsas24TaxAllocationControls",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128240000_AddIpsas24TaxAllocationControls.cs",
+      "sourceSha": "4ce3dc9f83958cd095e965aebaefed0b61f48926",
+      "operations": {
+        "AddColumn": 1,
+        "CreateTable": 4,
+        "CreateIndex": 8
+      },
+      "referencedIdentifiers": [
+        "TaxCodeId",
+        "JournalLines",
+        "TaxAccountMappings",
+        "InvoiceTaxComponents",
+        "PublicSectorTaxBudgetPolicies",
+        "SettlementComponentAllocations",
+        "IX_TaxAccountMappings_CompanyId_Purpose_TaxCodeId_VersionNumber",
+        "IX_TaxAccountMappings_Effective",
+        "IX_InvoiceTaxComponents_InvoiceJournalLine",
+        "IX_InvoiceTaxComponents_Mapping",
+        "IX_PublicSectorTaxBudgetPolicies_CompanyId_TaxType_TaxCodeId_VersionNumber",
+        "IX_PublicSectorTaxBudgetPolicies_Effective",
+        "IX_SettlementComponentAllocations_Allocation",
+        "IX_SettlementComponentAllocations_TaxComponentId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128240000"
+    },
+    {
+      "migrationId": "20261128250000_ScopeBudgetReconciliations",
+      "className": "ScopeBudgetReconciliations",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128250000_ScopeBudgetReconciliations.cs",
+      "sourceSha": "a75d8c51ce517317fb601317b487350d59967115",
+      "operations": {
+        "AddColumn": 6,
+        "DropIndex": 1,
+        "CreateIndex": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "BudgetVersionId",
+        "PublicSectorBudgetReconciliations",
+        "StatementPeriodStart",
+        "StatementPeriodEnd",
+        "StatementEntityScope",
+        "SourceFingerprint",
+        "CalculatedAt",
+        "UX_PublicSectorBudgetRecon_Description",
+        "UX_PublicSectorBudgetRecon_SourceScope",
+        "CK_PublicSectorBudgetRecon_StatementPeriod"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128250000"
+    },
+    {
+      "migrationId": "20261128260000_AddIpsas24ModifiedCashRecognition",
+      "className": "AddIpsas24ModifiedCashRecognition",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128260000_AddIpsas24ModifiedCashRecognition.cs",
+      "sourceSha": "4d524bdf0100b145beea2e859b004d2712029b4e",
+      "operations": {
+        "CreateTable": 3,
+        "CreateIndex": 10
+      },
+      "referencedIdentifiers": [
+        "ModifiedCashRecognitionPolicies",
+        "ModifiedCashRecognitionMappings",
+        "ModifiedCashRecognitionLedgerEvents"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128260000"
+    },
+    {
+      "migrationId": "20261128270000_AddIpsas24BankStatementImports",
+      "className": "AddIpsas24BankStatementImports",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128270000_AddIpsas24BankStatementImports.cs",
+      "sourceSha": "350ec01caf3c62a5d6e6ecefc8b077a92488f1dd",
+      "operations": {
+        "CreateTable": 2,
+        "CreateIndex": 9
+      },
+      "referencedIdentifiers": [
+        "BankStatementImportBatches",
+        "BankStatementImportedTransactions"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128270000"
+    },
+    {
+      "migrationId": "20261128280000_AddZimbabweDswtWithholdingRegister",
+      "className": "AddZimbabweDswtWithholdingRegister",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128280000_AddZimbabweDswtWithholdingRegister.cs",
+      "sourceSha": "bbcbaa3af7c241082aa9b603055349a02639d12c",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "ZimbabweDswtWithholdingRecords",
+        "IX_ZimbabweDswtWithholdingRecords_CompanyId_PaymentReference",
+        "IX_ZimbabweDswtWithholdingRecords_CompanyId_TaxPeriodYear_TaxPeriodMonth_Status"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128280000"
+    },
+    {
+      "migrationId": "20261128290000_AddDswtApPaymentReconciliation",
+      "className": "AddDswtApPaymentReconciliation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128290000_AddDswtApPaymentReconciliation.cs",
+      "sourceSha": "44d9f4dc4920a7547e8a66ad9c2d77ec9be0bb09",
+      "operations": {
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "IX_ZimbabweDswtWithholdingRecords_CompanyId_ApPaymentId",
+        "ZimbabweDswtWithholdingRecords"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128290000"
+    },
+    {
+      "migrationId": "20261128300000_AddDswtBankStatementReconciliation",
+      "className": "AddDswtBankStatementReconciliation",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128300000_AddDswtBankStatementReconciliation.cs",
+      "sourceSha": "90bcbfe6ddfc1068c5e41d5529b568608fa579d6",
+      "operations": {
+        "AddColumn": 2,
+        "CreateIndex": 1
+      },
+      "referencedIdentifiers": [
+        "BankStatementTransactionId",
+        "ZimbabweDswtWithholdingRecords",
+        "BankReconciledAt",
+        "IX_ZimbabweDswtWithholdingRecords_CompanyId_BankStatementTransactionId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128300000"
+    },
+    {
+      "migrationId": "20261128310000_AddApPaymentBankReference",
+      "className": "AddApPaymentBankReference",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128310000_AddApPaymentBankReference.cs",
+      "sourceSha": "fb0eda6b57df49d2816192db37dae678cf6576c7",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "BankReference",
+        "ApPayments"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128310000"
+    },
+    {
+      "migrationId": "20261128320000_AddZimbabweTaxpayerTin",
+      "className": "AddZimbabweTaxpayerTin",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128320000_AddZimbabweTaxpayerTin.cs",
+      "sourceSha": "e14c940f2607b6bba91ef9619ff8e44f6b3793e8",
+      "operations": {
+        "AddColumn": 1
+      },
+      "referencedIdentifiers": [
+        "ZimbabweTaxpayerTin",
+        "Companies"
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261128320000"
+    },
+    {
+      "migrationId": "20261128330000_AddIpsas24ExternalCashbookImports",
+      "className": "AddIpsas24ExternalCashbookImports",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128330000_AddIpsas24ExternalCashbookImports.cs",
+      "sourceSha": "3b23ac82c9ff0b665ad6d63d280f6f4a5b9f8add",
+      "operations": {
+        "CreateTable": 2,
+        "CreateIndex": 9,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ExternalCashbookImportBatches",
+        "ExternalCashbookImportedTransactions"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128330000"
+    },
+    {
+      "migrationId": "20261128330000_AddZimbabweDswtFilingWorkflow",
+      "className": "AddZimbabweDswtFilingWorkflow",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128320000_AddZimbabweTaxpayerTin.cs",
+      "sourceSha": "e14c940f2607b6bba91ef9619ff8e44f6b3793e8",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 3
+      },
+      "referencedIdentifiers": [
+        "ZimbabweDswtFilings",
+        "IX_ZimbabweDswtFilings_CompanyId_TaxYear_TaxPeriod_ReturnVersion",
+        "IX_ZimbabweDswtFilings_CompanyId_IdempotencyKey",
+        "IX_ZimbabweDswtFilings_CompanyId_SubmissionReference"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128330000"
+    },
+    {
+      "migrationId": "20261128340000_AddZimbabweElectronicCommerceTaxWorkflow",
+      "className": "AddZimbabweElectronicCommerceTaxWorkflow",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128340000_AddZimbabweElectronicCommerceTaxWorkflow.cs",
+      "sourceSha": "f1d030ef8cee82fe27a0717f664f7c89b5c618f8",
+      "operations": {
+        "CreateTable": 3,
+        "CreateIndex": 9
+      },
+      "referencedIdentifiers": [
+        "ZimbabweElectronicCommerceOperators",
+        "ZimbabweElectronicCommerceRevenueRecords",
+        "ZimbabweElectronicCommerceFilings",
+        "UX_EcotOperator_CompanyNameCountry",
+        "UX_EcotRevenue_OperatorSource",
+        "IX_EcotRevenue_OperatorPeriodStatus",
+        "IX_EcotRevenue_Operator",
+        "UX_EcotRevenue_Reversal",
+        "UX_EcotFiling_OperatorPeriodVersion",
+        "UX_EcotFiling_Idempotency",
+        "UX_EcotFiling_SubmissionReference",
+        "IX_EcotFiling_Operator"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128340000"
+    },
+    {
+      "migrationId": "20261128340000_GovernExternalCashbookSourceRegistration",
+      "className": "GovernExternalCashbookSourceRegistration",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128340000_GovernExternalCashbookSourceRegistration.cs",
+      "sourceSha": "2318c02a54242266c5d214f50578654f1137fffa",
+      "operations": {
+        "AddColumn": 14,
+        "Sql": 2,
+        "AddCheckConstraint": 1,
+        "CreateIndex": 2,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "ExternalSourceSystemCode",
+        "PublicSectorExpectedCashSources",
+        "ExternalLedgerIdentifier",
+        "ExternalAccountCode",
+        "ExternalCurrency",
+        "ExternalCreditsIncreaseBalance",
+        "SourceOwnerName",
+        "SourceOwnerRole",
+        "SourceOwnerWorkContact",
+        "SourceOwnerAuthorityEvidenceReference",
+        "SourceOwnerAuthorityReviewStatus",
+        "SourceOwnerAuthorityReviewedBy",
+        "SourceOwnerAuthorityReviewedAt",
+        "CK_ExpectedCashSource_ExternalRegistration",
+        "ExpectedCashSourceId",
+        "ExternalCashbookImportBatches",
+        "SourceLedgerIdentifier",
+        "IX_ExternalCashbookImportBatches_ExpectedCashSourceId",
+        "IX_ExternalCashbookBatch_ExpectedCashSource",
+        "FK_ExternalCashbookBatch_ExpectedCashSource"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128340000"
+    },
+    {
+      "migrationId": "20261128350000_AddBankStatementProviderAuthenticationMetadata",
+      "className": "AddBankStatementProviderAuthenticationMetadata",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128350000_AddBankStatementProviderAuthenticationMetadata.cs",
+      "sourceSha": "91337e209fefd5442b7c2c3e90c4cf76309c77c0",
+      "operations": {
+        "AddColumn": 2,
+        "DropCheckConstraint": 1,
+        "AddCheckConstraint": 1
+      },
+      "referencedIdentifiers": [
+        "AuthenticationProviderCode",
+        "BankStatementImportBatches",
+        "ProviderVerifiedSha256",
+        "CK_BankStatementBatch_Authentication"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128350000"
+    },
+    {
+      "migrationId": "20261128350000_AddIpsas24CashbookTransferPairs",
+      "className": "AddIpsas24CashbookTransferPairs",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128350000_AddIpsas24CashbookTransferPairs.cs",
+      "sourceSha": "6d2472fd3d8815f04aa4cc2c5627863e78c91b80",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 7,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ExternalCashbookTransferPairs",
+        "UX_ExternalCashbookTransferPair_From_Active",
+        "UX_ExternalCashbookTransferPair_To_Active",
+        "UX_ExternalCashbookTransferPair_TransferReference",
+        "UX_ExternalCashbookTransferPair_Workflow",
+        "IX_ExternalCashbookTransferPair_WorkflowRequestId",
+        "IX_ExternalCashbookTransferPairs_FromTransactionId",
+        "IX_ExternalCashbookTransferPairs_ToTransactionId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128350000"
+    },
+    {
+      "migrationId": "20261128350000_AlignEcotRevenueStatusIndex",
+      "className": "AlignEcotRevenueStatusIndex",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128350000_AlignEcotRevenueStatusIndex.cs",
+      "sourceSha": "8142579c5a5ba8d8a743c7bda35104c76930f479",
+      "operations": {
+        "RenameIndex": 1
+      },
+      "referencedIdentifiers": [
+        "IX_EcotRevenue_OperatorPeriodStatus",
+        "ZimbabweElectronicCommerceRevenueRecords"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128350000"
+    },
+    {
+      "migrationId": "20261128360000_AddPublicSectorGoodsReceiptAcceptance",
+      "className": "AddPublicSectorGoodsReceiptAcceptance",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128360000_AddPublicSectorGoodsReceiptAcceptance.cs",
+      "sourceSha": "f632c38fb755bf39e3bb109fee851c34aeb1df87",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2
+      },
+      "referencedIdentifiers": [
+        "PublicSectorGoodsReceiptAcceptances",
+        "UX_PublicSectorGoodsReceiptAcceptance_Line",
+        "IX_PublicSectorGoodsReceiptAcceptances_GoodsReceiptLineId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261128360000"
+    },
+    {
+      "migrationId": "20261202110000_LinkIpsas24CashbookReversals",
+      "className": "LinkIpsas24CashbookReversals",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261202110000_LinkIpsas24CashbookReversals.cs",
+      "sourceSha": "269ca45ed4773da6f74d7cab7fb00de7fad7cc96",
+      "operations": {
+        "AddColumn": 1,
+        "AddForeignKey": 1,
+        "CreateIndex": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "ReversalSourceRecordId",
+        "PublicSectorBudgetExecutionActuals",
+        "FK_PublicSectorBudgetExecutionActual_ReversalCashbookSource",
+        "UX_PublicSectorBudgetExecutionActual_ReversalSource"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261202110000"
+    },
+    {
+      "migrationId": "20261202170000_ProcurementLifecycleEvents",
+      "className": "ProcurementLifecycleEvents",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261202170000_ProcurementLifecycleEvents.cs",
+      "sourceSha": "46dff9047004428c7bbf65cc34d464361acde398",
+      "operations": {
+        "CreateTable": 1,
+        "Sql": 1,
+        "CreateIndex": 3
+      },
+      "referencedIdentifiers": [
+        "ProcurementLifecycleEvents",
+        "FK_ProcurementLifecycleEvents_TenderNotices_TenderNoticeId",
+        "UX_ProcurementLifecycleEvent_TenderSequence",
+        "UX_ProcurementLifecycleEvent_Idempotency",
+        "IX_ProcurementLifecycleEvents_TenderNoticeId"
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261202170000"
+    },
+    {
+      "migrationId": "20261202190000_AddPurchaseOrderCurrency",
+      "className": "AddPurchaseOrderCurrency",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261202190000_AddPurchaseOrderCurrency.cs",
+      "sourceSha": "3f8e2432504da5623691dd00dcf8b5a056bd83cf",
+      "operations": {
+        "AddColumn": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "Currency",
+        "PurchaseOrders"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261202190000"
+    },
+    {
+      "migrationId": "20261202210000_AddCommitmentLedgerEntries",
+      "className": "AddCommitmentLedgerEntries",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261202210000_AddCommitmentLedgerEntries.cs",
+      "sourceSha": "a6a00b19ac02e3fbdccaa262e8513046fc4bc082",
+      "operations": {
+        "CreateTable": 1,
+        "CreateIndex": 2,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "CommitmentLedgerEntries"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261202210000"
+    },
+    {
+      "migrationId": "20261210110000_ProtectIfrs18ExpenseDisclosureSnapshots",
+      "className": "ProtectIfrs18ExpenseDisclosureSnapshots",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261210110000_ProtectIfrs18ExpenseDisclosureSnapshots.cs",
+      "sourceSha": "777efca6317f7365569968bce11b30f8a8da4f44",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261210110000"
+    }
+  ]
+}

@@ -1,29 +1,95 @@
 #!/usr/bin/env bash
 # Idempotently provisions ApexERP's non-owner, non-superuser API database role.
-# Run after migrations as the database owner on every deployment.
+# Creates apex_app only when absent; never resets an existing database password.
+# Run after migrations and the RLS hardening script as the database owner.
 set -eu
-: "${PGHOST:?PGHOST is required}"
-: "${PGUSER:?PGUSER must be the schema/database owner}"
-: "${PGPASSWORD:?PGPASSWORD is required}"
-: "${PGDATABASE:?PGDATABASE is required}"
-: "${APEX_RUNTIME_PASSWORD:?APEX_RUNTIME_PASSWORD is required}"
-[ "${#APEX_RUNTIME_PASSWORD}" -ge 32 ] || { echo "[runtime-role] FAIL: APEX_RUNTIME_PASSWORD must contain at least 32 characters" >&2; exit 1; }
+: "${APEX_RLS_CONTEXT_HMAC_KEY:?APEX_RLS_CONTEXT_HMAC_KEY is required}"
+[ "${#APEX_RLS_CONTEXT_HMAC_KEY}" -ge 32 ] || { echo "[runtime-role] FAIL: APEX_RLS_CONTEXT_HMAC_KEY must contain at least 32 characters" >&2; exit 1; }
 
-psql -v ON_ERROR_STOP=1 --set=runtime_password="$APEX_RUNTIME_PASSWORD" --set=db_name="$PGDATABASE" --set=owner_name="$PGUSER" <<'SQL'
+if [ -n "${NEON_DIRECT_DATABASE_URL:-}" ]; then
+  : "${PRODUCTION_MIGRATION_CONFIRMATION:?Explicit production confirmation is required}"
+  [ "$PRODUCTION_MIGRATION_CONFIRMATION" = "APPLY_APEXERP_PRODUCTION_MIGRATIONS" ] || { echo "[runtime-role] FAIL: production confirmation mismatch" >&2; exit 1; }
+  case "$NEON_DIRECT_DATABASE_URL" in *neon.tech*) ;; *) echo "[runtime-role] FAIL: direct Neon hostname required" >&2; exit 1 ;; esac
+  case "$NEON_DIRECT_DATABASE_URL" in *-pooler*) echo "[runtime-role] FAIL: pooled Neon endpoint is not permitted" >&2; exit 1 ;; esac
+  case "$NEON_DIRECT_DATABASE_URL" in *sslmode=require*|*ssl=true*) ;; *) echo "[runtime-role] FAIL: TLS is required" >&2; exit 1 ;; esac
+  actual_target="$(psql "$NEON_DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1 --tuples-only --no-align --command "SELECT current_database() || '|' || current_user || '|' || current_setting('neon.project_id', true) || '|' || current_setting('neon.branch_id', true)")"
+  expected_target="neondb|neondb_owner|crimson-lab-38309546|br-broad-butterfly-adcwvczy"
+  [ "$actual_target" = "$expected_target" ] || { echo "[runtime-role] FAIL: direct Neon target does not match the approved ApexERP production branch" >&2; exit 1; }
+  DB_NAME="neondb"
+  OWNER_NAME="neondb_owner"
+  PSQL=(psql "$NEON_DIRECT_DATABASE_URL" -v ON_ERROR_STOP=1)
+else
+  : "${PGHOST:?PGHOST is required}"
+  : "${PGUSER:?PGUSER must be the schema/database owner}"
+  : "${PGPASSWORD:?PGPASSWORD is required}"
+  : "${PGDATABASE:?PGDATABASE is required}"
+  DB_NAME="$PGDATABASE"
+  OWNER_NAME="$PGUSER"
+  PSQL=(psql -v ON_ERROR_STOP=1 --dbname="$PGDATABASE")
+fi
+
+ROLE_EXISTS="$("${PSQL[@]}" --tuples-only --no-align --command="SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'apex_app')")"
+if [ "$ROLE_EXISTS" != "t" ]; then
+  : "${APEX_RUNTIME_PASSWORD:?APEX_RUNTIME_PASSWORD is required only when apex_app does not yet exist}"
+  [ "${#APEX_RUNTIME_PASSWORD}" -ge 32 ] || { echo "[runtime-role] FAIL: initial APEX_RUNTIME_PASSWORD must contain at least 32 characters" >&2; exit 1; }
+fi
+
+"${PSQL[@]}" \
+  --set=runtime_password="${APEX_RUNTIME_PASSWORD:-}" \
+  --set=rls_context_key="$APEX_RLS_CONTEXT_HMAC_KEY" \
+  --set=db_name="$DB_NAME" \
+  --set=owner_name="$OWNER_NAME" <<'SQL'
 SELECT format(
   'CREATE ROLE apex_app LOGIN PASSWORD %L NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION',
   :'runtime_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'apex_app')
 \gexec
 
-SELECT format(
-  'ALTER ROLE apex_app LOGIN PASSWORD %L NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION',
-  :'runtime_password')
-\gexec
-
 GRANT CONNECT ON DATABASE :"db_name" TO apex_app;
 GRANT USAGE ON SCHEMA public TO apex_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO apex_app;
+-- Grant application CRUD only on application-owned tables. PostGIS spatial_ref_sys
+-- is a Neon-managed global catalogue and must remain read-only to the API role.
+DO $runtime_table_grants$
+DECLARE
+  table_row record;
+  spatial_ref_owner text;
+BEGIN
+  FOR table_row IN
+    SELECT schemaname, tablename
+    FROM pg_tables
+    WHERE schemaname = 'public'
+      AND tablename <> 'spatial_ref_sys'
+  LOOP
+    EXECUTE format(
+      'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE %I.%I TO apex_app',
+      table_row.schemaname, table_row.tablename);
+  END LOOP;
+
+  IF to_regclass('public.spatial_ref_sys') IS NOT NULL THEN
+    SELECT pg_get_userbyid(relowner) INTO spatial_ref_owner
+    FROM pg_class WHERE oid = 'public.spatial_ref_sys'::regclass;
+
+    IF has_table_privilege('apex_app', 'public.spatial_ref_sys', 'INSERT')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'UPDATE')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'DELETE')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'TRUNCATE') THEN
+      IF spatial_ref_owner = current_user OR pg_has_role(current_user, spatial_ref_owner, 'MEMBER') THEN
+        EXECUTE 'REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.spatial_ref_sys FROM apex_app';
+      ELSE
+        RAISE EXCEPTION 'Cannot revoke write access to Neon-managed spatial_ref_sys; provision apex_app as read-only before enabling RLS.';
+      END IF;
+    END IF;
+
+    IF NOT has_table_privilege('apex_app', 'public.spatial_ref_sys', 'SELECT') THEN
+      IF spatial_ref_owner = current_user OR pg_has_role(current_user, spatial_ref_owner, 'MEMBER') THEN
+        EXECUTE 'GRANT SELECT ON TABLE public.spatial_ref_sys TO apex_app';
+      ELSE
+        RAISE EXCEPTION 'Cannot grant read access to Neon-managed spatial_ref_sys; provision apex_app with SELECT before enabling RLS.';
+      END IF;
+    END IF;
+  END IF;
+END
+$runtime_table_grants$;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO apex_app;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO apex_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
@@ -32,6 +98,26 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO apex_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
   GRANT EXECUTE ON FUNCTIONS TO apex_app;
+
+-- Migration history is control-plane metadata. The runtime API never applies
+-- migrations and must not inspect or mutate the EF history table, even when RLS
+-- is temporarily disabled for a controlled schema operation.
+REVOKE ALL ON TABLE public."__EFMigrationsHistory" FROM apex_app, PUBLIC;
+
+-- The HMAC key is control-plane material. It is intentionally excluded from the
+-- runtime role's otherwise broad table grants and is read only by the validator.
+UPDATE public."ApexRlsContextSigningKeys"
+SET "IsActive" = false
+WHERE "KeyId" <> 'active-v1';
+
+INSERT INTO public."ApexRlsContextSigningKeys" ("KeyId", "Secret", "IsActive", "CreatedAt")
+VALUES ('active-v1', convert_to(:'rls_context_key', 'UTF8'), true, now())
+ON CONFLICT ("KeyId") DO UPDATE
+SET "Secret" = EXCLUDED."Secret",
+    "IsActive" = true,
+    "CreatedAt" = now();
+
+REVOKE ALL ON TABLE public."ApexRlsContextSigningKeys" FROM apex_app, PUBLIC;
 
 DO $runtime_guard$
 BEGIN
@@ -42,7 +128,31 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'apex_app must remain non-superuser, NOBYPASSRLS, NOCREATEDB and NOCREATEROLE';
   END IF;
+
+  IF has_table_privilege('apex_app', 'public."ApexRlsContextSigningKeys"', 'SELECT') THEN
+    RAISE EXCEPTION 'apex_app must not be able to read the RLS context signing key';
+  END IF;
+
+  IF has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'SELECT')
+     OR has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'INSERT')
+     OR has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'UPDATE')
+     OR has_table_privilege('apex_app', 'public."__EFMigrationsHistory"', 'DELETE') THEN
+    RAISE EXCEPTION 'apex_app must not access EF migration history';
+  END IF;
+
+  IF to_regclass('public.spatial_ref_sys') IS NOT NULL AND (
+       has_table_privilege('apex_app', 'public.spatial_ref_sys', 'INSERT')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'UPDATE')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'DELETE')
+       OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'TRUNCATE')
+  ) THEN
+    RAISE EXCEPTION 'apex_app must have read-only access to the managed PostGIS spatial_ref_sys catalogue';
+  END IF;
+
+  IF (SELECT count(*) FROM public."ApexRlsContextSigningKeys" WHERE "IsActive") <> 1 THEN
+    RAISE EXCEPTION 'exactly one active RLS context signing key is required';
+  END IF;
 END $runtime_guard$;
 SQL
 
-echo "[runtime-role] PASS: apex_app provisioned as a non-owner, non-superuser, NOBYPASSRLS runtime role."
+echo "[runtime-role] PASS: apex_app remains non-owner, non-superuser and NOBYPASSRLS; existing password was not changed; RLS context key is seeded and unreadable by the runtime role."

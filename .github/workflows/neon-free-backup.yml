@@ -2,13 +2,26 @@ name: Neon Free database backup
 
 on:
   push:
-    branches: [main]
+    branches: [main, audit/migration-schema-parity-20261210]
     paths:
       - '.github/workflows/neon-free-backup.yml'
       - 'scripts/neon-free-backup.sh'
+      - 'scripts/install-postgresql-client-18.sh'
+      - 'scripts/test-neon-free-backup.sh'
+      - 'scripts/reconcile-production-migration-history.sh'
+      - 'scripts/rehearse-production-upgrade.sh'
+      - 'backend/src/ApexERP.Infrastructure/Data/Migrations/**'
+      - 'backend/database/hardening/**'
+      - 'docs/release-evidence/migration-operation-inventory-2026-12-11.json'
   schedule:
     - cron: "15 2 * * *"
   workflow_dispatch:
+    inputs:
+      rehearse_migrations:
+        description: "Apply the current migration chain and RLS controls to this run's isolated production restore"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,19 +32,17 @@ concurrency:
 
 jobs:
   backup:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210'
     name: Encrypted daily Neon logical backup
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
       backup_completed_at_utc: ${{ steps.timestamp.outputs.backup_completed_at_utc }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install PostgreSQL client
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
-      - name: Create encrypted backup
+      - name: Install matching PostgreSQL 18 client tools
+        run: bash scripts/install-postgresql-client-18.sh
+      - name: Create encrypted backup and authenticated source metadata
         env:
           DATABASE_URL: ${{ secrets.NEON_DIRECT_DATABASE_URL }}
           BACKUP_PASSPHRASE: ${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
@@ -44,7 +55,7 @@ jobs:
           printf '%s\n' "$completed_at" > neon-backups/backup-completed-at-utc.txt
           echo "backup_completed_at_utc=$completed_at" >> "$GITHUB_OUTPUT"
       - id: upload
-        name: Upload encrypted backup and integrity sidecars
+        name: Upload encrypted backup, source metadata and integrity sidecars
         uses: actions/upload-artifact@v4
         with:
           name: apexerp-neon-backup-${{ github.run_id }}
@@ -54,13 +65,13 @@ jobs:
           compression-level: 0
 
   restore-test:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210'
     name: Restore encrypted backup and emit measured recovery evidence
     needs: backup
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgis/postgis:17-3.5
+        image: postgres:18.7-trixie
         env:
           POSTGRES_USER: apex_restore
           POSTGRES_PASSWORD: ci_restore_only_password
@@ -73,34 +84,56 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: apexerp-neon-backup-${{ github.run_id }}
           path: ./neon-backups
-      - name: Install PostgreSQL client
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
-      - name: Install Neon-compatible pg_session_jwt extension in isolated restore target
+      - name: Install matching PostgreSQL 18 client tools
+        run: bash scripts/install-postgresql-client-18.sh
+      - name: Install source-compatible extensions in isolated restore target
         shell: bash
         run: |
           set -euo pipefail
-          container_id="$(docker ps --filter "ancestor=postgis/postgis:17-3.5" --format '{{.ID}}' | head -n 1)"
+          container_id="$(docker ps --filter "ancestor=postgres:18.7-trixie" --format '{{.ID}}' | head -n 1)"
           test -n "$container_id"
           docker exec "$container_id" bash -euc '
             apt-get update
-            apt-get install -y --no-install-recommends ca-certificates curl gnupg
+            apt-get install -y --no-install-recommends ca-certificates curl gnupg postgresql-contrib-18 postgresql-18-postgis-3 postgresql-18-postgis-3-scripts
             install -d -m 0755 /etc/apt/keyrings
             curl -fsSL https://repo.pigsty.io/key -o /tmp/pigsty.key
             gpg --batch --dearmor -o /etc/apt/keyrings/pigsty.gpg /tmp/pigsty.key
-            printf "%s\\n" "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] https://repo.pigsty.io/apt/pgsql/bookworm bookworm main" > /etc/apt/sources.list.d/pigsty.list
+            printf "%s\n" "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] https://repo.pigsty.io/apt/pgsql/trixie trixie main" > /etc/apt/sources.list.d/pigsty.list
             apt-get update
-            apt-get install -y --no-install-recommends postgresql-17-pg-session-jwt=0.5.0-2PIGSTY~bookworm
+            apt-get install -y --no-install-recommends postgresql-18-pg-session-jwt
             test -f "$(pg_config --sharedir)/extension/pg_session_jwt.control"
+            test -f "$(pg_config --sharedir)/extension/pgcrypto.control"
+            test -f "$(pg_config --sharedir)/extension/postgis.control"
             rm -rf /var/lib/apt/lists/* /tmp/pigsty.key
           '
+          server_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command 'SHOW server_version;')"
+          [[ "$server_version" == 18.7* ]]
           installed_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command "SELECT default_version FROM pg_available_extensions WHERE name = 'pg_session_jwt';")"
           test "$installed_version" = "0.5.0"
+          docker exec "$container_id" psql --username apex_restore --dbname apexerp_restore --set=ON_ERROR_STOP=1 --command 'CREATE EXTENSION pg_session_jwt WITH SCHEMA public' --command 'DROP EXTENSION pg_session_jwt'
+      - name: Verify and remove image-default extensions before restoring source catalog
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_id="$(docker ps --filter "ancestor=postgres:18.7-trixie" --format '{{.ID}}' | head -n 1)"
+          test -n "$container_id"
+          docker exec "$container_id" psql --username apex_restore --dbname apexerp_restore --set=ON_ERROR_STOP=1 <<'SQL'
+          DO $drop$
+          DECLARE extension_row record;
+          BEGIN
+            FOR extension_row IN
+              SELECT extname FROM pg_extension WHERE extname <> 'plpgsql'
+            LOOP
+              EXECUTE format('DROP EXTENSION IF EXISTS %I CASCADE', extension_row.extname);
+            END LOOP;
+          END
+          $drop$;
+          SQL
       - name: Verify, decrypt and restore
         env:
           BACKUP_PASSPHRASE: ${{ secrets.APEXERP_BACKUP_PASSPHRASE }}
@@ -112,6 +145,13 @@ jobs:
           set -euo pipefail
           restore_started_epoch="$(date -u +%s)"
           cd neon-backups
+          metadata="backup-source-metadata.json"
+          test -s "$metadata"
+          sha256sum -c "$metadata.sha256"
+          expected_metadata_hmac="$(openssl dgst -sha256 -hmac "$BACKUP_PASSPHRASE" "$metadata" | awk '{print $2}')"
+          actual_metadata_hmac="$(awk '{print $2}' "$metadata.hmac")"
+          test -n "$actual_metadata_hmac"
+          test "$expected_metadata_hmac" = "$actual_metadata_hmac"
           archive="$(find . -maxdepth 1 -name '*.dump.enc' -print -quit)"
           test -n "$archive"
           sha256sum -c "$archive.sha256"
@@ -123,32 +163,68 @@ jobs:
           pg_restore --list /tmp/apexerp.dump >/dev/null
           pg_restore --exit-on-error --no-owner --no-privileges --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore /tmp/apexerp.dump
           restored_tables="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');")"
+          restored_public_tables="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';")"
           migration_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command 'SELECT count(*) FROM public."__EFMigrationsHistory";')"
           tenant_policy_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM pg_policies WHERE schemaname = 'public';")"
-          postgis_installed="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'postgis') THEN 1 ELSE 0 END;")"
-          required_core_table_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('Companies','CustomerOrganisations','Users','JournalEntries','JournalLines','AuditLogs','PurchaseOrders');")"
+          rls_enabled_tables="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relrowsecurity;")"
+          rls_forced_tables="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' AND c.relforcerowsecurity;")"
+          tenant_key_table_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(DISTINCT c.table_name) FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name AND t.table_type='BASE TABLE' WHERE c.table_schema='public' AND c.data_type='uuid' AND c.column_name IN ('CompanyId','TenantId');")"
+          core_table_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('Companies','CustomerOrganisations','Users','JournalEntries','JournalLines','AuditLogs','PurchaseOrders');")"
+          target_server_version="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command 'SHOW server_version;')"
+          target_server_version_num="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command 'SHOW server_version_num;')"
+          restored_extensions="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT coalesce(jsonb_agg(jsonb_build_object('name', extname, 'version', extversion) ORDER BY extname), '[]'::jsonb)::text FROM pg_extension;")"
           test "$restored_tables" -gt 0
           test "$migration_count" -gt 0
-          test "$tenant_policy_count" -gt 0
-          test "$postgis_installed" -eq 1
-          test "$required_core_table_count" -eq 7
+          test "$core_table_count" -eq 7
           restore_completed_epoch="$(date -u +%s)"
           export RESTORE_STARTED_EPOCH="$restore_started_epoch"
           export RESTORE_COMPLETED_EPOCH="$restore_completed_epoch"
           export RESTORED_TABLES="$restored_tables"
+          export RESTORED_PUBLIC_TABLES="$restored_public_tables"
           export MIGRATION_COUNT="$migration_count"
           export TENANT_POLICY_COUNT="$tenant_policy_count"
-          export POSTGIS_INSTALLED="$postgis_installed"
-          export REQUIRED_CORE_TABLE_COUNT="$required_core_table_count"
+          export RLS_ENABLED_TABLES="$rls_enabled_tables"
+          export RLS_FORCED_TABLES="$rls_forced_tables"
+          export TENANT_KEY_TABLE_COUNT="$tenant_key_table_count"
+          export REQUIRED_CORE_TABLE_COUNT="$core_table_count"
+          export TARGET_SERVER_VERSION="$target_server_version"
+          export TARGET_SERVER_VERSION_NUM="$target_server_version_num"
+          export RESTORED_EXTENSIONS="$restored_extensions"
+          export SOURCE_METADATA_FILE="$PWD/$metadata"
           python3 - <<'PY'
           import datetime, json, os
           def utc(value):
               return datetime.datetime.fromtimestamp(int(value), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-          backup = datetime.datetime.strptime(os.environ["BACKUP_COMPLETED_AT_UTC"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-          restore_completed = datetime.datetime.fromtimestamp(int(os.environ["RESTORE_COMPLETED_EPOCH"]), datetime.timezone.utc)
+          with open(os.environ["SOURCE_METADATA_FILE"], encoding="utf-8") as source_file:
+              source = json.load(source_file)
+          restored_extensions = json.loads(os.environ["RESTORED_EXTENSIONS"])
+          comparisons = {
+              "allTableCount": int(os.environ["RESTORED_TABLES"]),
+              "publicTableCount": int(os.environ["RESTORED_PUBLIC_TABLES"]),
+              "migrationCount": int(os.environ["MIGRATION_COUNT"]),
+              "tenantPolicyCount": int(os.environ["TENANT_POLICY_COUNT"]),
+              "rlsEnabledTables": int(os.environ["RLS_ENABLED_TABLES"]),
+              "rlsForcedTables": int(os.environ["RLS_FORCED_TABLES"]),
+              "tenantKeyTableCount": int(os.environ["TENANT_KEY_TABLE_COUNT"]),
+              "coreTableCount": int(os.environ["REQUIRED_CORE_TABLE_COUNT"]),
+          }
+          for key, actual in comparisons.items():
+              if int(source[key]) != actual:
+                  raise SystemExit(f"restored {key}={actual} differs from source {source[key]}")
+          source_major = int(source["serverVersionNum"]) // 10000
+          target_version_num = int(os.environ["TARGET_SERVER_VERSION_NUM"])
+          target_major = target_version_num // 10000
+          if source_major != target_major:
+              raise SystemExit(f"source PostgreSQL major {source_major} differs from restore target {target_major}")
+          if source["extensions"] != restored_extensions:
+              raise SystemExit("restored PostgreSQL extensions/versions differ from the source catalog")
+          postgis_installed = any(extension["name"] == "postgis" for extension in restored_extensions)
+          backup_completed = datetime.datetime.strptime(os.environ["BACKUP_COMPLETED_AT_UTC"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
           restore_started = datetime.datetime.fromtimestamp(int(os.environ["RESTORE_STARTED_EPOCH"]), datetime.timezone.utc)
-          rpo = max(0, int((restore_started - backup).total_seconds()))
-          rto = max(0, int(os.environ["RESTORE_COMPLETED_EPOCH"]) - int(os.environ["RESTORE_STARTED_EPOCH"]))
+          rpo = int((restore_started - backup_completed).total_seconds())
+          restore_duration = int(os.environ["RESTORE_COMPLETED_EPOCH"]) - int(os.environ["RESTORE_STARTED_EPOCH"])
+          if rpo < 0 or restore_duration < 0:
+              raise SystemExit("negative recovery interval indicates clock or timestamp ordering failure")
           evidence = {
               "schemaVersion": 1,
               "databaseService": "neon-managed",
@@ -158,20 +234,57 @@ jobs:
               "restoreStartedAtUtc": utc(os.environ["RESTORE_STARTED_EPOCH"]),
               "restoreCompletedAtUtc": utc(os.environ["RESTORE_COMPLETED_EPOCH"]),
               "measuredRpoSeconds": rpo,
-              "measuredRtoSeconds": rto,
-              "restoredTableCount": int(os.environ["RESTORED_TABLES"]),
-              "migrationCount": int(os.environ["MIGRATION_COUNT"]),
-              "tenantPolicyCount": int(os.environ["TENANT_POLICY_COUNT"]),
-              "postgisInstalled": os.environ["POSTGIS_INSTALLED"] == "1",
-              "requiredCoreTableCount": int(os.environ["REQUIRED_CORE_TABLE_COUNT"]),
+              "measuredRestoreDurationSeconds": restore_duration,
+              "rpoMeasurementScope": "age of the consistent logical backup at restore start in this controlled test; not the maximum loss window under daily scheduling",
+              "backupCadence": "daily encrypted logical backup",
+              "pointInTimeRecoveryAvailable": False,
+              "restoredTableCount": comparisons["allTableCount"],
+              "publicTableCount": comparisons["publicTableCount"],
+              "migrationCount": comparisons["migrationCount"],
+              "tenantPolicyCount": comparisons["tenantPolicyCount"],
+              "rlsEnabledTables": comparisons["rlsEnabledTables"],
+              "rlsForcedTables": comparisons["rlsForcedTables"],
+              "tenantKeyTableCount": comparisons["tenantKeyTableCount"],
+              "postgisInstalled": postgis_installed,
+              "requiredCoreTableCount": comparisons["coreTableCount"],
+              "sourceServerVersion": source["serverVersion"],
+              "restoreTargetServerVersion": os.environ["TARGET_SERVER_VERSION"],
+              "extensionsMatched": True,
               "workflowRunUrl": os.environ["WORKFLOW_RUN_URL"],
               "backupArtifactDigest": os.environ["BACKUP_ARTIFACT_DIGEST"],
           }
-          with open("neon-production-recovery-evidence.json", "w", encoding="utf-8") as f:
-              json.dump(evidence, f, indent=2)
-              f.write("\n")
+          with open("neon-production-recovery-evidence.json", "w", encoding="utf-8") as evidence_file:
+              json.dump(evidence, evidence_file, indent=2)
+              evidence_file.write("\n")
           PY
           rm -f /tmp/apexerp.dump
+      - name: Setup .NET SDK for production-derived migration rehearsal
+        if: ${{ github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Rehearse full migration chain and RLS on the isolated production restore
+        if: ${{ github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: apex_restore
+          PGPASSWORD: ci_restore_only_password
+          PGDATABASE: apexerp_restore
+          MIGRATION_REHEARSAL_CONFIRMATION: RESTORED_PRODUCTION_COPY_ONLY
+          MIGRATION_REHEARSAL_DB_OWNER: apex_restore
+          BACKUP_ARTIFACT_DIGEST: ${{ needs.backup.outputs.artifact_digest }}
+          BACKUP_COMPLETED_AT_UTC: ${{ needs.backup.outputs.backup_completed_at_utc }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/rehearse-production-upgrade.sh
+      - name: Upload production-derived migration rehearsal evidence
+        if: ${{ github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: apexerp-neon-migration-rehearsal-${{ github.run_id }}
+          path: neon-backups/neon-production-migration-rehearsal.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload measured recovery evidence
         uses: actions/upload-artifact@v4
         with:
