@@ -161,8 +161,12 @@ jobs:
         run: |
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/001_append_only_guards.sql; done
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/002_row_level_security.sql; done
-      - name: Validate production migration rehearsal scripts syntax
-        run: bash -n scripts/reconcile-production-migration-history.sh scripts/test-reconcile-production-migration-history.sh scripts/rehearse-production-upgrade.sh
+      - name: Validate production migration and release scripts syntax
+        run: |
+          bash -n scripts/reconcile-production-migration-history.sh scripts/test-reconcile-production-migration-history.sh scripts/rehearse-production-upgrade.sh
+          bash -n scripts/reconcile-managed-neon-production-migration-history.sh scripts/test-reconcile-managed-neon-production-migration-history.sh
+          bash -n scripts/apply-managed-neon-production-migrations.sh
+          bash -n scripts/provision-runtime-role.sh scripts/test-provision-runtime-role-managed-neon.sh
       - name: Verify production migration-history reconciliation fails closed
         env:
           PGHOST: localhost
@@ -171,6 +175,10 @@ jobs:
           PGPASSWORD: ci_only_password
           PGDATABASE: postgres
         run: bash scripts/test-reconcile-production-migration-history.sh
+      - name: Verify managed Neon migration reconciliation target guards
+        run: bash scripts/test-reconcile-managed-neon-production-migration-history.sh
+      - name: Verify managed Neon runtime-role target guard and password preservation
+        run: bash scripts/test-provision-runtime-role-managed-neon.sh
       - name: Provision the least-privilege runtime role (same script as production)
         env:
           PGHOST: localhost
