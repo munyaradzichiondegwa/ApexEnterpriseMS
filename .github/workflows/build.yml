@@ -147,6 +147,8 @@ jobs:
         run: |
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/001_append_only_guards.sql; done
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/002_row_level_security.sql; done
+      - name: Validate production migration rehearsal scripts syntax
+        run: bash -n scripts/reconcile-production-migration-history.sh scripts/test-reconcile-production-migration-history.sh scripts/rehearse-production-upgrade.sh
       - name: Verify production migration-history reconciliation fails closed
         env:
           PGHOST: localhost

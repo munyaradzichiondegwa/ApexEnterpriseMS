@@ -11,6 +11,13 @@ on:
   schedule:
     - cron: "15 2 * * *"
   workflow_dispatch:
+    inputs:
+      rehearse_migrations:
+        description: "Apply the current migration chain and RLS controls to this run's isolated production restore"
+        required: true
+        type: boolean
+        default: false
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -240,6 +247,33 @@ jobs:
               evidence_file.write("\n")
           PY
           rm -f /tmp/apexerp.dump
+      - name: Setup .NET SDK for production-derived migration rehearsal
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations }}
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Rehearse full migration chain and RLS on the isolated production restore
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations }}
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: 5432
+          PGUSER: apex_restore
+          PGPASSWORD: ci_restore_only_password
+          PGDATABASE: apexerp_restore
+          MIGRATION_REHEARSAL_CONFIRMATION: RESTORED_PRODUCTION_COPY_ONLY
+          MIGRATION_REHEARSAL_DB_OWNER: apex_restore
+          BACKUP_ARTIFACT_DIGEST: ${{ needs.backup.outputs.artifact_digest }}
+          BACKUP_COMPLETED_AT_UTC: ${{ needs.backup.outputs.backup_completed_at_utc }}
+          WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/rehearse-production-upgrade.sh
+      - name: Upload production-derived migration rehearsal evidence
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: apexerp-neon-migration-rehearsal-${{ github.run_id }}
+          path: neon-backups/neon-production-migration-rehearsal.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload measured recovery evidence
         uses: actions/upload-artifact@v4
         with:
