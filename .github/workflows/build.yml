@@ -113,11 +113,18 @@ jobs:
           PGPASSWORD: ci_only_password
           PGDATABASE: apexerp_ci
           APEX_RUNTIME_PASSWORD: ci_app_only_password_0123456789_abcdef
-        run: bash scripts/provision-runtime-role.sh
-      - name: API boots with RLS and a non-owner runtime role
+          APEX_RLS_CONTEXT_HMAC_KEY: ci-only-apexerp-rls-context-key-2026-12-11
+        run: |
+          bash scripts/provision-runtime-role.sh
+          before="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT rolpassword FROM pg_authid WHERE rolname = 'apex_app'")"
+          bash scripts/provision-runtime-role.sh
+          after="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT rolpassword FROM pg_authid WHERE rolname = 'apex_app'")"
+          test "$before" = "$after"
+      - name: API boots with signed RLS context and a non-owner runtime role
         env:
           ConnectionStrings__Default: "Host=localhost;Port=5432;Database=apexerp_ci;Username=apex_app;Password=ci_app_only_password_0123456789_abcdef"
           Security__RowLevelSecurity__Enabled: "true"
+          APEX_RLS_CONTEXT_HMAC_KEY: ci-only-apexerp-rls-context-key-2026-12-11
           Database__ApplyMigrationsOnStartup: "false"
         run: |
           cd backend/src/ApexERP.API
