@@ -632,18 +632,65 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
             AFTER INSERT OR UPDATE ON public."SettlementComponentAllocations"
             DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW EXECUTE FUNCTION public.apex_validate_settlement_component_allocation();
+
+            -- These rows are accounting evidence, not editable master data. Approved
+            -- configuration versions and posted tax/settlement evidence are immutable
+            -- even when a writer bypasses EF Core and uses SQL directly.
+            CREATE OR REPLACE FUNCTION public.apex_guard_ipsas24_tax_evidence_mutation()
+            RETURNS trigger
+            LANGUAGE plpgsql
+            AS $
+            BEGIN
+                IF TG_TABLE_NAME IN ('InvoiceTaxComponents', 'SettlementComponentAllocations') THEN
+                    RAISE EXCEPTION '% rows are immutable accounting evidence and cannot be updated or deleted.', TG_TABLE_NAME
+                        USING ERRCODE = '23514';
+                END IF;
+
+                IF TG_TABLE_NAME IN ('TaxAccountMappings', 'PublicSectorTaxBudgetPolicies')
+                   AND OLD."Status" = 2 THEN
+                    RAISE EXCEPTION 'Approved % versions are immutable; create a new version instead.', TG_TABLE_NAME
+                        USING ERRCODE = '23514';
+                END IF;
+
+                IF TG_OP = 'DELETE' THEN
+                    RETURN OLD;
+                END IF;
+                RETURN NEW;
+            END;
+            $;
+
+            CREATE TRIGGER "TR_InvoiceTaxComponents_Immutable"
+            BEFORE UPDATE OR DELETE ON public."InvoiceTaxComponents"
+            FOR EACH ROW EXECUTE FUNCTION public.apex_guard_ipsas24_tax_evidence_mutation();
+
+            CREATE TRIGGER "TR_SettlementComponentAllocations_Immutable"
+            BEFORE UPDATE OR DELETE ON public."SettlementComponentAllocations"
+            FOR EACH ROW EXECUTE FUNCTION public.apex_guard_ipsas24_tax_evidence_mutation();
+
+            CREATE TRIGGER "TR_TaxAccountMappings_ApprovedImmutable"
+            BEFORE UPDATE OR DELETE ON public."TaxAccountMappings"
+            FOR EACH ROW EXECUTE FUNCTION public.apex_guard_ipsas24_tax_evidence_mutation();
+
+            CREATE TRIGGER "TR_PublicSectorTaxBudgetPolicies_ApprovedImmutable"
+            BEFORE UPDATE OR DELETE ON public."PublicSectorTaxBudgetPolicies"
+            FOR EACH ROW EXECUTE FUNCTION public.apex_guard_ipsas24_tax_evidence_mutation();
             """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS "TR_PublicSectorTaxBudgetPolicies_ApprovedImmutable" ON public."PublicSectorTaxBudgetPolicies";
+            DROP TRIGGER IF EXISTS "TR_TaxAccountMappings_ApprovedImmutable" ON public."TaxAccountMappings";
+            DROP TRIGGER IF EXISTS "TR_SettlementComponentAllocations_Immutable" ON public."SettlementComponentAllocations";
+            DROP TRIGGER IF EXISTS "TR_InvoiceTaxComponents_Immutable" ON public."InvoiceTaxComponents";
             DROP TRIGGER IF EXISTS "TR_SettlementComponentAllocations_ValidateReferences" ON public."SettlementComponentAllocations";
             DROP TRIGGER IF EXISTS "TR_InvoiceTaxComponents_ValidateReferences" ON public."InvoiceTaxComponents";
             DROP TRIGGER IF EXISTS "TR_JournalLines_ValidateTaxCode" ON public."JournalLines";
             DROP TRIGGER IF EXISTS "TR_PublicSectorTaxBudgetPolicies_ValidateReferences" ON public."PublicSectorTaxBudgetPolicies";
             DROP TRIGGER IF EXISTS "TR_TaxAccountMappings_ValidateReferences" ON public."TaxAccountMappings";
 
+            DROP FUNCTION IF EXISTS public.apex_guard_ipsas24_tax_evidence_mutation();
             DROP FUNCTION IF EXISTS public.apex_validate_settlement_component_allocation();
             DROP FUNCTION IF EXISTS public.apex_validate_invoice_tax_component();
             DROP FUNCTION IF EXISTS public.apex_validate_journal_line_tax_code();
