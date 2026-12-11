@@ -264,6 +264,79 @@ public sealed class Ipsas24TaxDatabaseIntegrityTests
     }
 
     [PostgresFact]
+    public async Task Tax_referential_integrity_migration_rejects_existing_cross_company_journal_line_tax_codes()
+    {
+        const string baseline = "20261128240000_AddIpsas24TaxAllocationControls";
+        const string taxMigration = "20261211120000_EnforceIpsas24TaxReferentialIntegrity";
+        await using var db = await TestDb.CreateAsync(baseline);
+        var journalCompany = Guid.NewGuid();
+        var taxCodeCompany = Guid.NewGuid();
+        var taxCodeId = Guid.NewGuid();
+
+        await using (var taxContext = db.NewContext(taxCodeCompany))
+        {
+            taxContext.TaxCodes.Add(new TaxCode
+            {
+                Id = taxCodeId, CompanyId = taxCodeCompany, Code = "VAT-OTHER",
+                Name = "Other company VAT", Rate = 0.15m, Type = TaxType.VAT,
+                IsActive = true,
+                EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+            });
+            await taxContext.SaveChangesAsync();
+        }
+
+        await using (var journalContext = db.NewContext(journalCompany))
+        {
+            var cash = new GlAccount
+            {
+                CompanyId = journalCompany, Code = "1000", Name = "Cash",
+                Type = GlAccountType.Asset
+            };
+            var revenue = new GlAccount
+            {
+                CompanyId = journalCompany, Code = "4000", Name = "Revenue",
+                Type = GlAccountType.Income
+            };
+            journalContext.GlAccounts.AddRange(cash, revenue);
+            await journalContext.SaveChangesAsync();
+
+            await Gl(journalContext).PostAsync(
+                journalCompany,
+                InvoiceDate,
+                JournalSource.Manual,
+                "Cross-company tax-code preflight",
+                null,
+                new[]
+                {
+                    new GlLineRequest(cash.Id, 100m, 0m, "USD", 1m, TaxCodeId: taxCodeId),
+                    new GlLineRequest(revenue.Id, 0m, 100m, "USD", 1m)
+                });
+        }
+
+        Assert.Equal(1L, await ScalarAsync(db, $"""
+            SELECT COUNT(*) FROM public."JournalLines" l
+            JOIN public."JournalEntries" j ON j."Id" = l."JournalEntryId"
+            JOIN public."TaxCodes" t ON t."Id" = l."TaxCodeId"
+            WHERE j."CompanyId" = '{journalCompany}'::uuid
+              AND t."CompanyId" = '{taxCodeCompany}'::uuid;
+            """));
+
+        await using var context = db.NewContext(null);
+        var migrator = context.Database.GetService<IMigrator>();
+        var error = await Assert.ThrowsAsync<PostgresException>(() => migrator.MigrateAsync(taxMigration));
+
+        Assert.Equal("23514", error.SqlState);
+        Assert.Equal(0L, await ScalarAsync(db, """
+            SELECT COUNT(*) FROM pg_constraint
+            WHERE conname = 'FK_JournalLines_TaxCodes_TaxCodeId';
+            """));
+        Assert.Equal(0L, await ScalarAsync(db, $"""
+            SELECT COUNT(*) FROM public."__EFMigrationsHistory"
+            WHERE "MigrationId" = '{taxMigration}';
+            """));
+    }
+
+    [PostgresFact]
     public async Task Tax_referential_integrity_migration_rolls_back_and_reapplies_cleanly()
     {
         const string baseline = "20261210110000_ProtectIfrs18ExpenseDisclosureSnapshots";
