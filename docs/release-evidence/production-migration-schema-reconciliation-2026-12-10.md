@@ -407,3 +407,18 @@ With the full prerequisite chain present, a rollback-only end-to-end record-leve
 - The test ended with an intentional rollback marker; aggregate post-test counts for all seven fixture classes were zero.
 
 This closes the previously recorded valid-parent reconciliation test gap for the database-level lifecycle and selected uniqueness/immutability rules. It does not validate application-service orchestration, real source-provider evidence, or tenant RLS. The external-cashbook registration and transfer-pair workflows still require their own complete multi-actor workflow fixtures.
+
+
+### External cashbook transfer-pair negative workflow rehearsal
+
+A rollback-only multi-object test exercised the transfer-pair guard's independence requirement using a complete source/batch/transaction/workflow fixture:
+
+- Created an approved ExternalCashbook expected-source registration with source-system, ledger/account, currency convention, source-owner and authority evidence fields supplied at initial insert. This confirmed the registration identity must be complete at creation; the immutable-source guard prevents filling those identity fields later.
+- Created two distinct, balanced, authenticated cashbook batch envelopes, one outgoing and one incoming transaction, and linked each batch to an approved import workflow.
+- Created a pending transfer-pair workflow and attempted to propose the exact two-leg transfer.
+- The database rejected the proposal because each source batch's uploader and independent authenticator were the same user. This is the intended segregation-of-duties denial.
+- The entire fixture was rolled back. Aggregate counts for the expected source, both source batches, both transaction rows, transfer pair, workflow requests, and workflow approvals were all zero afterward.
+
+A positive multi-actor approval path cannot yet be tested with the existing clone user population: there is exactly one active user per company, while the transfer workflow requires distinct source uploaders, independent authenticators, and a proposer/approver who are not those actors. No artificial users or credentials were created. The positive workflow remains blocked on an authorised test identity set; the negative self-authentication guard is verified.
+
+Production recheck after this test: migration history remains 10 rows, public RLS policies remain zero, and all five bank/external-cashbook rehearsal tables remain absent. No production changes or migration-history insertions were made.
