@@ -992,6 +992,8 @@ namespace ApexERP.Tests
             var apMappingId = Guid.NewGuid();
             var whtMappingId = Guid.NewGuid();
             var policyId = Guid.NewGuid();
+            var whtPolicyId = Guid.NewGuid();
+            var bankAccountId = Guid.NewGuid();
             Guid arAllocationId;
             Guid apAllocationId;
             Guid arSettlementComponentId;
@@ -1014,6 +1016,12 @@ namespace ApexERP.Tests
             await using (var seed = db.NewContext(company))
             {
                 seed.GlAccounts.AddRange(accounts.Values);
+                seed.BankAccounts.Add(new BankAccount
+                {
+                    Id = bankAccountId, CompanyId = company, Name = "Operating bank",
+                    AccountNo = "BANK-001", BankName = "Test Bank", Currency = "USD",
+                    GlAccountId = accounts["bank"].Id, CurrentBalance = 1000m
+                });
                 seed.Customers.Add(new Customer { Id = customerId, CompanyId = company, Code = "C-TAX", Name = "Tax customer" });
                 seed.Suppliers.Add(new Supplier
                 {
@@ -1050,14 +1058,23 @@ namespace ApexERP.Tests
                         SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
                         ApprovedBy = Guid.NewGuid(), ApprovedAt = effectiveFrom
                     });
-                seed.PublicSectorTaxBudgetPolicies.Add(new PublicSectorTaxBudgetPolicy
-                {
-                    Id = policyId, CompanyId = company, TaxType = TaxType.VAT, TaxCodeId = taxCodeId,
-                    Treatment = TaxBudgetTreatment.IncludeInBudgetActual, VersionNumber = 1,
-                    EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
-                    SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
-                    ApprovedBy = Guid.NewGuid(), ApprovedAt = effectiveFrom
-                });
+                seed.PublicSectorTaxBudgetPolicies.AddRange(
+                    new PublicSectorTaxBudgetPolicy
+                    {
+                        Id = policyId, CompanyId = company, TaxType = TaxType.VAT, TaxCodeId = taxCodeId,
+                        Treatment = TaxBudgetTreatment.IncludeInBudgetActual, VersionNumber = 1,
+                        EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
+                        SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
+                        ApprovedBy = Guid.NewGuid(), ApprovedAt = effectiveFrom
+                    },
+                    new PublicSectorTaxBudgetPolicy
+                    {
+                        Id = whtPolicyId, CompanyId = company, TaxType = TaxType.WHT, TaxCodeId = null,
+                        Treatment = TaxBudgetTreatment.ExcludeFromBudgetActual, VersionNumber = 1,
+                        EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
+                        SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
+                        ApprovedBy = Guid.NewGuid(), ApprovedAt = effectiveFrom
+                    });
                 await seed.SaveChangesAsync();
             }
 
@@ -1294,6 +1311,77 @@ namespace ApexERP.Tests
                      "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
                 VALUES
                     ('{Guid.NewGuid()}', '{company}', 'TX', '{apAllocationId}', '{apInvoiceId}',
+                     1, NULL, '{apWht}', 1, NOW());
+                """);
+
+            async Task<Guid> SeedWhtRemittanceBankTransactionAsync(
+                decimal journalAmount, decimal debit, decimal credit, string reference)
+            {
+                await using var ctx = db.NewContext(company);
+                var journal = await Gl(ctx).PostAsync(company, Oct15, JournalSource.Manual,
+                    "WHT remittance", reference,
+                    new[] { Dr(accounts["wht"].Id, journalAmount), Cr(accounts["bank"].Id, journalAmount) });
+                var transaction = new BankTransaction
+                {
+                    CompanyId = company, BankAccountId = bankAccountId, TransactionDate = Oct15,
+                    Description = "ZIMRA WHT remittance", Debit = debit, Credit = credit,
+                    Reference = reference, IsReconciled = true, JournalEntryId = journal.Id
+                };
+                ctx.BankTransactions.Add(transaction);
+                await ctx.SaveChangesAsync();
+                return transaction.Id;
+            }
+
+            // A remittance must be a debit-only outgoing movement, tied to a posted journal,
+            // exactly balanced to the bank GL credit and the WHT payable GL debit.
+            var incompleteRemittanceId = await SeedWhtRemittanceBankTransactionAsync(
+                20m, 20m, 0m, "WHT-REMIT-INCOMPLETE");
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'TX', '{incompleteRemittanceId}', '{apInvoiceId}',
+                     1, NULL, '{apWht}', 19, NOW());
+                """);
+
+            var validRemittanceId = await SeedWhtRemittanceBankTransactionAsync(
+                20m, 20m, 0m, "WHT-REMIT-VALID");
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'TX', '{validRemittanceId}', '{apInvoiceId}',
+                     1, NULL, '{apWht}', 20, NOW());
+                """);
+            await using (var verifyRemittance = db.NewContext(company))
+            {
+                var remittance = await verifyRemittance.SettlementComponentAllocations.SingleAsync(x =>
+                    x.SettlementKind == "TX" && x.SettlementAllocationId == validRemittanceId);
+                Assert.Equal(apWht, remittance.TaxComponentId);
+                Assert.Equal(20m, remittance.AmountApplied);
+            }
+
+            var incomingRemittanceId = await SeedWhtRemittanceBankTransactionAsync(
+                20m, 0m, 20m, "WHT-REMIT-INCOMING");
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'TX', '{incomingRemittanceId}', '{apInvoiceId}',
+                     1, NULL, '{apWht}', 20, NOW());
+                """);
+
+            var overAllocationId = await SeedWhtRemittanceBankTransactionAsync(
+                1m, 1m, 0m, "WHT-REMIT-OVERALLOC");
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'TX', '{overAllocationId}', '{apInvoiceId}',
                      1, NULL, '{apWht}', 1, NOW());
                 """);
         }
