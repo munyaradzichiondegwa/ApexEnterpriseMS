@@ -639,7 +639,7 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
             CREATE OR REPLACE FUNCTION public.apex_guard_ipsas24_tax_evidence_mutation()
             RETURNS trigger
             LANGUAGE plpgsql
-            AS $
+            AS $apex_guard$
             BEGIN
                 IF TG_TABLE_NAME IN ('InvoiceTaxComponents', 'SettlementComponentAllocations') THEN
                     RAISE EXCEPTION '% rows are immutable accounting evidence and cannot be updated or deleted.', TG_TABLE_NAME
@@ -657,7 +657,7 @@ public sealed class EnforceIpsas24TaxReferentialIntegrity : Migration
                 END IF;
                 RETURN NEW;
             END;
-            $;
+            $apex_guard$;
 
             CREATE TRIGGER "TR_InvoiceTaxComponents_Immutable"
             BEFORE UPDATE OR DELETE ON public."InvoiceTaxComponents"
