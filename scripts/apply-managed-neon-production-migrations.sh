@@ -138,7 +138,10 @@ jq -e '
   .apexAppRole.bypassRls == false and .apexAppRole.createDb == false and
   .apexAppRole.createRole == false and .apexAppRole.ownedRlsTables == 0 and
   .apexAppRole.historyRead == false and .apexAppRole.historyInsert == false and
-  .apexAppRole.keyRead == false and .apexAppRole.spatialRead == true and
+  .apexAppRole.historyUpdate == false and .apexAppRole.historyDelete == false and
+  .apexAppRole.keyRead == false and .apexAppRole.keyInsert == false and
+  .apexAppRole.keyUpdate == false and .apexAppRole.keyDelete == false and
+  .apexAppRole.spatialRead == true and
   .apexAppRole.spatialWrite == false
 ' <<<"$verify_json" >/dev/null || fail "post-migration production verification failed; do not deploy the application"
 
