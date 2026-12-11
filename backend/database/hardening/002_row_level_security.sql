@@ -43,9 +43,7 @@ BEGIN
         WHERE conrelid = 'public."ApexRlsContextSigningKeys"'::regclass
           AND conname = 'CK_ApexRlsContextSigningKeys_SecretLength'
     ) THEN
-        ALTER TABLE public."ApexRlsContextSigningKeys"
-            ADD CONSTRAINT "CK_ApexRlsContextSigningKeys_SecretLength"
-            CHECK (octet_length("Secret") >= 32);
+        EXECUTE 'ALTER TABLE public."ApexRlsContextSigningKeys" ADD CONSTRAINT "CK_ApexRlsContextSigningKeys_SecretLength" CHECK (octet_length("Secret") >= 32)';
     END IF;
 END
 $apex$;
