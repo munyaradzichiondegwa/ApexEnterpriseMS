@@ -573,3 +573,20 @@ The four tax-allocation tables and their indexes/checks were installed on the cl
 The final clone aggregate query returned zero retained records for bank accounts/batches/transactions, tax mappings, tax policies, invoice tax components, settlement allocations, budget reconciliations, budget-version fixtures, source/submission fixtures, and DSWT reconciliation fixtures.
 
 Production recheck: migration history remains 10 rows; public RLS policies remain zero; bank statement import and tax allocation rehearsal tables remain absent. No production DDL or DML was performed.
+
+
+### Production data-precondition refresh for additive migrations
+
+A read-only aggregate query on production confirms these tables currently contain zero rows: PayrollRuns, TaxCodes, Vendors, ExchangeRates, TenantLifecycleJobs, ArInvoices, Commitments, WorkflowApprovals, WorkflowRequests, PurchaseOrders, BankAccounts and BankTransactions. The four Companies have no populated ZimbabweTaxpayerTin values. The one existing GL account has `IsMonetary=false`.
+
+Implications:
+
+- The payroll-currency migration's explicit empty-table preflight currently has a clear data precondition. The existing `PayrollRuns.Currency` column is present despite the migration ID being absent from the 10-row history. With zero payroll runs, no historical currency can be inferred or needs a data backfill at present. This still does not authorise inserting the migration ID into history.
+- The tax-code expiry and vendor-eligibility fields are already present but there are currently no TaxCodes or Vendors whose historical values need reconciliation.
+- The tenant-scoped workflow approval company backfill currently has zero child and parent workflow rows in production; this is an empty data precondition, not proof that the migration is applied.
+- The commitment realisation and ledger prerequisites currently have zero commitment rows.
+- Bank statement import and cashbook workflows have no production bank account/transaction records to reconcile at this point.
+- The TIN column is present but all four company records are currently null; actual taxpayer identifiers must come from authoritative company/ZIMRA records, never be guessed or defaulted.
+- The single GL account's monetary classification remains an accounting-owner review item; its current false value is reported, not silently reclassified.
+
+These are point-in-time aggregate observations only. They do not change the mixed migration-history/schema provenance finding and do not replace the full schema-only snapshot, application tests, or controlled migration approvals.
