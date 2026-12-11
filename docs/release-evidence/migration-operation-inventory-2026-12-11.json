@@ -921,11 +921,11 @@
       "migrationId": "20261128240000_AddIpsas24TaxAllocationControls",
       "className": "AddIpsas24TaxAllocationControls",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128240000_AddIpsas24TaxAllocationControls.cs",
-      "sourceSha": "ab6a672efa951d1725d971b3ba0d423771aadcba",
+      "sourceSha": "4906e4eacaceb5b795333bfc2e95ebd7a50669d4",
       "operations": {
+        "Sql": 1,
         "CreateTable": 4,
-        "CreateIndex": 8,
-        "Sql": 1
+        "CreateIndex": 8
       },
       "referencedIdentifiers": [
         "TaxCodeId",
