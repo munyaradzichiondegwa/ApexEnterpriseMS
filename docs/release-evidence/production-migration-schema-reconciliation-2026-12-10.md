@@ -293,3 +293,33 @@ Do not:
 **Production RLS: intentionally not enabled.**
 
 **Production database writes for this workstream: none.**
+
+
+### Additional isolated rehearsal: bank statement and external cashbook ingestion
+
+The migration effects below were rehearsed on the isolated Neon child branch `br-lingering-water-adoiupss`, using the current `main` migration source definitions. No production DDL, DML, migration-history, grants, credentials, or RLS settings were changed.
+
+**Bank statement ingestion — `20261128270000_AddIpsas24BankStatementImports`**
+
+- Created `BankStatementImportBatches` and `BankStatementImportedTransactions` with the migration's columns, check constraints, restrictive foreign keys to bank accounts/bank transactions, unique statement and transaction identity indexes, fingerprint uniqueness, one-to-one matched-bank-transaction index, and supporting indexes.
+- A rollback-only behavioural test created a temporary bank-account parent and valid import batch/transaction, then confirmed rejection of a zero-value transaction, a duplicate transaction fingerprint, and an invalid statement period.
+- The temporary bank account, batch, and transaction were rolled back. This validates selected schema constraints and indexes; it does not validate parser behaviour, file storage, authentication workflow, completeness certification, or live bank matching through application services.
+
+**External cashbook ingestion — `20261128330000_AddIpsas24ExternalCashbookImports`**
+
+- Created `ExternalCashbookImportBatches` and `ExternalCashbookImportedTransactions` with the migration's initial columns, checks, restrictive FKs to batch/bank transaction/AR receipt/AP payment, unique source identity and fingerprint indexes, unique matching indexes, and supporting indexes.
+- Installed the migration's immutable-source trigger functions and triggers for batch envelopes and imported transaction rows.
+- A rollback-only behavioural test inserted a valid draft batch and transaction, then confirmed that source-envelope edits, source-row edits, and deletion of either the batch or transaction are rejected by the triggers.
+- The test intentionally raised a final rollback marker after all assertions. Post-test counts for both tables were zero.
+
+**Post-rehearsal verification**
+
+- Clone counts: 0 temporary bank accounts, 0 bank import batches, 0 bank imported transactions, 0 external cashbook batches, and 0 external cashbook transactions.
+- Production recheck: `__EFMigrationsHistory` remains at 10 rows; public RLS policies remain 0; all four newly rehearsed bank/external-cashbook tables remain absent from production.
+- No migration IDs were inserted into either database's migration history.
+
+**Known limits and dependencies**
+
+- The bank-statement migration's structural and selected constraint tests passed, but the clone had no pre-existing bank accounts or bank transactions; the test therefore used a temporary bank-account parent and did not exercise matched-bank-transaction linkage.
+- The external-cashbook test covered the base import schema and immutable evidence triggers only. Later source-registration, provider-authentication, cashbook transfer-pair, reversal-link, and record-level reconciliation migrations remain separate dependent operations and must be reviewed/rehearsed in order. In particular, `20261202110000_LinkIpsas24CashbookReversals` must remain deferred until all external-cashbook columns and referenced source objects required by its trigger are present.
+- These clone tests do not establish tenant RLS or production migration parity. The production reconciliation gate remains open.
