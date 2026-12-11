@@ -206,7 +206,7 @@ public sealed class ExternalCashbookUploadWorkflowIntegrationTests
             UploadAsync(db, companyId, uploaderId, expectedCashSourceId, csv, "STATEMENT-2026-01"),
             UploadAsync(db, companyId, uploaderId, expectedCashSourceId, csv, "STATEMENT-2026-01"));
         Assert.Single(concurrentUploads.OfType<OkObjectResult>());
-        Assert.Single(concurrentUploads.Where(x => x is not OkObjectResult));
+        Assert.Single(concurrentUploads, x => x is not OkObjectResult);
 
         Guid batchId;
         Guid transactionId;
