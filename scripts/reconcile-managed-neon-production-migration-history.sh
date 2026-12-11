@@ -4,9 +4,9 @@
 set -euo pipefail
 
 fail() { echo "[managed-neon-migration-reconcile] FAIL: $*" >&2; exit 1; }
-: "\${NEON_DIRECT_DATABASE_URL:?NEON_DIRECT_DATABASE_URL is required}"
-: "\${PRODUCTION_MIGRATION_CONFIRMATION:?Explicit production migration confirmation is required}"
-: "\${PRODUCTION_MIGRATION_DRY_RUN:?Set PRODUCTION_MIGRATION_DRY_RUN to true or false}"
+: "${NEON_DIRECT_DATABASE_URL:?NEON_DIRECT_DATABASE_URL is required}"
+: "${PRODUCTION_MIGRATION_CONFIRMATION:?Explicit production migration confirmation is required}"
+: "${PRODUCTION_MIGRATION_DRY_RUN:?Set PRODUCTION_MIGRATION_DRY_RUN to true or false}"
 
 [[ "$PRODUCTION_MIGRATION_CONFIRMATION" == "APPLY_APEXERP_PRODUCTION_MIGRATIONS" ]] || fail "confirmation does not identify the approved ApexERP production migration"
 [[ "$PRODUCTION_MIGRATION_DRY_RUN" == "true" || "$PRODUCTION_MIGRATION_DRY_RUN" == "false" ]] || fail "PRODUCTION_MIGRATION_DRY_RUN must be exactly true or false"
@@ -15,30 +15,32 @@ fail() { echo "[managed-neon-migration-reconcile] FAIL: $*" >&2; exit 1; }
 
 expected_project="crimson-lab-38309546"
 expected_branch="br-broad-butterfly-adcwvczy"
-target_state="$(psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "
+target_query="$(cat <<'SQL'
 SELECT json_build_object(
   'database', current_database(),
   'role', current_user,
   'projectId', current_setting('neon.project_id', true),
   'branchId', current_setting('neon.branch_id', true),
   'serverVersionNum', current_setting('server_version_num'),
-  'historyCount', (SELECT count(*) FROM public.""__EFMigrationsHistory""),
+  'historyCount', (SELECT count(*) FROM public."__EFMigrationsHistory"),
   'publicTableCount', (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relname <> 'spatial_ref_sys'),
   'rlsEnabledCount', (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relrowsecurity),
   'rlsForcedCount', (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p') AND c.relforcerowsecurity),
   'policyCount', (SELECT count(*) FROM pg_policies WHERE schemaname='public'),
   'postgisInstalled', EXISTS (SELECT 1 FROM pg_extension WHERE extname='postgis'),
-  'companyCount', (SELECT count(*) FROM public.""Companies""),
-  'distinctTenantCount', (SELECT count(DISTINCT ""TenantId"") FROM public.""Companies""),
-  'missingTenantCount', (SELECT count(*) FROM public.""Companies"" WHERE ""TenantId"" IS NULL),
-  'crossTenantParentCount', (SELECT count(*) FROM public.""Companies"" child JOIN public.""Companies"" parent ON parent.""Id""=child.""ParentCompanyId"" WHERE child.""TenantId"" IS DISTINCT FROM parent.""TenantId""),
+  'companyCount', (SELECT count(*) FROM public."Companies"),
+  'distinctTenantCount', (SELECT count(DISTINCT "TenantId") FROM public."Companies"),
+  'missingTenantCount', (SELECT count(*) FROM public."Companies" WHERE "TenantId" IS NULL),
+  'crossTenantParentCount', (SELECT count(*) FROM public."Companies" child JOIN public."Companies" parent ON parent."Id"=child."ParentCompanyId" WHERE child."TenantId" IS DISTINCT FROM parent."TenantId"),
   'apexAppRole', (SELECT json_build_object(
     'login', r.rolcanlogin, 'superuser', r.rolsuper, 'bypassRls', r.rolbypassrls,
     'createDb', r.rolcreatedb, 'createRole', r.rolcreaterole,
     'ownedPublicTables', (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relowner=r.oid)
   ) FROM pg_roles r WHERE r.rolname='apex_app')
-)::text
-")"
+)::text;
+SQL
+)"
+target_state="$(psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "$target_query")"
 [[ -n "$target_state" ]] || fail "Neon target preflight returned no result"
 jq -e --arg project "$expected_project" --arg branch "$expected_branch" '
   .database == "neondb" and .role == "neondb_owner" and
