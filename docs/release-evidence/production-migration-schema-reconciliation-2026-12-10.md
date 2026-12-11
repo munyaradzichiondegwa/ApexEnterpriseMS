@@ -793,7 +793,7 @@ The fresh clone reproduced the live production baseline: PostgreSQL 18.7, `pg_se
 
 ### Operation-level reconciliation findings
 
-The 52 unrecorded migration IDs in the 12/11 inventory are not a homogeneous set. Catalog comparison against the fresh production clone found nine migrations whose exact column/index/FK/function/trigger effects are already present and can be recorded only after the new fail-closed script verifies them:
+The 53 unrecorded migration IDs in the 12/11 inventory are not a homogeneous set. Catalog comparison against the fresh production clone found nine migrations whose exact column/index/FK/function/trigger effects are already present and can be recorded only after the new fail-closed script verifies them:
 
 - `20261127170000_AddDepartmentActiveState`
 - `20261127220000_AddPayrollRunCurrency`
@@ -809,4 +809,10 @@ The script verifies exact type, nullability and defaults for 14 columns, three i
 
 The production clone also has one partial migration effect: `JournalLines.TaxCodeId` already exists as nullable UUID, while the other tables/indexes in `AddIpsas24TaxAllocationControls` do not. That migration is being made conditional: it validates and reuses the existing column, records a migration-owned comment only when it creates the column, and its Down path drops the column only when that ownership marker is present.
 
-The remaining unrecorded migrations must still be applied in order after the nine verified history rows are reconciled. The complete EF chain has not yet been rehearsed against this fresh clone. The history-reconciliation script has not yet been run on the clone at the time this note was written.
+The reconciliation script was then executed successfully twice on the isolated clone. The first execution moved migration history from 10 to 19 rows; the second execution passed as an idempotent replay. Both runs preserved the 132-table schema and zero public RLS policies. A negative test temporarily removed the expected `Departments.IsActive` default, confirmed that the script rejected the mismatch, and verified that the transaction rollback restored the default. No production database was touched.
+
+The new `EnforceCompanyTenantAssignment` migration's preflight and ALTER operation were rehearsed against the same clone. The database now reports `Companies.TenantId` as `NOT NULL`; all four company-to-tenant ID pairs remained unchanged; the migration-history count is 20 after recording that migration on the clone. A negative test temporarily removed the constraint and set a tenant ID to NULL; the migration preflight rejected it and the transaction rolled back, leaving the column NOT NULL and zero null assignments.
+
+The conditional `JournalLines.TaxCodeId` Up and Down blocks were executed against the existing production-shaped column. The column remained UUID/nullable, no migration-ownership comment was added, and the Down block preserved the pre-existing column. A wrong-type simulation was rejected and rolled back.
+
+**Still outstanding:** the remaining 44 migrations have not yet been applied to this fresh clone as one ordered EF Core migration chain. The manual clone checks above validate the history reconciliation, tenant enforcement and partial-column compatibility controls; they do not substitute for a complete `dotnet ef database update` rehearsal. Production remains unchanged.
