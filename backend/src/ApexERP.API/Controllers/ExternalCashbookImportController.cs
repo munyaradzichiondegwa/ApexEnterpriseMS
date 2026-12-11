@@ -279,8 +279,8 @@ public sealed class ExternalCashbookImportController : ApiControllerBase
             return await _db.InTransactionAsync<IActionResult>(async token =>
             {
                 var batch = await _db.ExternalCashbookImportBatches.SingleOrDefaultAsync(x =>
-                    x.Id == id && x.CompanyId == CompanyId, token)
-                    ?? throw new InvalidOperationException("External cashbook import batch not found.");
+                    x.Id == id && x.CompanyId == CompanyId, token);
+                if (batch is null) return NotFound();
                 await _db.AcquireTransactionLockAsync($"external-cashbook-batch:{CompanyId:N}:{id:N}", token);
 
                 // The batch was read before acquiring the advisory lock. A concurrent submitter
