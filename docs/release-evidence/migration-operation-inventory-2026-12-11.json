@@ -1345,7 +1345,7 @@
       "migrationId": "20261211120000_EnforceIpsas24TaxReferentialIntegrity",
       "className": "EnforceIpsas24TaxReferentialIntegrity",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261211120000_EnforceIpsas24TaxReferentialIntegrity.cs",
-      "sourceSha": "14d9ee5144e1c7e5f5e485e1fc6dee8091477399",
+      "sourceSha": "f2cf45655a8d1758dd35695470e39bf818bb5041",
       "operations": {
         "Sql": 1
       },
