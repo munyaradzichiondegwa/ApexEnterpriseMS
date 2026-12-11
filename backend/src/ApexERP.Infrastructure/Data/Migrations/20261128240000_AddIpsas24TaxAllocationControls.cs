@@ -13,7 +13,24 @@ public sealed class AddIpsas24TaxAllocationControls : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.AddColumn<Guid>(name: "TaxCodeId", table: "JournalLines", type: "uuid", nullable: true);
+        migrationBuilder.Sql("""
+            DO $migration$
+            DECLARE existing_data_type text; existing_is_nullable text;
+            BEGIN
+                SELECT data_type, is_nullable INTO existing_data_type, existing_is_nullable
+                FROM information_schema.columns
+                WHERE table_schema='public' AND table_name='JournalLines' AND column_name='TaxCodeId';
+                IF NOT FOUND THEN
+                    ALTER TABLE public."JournalLines" ADD COLUMN "TaxCodeId" uuid NULL;
+                    COMMENT ON COLUMN public."JournalLines"."TaxCodeId"
+                        IS 'apexerp:migration-owned:20261128240000_AddIpsas24TaxAllocationControls';
+                ELSIF existing_data_type <> 'uuid' OR existing_is_nullable <> 'YES' THEN
+                    RAISE EXCEPTION 'JournalLines.TaxCodeId must be uuid NULL; found type %, nullable %',
+                        existing_data_type, existing_is_nullable;
+                END IF;
+            END
+            $migration$;
+            """);
 
         migrationBuilder.CreateTable(
             name: "TaxAccountMappings",
@@ -168,6 +185,22 @@ public sealed class AddIpsas24TaxAllocationControls : Migration
         migrationBuilder.DropTable(name: "PublicSectorTaxBudgetPolicies");
         migrationBuilder.DropTable(name: "InvoiceTaxComponents");
         migrationBuilder.DropTable(name: "TaxAccountMappings");
-        migrationBuilder.DropColumn(name: "TaxCodeId", table: "JournalLines");
+        migrationBuilder.Sql("""
+            DO $migration$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM pg_attribute a
+                    JOIN pg_class c ON c.oid=a.attrelid
+                    JOIN pg_namespace n ON n.oid=c.relnamespace
+                    WHERE n.nspname='public' AND c.relname='JournalLines'
+                      AND a.attname='TaxCodeId' AND NOT a.attisdropped
+                      AND col_description(a.attrelid,a.attnum)=
+                          'apexerp:migration-owned:20261128240000_AddIpsas24TaxAllocationControls'
+                ) THEN
+                    ALTER TABLE public."JournalLines" DROP COLUMN "TaxCodeId";
+                END IF;
+            END
+            $migration$;
+            """);
     }
 }

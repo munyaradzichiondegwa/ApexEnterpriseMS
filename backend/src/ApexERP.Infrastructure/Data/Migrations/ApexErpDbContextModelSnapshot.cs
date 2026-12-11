@@ -2966,7 +2966,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<string>("Sector")
                         .HasColumnType("text");
 
-                    b.Property<Guid?>("TenantId")
+                    b.Property<Guid>("TenantId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Timezone")

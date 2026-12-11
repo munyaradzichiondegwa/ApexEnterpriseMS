@@ -111,8 +111,9 @@ restore_started="$(date -u -d "$now - 2 minutes" +%Y-%m-%dT%H:%M:%SZ)"
 jq -n --arg now "$now" --arg backup_ago "$backup_ago" --arg restore_started "$restore_started" '{
   databaseService:"neon-managed",backupSucceeded:true,restoreSucceeded:true,
   backupCompletedAtUtc:$backup_ago,restoreStartedAtUtc:$restore_started,restoreCompletedAtUtc:$now,
-  measuredRpoSeconds:3600,measuredRtoSeconds:120,restoredTableCount:162,
-  migrationCount:200,tenantPolicyCount:35,postgisInstalled:true,requiredCoreTableCount:7,
+  measuredRpoSeconds:3600,measuredRtoSeconds:120,sourceTableCount:162,restoredTableCount:162,
+  sourceMigrationCount:200,migrationCount:200,sourceTenantPolicyCount:35,tenantPolicyCount:35,
+  sourcePostgresMajorVersion:18,postgresMajorVersion:18,pgSessionJwtVersion:"0.5.0",requiredCoreTableCount:7,
   workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
   backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }' > "$tmp/evidence/neonBackupRestore.json"
@@ -139,6 +140,29 @@ export PRODUCTION_RPO_TARGET_SECONDS=86400 PRODUCTION_RTO_TARGET_SECONDS=900
 unset POSTGRES_PASSWORD BACKUP_PASSPHRASE BACKUP_COPY_CMD BACKUP_PRUNE_CMD BACKUP_RETENTION_DAYS
 unset WAL_ARCHIVE_DESTINATION WAL_RETENTION_DAYS POSTGRES_WAL_ARCHIVE_COMMAND POSTGRES_WAL_RESTORE_COMMAND PHYSICAL_BACKUP_FETCH_CMD
 echo "TEST: managed Neon profile without self-hosted WAL configuration"
+bash "$GATE" >/dev/null
+# A pre-RLS restore is valid recovery evidence but must not satisfy deployment acceptance.
+cp "$tmp/evidence/neonBackupRestore.json" "$tmp/neonBackupRestore.expected.json"
+jq '.tenantPolicyCount=0 | .sourceTenantPolicyCount=0' "$tmp/evidence/neonBackupRestore.json" > "$tmp/evidence/neonBackupRestore.next.json"
+mv "$tmp/evidence/neonBackupRestore.next.json" "$tmp/evidence/neonBackupRestore.json"
+neon_digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1}')"
+jq --arg digest "$neon_digest" '.controls.neonBackupRestore.evidenceSha256=$digest' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: pre-RLS restore evidence was accepted for production deployment" >&2; exit 1; fi
+cp "$tmp/neonBackupRestore.expected.json" "$tmp/evidence/neonBackupRestore.json"
+neon_digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1}')"
+jq --arg digest "$neon_digest" '.controls.neonBackupRestore.evidenceSha256=$digest' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
+jq '.pgSessionJwtVersion="0.4.0"' "$tmp/evidence/neonBackupRestore.json" > "$tmp/evidence/neonBackupRestore.next.json"
+mv "$tmp/evidence/neonBackupRestore.next.json" "$tmp/evidence/neonBackupRestore.json"
+neon_digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1}')"
+jq --arg digest "$neon_digest" '.controls.neonBackupRestore.evidenceSha256=$digest' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: wrong pg_session_jwt version was accepted" >&2; exit 1; fi
+cp "$tmp/neonBackupRestore.expected.json" "$tmp/evidence/neonBackupRestore.json"
+neon_digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1}')"
+jq --arg digest "$neon_digest" '.controls.neonBackupRestore.evidenceSha256=$digest' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
 bash "$GATE" >/dev/null
 # A backup can become stale between its restore drill and a later deployment.
 export PRODUCTION_RPO_TARGET_SECONDS=3600

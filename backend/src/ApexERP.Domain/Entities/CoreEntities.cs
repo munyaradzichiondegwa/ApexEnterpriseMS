@@ -7,7 +7,7 @@ namespace ApexERP.Domain.Entities
     /// <summary>
     /// A customer organisation is the commercial or public-sector customer that contracts
     /// for ApexERP. It is the tenant boundary; a Company is a legal entity owned by this
-    /// organisation. TenantId remains nullable only during the staged legacy-data backfill.
+    /// organisation. Every legal entity must belong to exactly one customer organisation (tenant).
     /// It must be made required by the follow-up migration after every existing company is assigned.
     /// </summary>
     public class CustomerOrganisation : BaseEntity
@@ -23,8 +23,8 @@ namespace ApexERP.Domain.Entities
     public class Company : BaseEntity
     {
         /// <summary>Owning customer organisation (tenant). Nullable only during legacy backfill.</summary>
-        public Guid? TenantId { get; set; }
-        public CustomerOrganisation? Tenant { get; set; }
+        public Guid TenantId { get; set; }
+        public CustomerOrganisation Tenant { get; set; } = null!;
 
         public string Name { get; set; } = string.Empty;
         public string? RegistrationNo { get; set; }

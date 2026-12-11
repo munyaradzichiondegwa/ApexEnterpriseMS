@@ -166,8 +166,13 @@ if [[ "$recovery_mode" == "managed_neon" ]]; then
     --argjson rpo "$(jq -r '.controls.neonBackupRestore.measuredRpoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
     --argjson rto "$(jq -r '.controls.neonBackupRestore.measuredRtoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")" \
     '.databaseService == "neon-managed" and .backupSucceeded == true and .restoreSucceeded == true and
+     .sourceTableCount == .restoredTableCount and
+     .sourceMigrationCount == .migrationCount and
+     .sourceTenantPolicyCount == .tenantPolicyCount and
+     .sourcePostgresMajorVersion == .postgresMajorVersion and
+     .postgresMajorVersion == 18 and .pgSessionJwtVersion == "0.5.0" and
      .restoredTableCount > 0 and .migrationCount > 0 and .tenantPolicyCount > 0 and
-     .postgisInstalled == true and .requiredCoreTableCount == 7 and
+     .requiredCoreTableCount == 7 and
      .workflowRunUrl == $run and .backupArtifactDigest == $artifact and
      .backupCompletedAtUtc == $backup and .measuredRpoSeconds == $rpo and .measuredRtoSeconds == $rto and
      (.restoreStartedAtUtc|type=="string" and length>0) and

@@ -358,6 +358,22 @@
       "timestampGroup": "20261127140000"
     },
     {
+      "migrationId": "20261127140000_EnforceCompanyTenantAssignment",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127140000_EnforceCompanyTenantAssignment.cs",
+      "className": "EnforceCompanyTenantAssignment",
+      "historyStatus": "unrecorded",
+      "operations": {
+        "Sql": 1,
+        "AlterColumn": 1
+      },
+      "referencedIdentifiers": [
+        "Companies",
+        "TenantId",
+        "CustomerOrganisations",
+        "FK_Companies_CustomerOrganisations_TenantId"
+      ]
+    },
+    {
       "migrationId": "20261127170000_AddDepartmentActiveState",
       "className": "AddDepartmentActiveState",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261127170000_AddDepartmentActiveState.cs",
@@ -1405,5 +1421,8 @@
       "historyStatus": "unrecorded",
       "timestampGroup": "20261211120000"
     }
-  ]
+  ],
+  "migrationCount": 63,
+  "totalMigrations": 63,
+  "unrecordedCount": 53
 }

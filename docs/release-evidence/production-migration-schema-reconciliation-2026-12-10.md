@@ -783,3 +783,30 @@ The production-only schema objects included CostCentreId on AP and AR invoice li
 This comparison is not a defect report against current production: it proves that br-steep-base-ad1z676k is not an exact current-production clone and must not be used as the final release rehearsal baseline. It also confirms that equal table counts do not establish schema parity. The full production snapshot remains the authority for the next operation-by-operation reconciliation.
 
 No production backup schedule, PITR retention, branch protection, Render configuration, service deployment, database schema, data, role, grant or credential was changed during this inspection.
+
+
+## Fresh production-clone migration preflight — 11 December 2026
+
+A fresh Neon branch was created directly from the current production branch for controlled verification: `apexerp-production-migration-rehearsal-20261211` (branch ID `br-shy-sky-ad7uahuu`). It is an isolated clone; no production DDL/DML was performed.
+
+The fresh clone reproduced the live production baseline: PostgreSQL 18.7, `pg_session_jwt` 0.5.0, 132 public tables, 10 EF migration-history rows, zero RLS-enabled tables and zero public policies. It also reproduced all four approved company-to-tenant assignments (4/4 non-null, zero orphan references). `Companies.TenantId` is still nullable at the database level despite all current rows being assigned; the new `20261127140000_EnforceCompanyTenantAssignment` migration changes the model and database constraint to required, with a fail-closed preflight.
+
+### Operation-level reconciliation findings
+
+The 52 unrecorded migration IDs in the 12/11 inventory are not a homogeneous set. Catalog comparison against the fresh production clone found nine migrations whose exact column/index/FK/function/trigger effects are already present and can be recorded only after the new fail-closed script verifies them:
+
+- `20261127170000_AddDepartmentActiveState`
+- `20261127220000_AddPayrollRunCurrency`
+- `20261127230000_AddTaxCodeEffectiveEndDate`
+- `20261127250000_AddVendorEligibilityControls`
+- `20261127260000_RequirePayrollRunCurrency`
+- `20261128060000_AddIpsas24SettlementSources`
+- `20261128120000_PersistArApTaxPostingAccounts`
+- `20261128230000_AddIpsas24InvoiceLineCostCentres`
+- `20261202190000_AddPurchaseOrderCurrency`
+
+The script verifies exact type, nullability and defaults for 14 columns, three indexes, three foreign keys, the purchase-order currency guard function and trigger, the ten known baseline migration IDs, the EF ProductVersion, and complete company-to-tenant references. It inserts only those nine history rows; it applies no DDL. It is idempotent and fails closed on unexpected history rows or schema mismatches.
+
+The production clone also has one partial migration effect: `JournalLines.TaxCodeId` already exists as nullable UUID, while the other tables/indexes in `AddIpsas24TaxAllocationControls` do not. That migration is being made conditional: it validates and reuses the existing column, records a migration-owned comment only when it creates the column, and its Down path drops the column only when that ownership marker is present.
+
+The remaining unrecorded migrations must still be applied in order after the nine verified history rows are reconciled. The complete EF chain has not yet been rehearsed against this fresh clone. The history-reconciliation script has not yet been run on the clone at the time this note was written.

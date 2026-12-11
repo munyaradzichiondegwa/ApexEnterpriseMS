@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:18.7-bookworm
         env:
           POSTGRES_USER: apexerp
           POSTGRES_PASSWORD: ci_only_password
@@ -40,6 +40,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - name: Install PostgreSQL 18 contrib extensions
+        run: |
+          container_id="$(docker ps --filter "ancestor=postgres:18.7-bookworm" --format '{{.ID}}' | head -n 1)"
+          test -n "$container_id"
+          docker exec "$container_id" sh -euc 'apt-get update && apt-get install -y --no-install-recommends postgresql-contrib-18 && rm -rf /var/lib/apt/lists/*'
       - name: Restore
         run: dotnet restore backend/ApexERP.sln
       - name: Build
@@ -61,7 +66,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:18.7-bookworm
         env:
           POSTGRES_USER: apexerp
           POSTGRES_PASSWORD: ci_only_password
@@ -86,6 +91,11 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
+      - name: Install PostgreSQL 18 contrib extensions
+        run: |
+          container_id="$(docker ps --filter "ancestor=postgres:18.7-bookworm" --format '{{.ID}}' | head -n 1)"
+          test -n "$container_id"
+          docker exec "$container_id" sh -euc 'apt-get update && apt-get install -y --no-install-recommends postgresql-contrib-18 && rm -rf /var/lib/apt/lists/*'
       - run: dotnet restore backend/ApexERP.sln
       - name: Install EF tooling
         run: dotnet tool install --global dotnet-ef --version 8.*
