@@ -17,7 +17,6 @@ on:
         required: true
         type: boolean
         default: false
-  workflow_dispatch:
 
 permissions:
   contents: read
