@@ -21,9 +21,9 @@ The PostgreSQL URI normalisation fix is therefore deployed and the service is se
 
 Read-only catalog queries against the production Neon branch reported:
 
-- 61 EF Core migration source files in the repository, containing **62 distinct migration IDs** (one source file defines two migration classes).
+- 62 EF Core migration source files in the repository, containing **63 distinct migration IDs** (one source file defines two migration classes).
 - 10 rows in `__EFMigrationsHistory`.
-- **52 of the 62 migration IDs** are not recorded in the production migration history.
+- **53 of the 63 migration IDs** are not recorded in the production migration history.
 - 132 public tables, including `__EFMigrationsHistory`; 1,857 columns; 1,310 constraints; and 240 indexes.
 - 0 public tables with RLS enabled; 0 with FORCE ROW LEVEL SECURITY; 0 public RLS policies.
 - 6 non-internal public triggers, 5 public routines, and 0 public views.
@@ -32,7 +32,7 @@ Read-only catalog queries against the production Neon branch reported:
 - 4 Customer Organisations.
 - 4 Companies with non-null TenantId; 0 Companies without TenantId.
 
-The 52 missing migration-history entries must not be interpreted as 52 unapplied migrations. A targeted comparison confirms mixed drift: some changes from unrecorded migrations are already present, while other expected objects are absent.
+The 53 missing migration-history entries must not be interpreted as 52 unapplied migrations. A targeted comparison confirms mixed drift: some changes from unrecorded migrations are already present, while other expected objects are absent.
 
 ### Confirmed mixed-drift examples
 
@@ -56,7 +56,7 @@ The 52 missing migration-history entries must not be interpreted as 52 unapplied
 ## Immutable schema evidence and source inventory
 
 - Full schema-only catalog snapshot: [`production-schema-snapshot-2026-12-10.json`](production-schema-snapshot-2026-12-10.json). It contains relation ownership and RLS flags, all public column definitions/defaults, constraints, indexes, non-internal triggers, routine signatures, policies, and table grants. It contains no business-row exports or credential values.
-- Migration operation inventory: [`migration-operation-inventory-2026-12-10.json`](migration-operation-inventory-2026-12-10.json). It enumerates all 61 migration IDs, source file paths and SHAs, Up-operation counts, and referenced identifiers. Same-timestamp migrations are retained as separate IDs; specifically, there are two at `20261128120000`, two at `20261128340000`, and three at `20261128350000`.
+- Migration operation inventory: [`migration-operation-inventory-2026-12-11.json`](migration-operation-inventory-2026-12-11.json). It enumerates all 63 migration IDs, source file paths and SHAs, Up-operation counts, and referenced identifiers. Same-timestamp migrations are retained as separate IDs; specifically, there are two at `20261128120000`, two at `20261128340000`, and three at `20261128350000`.
 
 ## Aggregate data preconditions (read-only)
 
@@ -279,7 +279,7 @@ Do not:
 ## Immediate next technical work
 
 - Obtain a complete schema-only snapshot and preserve it as an immutable review artifact.
-- Build an automated migration-operation inventory from all 61 migration source files.
+- Build an automated migration-operation inventory from all 62 migration source files.
 - Map every operation to live catalog state, including same-timestamp migrations with distinct IDs.
 - Investigate why several later effects are present while their migration IDs are absent.
 - Resolve missing objects and any data-dependent blockers on an isolated branch before generating production SQL.
@@ -502,7 +502,7 @@ The clone test completed with zero remaining PO or CompanySettings fixtures. Pro
 
 ### Migration inventory source-count clarification
 
-The checked-in inventory now contains 61 distinct migration source paths and 62 migration IDs. `20261128320000_AddZimbabweTaxpayerTin.cs` intentionally contains two attributed migration classes: the taxpayer-TIN column migration and the DSWT filing workflow migration. The four additional `.Designer.cs` files are generated metadata for existing migrations, not additional Up/Down migration sources. The new `20261211120000_EnforceIpsas24TaxReferentialIntegrity` source adds the 62nd migration ID. The duplicate path entry is intentional and must not be treated as a missing DSWT migration.
+The checked-in inventory now contains 62 distinct migration source paths and 63 migration IDs. `20261128320000_AddZimbabweTaxpayerTin.cs` intentionally contains two attributed migration classes: the taxpayer-TIN column migration and the DSWT filing workflow migration. The four additional `.Designer.cs` files are generated metadata for existing migrations, not additional Up/Down migration sources. The `20261211120000_EnforceIpsas24TaxReferentialIntegrity` source adds the 62nd migration ID; `20261211160000_EnablePostgisExtension` adds the 63rd. The duplicate path entry is intentional and must not be treated as a missing DSWT migration.
 
 
 ### Migration rollback defects corrected and rehearsed
@@ -716,7 +716,7 @@ The exact migration Up and Down SQL was rehearsed on Neon PostgreSQL 18.7 using 
 - The apex_app role was confirmed non-superuser and NOBYPASSRLS. It had no SELECT/INSERT/UPDATE/DELETE privilege on __EFMigrationsHistory and no SELECT privilege on ApexRlsContextSigningKeys.
 - A signed HMAC session as apex_app could see the selected legal entity but not another company's row; apex_rls_context_valid() returned true. The temporary test signing key was removed after the test.
 
-**Scope limitation:** this was a controlled PostgreSQL 18.7 rehearsal on an existing migration-parity clone, not a fresh clone of the current production branch. The rehearsal branch already contained 162 public tables before the RLS script created the signing-key table; current production was separately observed with 132 public tables. This rehearsal validates the new tax migration and the RLS hardening script on PostgreSQL 18.7, but it does not prove the complete 62-migration chain against a fresh current-production clone.
+**Scope limitation:** this was a controlled PostgreSQL 18.7 rehearsal on an existing migration-parity clone, not a fresh clone of the current production branch. The rehearsal branch already contained 162 public tables before the RLS script created the signing-key table; current production was separately observed with 132 public tables. This rehearsal validates the new tax migration and the RLS hardening script on PostgreSQL 18.7, but it does not prove the complete 63-migration chain against a fresh current-production clone.
 
 ### CI evidence and latest-head status
 
@@ -732,7 +732,7 @@ The subsequent test additions and analyzer correction are on a newer head and mu
 
 Engineering progress is substantial, but this PR is not yet production-deployable. The remaining gates are specific:
 
-1. Complete the operation-by-operation comparison of all 62 migration IDs and every Up/Down effect against the live production catalog, including columns, defaults, nullability, FK/delete actions, index predicates, functions and triggers. The inventory is an operation catalogue; it is not, by itself, proof that every production object matches.
+1. Complete the operation-by-operation comparison of all 63 migration IDs and every Up/Down effect against the live production catalog, including columns, defaults, nullability, FK/delete actions, index predicates, functions and triggers. The inventory is an operation catalogue; it is not, by itself, proof that every production object matches.
 2. Rehearse the complete final migration chain and rollback against a fresh clone of the current production branch on PostgreSQL 18.7, reconciling the existing 10-row migration history without blindly inserting missing IDs or replaying already-present DDL.
 3. Complete managed-Neon backup and isolated-restore evidence for the actual production branch, including measured recovery point and recovery time.
 4. Verify the final runtime-role grants and tenant RLS context against the exact production-derived schema before enabling RLS or changing production role grants.
