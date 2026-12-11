@@ -30,7 +30,8 @@ export APEX_RLS_CONTEXT_HMAC_KEY="ci-only-apexerp-rls-context-key-2026-12-11"
 
 # The production path must accept only the exact direct Neon target and preserve an existing role password.
 bash "$SCRIPT"
-grep -q 'ALTER ROLE apex_app' "$MOCK_SQL_CAPTURE"
+! grep -q 'ALTER ROLE apex_app' "$MOCK_SQL_CAPTURE"
+grep -q 'CREATE ROLE apex_app' "$MOCK_SQL_CAPTURE"
 grep -q 'IF NOT EXISTS' "$MOCK_SQL_CAPTURE"
 grep -q 'runtime_password' "$MOCK_SQL_CAPTURE"
 
