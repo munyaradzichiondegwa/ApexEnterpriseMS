@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-: "\${PGHOST:?PGHOST is required}"
-: "\${PGUSER:?PGUSER is required}"
-: "\${PGPASSWORD:?PGPASSWORD is required}"
-PGPORT="\${PGPORT:-5432}"
+: "${PGHOST:?PGHOST is required}"
+: "${PGUSER:?PGUSER is required}"
+: "${PGPASSWORD:?PGPASSWORD is required}"
+PGPORT="${PGPORT:-5432}"
 export PGPORT
 
 [[ "$PGHOST" == "localhost" || "$PGHOST" == "127.0.0.1" ]] || {
   echo "FAIL: reconciliation fixture must use loopback PostgreSQL" >&2; exit 1;
 }
-[[ "\${PGDATABASE:-postgres}" == "postgres" ]] || {
+[[ "${PGDATABASE:-postgres}" == "postgres" ]] || {
   echo "FAIL: fixture bootstrap must connect to the postgres maintenance database" >&2; exit 1;
 }
 
