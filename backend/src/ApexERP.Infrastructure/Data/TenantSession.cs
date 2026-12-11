@@ -327,19 +327,19 @@ namespace ApexERP.Infrastructure.Data
                                OR has_table_privilege(current_user, 'public.""__EFMigrationsHistory""', 'UPDATE')
                                OR has_table_privilege(current_user, 'public.""__EFMigrationsHistory""', 'DELETE')
                            ) AS has_migration_history_access,
-                           (
-                               to_regclass('public.spatial_ref_sys') IS NOT NULL
-                               AND NOT has_table_privilege(current_user, 'public.spatial_ref_sys', 'SELECT')
-                           ) AS missing_spatial_ref_sys_select,
-                           (
-                               to_regclass('public.spatial_ref_sys') IS NOT NULL
-                               AND (
+                           CASE
+                               WHEN to_regclass('public.spatial_ref_sys') IS NULL THEN false
+                               ELSE NOT has_table_privilege(current_user, 'public.spatial_ref_sys', 'SELECT')
+                           END AS missing_spatial_ref_sys_select,
+                           CASE
+                               WHEN to_regclass('public.spatial_ref_sys') IS NULL THEN false
+                               ELSE (
                                    has_table_privilege(current_user, 'public.spatial_ref_sys', 'INSERT')
                                    OR has_table_privilege(current_user, 'public.spatial_ref_sys', 'UPDATE')
                                    OR has_table_privilege(current_user, 'public.spatial_ref_sys', 'DELETE')
                                    OR has_table_privilege(current_user, 'public.spatial_ref_sys', 'TRUNCATE')
                                )
-                           ) AS can_write_spatial_ref_sys
+                           END AS can_write_spatial_ref_sys
                     FROM pg_roles r
                     CROSS JOIN coverage
                     WHERE r.rolname = current_user";
