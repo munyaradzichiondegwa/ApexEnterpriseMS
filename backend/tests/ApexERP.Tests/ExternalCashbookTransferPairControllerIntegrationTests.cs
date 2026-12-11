@@ -255,6 +255,163 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
         Assert.Empty(await verify.ExternalCashbookTransferPairs.ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task Proposal_rejects_a_source_row_that_exists_only_in_another_company()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var fixture = await SeedAsync(db);
+        var foreignCompanyId = Guid.NewGuid();
+        var foreignRoleId = Guid.NewGuid();
+        var foreignUploaderId = Guid.NewGuid();
+        var foreignReviewerId = Guid.NewGuid();
+        var foreignBatchId = Guid.NewGuid();
+        var foreignWorkflowId = Guid.NewGuid();
+        var foreignRowId = Guid.NewGuid();
+        var foreignBytes = Encoding.UTF8.GetBytes("foreign company cashbook source");
+        var periodStart = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var periodEnd = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = foreignCompanyId, Name = "Foreign source company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role
+            {
+                Id = foreignRoleId, CompanyId = foreignCompanyId, Name = "Foreign source role",
+                PermissionsJson = "[]", IsSystemRole = false
+            });
+            seed.Users.AddRange(
+                TestUser(foreignUploaderId, foreignCompanyId, foreignRoleId, "foreign-uploader"),
+                TestUser(foreignReviewerId, foreignCompanyId, foreignRoleId, "foreign-reviewer"));
+            seed.WorkflowRequests.Add(SourceWorkflow(
+                foreignWorkflowId, foreignCompanyId, foreignBatchId, foreignUploaderId));
+            seed.WorkflowApprovals.Add(SourceApproval(
+                foreignCompanyId, foreignWorkflowId, foreignReviewerId));
+            seed.ExternalCashbookImportBatches.Add(AuthenticatedBatch(
+                foreignCompanyId, foreignBatchId, foreignWorkflowId, foreignUploaderId, foreignReviewerId,
+                "FOREIGN-CASH", "FOREIGN-STATEMENT", foreignBytes, periodStart, periodEnd,
+                0m, 25m, 40m, 65m));
+            seed.ExternalCashbookImportedTransactions.Add(CashbookRow(
+                foreignCompanyId, foreignRowId, foreignBatchId, "FOREIGN-ROW",
+                fixture.TransferReference, "FOREIGN-CASH", 0m, 25m));
+            await seed.SaveChangesAsync();
+        }
+
+        await using var proposerDb = db.NewContext(fixture.CompanyId, fixture.ProposerId);
+        var result = await Controller(proposerDb, fixture.CompanyId, fixture.ProposerId).Propose(
+            new ProposeExternalCashbookTransferPairRequest(
+                fixture.OutgoingId, foreignRowId, fixture.TransferReference,
+                25m, "USD", "TRANSFER-EVIDENCE-CROSS-COMPANY", fixture.ApproverId), default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        await using var verify = db.NewContext(fixture.CompanyId);
+        Assert.Empty(await verify.ExternalCashbookTransferPairs.ToListAsync());
+        Assert.Empty(await verify.WorkflowRequests.Where(x =>
+            x.RequestType == "ExternalCashbookTransferPair").ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Inactive_assigned_approver_cannot_decide_a_pending_transfer_pair()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var fixture = await SeedAsync(db);
+        IActionResult proposal;
+        await using (var proposerDb = db.NewContext(fixture.CompanyId, fixture.ProposerId))
+        {
+            proposal = await Controller(proposerDb, fixture.CompanyId, fixture.ProposerId).Propose(
+                new ProposeExternalCashbookTransferPairRequest(
+                    fixture.OutgoingId, fixture.IncomingId, fixture.TransferReference,
+                    25m, "USD", "TRANSFER-EVIDENCE-INACTIVE-APPROVER", fixture.ApproverId), default);
+        }
+        var pair = Assert.IsType<ExternalCashbookTransferPair>(
+            Assert.IsType<OkObjectResult>(proposal).Value);
+
+        await using (var deactivate = db.NewContext(null))
+        {
+            var approver = await deactivate.Users.SingleAsync(x => x.Id == fixture.ApproverId);
+            approver.IsActive = false;
+            await deactivate.SaveChangesAsync();
+        }
+
+        await using (var approverDb = db.NewContext(fixture.CompanyId, fixture.ApproverId))
+        {
+            var result = await Controller(approverDb, fixture.CompanyId, fixture.ApproverId).Decide(
+                pair.Id, new DecideExternalCashbookTransferPairRequest(
+                    true, "Decision by a now-inactive assigned approver."), default);
+            Assert.IsType<BadRequestObjectResult>(result);
+        }
+
+        await using var verify = db.NewContext(fixture.CompanyId);
+        Assert.Equal(ExternalCashbookTransferPairStatus.PendingApproval,
+            (await verify.ExternalCashbookTransferPairs.SingleAsync(x => x.Id == pair.Id)).Status);
+        Assert.Empty(await verify.WorkflowApprovals.Where(x =>
+            x.WorkflowRequestId == pair.WorkflowRequestId).ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Transfer_pair_rejects_two_cashbook_rows_with_the_same_cash_direction()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var fixture = await SeedAsync(db, incomingDebit: 25m, incomingCredit: 0m);
+        await using var proposerDb = db.NewContext(fixture.CompanyId, fixture.ProposerId);
+
+        var result = await Controller(proposerDb, fixture.CompanyId, fixture.ProposerId).Propose(
+            new ProposeExternalCashbookTransferPairRequest(
+                fixture.OutgoingId, fixture.IncomingId, fixture.TransferReference,
+                25m, "USD", "TRANSFER-EVIDENCE-SAME-DIRECTION", fixture.ApproverId), default);
+
+        Assert.IsType<BadRequestObjectResult>(result);
+        await using var verify = db.NewContext(fixture.CompanyId);
+        Assert.Empty(await verify.ExternalCashbookTransferPairs.ToListAsync());
+        Assert.Empty(await verify.WorkflowRequests.Where(x =>
+            x.RequestType == "ExternalCashbookTransferPair").ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Concurrent_decisions_cannot_finalize_the_same_transfer_pair_twice()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var fixture = await SeedAsync(db);
+        IActionResult proposal;
+        await using (var proposerDb = db.NewContext(fixture.CompanyId, fixture.ProposerId))
+        {
+            proposal = await Controller(proposerDb, fixture.CompanyId, fixture.ProposerId).Propose(
+                new ProposeExternalCashbookTransferPairRequest(
+                    fixture.OutgoingId, fixture.IncomingId, fixture.TransferReference,
+                    25m, "USD", "TRANSFER-EVIDENCE-DECISION-RACE", fixture.ApproverId), default);
+        }
+        var pair = Assert.IsType<ExternalCashbookTransferPair>(
+            Assert.IsType<OkObjectResult>(proposal).Value);
+
+        async Task<IActionResult> DecideAsync(bool approve)
+        {
+            await using var approverDb = db.NewContext(fixture.CompanyId, fixture.ApproverId);
+            return await Controller(approverDb, fixture.CompanyId, fixture.ApproverId).Decide(
+                pair.Id, new DecideExternalCashbookTransferPairRequest(
+                    approve, approve ? "Approve decision race." : "Reject decision race."), default);
+        }
+
+        var decisions = await Task.WhenAll(DecideAsync(true), DecideAsync(false));
+        Assert.Single(decisions.OfType<OkObjectResult>());
+        Assert.Single(decisions, x => x is BadRequestObjectResult || x is ConflictObjectResult);
+
+        await using var verify = db.NewContext(fixture.CompanyId);
+        var persisted = await verify.ExternalCashbookTransferPairs.SingleAsync(x => x.Id == pair.Id);
+        var workflow = await verify.WorkflowRequests.SingleAsync(x => x.Id == pair.WorkflowRequestId);
+        Assert.Contains(persisted.Status, new[]
+        {
+            ExternalCashbookTransferPairStatus.Approved,
+            ExternalCashbookTransferPairStatus.Rejected
+        });
+        Assert.Equal(persisted.Status == ExternalCashbookTransferPairStatus.Approved
+            ? WorkflowStatus.Approved : WorkflowStatus.Rejected, workflow.Status);
+        Assert.Single(await verify.WorkflowApprovals.Where(x =>
+            x.WorkflowRequestId == pair.WorkflowRequestId).ToListAsync());
+    }
+
     private static ExternalCashbookTransferPairController Controller(
         ApexErpDbContext db, Guid companyId, Guid userId)
     {
@@ -273,7 +430,7 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
         return controller;
     }
 
-    private static async Task<Fixture> SeedAsync(TestDb db)
+    private static async Task<Fixture> SeedAsync(TestDb db, decimal incomingDebit = 0m, decimal incomingCredit = 25m)
     {
         var companyId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
@@ -325,10 +482,12 @@ public sealed class ExternalCashbookTransferPairControllerIntegrationTests
             AuthenticatedBatch(companyId, batchAId, sourceWorkflowAId, uploaderAId, reviewerAId,
                 "CASH-A", "STATEMENT-A", bytesA, periodStart, periodEnd, 25m, 0m, 100m, 75m),
             AuthenticatedBatch(companyId, batchBId, sourceWorkflowBId, uploaderBId, reviewerBId,
-                "CASH-B", "STATEMENT-B", bytesB, periodStart, periodEnd, 0m, 25m, 40m, 65m));
+                "CASH-B", "STATEMENT-B", bytesB, periodStart, periodEnd,
+                incomingDebit, incomingCredit, 40m, 40m + incomingCredit - incomingDebit));
         seed.ExternalCashbookImportedTransactions.AddRange(
             CashbookRow(companyId, outgoingId, batchAId, "OUT-API-1", transferReference, "CASH-A", 25m, 0m),
-            CashbookRow(companyId, incomingId, batchBId, "IN-API-1", transferReference, "CASH-B", 0m, 25m));
+            CashbookRow(companyId, incomingId, batchBId, "IN-API-1", transferReference, "CASH-B",
+                incomingDebit, incomingCredit));
         await seed.SaveChangesAsync();
 
         return new Fixture(companyId, uploaderAId, proposerId, secondProposerId, approverId,
