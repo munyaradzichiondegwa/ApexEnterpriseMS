@@ -114,7 +114,7 @@ jobs:
             FOR extension_row IN
               SELECT extname FROM pg_extension WHERE extname <> 'plpgsql'
             LOOP
-              EXECUTE format('DROP EXTENSION %I CASCADE', extension_row.extname);
+              EXECUTE format('DROP EXTENSION IF EXISTS %I CASCADE', extension_row.extname);
             END LOOP;
           END
           $drop$;
