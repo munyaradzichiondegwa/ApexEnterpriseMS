@@ -671,7 +671,7 @@ public sealed class ProcurementChangeOrderIntegrationTests
         Assert.Equal("USD", milestone.Currency);
         Assert.Equal("PendingReview", milestone.Status);
         var events = await scenario.Lifecycle.GetEventsAsync(scenario.CompanyId, scenario.TenderNoticeId);
-        Assert.Single(events.Where(x => x.EventType == "ProcurementPaymentMilestoneProposed"));
+        Assert.Single(events, x => x.EventType == "ProcurementPaymentMilestoneProposed");
     }
 
     [PostgresFact]
