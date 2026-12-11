@@ -1462,5 +1462,30 @@
       "historyStatus": "unrecorded",
       "timestampGroup": "20261211160000"
     }
-  ]
+  ],
+  "verificationBaseline": {
+    "verifiedCommit": "87a5a09e1e8356ca9e33a72ba242e51e9b0b395b",
+    "workflowRunId": 48821560079,
+    "backend": {
+      "passed": 611,
+      "failed": 0,
+      "skipped": 0
+    },
+    "frontend": {
+      "typecheck": true,
+      "tests": true,
+      "productionBuild": true,
+      "dependencyAuditVulnerabilities": 0
+    },
+    "migrations": {
+      "modelDrift": false,
+      "cleanInstall": true,
+      "rollbackReapply": true,
+      "hardeningIdempotency": true,
+      "leastPrivilegeRuntimeRole": true,
+      "signedRlsBoot": true,
+      "ciBackupRestoreFixture": true
+    },
+    "note": "Exact-head CI baseline only. This does not replace the production-derived backup restore and full migration rehearsal."
+  }
 }
