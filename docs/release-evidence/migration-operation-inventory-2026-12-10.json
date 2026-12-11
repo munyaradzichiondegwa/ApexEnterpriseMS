@@ -1,5 +1,5 @@
 {
-  "generatedFrom": "main",
+  "generatedFrom": "audit/migration-schema-parity-20261210",
   "branch": "audit/migration-schema-parity-20261210",
   "sourceFileCount": 60,
   "migrationIdCount": 61,
@@ -921,11 +921,12 @@
       "migrationId": "20261128240000_AddIpsas24TaxAllocationControls",
       "className": "AddIpsas24TaxAllocationControls",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261128240000_AddIpsas24TaxAllocationControls.cs",
-      "sourceSha": "11c8d56ab138609fbd5d674139bb7c5c2e5579ba",
+      "sourceSha": "0ebeb439f6d3c42a2089a318173249b1373f007a",
       "operations": {
         "AddColumn": 1,
         "CreateTable": 4,
-        "CreateIndex": 8
+        "CreateIndex": 6,
+        "Sql": 2
       },
       "referencedIdentifiers": [
         "TaxCodeId",
