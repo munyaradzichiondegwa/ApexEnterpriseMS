@@ -1671,6 +1671,7 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             await using var db = await TestDb.CreateAsync();
             var tenantId = Guid.NewGuid();
             var companyId = Guid.NewGuid();
+            var accountId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(null))
             {
@@ -1687,10 +1688,13 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                     BaseCurrency = "USD",
                     FunctionalCurrency = "USD"
                 });
+                seed.GlAccounts.Add(new GlAccount
+                {
+                    Id = accountId, CompanyId = companyId, Code = "2230",
+                    Name = "WHT Payable", Type = GlAccountType.Liability
+                });
                 await seed.SaveChangesAsync();
             }
-
-            var accountId = Guid.NewGuid();
             await db.ExecuteDatabaseAsync($"""
                 INSERT INTO public."TaxAccountMappings"
                     ("Id", "CompanyId", "TaxType", "Purpose", "TaxCodeId", "GlAccountId",
