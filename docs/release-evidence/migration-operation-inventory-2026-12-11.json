@@ -1,8 +1,8 @@
 {
   "generatedFrom": "audit/migration-schema-parity-20261210",
   "branch": "audit/migration-schema-parity-20261210",
-  "sourceFileCount": 61,
-  "migrationIdCount": 62,
+  "sourceFileCount": 62,
+  "migrationIdCount": 63,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1404,6 +1404,21 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261211120000"
+    },
+    {
+      "migrationId": "20261211160000_EnablePostgisExtension",
+      "className": "EnablePostgisExtension",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261211160000_EnablePostgisExtension.cs",
+      "sourceSha": "2e94a5138b9694cfe2f188f90513eb771cf7a09b",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "postgis",
+        "pg_available_extensions"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261211160000"
     }
   ]
 }
