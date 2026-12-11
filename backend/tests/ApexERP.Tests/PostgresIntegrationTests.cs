@@ -357,6 +357,36 @@ namespace ApexERP.Tests
                     CompanyId = companyA2, UserId = memberUserId, RoleId = subsidiaryRole.Id,
                     MembershipRole = "Subsidiary role", IsActive = true, ValidFrom = DateTime.UtcNow
                 });
+
+                // WorkflowApprovals has its own CompanyId and a parent WorkflowRequest.
+                // Seed both cross-company mismatches so RLS must enforce both scopes.
+                var workflowA = new WorkflowRequest
+                {
+                    CompanyId = companyA1, RequestType = "RlsProbe", ReferenceId = Guid.NewGuid(),
+                    ReferenceTable = "RlsProbe", SubmittedBy = memberUserId
+                };
+                var workflowB = new WorkflowRequest
+                {
+                    CompanyId = companyB1, RequestType = "RlsProbe", ReferenceId = Guid.NewGuid(),
+                    ReferenceTable = "RlsProbe", SubmittedBy = memberUserId
+                };
+                seed.WorkflowRequests.AddRange(workflowA, workflowB);
+                seed.WorkflowApprovals.AddRange(
+                    new WorkflowApproval
+                    {
+                        CompanyId = companyA1, WorkflowRequestId = workflowA.Id,
+                        Tier = 1, ApproverId = memberUserId, Approved = true
+                    },
+                    new WorkflowApproval
+                    {
+                        CompanyId = companyB1, WorkflowRequestId = workflowA.Id,
+                        Tier = 1, ApproverId = memberUserId, Approved = true
+                    },
+                    new WorkflowApproval
+                    {
+                        CompanyId = companyA1, WorkflowRequestId = workflowB.Id,
+                        Tier = 1, ApproverId = memberUserId, Approved = true
+                    });
                 var plan = new SubscriptionPlan { Id = Guid.NewGuid(), Code = "RLS-TEST", Name = "RLS test", MaxSeats = 10, MaxCompanies = 5, ModuleCodesJson = "[\"*\"]", Currency = "USD", IsActive = true };
                 seed.SubscriptionPlans.Add(plan);
                 seed.TenantSubscriptions.AddRange(
@@ -441,6 +471,7 @@ namespace ApexERP.Tests
                 Assert.Equal(0L, await CountAsync("GlAccounts"));
                 Assert.Equal(0L, await CountAsync("JournalEntries"));
                 Assert.Equal(0L, await CountAsync("JournalLines"));
+                Assert.Equal(0L, await CountAsync("WorkflowApprovals"));
                 Assert.Equal(0L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(0L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(0L, await CountAsync("AuditEvidenceReferences"));
@@ -453,6 +484,7 @@ namespace ApexERP.Tests
                 Assert.Equal(1L, await CountAsync("GlAccounts"));                // only the selected company
                 Assert.Equal(1L, await CountAsync("JournalEntries"));            // parent is tenant/company scoped
                 Assert.Equal(2L, await CountAsync("JournalLines"));              // child rows inherit the parent scope
+                Assert.Equal(1L, await CountAsync("WorkflowApprovals"));           // child and parent company scopes must both match
                 Assert.Equal(1L, await CountAsync("TenantSubscriptions"));      // tenant-only records follow tenant identity
                 Assert.Equal(1L, await CountAsync("TenantJurisdictions"));      // tenant + selected company
                 Assert.Equal(1L, await CountAsync("AuditEvidenceReferences"));    // uploaded file bytes are company-scoped
@@ -465,6 +497,7 @@ namespace ApexERP.Tests
                 Assert.Equal(1L, await CountAsync("GlAccounts"));                // company A2 only
                 Assert.Equal(0L, await CountAsync("JournalEntries"));
                 Assert.Equal(0L, await CountAsync("JournalLines"));
+                Assert.Equal(0L, await CountAsync("WorkflowApprovals"));
                 Assert.Equal(1L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(1L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(1L, await CountAsync("AuditEvidenceReferences"));
@@ -493,6 +526,7 @@ namespace ApexERP.Tests
                 Assert.Equal(0L, await CountAsync("GlAccounts"));                // A1 does not belong to tenant B
                 Assert.Equal(0L, await CountAsync("JournalEntries"));
                 Assert.Equal(0L, await CountAsync("JournalLines"));
+                Assert.Equal(0L, await CountAsync("WorkflowApprovals"));
                 Assert.Equal(1L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(0L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(0L, await CountAsync("AuditEvidenceReferences"));
@@ -503,6 +537,7 @@ namespace ApexERP.Tests
                 Assert.Equal(3L, await CountAsync("Companies"));
                 Assert.Equal(2L, await CountAsync("CustomerOrganisations"));
                 Assert.Equal(3L, await CountAsync("GlAccounts"));
+                Assert.Equal(3L, await CountAsync("WorkflowApprovals"));
                 Assert.Equal(2L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(3L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(3L, await CountAsync("AuditEvidenceReferences"));
