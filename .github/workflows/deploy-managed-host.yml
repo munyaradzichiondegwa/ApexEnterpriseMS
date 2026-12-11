@@ -83,6 +83,10 @@ jobs:
             echo "::error::Render auto-deploy must be set to Off before production migration or merge."
             exit 1
           }
+          echo "$service" | jq -e '.serviceDetails.plan != "free"' >/dev/null || {
+            echo "::error::A free Render web-service plan is not an acceptable production ERP runtime. Upgrade the service to a paid plan before release."
+            exit 1
+          }
 
       - uses: actions/setup-dotnet@v4
         with:
