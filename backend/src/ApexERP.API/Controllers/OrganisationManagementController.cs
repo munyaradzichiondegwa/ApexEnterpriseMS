@@ -107,6 +107,13 @@ public sealed class OrganisationManagementController : ApiControllerBase
             Status = "AwaitingProvider", IdempotencyKey = idempotencyKey
         };
         _db.TenantLifecycleJobs.Add(job);
+        _db.PlatformAuditEvents.Add(new PlatformAuditEvent
+        {
+            ActorUserId = UserId, TenantId = TenantId,
+            Action = "subscription.renewal.requested", TargetType = "TenantLifecycleJob",
+            TargetId = job.Id.ToString(), Outcome = "Succeeded",
+            DetailsJson = System.Text.Json.JsonSerializer.Serialize(new { job.IdempotencyKey })
+        });
         await _db.SaveChangesAsync(ct);
         if (transaction is not null) await transaction.CommitAsync(ct);
         return Accepted(new { requestId = job.Id, status = job.Status, replayed = false });
