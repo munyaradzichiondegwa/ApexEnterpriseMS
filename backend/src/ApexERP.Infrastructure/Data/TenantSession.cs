@@ -135,7 +135,7 @@ namespace ApexERP.Infrastructure.Data
             {
                 await using var resetRole = connection.CreateCommand();
                 resetRole.CommandText = "RESET ROLE";
-                await resetRole.ExecuteNonQuery();
+                await resetRole.ExecuteNonQueryAsync();
             }
         }
 
