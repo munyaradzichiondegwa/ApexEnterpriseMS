@@ -85,7 +85,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
         using var scope = _db.SystemAccessScope("tenant self-service: request subscription renewal");
         await using var transaction = _db.Database.IsRelational()
             ? await _db.Database.BeginTransactionAsync(ct) : null;
-        await _db.AcquireTenantCapacityLockAsync(TenantId, "subscription-renewal", ct);
+        await _db.AcquireTenantCapacityLockAsync(TenantId, "subscription-commercial", ct);
         var existingRequest = await _db.TenantLifecycleJobs.AsNoTracking().SingleOrDefaultAsync(
             x => x.TenantId == TenantId && x.JobType == "Renewal" && x.IdempotencyKey == idempotencyKey, ct);
         if (existingRequest is not null)
