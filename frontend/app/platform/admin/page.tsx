@@ -92,7 +92,7 @@ export default function PlatformAdminPage() {
       const subscription = response.data.subscription;
       setLifecycleForm({
         status: subscription?.status || "Active",
-        planId: subscription?.planId || "",
+        planId: "",
         periodEndsAt: "",
         seatOverride: subscription?.seatOverride > 0 ? String(subscription.seatOverride) : "",
         companyOverride: subscription?.companyOverride > 0 ? String(subscription.companyOverride) : "",
