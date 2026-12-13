@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -15,7 +15,7 @@ type Member = { id: string; userId: string; email: string; firstName: string; la
 type Role = { id: string; name: string; isSystemRole: boolean };
 type Profile = { id: string; code: string; name: string; sector: string; configurationJson: string };
 type Country = { countryCode: string; countryName: string; defaultCurrency: string; defaultTimeZone: string; defaultReportingFramework: string };
-type Subscription = { status: string; plan?: { code: string; name: string; maxSeats: number; maxCompanies: number; moduleCodesJson: string; monthlyPrice?: number; currency: string }; trialEndsAt?: string; currentPeriodEndsAt?: string; usage: { seats: number; companyCount: number }; limits: { seats: number; companies: number } };
+type Subscription = { status: string; plan?: { code: string; name: string; maxSeats: number; maxCompanies: number; moduleCodesJson: string; monthlyPrice?: number; currency: string }; trialEndsAt?: string; currentPeriodEndsAt?: string; pendingPlan?: { id: string; code: string; name: string } | null; pendingPlanEffectiveAt?: string | null; pendingSeatOverride?: number | null; pendingCompanyOverride?: number | null; usage: { seats: number; companyCount: number }; limits: { seats: number; companies: number } };
 type Onboarding = { status: string; completedStepsJson: string; deploymentProfileId?: string | null; completedAt?: string | null };
 
 const STEPS = [
@@ -53,6 +53,7 @@ export default function OrganisationPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const renewalIdempotencyKey = useRef<string | null>(null);
 
   const [companyForm, setCompanyForm] = useState({ name: "", currency: "USD", fiscalYearStartMonth: "1" });
   const [branchForm, setBranchForm] = useState({ code: "", name: "", parentBranchId: "" });
@@ -283,7 +284,12 @@ export default function OrganisationPage() {
   async function requestRenewal() {
     begin();
     try {
-      const response = await api.post("/organisation/subscription/renewal-request");
+      const key = renewalIdempotencyKey.current || crypto.randomUUID();
+      renewalIdempotencyKey.current = key;
+      const response = await api.post("/organisation/subscription/renewal-request", {}, {
+        headers: { "Idempotency-Key": key },
+      });
+      renewalIdempotencyKey.current = null;
       setNotice(`Renewal request ${response.data.requestId} submitted.`);
     } catch (e) { setError(extractErrorMessage(e)); } finally { finish(); }
   }
@@ -325,7 +331,8 @@ export default function OrganisationPage() {
               <p className="text-sm mt-1"><span className="text-slate-500">Seats:</span> {subscription.usage.seats} / {subscription.limits.seats}</p>
               <p className="text-sm mt-1"><span className="text-slate-500">Companies:</span> {subscription.usage.companyCount} / {subscription.limits.companies}</p>
               <p className="text-sm mt-1"><span className="text-slate-500">Period ends:</span> {subscription.currentPeriodEndsAt ? new Date(subscription.currentPeriodEndsAt).toLocaleDateString() : "—"}</p>
-              <button type="button" onClick={requestRenewal} disabled={busy} className="btn-primary mt-4">Request renewal / upgrade</button>
+              {subscription.pendingPlan && <p className="text-sm mt-2 text-amber-700">Scheduled plan: <strong>{subscription.pendingPlan.name}</strong> from {subscription.pendingPlanEffectiveAt ? new Date(subscription.pendingPlanEffectiveAt).toLocaleString() : "pending date"}.</p>}
+              <button type="button" onClick={requestRenewal} disabled={busy} className="btn-primary mt-4">Request renewal</button>
             </> : <p className="text-sm text-slate-500">Subscription details unavailable.</p>}
           </section>
           <section className="card">
