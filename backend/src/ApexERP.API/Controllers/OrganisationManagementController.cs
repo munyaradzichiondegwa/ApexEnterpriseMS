@@ -75,13 +75,87 @@ public sealed class OrganisationManagementController : ApiControllerBase
             .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
         if (sub is null) return NotFound();
         if (sub.Status == "Cancelled") return Conflict(new { error = "A cancelled subscription must be reactivated by the platform administrator." });
-        var pending = await _db.TenantLifecycleJobs.AnyAsync(x => x.TenantId == TenantId &&
-            x.JobType == "Renewal" && (x.Status == "Queued" || x.Status == "AwaitingProvider" || x.Status == "Dispatching" || x.Status == "Dispatched" || x.Status == "Running"), ct);
-        if (pending) return Conflict(new { error = "A renewal request is already pending." });
-        var job = new TenantLifecycleJob { TenantId = TenantId, JobType = "Renewal", RequestedBy = UserId.ToString(), Status = "AwaitingProvider" };
+        await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await _db.AcquireTenantCapacityLockAsync(TenantId, "subscription-renewal", ct);
+        var pending = await _db.TenantLifecycleJobs.Where(x => x.TenantId == TenantId &&
+            x.JobType == "Renewal" && (x.Status == "Queued" || x.Status == "AwaitingProvider" ||
+                x.Status == "Dispatching" || x.Status == "Dispatched" || x.Status == "Running"))
+            .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+        if (pending is not null)
+            return Accepted(new { requestId = pending.Id, status = pending.Status, alreadyRequested = true });
+        var job = new TenantLifecycleJob { TenantId = TenantId, JobType = "Renewal",
+            RequestedBy = UserId.ToString(), Status = "Queued" };
         _db.TenantLifecycleJobs.Add(job);
+        _db.PlatformAuditEvents.Add(new PlatformAuditEvent
+        {
+            ActorUserId = UserId, TenantId = TenantId, Action = "tenant.subscription.renewal-requested",
+            TargetType = "TenantSubscription", TargetId = sub.Id.ToString(),
+            CorrelationId = HttpContext.TraceIdentifier,
+            DetailsJson = JsonSerializer.Serialize(new { lifecycleJobId = job.Id, subscriptionId = sub.Id, sub.Status })
+        });
         await _db.SaveChangesAsync(ct);
-        return Accepted(new { requestId = job.Id, status = job.Status });
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        return Accepted(new { requestId = job.Id, status = job.Status, alreadyRequested = false });
+    }
+
+    [HttpPost("subscription/plan-change-request")]
+    public async Task<IActionResult> RequestSubscriptionPlanChange([FromBody] SubscriptionPlanChangeRequest request, CancellationToken ct)
+    {
+        if (DenyManagement() is { } denied) return denied;
+        if (request.PlanId == Guid.Empty || request.EffectiveAt.Kind == DateTimeKind.Unspecified)
+            return BadRequest(new { error = "A target plan and timezone-aware effective timestamp are required." });
+        var effectiveAt = request.EffectiveAt.ToUniversalTime();
+        if (effectiveAt <= DateTime.UtcNow)
+            return BadRequest(new { error = "A plan change must take effect in the future." });
+
+        using var scope = _db.SystemAccessScope("tenant self-service: request effective-dated subscription plan change");
+        await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await _db.AcquireTenantCapacityLockAsync(TenantId, "subscription-plan-change", ct);
+        var sub = await _db.TenantSubscriptions.Where(x => x.TenantId == TenantId)
+            .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+        if (sub is null) return NotFound();
+        if (sub.Status == "Cancelled")
+            return Conflict(new { error = "A cancelled subscription cannot request a plan change. Contact the platform administrator to provision a new subscription." });
+        var targetPlan = await _db.SubscriptionPlans.AsNoTracking().SingleOrDefaultAsync(
+            x => x.Id == request.PlanId && x.IsActive && x.IsPubliclyAvailable, ct);
+        if (targetPlan is null) return BadRequest(new { error = "The selected plan is not available for customer self-service." });
+        if (targetPlan.Id == sub.PlanId)
+            return Conflict(new { error = "The selected plan is already assigned to this subscription." });
+        if (sub.CurrentPeriodEndsAt.HasValue && effectiveAt < sub.CurrentPeriodEndsAt.Value)
+            return BadRequest(new { error = "A customer plan change cannot take effect before the current subscription period ends." });
+
+        var pending = await _db.TenantLifecycleJobs.Where(x => x.TenantId == TenantId &&
+            x.JobType == "PlanChange" && (x.Status == "Queued" || x.Status == "AwaitingProvider" ||
+                x.Status == "Dispatching" || x.Status == "Dispatched" || x.Status == "Running"))
+            .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+        if (pending is not null)
+            return Conflict(new { error = "A plan change is already pending for this tenant.", requestId = pending.Id });
+
+        var metadata = JsonSerializer.Serialize(new
+        {
+            planId = targetPlan.Id,
+            planCode = targetPlan.Code,
+            effectiveAt,
+            previousPlanId = sub.PlanId,
+            requestedAt = DateTime.UtcNow
+        });
+        var job = new TenantLifecycleJob
+        {
+            TenantId = TenantId, JobType = "PlanChange", RequestedBy = UserId.ToString(),
+            Status = "Queued", ResultSummary = metadata
+        };
+        _db.TenantLifecycleJobs.Add(job);
+        _db.PlatformAuditEvents.Add(new PlatformAuditEvent
+        {
+            ActorUserId = UserId, TenantId = TenantId, Action = "tenant.subscription.plan-change-requested",
+            TargetType = "TenantSubscription", TargetId = sub.Id.ToString(),
+            CorrelationId = HttpContext.TraceIdentifier,
+            DetailsJson = JsonSerializer.Serialize(new { lifecycleJobId = job.Id, previousPlanId = sub.PlanId,
+                requestedPlanId = targetPlan.Id, effectiveAt })
+        });
+        await _db.SaveChangesAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        return Accepted(new { requestId = job.Id, status = job.Status, plan = new { targetPlan.Id, targetPlan.Code, targetPlan.Name }, effectiveAt });
     }
 
     [HttpGet("companies")]
