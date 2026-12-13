@@ -620,43 +620,81 @@ public sealed class PlatformAdministrationController : ControllerBase
             var status = root.TryGetProperty("status", out var s) ? s.GetString() : null;
             if (status is not ("Running" or "Succeeded" or "Failed")) return BadRequest(new { error = "Callback status must be Running, Succeeded or Failed." });
             using var scope = _db.SystemAccessScope("operations worker: authenticated lifecycle callback");
+            await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
             var job = await _db.TenantLifecycleJobs.SingleOrDefaultAsync(x => x.Id == jobId, ct);
             if (job is null) return NotFound();
-            if (job.Status is "Succeeded" or "Failed" or "Cancelled") return Conflict(new { error = "Lifecycle job is already terminal." });
-            TenantSubscription? renewedSubscription = null;
-            DateTime? renewalPeriodEnd = null;
+            if (job.Status is "Succeeded" or "Failed" or "Cancelled")
+                return job.Status == status
+                    ? Ok(new { job.Id, job.Status, job.CompletedAt, duplicate = true })
+                    : Conflict(new { error = "Lifecycle job is already terminal." });
+
+            TenantSubscription? affectedSubscription = null;
             if (job.JobType == "Renewal" && status == "Succeeded")
             {
+                if (root.TryGetProperty("planId", out _))
+                    return BadRequest(new { error = "A renewal worker cannot change the subscription plan. Use the separately approved plan-change workflow." });
                 if (!root.TryGetProperty("periodEndsAt", out var periodValue) ||
                     !DateTimeOffset.TryParse(periodValue.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedPeriod) ||
                     parsedPeriod <= DateTimeOffset.UtcNow)
                     return BadRequest(new { error = "A successful renewal callback must include a future periodEndsAt timestamp." });
-                renewedSubscription = await _db.TenantSubscriptions.Where(x => x.TenantId == job.TenantId)
+                affectedSubscription = await _db.TenantSubscriptions.Where(x => x.TenantId == job.TenantId)
                     .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
-                if (renewedSubscription is null) return Conflict(new { error = "Tenant subscription record is missing." });
-                renewalPeriodEnd = parsedPeriod.UtcDateTime;
-                if (root.TryGetProperty("planId", out var planValue) && Guid.TryParse(planValue.GetString(), out var planId))
-                {
-                    if (!await _db.SubscriptionPlans.AnyAsync(x => x.Id == planId && x.IsActive, ct))
-                        return BadRequest(new { error = "Renewal callback referenced an inactive plan." });
-                    renewedSubscription.PlanId = planId;
-                }
+                if (affectedSubscription is null || affectedSubscription.Status == "Cancelled")
+                    return Conflict(new { error = "The tenant subscription is missing or cancelled; renewal cannot be applied." });
+                if (affectedSubscription.CurrentPeriodEndsAt.HasValue &&
+                    parsedPeriod.UtcDateTime <= affectedSubscription.CurrentPeriodEndsAt.Value)
+                    return BadRequest(new { error = "The renewed period must extend beyond the current subscription period." });
+                affectedSubscription.Status = "Active";
+                affectedSubscription.TrialEndsAt = null;
+                affectedSubscription.CurrentPeriodEndsAt = parsedPeriod.UtcDateTime;
+                affectedSubscription.SuspendedAt = null;
+                affectedSubscription.CancelledAt = null;
                 if (root.TryGetProperty("externalBillingReference", out var billingRef))
-                    renewedSubscription.ExternalBillingReference = billingRef.GetString();
+                    affectedSubscription.ExternalBillingReference = billingRef.GetString();
             }
+            else if (job.JobType == "PlanChange" && status == "Succeeded")
+            {
+                JsonDocument metadata;
+                try { metadata = JsonDocument.Parse(job.ResultSummary ?? "{}"); }
+                catch { return Conflict(new { error = "The stored plan-change request metadata is invalid." }); }
+                using (metadata)
+                {
+                    var details = metadata.RootElement;
+                    if (!details.TryGetProperty("planId", out var planValue) ||
+                        !Guid.TryParse(planValue.GetString(), out var requestedPlanId) ||
+                        !details.TryGetProperty("previousPlanId", out var previousPlanValue) ||
+                        !Guid.TryParse(previousPlanValue.GetString(), out var previousPlanId) ||
+                        !details.TryGetProperty("effectiveAt", out var effectiveValue) ||
+                        !DateTimeOffset.TryParse(effectiveValue.GetString(), CultureInfo.InvariantCulture,
+                            DateTimeStyles.AssumeUniversal, out var effectiveAt))
+                        return Conflict(new { error = "The stored plan-change request is incomplete." });
+                    if (effectiveAt > DateTimeOffset.UtcNow)
+                        return Conflict(new { error = "The requested effective date has not yet arrived." });
+                    var targetPlan = await _db.SubscriptionPlans.SingleOrDefaultAsync(x => x.Id == requestedPlanId && x.IsActive, ct);
+                    if (targetPlan is null)
+                        return Conflict(new { error = "The requested plan is no longer active; the plan change cannot be applied." });
+                    affectedSubscription = await _db.TenantSubscriptions.Where(x => x.TenantId == job.TenantId)
+                        .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+                    if (affectedSubscription is null || affectedSubscription.Status == "Cancelled" ||
+                        affectedSubscription.PlanId != previousPlanId)
+                        return Conflict(new { error = "The subscription changed or was cancelled after the plan-change request." });
+                    if (affectedSubscription.CurrentPeriodEndsAt.HasValue &&
+                        effectiveAt.UtcDateTime < affectedSubscription.CurrentPeriodEndsAt.Value)
+                        return Conflict(new { error = "The current subscription period has not ended; the plan change is not yet effective." });
+                    affectedSubscription.PlanId = targetPlan.Id;
+                }
+            }
+
             job.Status = status;
             if (status == "Running") job.StartedAt ??= DateTime.UtcNow;
             if (status is "Succeeded" or "Failed") job.CompletedAt = DateTime.UtcNow;
             if (root.TryGetProperty("externalJobReference", out var reference)) job.ExternalJobReference = reference.GetString();
-            if (root.TryGetProperty("resultSummary", out var summary)) job.ResultSummary = summary.GetString();
-            if (renewedSubscription is not null && renewalPeriodEnd.HasValue)
-            {
-                renewedSubscription.Status = "Active"; renewedSubscription.TrialEndsAt = null;
-                renewedSubscription.CurrentPeriodEndsAt = renewalPeriodEnd.Value;
-                renewedSubscription.SuspendedAt = null; renewedSubscription.CancelledAt = null;
-            }
+            if (root.TryGetProperty("resultSummary", out var summary) && job.JobType != "PlanChange")
+                job.ResultSummary = summary.GetString();
             await _db.SaveChangesAsync(ct);
-            await AuditAsync("tenant.lifecycle-job.worker-callback", "TenantLifecycleJob", job.Id.ToString(), new { status }, ct);
+            await AuditAsync("tenant.lifecycle-job.worker-callback", "TenantLifecycleJob", job.Id.ToString(),
+                new { status, affectedSubscriptionId = affectedSubscription?.Id }, ct, job.TenantId);
+            if (transaction is not null) await transaction.CommitAsync(ct);
             return Ok(new { job.Id, job.Status, job.CompletedAt });
         }
     }
