@@ -125,6 +125,11 @@ public sealed class OrganisationManagementController : ApiControllerBase
             !await _db.Companies.IgnoreQueryFilters().AnyAsync(x => x.Id == request.ParentCompanyId && x.TenantId == TenantId && x.IsActive, ct))
             return BadRequest(new { error = "The parent company must be an active legal entity in this tenant." });
 
+        var tenantProfileId = await _db.TenantOnboardings.AsNoTracking()
+            .Where(x => x.TenantId == TenantId).Select(x => x.DeploymentProfileId).SingleOrDefaultAsync(ct);
+        var tenantProfile = tenantProfileId.HasValue
+            ? await _db.DeploymentProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tenantProfileId.Value && x.IsActive, ct)
+            : null;
         var sourceRoles = await _db.Roles.IgnoreQueryFilters().Where(x => x.CompanyId == CompanyId).AsNoTracking().ToListAsync(ct);
         if (sourceRoles.Count == 0) sourceRoles.Add(new Role { CompanyId = CompanyId, Name = "Administrator", IsSystemRole = true, PermissionsJson = System.Text.Json.JsonSerializer.Serialize(new[] { "*" }) });
         var company = new Company
@@ -133,8 +138,10 @@ public sealed class OrganisationManagementController : ApiControllerBase
             BaseCurrency = (request.Currency ?? "USD").ToUpperInvariant(),
             FunctionalCurrency = (request.FunctionalCurrency ?? request.Currency ?? "USD").ToUpperInvariant(),
             FiscalYearStartMonth = request.FiscalYearStartMonth, Timezone = request.Timezone ?? "UTC",
-            Sector = request.Sector, ParentCompanyId = request.ParentCompanyId,
-            OwnershipPercentage = request.OwnershipPercentage, IsPublicSectorEntity = request.IsPublicSectorEntity
+            Sector = string.IsNullOrWhiteSpace(request.Sector) ? tenantProfile?.Sector : request.Sector.Trim(),
+            ParentCompanyId = request.ParentCompanyId,
+            OwnershipPercentage = request.OwnershipPercentage,
+            IsPublicSectorEntity = request.IsPublicSectorEntity ?? (tenantProfile?.Sector is "PUBLIC_SECTOR" or "STATE_OWNED")
         };
         _db.Companies.Add(company);
         await _db.SaveChangesAsync(ct);
@@ -882,15 +889,8 @@ public sealed class OrganisationManagementController : ApiControllerBase
         row.CompletedStepsJson = JsonSerializer.Serialize(request.CompletedSteps.Distinct());
         var previousProfileId = row.DeploymentProfileId;
         row.DeploymentProfileId = request.DeploymentProfileId;
-        if (selectedProfile is not null)
-        {
-            var tenantCompanies = await _db.Companies.IgnoreQueryFilters().Where(x => x.TenantId == TenantId && x.IsActive).ToListAsync(ct);
-            foreach (var company in tenantCompanies)
-            {
-                company.Sector = selectedProfile.Sector;
-                company.IsPublicSectorEntity = selectedProfile.Sector is "PUBLIC_SECTOR" or "STATE_OWNED";
-            }
-        }
+        // A deployment profile is a tenant default, not a legal-entity amendment.
+        // Existing companies retain their independently configured sector and status.
         row.Status = request.Completed ? "Completed" : "InProgress";
         row.CompletedAt = request.Completed ? DateTime.UtcNow : null;
         if (selectedProfile is not null && previousProfileId != selectedProfile.Id)
@@ -922,7 +922,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
 
 public sealed record CreateLegalCompanyRequest(string Name, string? RegistrationNo, string? Currency = "USD",
     string? FunctionalCurrency = null, int FiscalYearStartMonth = 1, string? Timezone = "UTC",
-    string? Sector = null, Guid? ParentCompanyId = null, decimal? OwnershipPercentage = null, bool IsPublicSectorEntity = false);
+    string? Sector = null, Guid? ParentCompanyId = null, decimal? OwnershipPercentage = null, bool? IsPublicSectorEntity = null);
 public sealed record CreateBranchRequest(string Code, string Name, Guid? ParentBranchId = null);
 public sealed record AssignBranchRequest(Guid? BranchId);
 public sealed record CreateDepartmentRequest(string Name, Guid? BranchId = null, Guid? CostCentreId = null, Guid? ManagerId = null);
