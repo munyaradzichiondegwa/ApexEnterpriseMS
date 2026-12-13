@@ -52,6 +52,11 @@ public sealed class TenantSubscription : BaseEntity
     public string? ExternalBillingReference { get; set; }
     public int SeatOverride { get; set; }
     public int CompanyOverride { get; set; }
+    // A plan revision is staged and becomes effective only at the recorded UTC instant.
+    public Guid? PendingPlanId { get; set; }
+    public DateTime? PendingPlanEffectiveAt { get; set; }
+    public int? PendingSeatOverride { get; set; }
+    public int? PendingCompanyOverride { get; set; }
 }
 
 /// <summary>Country defaults are reference data, not an assertion that a tax rule is legally current.</summary>
@@ -155,6 +160,7 @@ public sealed class TenantLifecycleJob : BaseEntity
     public string JobType { get; set; } = "";
     public string Status { get; set; } = "Queued";
     public int DispatchAttempts { get; set; }
+    public string? IdempotencyKey { get; set; }
     public string RequestedBy { get; set; } = "";
     public string? ExternalJobReference { get; set; }
     public DateTime? StartedAt { get; set; }
