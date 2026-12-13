@@ -184,8 +184,30 @@ bash "$ROOT/scripts/reconcile-production-migration-history.sh"
 
 history_after_success="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
 [[ "$history_after_success" == "19" ]] || {
-  echo "FAIL: expected 19 history rows after successful reconciliation, found $history_after_success" >&2
+  echo "FAIL: expected 19 history rows after successful legacy reconciliation, found $history_after_success" >&2
   exit 1
 }
 
-echo "PASS: missing schema effects, populated payroll history and cross-company references fail closed without changing migration history; valid schema is reconciled only on the isolated restore."
+# A restored production database may already contain the complete 65-row EF
+# migration history. Verify that path is accepted without inserting or rewriting
+# any history rows, while still checking the reviewed schema effects above.
+while IFS= read -r migration_id; do
+  [[ "$migration_id" =~ ^[0-9]{14}_[A-Za-z0-9_]+$ ]] || {
+    echo "FAIL: invalid migration ID in reviewed inventory" >&2; exit 1;
+  }
+  psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" \
+    --command "INSERT INTO public.\"__EFMigrationsHistory\" (\"MigrationId\",\"ProductVersion\") VALUES ('$migration_id','8.0.10') ON CONFLICT (\"MigrationId\") DO NOTHING" >/dev/null
+done < <(jq -r '.migrations[].migrationId' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")
+
+history_before_complete_validation="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+expected_complete_count="$(jq -r '.migrationIdCount' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
+[[ "$history_before_complete_validation" == "$expected_complete_count" ]] || {
+  echo "FAIL: complete migration fixture does not match inventory count" >&2; exit 1;
+}
+bash "$ROOT/scripts/reconcile-production-migration-history.sh"
+history_after_complete_validation="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+[[ "$history_after_complete_validation" == "$history_before_complete_validation" ]] || {
+  echo "FAIL: complete migration-history validation changed the existing rows" >&2; exit 1;
+}
+
+echo "PASS: legacy reconciliation, complete 65-row history validation, missing schema effects, populated payroll history and cross-company references are all fail-closed and isolated."
