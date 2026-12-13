@@ -46,10 +46,10 @@ if [ "$history_count" = "10" ]; then
   bash "$ROOT/scripts/reconcile-managed-neon-production-migration-history.sh"
   export PRODUCTION_MIGRATION_DRY_RUN=false
   bash "$ROOT/scripts/reconcile-managed-neon-production-migration-history.sh"
-elif [[ "$history_count" =~ ^(19|[2-5][0-9]|6[0-4])$ ]]; then
+elif [[ "$history_count" =~ ^(19|[2-5][0-9]|6[0-5])$ ]]; then
   echo "[managed-neon-release] Existing history is beyond the guarded baseline; checking all recorded IDs before resuming EF migrations."
 else
-  fail "unexpected migration-history row count $history_count; expected 10 for baseline or 19-64 for an interrupted/reconciled release"
+  fail "unexpected migration-history row count $history_count; expected 10 for baseline or 19-65 for an interrupted/reconciled release"
 fi
 
 expected_ids="$ROOT/.apexerp-expected-migrations.txt"
@@ -74,7 +74,7 @@ dotnet ef database update \
 
 scalar 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"' > "$actual_ids"
 if ! diff -u <(sort "$expected_ids") <(sort "$actual_ids"); then
-  fail "production migration history does not exactly match the repository's 64-ID migration inventory after EF migration"
+  fail "production migration history does not exactly match the repository's 65-ID migration inventory after EF migration"
 fi
 
 echo "[managed-neon-release] Applying append-only and tenant/company RLS hardening."
@@ -129,7 +129,7 @@ verify_json="$(psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=
 jq -e '
   .database == "neondb" and .role == "neondb_owner" and
   .projectId == "crimson-lab-38309546" and .branchId == "br-broad-butterfly-adcwvczy" and
-  .migrationCount == 64 and .companyCount == 4 and .distinctTenantCount == 4 and
+  .migrationCount == 65 and .companyCount == 4 and .distinctTenantCount == 4 and
   .missingTenantCount == 0 and .crossTenantParentCount == 0 and
   .postgisInstalled == true and .publicTableCount > 0 and
   .rlsEnabledCount == .publicTableCount and .rlsForcedCount == .publicTableCount and
@@ -145,4 +145,4 @@ jq -e '
   .apexAppRole.spatialWrite == false
 ' <<<"$verify_json" >/dev/null || fail "post-migration production verification failed; do not deploy the application"
 
-echo "[managed-neon-release] PASS: all 64 migrations are present; PostGIS and RLS hardening are active; four authoritative tenant assignments are intact; apex_app remains non-owner/non-BYPASSRLS and cannot access migration history or the signing key; existing password was not changed."
+echo "[managed-neon-release] PASS: all 65 migrations are present; PostGIS and RLS hardening are active; four authoritative tenant assignments are intact; apex_app remains non-owner/non-BYPASSRLS and cannot access migration history or the signing key; existing password was not changed."
