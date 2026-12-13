@@ -51,6 +51,12 @@ public sealed class OrganisationManagementController : ApiControllerBase
             plan.Code, plan.Name, plan.MaxSeats, plan.MaxCompanies, plan.ModuleCodesJson, plan.MonthlyPrice, plan.Currency },
             trialEndsAt = sub.TrialEndsAt, currentPeriodEndsAt = sub.CurrentPeriodEndsAt,
             suspendedAt = sub.SuspendedAt, cancelledAt = sub.CancelledAt,
+            pendingPlan = sub.PendingPlanId.HasValue ? _db.SubscriptionPlans.AsNoTracking()
+                .Where(x => x.Id == sub.PendingPlanId.Value)
+                .Select(x => new { x.Id, x.Code, x.Name }).SingleOrDefault() : null,
+            pendingPlanEffectiveAt = sub.PendingPlanEffectiveAt,
+            pendingSeatOverride = sub.PendingSeatOverride,
+            pendingCompanyOverride = sub.PendingCompanyOverride,
             usage = new { seats, companyCount = companies },
             limits = new { seats = sub.SeatOverride > 0 ? sub.SeatOverride : plan?.MaxSeats,
                 companies = sub.CompanyOverride > 0 ? sub.CompanyOverride : plan?.MaxCompanies } });
