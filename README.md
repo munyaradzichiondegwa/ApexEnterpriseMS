@@ -87,6 +87,19 @@ ApexERP runs real, working business logic across all 16 core ERP modules, not UI
 
 The web application is deployed on Vercel: **[apex-enterprise-ms.vercel.app](https://apex-enterprise-ms.vercel.app)**
 
+### Current production deployment and recovery verification — 13 December 2026
+
+The current mainline release is deployed on the existing Free hosting configuration. Latest main commit: `cb73ba8276dc12d4646d17e3529f011953286859`.
+
+- **Frontend:** Vercel production deployment completed successfully for the current commit; the GitHub Vercel status is `success`. No paid plan or upgrade was used.
+- **API:** Render's post-deployment `/health/ready` check returned HTTP 200. The existing Render Free service was retained.
+- **Database:** the guarded managed-Neon migration workflow completed successfully. Production has 65/65 migration IDs matching the reviewed inventory, EF Core product version 8.0.10 and PostGIS 3.6.4.
+- **Encrypted recovery:** workflow [#49158085700](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49158085700) created the encrypted backup, verified its SHA-256/HMAC integrity, restored it into an isolated PostgreSQL 18.7/PostGIS 3.6.4 target and confirmed exact source/restore schema, migration-history and extension parity. Recovery evidence records 174 restored table/view objects, 65 migration rows, a 59-second backup-age RPO and a 60-second restore-start-to-API-ready RTO. This is a daily logical-backup strategy, not Neon PITR.
+- **Isolated RLS rehearsal:** the production-derived restored copy passed the full migration/RLS rehearsal: 163/163 tenant/company tables with RLS and FORCE RLS, 161 policies, 139 tenant-keyed tables, four complete company-to-tenant assignments, a verified non-owner runtime role, a valid signed tenant context, rejection of a forged bypass and API readiness HTTP 200. The rehearsal modified only the disposable restored copy.
+- **Production RLS:** remains intentionally inactive: 0 RLS-enabled tables, 0 FORCE-RLS tables and 0 policies. No production RLS activation is claimed or inferred from the isolated rehearsal. Keep activation as a separate, explicitly authorised operation after the signing-key and runtime configuration prerequisites are satisfied.
+- **External integrations:** PRAZ/e-GP, statutory identity, qualified signatures, performance-security issuer checks, third-party DMS, notification delivery, payments, authoritative FX and independent retention/erasure acceptance remain separately gated. Their absence does not disable unrelated core ERP workflows.
+
+
 To explore the API, run the stack locally (see [Getting Started](#getting-started)) and open Swagger at `http://localhost:8080/swagger`.
 
 ---
@@ -488,7 +501,7 @@ The production deployment gate is fail-closed. CI self-tests prove that a comple
 
 **External acceptance still outstanding:** PRAZ/e-GP, statutory identity/delegation, qualified signatures and revocation, independent performance-security issuer confirmation, third-party DMS, final notification delivery, payment disbursement, authoritative FX, production object-store immutability/version expiry, off-site WAL/PITR and secure-erasure evidence. These require real provider specifications, trust material, credentials and target-environment tests. Internal adapters, manual workarounds and CI fixtures do not close these gates.
 
-The authoritative detailed status is [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md), with the integration placement and acceptance plan in [docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md). The release decision remains **MERGE NOT APPROVED; PRODUCTION DEPLOYMENT BLOCKED**.
+The authoritative detailed status is [docs/READINESS_TRACKER.md](docs/READINESS_TRACKER.md), with the integration placement and acceptance plan in [docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md](docs/PROCUREMENT_EXTERNAL_INTEGRATION_BLUEPRINT.md). This historical release note is superseded by the current production deployment and recovery verification recorded in the 13 December 2026 section above.
 
 The CI workflow supports push, pull-request and manual `workflow_dispatch` runs. Dependency verification is now deterministic: it tests the committed lockfile rather than regenerating or silently repairing it. The final CI runs above verify the exact committed lockfile and current stacked implementation.
 
