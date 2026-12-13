@@ -697,6 +697,20 @@ public sealed class PlatformAdministrationController : ControllerBase
                     if (affectedSubscription.CurrentPeriodEndsAt.HasValue &&
                         effectiveAt.UtcDateTime < affectedSubscription.CurrentPeriodEndsAt.Value)
                         return Conflict(new { error = "The current subscription period has not ended; the plan change is not yet effective." });
+                    var activeCompanies = await _db.Companies.IgnoreQueryFilters()
+                        .CountAsync(x => x.TenantId == job.TenantId && x.IsActive, ct);
+                    var activeSeats = await _db.CompanyMemberships.IgnoreQueryFilters()
+                        .Join(_db.Companies.IgnoreQueryFilters().Where(x => x.TenantId == job.TenantId && x.IsActive),
+                            membership => membership.CompanyId, company => company.Id,
+                            (membership, company) => new { membership.UserId, membership.IsActive })
+                        .Where(x => x.IsActive).Select(x => x.UserId).Distinct().CountAsync(ct);
+                    var companyLimit = affectedSubscription.CompanyOverride > 0
+                        ? affectedSubscription.CompanyOverride : targetPlan.MaxCompanies;
+                    var seatLimit = affectedSubscription.SeatOverride > 0
+                        ? affectedSubscription.SeatOverride : targetPlan.MaxSeats;
+                    if (activeCompanies > companyLimit || activeSeats > seatLimit)
+                        return Conflict(new { error = "Tenant usage exceeds the requested plan limits at the effective date; reduce usage before retrying.",
+                            activeCompanies, companyLimit, activeSeats, seatLimit });
                     affectedSubscription.PlanId = targetPlan.Id;
                 }
             }
