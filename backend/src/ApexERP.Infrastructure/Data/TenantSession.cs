@@ -108,21 +108,47 @@ namespace ApexERP.Infrastructure.Data
         internal static void Clear(DbConnection connection)
         {
             if (connection.State != ConnectionState.Open) return;
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = ResetSql;
-            cmd.ExecuteNonQuery();
+            try
+            {
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = ResetSql;
+                cmd.ExecuteNonQuery();
+            }
+            finally
+            {
+                using var resetRole = connection.CreateCommand();
+                resetRole.CommandText = "RESET ROLE";
+                resetRole.ExecuteNonQuery();
+            }
         }
 
         internal static async Task ClearAsync(DbConnection connection)
         {
             if (connection.State != ConnectionState.Open) return;
-            await using var cmd = connection.CreateCommand();
-            cmd.CommandText = ResetSql;
-            await cmd.ExecuteNonQueryAsync();
+            try
+            {
+                await using var cmd = connection.CreateCommand();
+                cmd.CommandText = ResetSql;
+                await cmd.ExecuteNonQueryAsync();
+            }
+            finally
+            {
+                await using var resetRole = connection.CreateCommand();
+                resetRole.CommandText = "RESET ROLE";
+                await resetRole.ExecuteNonQuery();
+            }
         }
 
         internal static void Apply(DbConnection connection, ApexErpDbContext db)
         {
+            // The configured connection may authenticate as the Neon owner. That role
+            // has BYPASSRLS, so every application connection must explicitly assume the
+            // pre-provisioned least-privilege role before any tenant query is executed.
+            using (var runtimeRole = connection.CreateCommand())
+            {
+                runtimeRole.CommandText = "SET ROLE apex_app";
+                runtimeRole.ExecuteNonQuery();
+            }
             var values = ValuesFor(db);
             using var cmd = connection.CreateCommand();
             cmd.CommandText = Sql;
@@ -137,6 +163,11 @@ namespace ApexERP.Infrastructure.Data
 
         internal static async Task ApplyAsync(DbConnection connection, ApexErpDbContext db, CancellationToken ct)
         {
+            await using (var runtimeRole = connection.CreateCommand())
+            {
+                runtimeRole.CommandText = "SET ROLE apex_app";
+                await runtimeRole.ExecuteNonQueryAsync(ct);
+            }
             var values = ValuesFor(db);
             await using var cmd = connection.CreateCommand();
             cmd.CommandText = Sql;
