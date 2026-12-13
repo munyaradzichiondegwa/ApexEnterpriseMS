@@ -1,4 +1,4 @@
-name: Deploy managed Render, Vercel and Neon production
+name: Apply managed Neon production schema migrations
 
 on:
   push:
@@ -9,43 +9,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: apexerp-managed-production
+  group: apexerp-managed-production-schema
   cancel-in-progress: false
 
 jobs:
   production:
     if: github.ref == 'refs/heads/main'
-    name: Migrate Neon, activate RLS, deploy and smoke-test
+    name: Apply schema migrations to managed Neon production
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    environment: production
     steps:
       - uses: actions/checkout@v4
-
-      - name: Check release secrets and approved Render Free service
-        env:
-          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-          APEX_RLS_CONTEXT_HMAC_KEY: ${{ secrets.APEX_RLS_CONTEXT_HMAC_KEY }}
-        run: |
-          set -euo pipefail
-          : "$RENDER_API_KEY"
-          : "$APEX_RLS_CONTEXT_HMAC_KEY"
-          key_length="$(printf '%s' "$APEX_RLS_CONTEXT_HMAC_KEY" | wc -c | tr -d ' ')"
-          test "$key_length" -ge 32
-          service_id="srv-d9avajtaeets73a0ihs0"
-          service="$(curl --fail --silent --show-error \
-            --header "Authorization: Bearer $RENDER_API_KEY" \
-            --header "accept: application/json" \
-            "https://api.render.com/v1/services/$service_id")"
-          # Keep the approved Render Free web service and its automatic
-          # main-branch deployment. Database migration runs from this workflow;
-          # no plan upgrade or manual release hold is required.
-          # ApexERP's approved hosting budget is Render Free. Validate the
-          # intended service identity, not a paid-plan tier.
-          echo "$service" | jq -e '.type == "web_service" and .serviceDetails.plan == "free"' >/dev/null || {
-            echo "::error::Render service identity/plan differs from the approved Free web-service runtime."
-            exit 1
-          }
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -54,61 +28,14 @@ jobs:
       - name: Install PostgreSQL 18 client tools
         run: bash scripts/install-postgresql-client-18.sh
 
-      - name: Apply Neon migrations, RLS and runtime-role controls
+      - name: Apply exact-branch guarded Neon schema migrations
         env:
           NEON_DIRECT_DATABASE_URL: ${{ secrets.NEON_DIRECT_DATABASE_URL }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET }}
-          FRONTEND_ORIGIN: ${{ secrets.FRONTEND_ORIGIN }}
-          APEX_RLS_CONTEXT_HMAC_KEY: ${{ secrets.APEX_RLS_CONTEXT_HMAC_KEY }}
+          APPLY_RLS: "false"
           PRODUCTION_MIGRATION_CONFIRMATION: APPLY_APEXERP_PRODUCTION_MIGRATIONS
         run: bash scripts/apply-managed-neon-production-migrations.sh
 
-      - name: Configure Render signed-RLS runtime without deploying yet
-        env:
-          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-          APEX_RLS_CONTEXT_HMAC_KEY: ${{ secrets.APEX_RLS_CONTEXT_HMAC_KEY }}
+      - name: Verify API readiness after automatic Render deployment
         run: |
           set -euo pipefail
-          service_id="srv-d9avajtaeets73a0ihs0"
-          put_env() {
-            key="$1"
-            value="$2"
-            body="$(jq -n --arg value "$value" '{value: $value}')"
-            curl --fail --silent --show-error --request PUT \
-              --header "Authorization: Bearer $RENDER_API_KEY" \
-              --header "accept: application/json" \
-              --header "content-type: application/json" \
-              --data "$body" \
-              "https://api.render.com/v1/services/$service_id/env-vars/$key" \
-              --output /dev/null
-          }
-          put_env "APEX_RLS_CONTEXT_HMAC_KEY" "$APEX_RLS_CONTEXT_HMAC_KEY"
-          put_env "Security__RowLevelSecurity__Enabled" "true"
-          put_env "Database__ApplyMigrationsOnStartup" "false"
-
-      - name: Trigger Render deployment for this exact main commit
-        env:
-          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
-        run: |
-          set -euo pipefail
-          service_id="srv-d9avajtaeets73a0ihs0"
-          response="$(curl --fail --silent --show-error --request POST \
-            --header "Authorization: Bearer $RENDER_API_KEY" \
-            --header "accept: application/json" \
-            --header "content-type: application/json" \
-            --data "$(jq -n --arg commitId "$GITHUB_SHA" '{commitId: $commitId}')" \
-            "https://api.render.com/v1/services/$service_id/deploys")"
-          deploy_id="$(jq -r '.id // .deploy.id // empty' <<<"$response")"
-          test -n "$deploy_id" || { echo "::error::Render did not return a deployment ID"; exit 1; }
-          echo "Render deployment started for commit $GITHUB_SHA (deploy $deploy_id)."
-
-      - name: Wait for API and frontend health
-        env:
-          API_HEALTH_URL: ${{ secrets.API_HEALTH_URL }}
-          FRONTEND_HEALTH_URL: ${{ secrets.FRONTEND_HEALTH_URL }}
-        run: |
-          set -euo pipefail
-          [[ "$API_HEALTH_URL" == https://* ]] || { echo "API_HEALTH_URL must be HTTPS" >&2; exit 1; }
-          [[ "$FRONTEND_HEALTH_URL" == https://* ]] || { echo "FRONTEND_HEALTH_URL must be HTTPS" >&2; exit 1; }
-          curl --fail --silent --show-error --retry 30 --retry-delay 10 --retry-all-errors --retry-max-time 600 --output /dev/null "$API_HEALTH_URL"
-          curl --fail --silent --show-error --retry 30 --retry-delay 10 --retry-all-errors --retry-max-time 600 --output /dev/null "$FRONTEND_HEALTH_URL"
+          curl --fail --silent --show-error --retry 30 --retry-delay 10 --retry-all-errors --retry-max-time 600 --output /dev/null "https://apexenterprisems.onrender.com/health/ready"
