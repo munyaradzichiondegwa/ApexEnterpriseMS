@@ -973,17 +973,27 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var previousAppliedVersion = row.AppliedDeploymentProfileVersion;
         var previousConfigurationHash = row.AppliedDeploymentProfileConfigurationSha256;
         var selectedConfigurationHash = selectedProfile is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(selectedProfile.ConfigurationJson)));
+        var profileApplicationChanged = selectedProfile is not null && (previousProfileId != selectedProfile.Id ||
+            previousAppliedVersion != selectedProfile.Version ||
+            !string.Equals(previousConfigurationHash, selectedConfigurationHash, StringComparison.Ordinal));
         row.DeploymentProfileId = request.DeploymentProfileId;
-        row.AppliedDeploymentProfileVersion = selectedProfile?.Version;
-        row.AppliedDeploymentProfileConfigurationSha256 = selectedConfigurationHash;
-        row.AppliedDeploymentProfileAt = selectedProfile is null ? null : DateTime.UtcNow;
+        if (selectedProfile is null)
+        {
+            row.AppliedDeploymentProfileVersion = null;
+            row.AppliedDeploymentProfileConfigurationSha256 = null;
+            row.AppliedDeploymentProfileAt = null;
+        }
+        else if (profileApplicationChanged)
+        {
+            row.AppliedDeploymentProfileVersion = selectedProfile.Version;
+            row.AppliedDeploymentProfileConfigurationSha256 = selectedConfigurationHash;
+            row.AppliedDeploymentProfileAt = DateTime.UtcNow;
+        }
         // A deployment profile is a tenant default, not a legal-entity amendment.
         // Existing companies retain their independently configured sector and status.
         row.Status = request.Completed ? "Completed" : "InProgress";
         row.CompletedAt = request.Completed ? DateTime.UtcNow : null;
-        if (selectedProfile is not null && (previousProfileId != selectedProfile.Id ||
-            previousAppliedVersion != selectedProfile.Version ||
-            !string.Equals(previousConfigurationHash, selectedConfigurationHash, StringComparison.Ordinal)))
+        if (profileApplicationChanged)
         {
             _db.PlatformAuditEvents.Add(new PlatformAuditEvent
             {
@@ -1003,6 +1013,24 @@ public sealed class OrganisationManagementController : ApiControllerBase
                     applicationScope = "TenantDefault",
                     statutoryConfigurationApplied = false,
                     subscriptionEntitlementsOverridden = false
+                })
+            });
+        }
+        else if (selectedProfile is null && previousProfileId.HasValue)
+        {
+            _db.PlatformAuditEvents.Add(new PlatformAuditEvent
+            {
+                ActorUserId = UserId,
+                TenantId = TenantId,
+                Action = "Tenant.DeploymentProfileCleared",
+                TargetType = "DeploymentProfile",
+                TargetId = previousProfileId.Value.ToString(),
+                Outcome = "Succeeded",
+                DetailsJson = JsonSerializer.Serialize(new
+                {
+                    previousAppliedVersion,
+                    previousConfigurationHash,
+                    applicationScope = "TenantDefault"
                 })
             });
         }
