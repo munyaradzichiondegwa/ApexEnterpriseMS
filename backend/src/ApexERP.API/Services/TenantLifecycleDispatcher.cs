@@ -16,6 +16,8 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
 {
     private const int DispatchLeaseMinutes = 10;
     public const int MaxDispatchAttempts = 8;
+    public const int MaxWorkerResponseBodyBytes = 16 * 1024;
+    private const int MaxExternalJobReferenceLength = 200;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IHttpClientFactory _clients;
     private readonly IConfiguration _configuration;
@@ -97,8 +99,10 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
         request.Headers.Add("X-Apex-Signature", signature);
         try
         {
-            var response = await _clients.CreateClient(nameof(TenantLifecycleDispatcher)).SendAsync(request, ct);
-            var body = await response.Content.ReadAsStringAsync(ct);
+            using var response = await _clients.CreateClient(nameof(TenantLifecycleDispatcher))
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            var body = await ReadBoundedResponseBodyAsync(
+                response.Content, MaxWorkerResponseBodyBytes, ct);
             using var inner = _scopeFactory.CreateScope();
             var updateDb = inner.ServiceProvider.GetRequiredService<ApexErpDbContext>();
             using var system = updateDb.SystemAccessScope("operations worker: record lifecycle dispatch result");
@@ -107,8 +111,18 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
             if (response.IsSuccessStatusCode)
             {
                 current.Status = "Dispatched";
-                current.ExternalJobReference = response.Headers.TryGetValues("X-Apex-Job-Reference", out var refs) ? refs.FirstOrDefault() : null;
-                current.ResultSummary = string.IsNullOrWhiteSpace(body) ? "Accepted by configured operations worker." : body[..Math.Min(body.Length, 2000)];
+                var workerReference = response.Headers.TryGetValues("X-Apex-Job-Reference", out var refs)
+                    ? refs.FirstOrDefault()
+                    : null;
+                current.ExternalJobReference = workerReference is { Length: <= MaxExternalJobReferenceLength }
+                    ? workerReference
+                    : null;
+                var summary = string.IsNullOrWhiteSpace(body)
+                    ? "Accepted by configured operations worker."
+                    : body[..Math.Min(body.Length, 2000)];
+                if (workerReference?.Length > MaxExternalJobReferenceLength)
+                    summary += " An oversized worker job reference was omitted.";
+                current.ResultSummary = summary[..Math.Min(summary.Length, 2000)];
             }
             else
             {
@@ -147,6 +161,31 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
             }
             _logger.LogError(ex, "Unable to dispatch tenant lifecycle job {JobId}.", job.Id);
         }
+    }
+
+    /// <summary>
+    /// Reads at most maxBytes plus one byte so a remote worker cannot force the API
+    /// to buffer an unbounded response body. The marker is retained in the audit summary.
+    /// </summary>
+    public static async Task<string> ReadBoundedResponseBodyAsync(
+        Stream stream, int maxBytes, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        if (maxBytes < 1 || maxBytes > 1024 * 1024)
+            throw new ArgumentOutOfRangeException(nameof(maxBytes));
+
+        var buffer = new byte[maxBytes + 1];
+        var total = 0;
+        while (total < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), ct);
+            if (read == 0) break;
+            total += read;
+        }
+
+        var truncated = total > maxBytes;
+        var body = Encoding.UTF8.GetString(buffer, 0, Math.Min(total, maxBytes));
+        return truncated ? body + $"\\n[worker response truncated at {maxBytes} bytes]" : body;
     }
 
     public static bool IsTransientFailure(HttpStatusCode statusCode) =>
