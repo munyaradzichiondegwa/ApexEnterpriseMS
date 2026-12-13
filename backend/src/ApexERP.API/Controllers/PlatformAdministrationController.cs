@@ -169,6 +169,8 @@ public sealed class PlatformAdministrationController : ControllerBase
         if (sub.Status == request.Status && !request.PeriodEndsAt.HasValue &&
             !request.SeatOverride.HasValue && !request.CompanyOverride.HasValue)
             return Ok(new { sub.Id, sub.Status, sub.SuspendedAt, sub.CancelledAt, unchanged = true });
+        if (sub.Status == "Cancelled")
+            return Conflict(new { error = "A cancelled subscription is terminal. Provision a new subscription to restore service." });
         if (sub.Status != request.Status && !CanTransitionSubscriptionStatus(sub.Status, request.Status))
             return Conflict(new { error = $"Transition from {sub.Status} to {request.Status} is not permitted." });
         if (request.PeriodEndsAt.HasValue && request.PeriodEndsAt.Value <= DateTime.UtcNow)
@@ -188,11 +190,16 @@ public sealed class PlatformAdministrationController : ControllerBase
         var previousStatus = sub.Status;
         var previousPeriodEnd = sub.CurrentPeriodEndsAt;
         sub.Status = request.Status;
-        if (request.Status == "Suspended") sub.SuspendedAt = DateTime.UtcNow;
-        else if (previousStatus == "Suspended") sub.SuspendedAt = null;
+        if (request.Status == "Suspended" && previousStatus != "Suspended") sub.SuspendedAt = DateTime.UtcNow;
+        else if (previousStatus == "Suspended" && request.Status != "Suspended") sub.SuspendedAt = null;
         if (request.Status == "Cancelled") sub.CancelledAt = DateTime.UtcNow;
         if (request.Status == "Active") sub.TrialEndsAt = null;
-        if (request.PeriodEndsAt.HasValue) sub.CurrentPeriodEndsAt = request.PeriodEndsAt.Value;
+        if (request.Status == "Trial")
+        {
+            sub.TrialEndsAt = request.PeriodEndsAt ?? sub.TrialEndsAt;
+            sub.CurrentPeriodEndsAt = sub.TrialEndsAt;
+        }
+        else if (request.PeriodEndsAt.HasValue) sub.CurrentPeriodEndsAt = request.PeriodEndsAt.Value;
         if (request.SeatOverride.HasValue) sub.SeatOverride = request.SeatOverride.Value;
         if (request.CompanyOverride.HasValue) sub.CompanyOverride = request.CompanyOverride.Value;
         await _db.SaveChangesAsync(ct);
