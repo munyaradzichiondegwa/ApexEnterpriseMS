@@ -238,10 +238,17 @@ public sealed class OrganisationHierarchyIntegrationTests
                 TenantId = seeded.TenantId, PlanId = plan.Id, Status = "Active",
                 StartsAt = DateTime.UtcNow, CurrentPeriodEndsAt = DateTime.UtcNow.AddDays(30)
             });
-            seed.Roles.Add(new Role
+            var adminRole = new Role
             {
                 CompanyId = seeded.Company.Id, Name = "Administrator", IsSystemRole = true,
                 PermissionsJson = "[\"*\"]"
+            };
+            seed.Roles.Add(adminRole);
+            seed.Users.Add(new User
+            {
+                Id = userId, CompanyId = seeded.Company.Id, RoleId = adminRole.Id,
+                Email = "deployment-profile-admin@example.test", PasswordHash = "test-only",
+                FirstName = "Profile", LastName = "Administrator", IsActive = true
             });
             var existingCompany = await seed.Companies.IgnoreQueryFilters()
                 .SingleAsync(x => x.Id == seeded.Company.Id);
