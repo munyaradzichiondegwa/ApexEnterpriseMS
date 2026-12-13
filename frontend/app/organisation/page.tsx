@@ -13,10 +13,10 @@ type Segment = { id: string; code: string; name: string; isActive: boolean };
 type Employee = { id: string; employeeNo: string; firstName: string; lastName: string; isActive: boolean };
 type Member = { id: string; userId: string; email: string; firstName: string; lastName: string; membershipRole: string; isActive: boolean };
 type Role = { id: string; name: string; isSystemRole: boolean };
-type Profile = { id: string; code: string; name: string; sector: string; configurationJson: string };
+type Profile = { id: string; code: string; name: string; sector: string; version: number; configurationSchemaVersion: number; configurationJson: string };
 type Country = { countryCode: string; countryName: string; defaultCurrency: string; defaultTimeZone: string; defaultReportingFramework: string };
 type Subscription = { status: string; plan?: { code: string; name: string; maxSeats: number; maxCompanies: number; moduleCodesJson: string; monthlyPrice?: number; currency: string }; trialEndsAt?: string; currentPeriodEndsAt?: string; pendingPlan?: { id: string; code: string; name: string } | null; pendingPlanEffectiveAt?: string | null; pendingSeatOverride?: number | null; pendingCompanyOverride?: number | null; usage: { seats: number; companyCount: number }; limits: { seats: number; companies: number } };
-type Onboarding = { status: string; completedStepsJson: string; deploymentProfileId?: string | null; completedAt?: string | null };
+type Onboarding = { status: string; completedStepsJson: string; deploymentProfileId?: string | null; appliedDeploymentProfileVersion?: number | null; appliedDeploymentProfileConfigurationSha256?: string | null; appliedDeploymentProfileAt?: string | null; completedAt?: string | null };
 
 const STEPS = [
   ["organisation", "Organisation profile"],
@@ -486,7 +486,7 @@ export default function OrganisationPage() {
           <label className="text-sm block mb-4">Deployment profile
             <select className="input mt-1" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
               <option value="">Select profile</option>
-              {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+              {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · v{profile.version}</option>)}
             </select>
           </label>
           <div className="mb-5 flex flex-wrap items-center gap-3">
@@ -498,7 +498,8 @@ export default function OrganisationPage() {
           {profilePreview && profilePreview.id === profileId && (
             <div className="mb-5 rounded-lg border p-4">
               <h3 className="font-semibold">Tenant configuration preview</h3>
-              <p className="mt-1 text-sm text-slate-600">{profilePreview.application.scope}</p>
+              <p className="mt-1 text-xs text-slate-500">Configuration fingerprint: {profilePreview.configurationSha256}</p>
+              <p className="mt-1 text-sm text-slate-600">{profilePreview.application.scope} · Version {profilePreview.version} · Schema {profilePreview.configurationSchemaVersion}</p>
               <div className="mt-3 grid gap-2 sm:grid-cols-3 text-xs">
                 <p>Statutory packs applied: <strong>{profilePreview.application.statutoryConfigurationApplied ? "Yes" : "No"}</strong></p>
                 <p>Subscription limits overridden: <strong>{profilePreview.application.subscriptionEntitlementsOverridden ? "Yes" : "No"}</strong></p>
