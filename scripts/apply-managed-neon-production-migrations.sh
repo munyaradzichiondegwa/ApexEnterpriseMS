@@ -15,8 +15,8 @@ if [ "$APPLY_RLS" = "true" ]; then
   key_length="$(printf '%s' "$APEX_RLS_CONTEXT_HMAC_KEY" | wc -c | tr -d ' ')"
   [ "$key_length" -ge 32 ] || fail "APEX_RLS_CONTEXT_HMAC_KEY must contain at least 32 characters"
 fi
-# EF design-time host configuration only; these placeholders are never deployed.
-JWT_SECRET="${JWT_SECRET:-apexerp-migration-only-placeholder-signing-key-2026}"
+# EF design-time host configuration only; the generated signing key is ephemeral and never deployed.
+JWT_SECRET="${JWT_SECRET:-$(openssl rand -hex 64)}"
 FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://apexerp.invalid}"
 case "$NEON_DIRECT_DATABASE_URL" in *neon.tech*) ;; *) fail "only the direct Neon endpoint is permitted" ;; esac
 case "$NEON_DIRECT_DATABASE_URL" in *-pooler*) fail "only the direct, unpooled Neon endpoint is permitted" ;; esac
