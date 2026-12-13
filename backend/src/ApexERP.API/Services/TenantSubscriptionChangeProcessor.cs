@@ -24,14 +24,14 @@ public sealed class TenantSubscriptionChangeProcessor : BackgroundService
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { await ApplyDueChangesAsync(stoppingToken); }
+            try { await ProcessDueChangesAsync(stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { _logger.LogError(ex, "Subscription plan-change processing failed."); }
             await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
         }
     }
 
-    internal async Task ApplyDueChangesAsync(CancellationToken ct)
+    public async Task ProcessDueChangesAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApexErpDbContext>();
