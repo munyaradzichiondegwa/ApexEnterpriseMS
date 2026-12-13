@@ -3,6 +3,8 @@
 # This script must never be run against the live Neon branch.
 set -euo pipefail
 
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
 fail() { echo "[migration-reconcile] FAIL: $*" >&2; exit 1; }
 : "${PGHOST:?PGHOST is required}"
 : "${PGUSER:?PGUSER is required}"
