@@ -238,7 +238,8 @@ namespace ApexERP.Tests
             await using var ctx = db.NewContext(null);
             var auth = new AuthService(ctx, Secret, "apex");
             var user = await auth.RegisterCompanyAndAdminAsync(
-                "Multi-company tenant", "multi-company@example.com", "Correct-Horse-9!", "Multi", "Company");
+                "Multi-company tenant", "Multi-company tenant", null, "ZW", "USD", "IFRS", 1, "Africa/Harare",
+                "multi-company@example.com", "Correct-Horse-9!", "Multi", "Company");
             var tenantId = await ctx.Companies.IgnoreQueryFilters()
                 .Where(x => x.Id == user.CompanyId).Select(x => x.TenantId).SingleAsync();
 
