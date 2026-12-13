@@ -109,7 +109,8 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
             {
                 current.Status = "Dispatched";
                 current.ExternalJobReference = response.Headers.TryGetValues("X-Apex-Job-Reference", out var refs) ? refs.FirstOrDefault() : null;
-                current.ResultSummary = string.IsNullOrWhiteSpace(body) ? "Accepted by configured operations worker." : body[..Math.Min(body.Length, 2000)];
+                if (current.JobType != "PlanChange")
+                    current.ResultSummary = string.IsNullOrWhiteSpace(body) ? "Accepted by configured operations worker." : body[..Math.Min(body.Length, 2000)];
             }
             else
             {
@@ -118,10 +119,11 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
                 current.Status = retryAllowed ? "Queued" : "Failed";
                 current.CompletedAt = retryAllowed ? null : DateTime.UtcNow;
                 current.StartedAt = DateTime.UtcNow;
-                current.ResultSummary = $"Worker returned {(int)response.StatusCode}: {body[..Math.Min(body.Length, 1000)]}" +
-                    (retryAllowed
-                        ? $" Retry {current.DispatchAttempts + 1} will be attempted after {DispatchLeaseMinutes} minutes."
-                        : transientFailure ? $" Dispatch attempts exhausted ({MaxDispatchAttempts})." : "");
+                if (current.JobType != "PlanChange")
+                    current.ResultSummary = $"Worker returned {(int)response.StatusCode}: {body[..Math.Min(body.Length, 1000)]}" +
+                        (retryAllowed
+                            ? $" Retry {current.DispatchAttempts + 1} will be attempted after {DispatchLeaseMinutes} minutes."
+                            : transientFailure ? $" Dispatch attempts exhausted ({MaxDispatchAttempts})." : "");
             }
             await updateDb.SaveChangesAsync(ct);
         }
@@ -139,11 +141,12 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
                 current.Status = retryAllowed ? "Queued" : "Failed";
                 current.StartedAt = DateTime.UtcNow;
                 current.CompletedAt = retryAllowed ? null : DateTime.UtcNow;
-                current.ResultSummary = retryAllowed
-                    ? $"Dispatch attempt {current.DispatchAttempts} failed; retry will be attempted after {DispatchLeaseMinutes} minutes: " +
-                        ex.Message[..Math.Min(ex.Message.Length, 850)]
-                    : $"Dispatch attempts exhausted ({MaxDispatchAttempts}). Last error: " +
-                        ex.Message[..Math.Min(ex.Message.Length, 850)];
+                if (current.JobType != "PlanChange")
+                    current.ResultSummary = retryAllowed
+                        ? $"Dispatch attempt {current.DispatchAttempts} failed; retry will be attempted after {DispatchLeaseMinutes} minutes: " +
+                            ex.Message[..Math.Min(ex.Message.Length, 850)]
+                        : $"Dispatch attempts exhausted ({MaxDispatchAttempts}). Last error: " +
+                            ex.Message[..Math.Min(ex.Message.Length, 850)];
                 await updateDb.SaveChangesAsync(ct);
             }
             _logger.LogError(ex, "Unable to dispatch tenant lifecycle job {JobId}.", job.Id);
