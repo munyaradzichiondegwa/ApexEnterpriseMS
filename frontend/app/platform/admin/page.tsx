@@ -243,7 +243,7 @@ export default function PlatformAdminPage() {
                   {["Trial", "Active", "Suspended", "Cancelled"].map((status) => <option key={status}>{status}</option>)}
                 </select>
               </label>
-              <label className="text-sm">Plan (required to reactivate a cancelled subscription)
+              <label className="text-sm">Plan (immediate change; clears any scheduled change)
                 <select className="input mt-1" value={lifecycleForm.planId} onChange={(e) => setLifecycleForm({ ...lifecycleForm, planId: e.target.value })}>
                   <option value="">Keep current plan</option>
                   {plans.filter((plan) => plan.isActive).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} ({plan.code})</option>)}
