@@ -5,7 +5,7 @@ import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
-type Company = { id: string; name: string; functionalCurrency: string; baseCurrency: string; fiscalYearStartMonth: number; sector?: string | null; isActive: boolean; parentCompanyId?: string | null };
+type Company = { id: string; name: string; functionalCurrency: string; baseCurrency: string; fiscalYearStartMonth: number; timezone?: string | null; sector?: string | null; isActive: boolean; parentCompanyId?: string | null };
 type Branch = { id: string; code: string; name: string; parentBranchId?: string | null; isActive: boolean };
 type Department = { id: string; name: string; branchId?: string | null; costCentreId?: string | null; managerId?: string | null; isActive: boolean };
 type CostCentre = { id: string; code: string; name: string; parentId?: string | null; branchId?: string | null; segmentId?: string | null; isActive: boolean };
@@ -63,7 +63,7 @@ export default function OrganisationPage() {
   const [editingDepartmentId, setEditingDepartmentId] = useState("");
   const [editingCostCentreId, setEditingCostCentreId] = useState("");
   const [inviteForm, setInviteForm] = useState({ email: "", roleId: "" });
-  const [jurisdictionForm, setJurisdictionForm] = useState({ countryCode: "ZW", functionalCurrency: "ZWG", baseCurrency: "ZWG", fiscalYearStartMonth: "1", reportingFramework: "IFRS", timezone: "Africa/Harare" });
+  const [jurisdictionForm, setJurisdictionForm] = useState({ countryCode: "", functionalCurrency: "", baseCurrency: "", fiscalYearStartMonth: "1", reportingFramework: "", timezone: "" });
 
   const selectedCompany = useMemo(() => companies.find((x) => x.id === selectedCompanyId) ?? null, [companies, selectedCompanyId]);
 
@@ -123,6 +123,22 @@ export default function OrganisationPage() {
   useEffect(() => {
     loadCompany(selectedCompanyId).catch((e) => setError(extractErrorMessage(e)));
   }, [selectedCompanyId]);
+
+  useEffect(() => {
+    if (!selectedCompany) return;
+    const configured = jurisdictions.find((x) => x.companyId === selectedCompany.id && x.isPrimary)
+      ?? jurisdictions.find((x) => x.companyId === selectedCompany.id);
+    const countryCode = configured?.countryCode ?? "";
+    const country = countries.find((x) => x.countryCode === countryCode);
+    setJurisdictionForm({
+      countryCode,
+      functionalCurrency: configured?.functionalCurrency ?? selectedCompany.functionalCurrency ?? country?.defaultCurrency ?? "",
+      baseCurrency: selectedCompany.baseCurrency ?? country?.defaultCurrency ?? "",
+      fiscalYearStartMonth: String(configured?.fiscalYearStartMonth ?? selectedCompany.fiscalYearStartMonth ?? 1),
+      reportingFramework: configured?.reportingFramework ?? country?.defaultReportingFramework ?? "",
+      timezone: selectedCompany.timezone ?? country?.defaultTimeZone ?? "",
+    });
+  }, [selectedCompany, jurisdictions, countries]);
 
   function begin() { setError(null); setNotice(null); setBusy(true); }
   function finish() { setBusy(false); }
@@ -448,7 +464,7 @@ export default function OrganisationPage() {
                 baseCurrency: country?.defaultCurrency ?? jurisdictionForm.baseCurrency,
                 reportingFramework: country?.defaultReportingFramework ?? jurisdictionForm.reportingFramework,
                 timezone: country?.defaultTimeZone ?? jurisdictionForm.timezone });
-            }}>{countries.map((x) => <option key={x.countryCode} value={x.countryCode}>{x.countryName} ({x.countryCode})</option>)}</select></label>
+            }}><option value="" disabled>Select a country</option>{countries.map((x) => <option key={x.countryCode} value={x.countryCode}>{x.countryName} ({x.countryCode})</option>)}</select></label>
             <label className="text-sm">Functional currency<input className="input mt-1" maxLength={3} required value={jurisdictionForm.functionalCurrency} onChange={(e) => setJurisdictionForm({ ...jurisdictionForm, functionalCurrency: e.target.value.toUpperCase() })} /></label>
             <label className="text-sm">Base currency<input className="input mt-1" maxLength={3} required value={jurisdictionForm.baseCurrency} onChange={(e) => setJurisdictionForm({ ...jurisdictionForm, baseCurrency: e.target.value.toUpperCase() })} /></label>
             <label className="text-sm">Fiscal year start month<input className="input mt-1" type="number" min={1} max={12} value={jurisdictionForm.fiscalYearStartMonth} onChange={(e) => setJurisdictionForm({ ...jurisdictionForm, fiscalYearStartMonth: e.target.value })} /></label>
