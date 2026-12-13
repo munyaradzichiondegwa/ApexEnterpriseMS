@@ -157,31 +157,58 @@ public sealed class PlatformAdministrationController : ControllerBase
     public async Task<IActionResult> ChangeSubscription(Guid tenantId, Guid subscriptionId,
         [FromBody] SubscriptionLifecycleRequest request, CancellationToken ct)
     {
-        var allowed = new[] { "Trial", "Active", "Suspended", "Cancelled" };
-        if (!allowed.Contains(request.Status, StringComparer.Ordinal))
-            return BadRequest(new { error = "Status must be Active, Suspended or Cancelled." });
+        if (request.PlanId.HasValue)
+            return BadRequest(new { error = "Plan changes must use the effective-dated customer plan-change workflow." });
+        var allowedTransitions = new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            ["Trial"] = new[] { "Active", "Suspended", "Cancelled" },
+            ["Active"] = new[] { "Suspended", "Cancelled" },
+            ["Suspended"] = new[] { "Active", "Cancelled" },
+            ["Cancelled"] = Array.Empty<string>()
+        };
         using var scope = _db.SystemAccessScope("platform admin: change subscription lifecycle");
+        await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
         var sub = await _db.TenantSubscriptions.SingleOrDefaultAsync(
             x => x.Id == subscriptionId && x.TenantId == tenantId, ct);
         if (sub is null) return NotFound();
+        if (!allowedTransitions.TryGetValue(sub.Status, out var nextStatuses))
+            return Conflict(new { error = "The subscription has an unknown lifecycle state and requires investigation." });
+        if (sub.Status == request.Status && !request.PeriodEndsAt.HasValue &&
+            !request.SeatOverride.HasValue && !request.CompanyOverride.HasValue)
+            return Ok(new { sub.Id, sub.Status, sub.SuspendedAt, sub.CancelledAt, unchanged = true });
+        if (sub.Status != request.Status && !nextStatuses.Contains(request.Status, StringComparer.Ordinal))
+            return Conflict(new { error = $"Transition from {sub.Status} to {request.Status} is not permitted." });
+        if (request.PeriodEndsAt.HasValue && request.PeriodEndsAt.Value <= DateTime.UtcNow)
+            return BadRequest(new { error = "The subscription period end must be in the future." });
+        if (request.Status == "Active" && sub.Status == "Suspended" &&
+            !(request.PeriodEndsAt ?? sub.CurrentPeriodEndsAt).HasValue)
+            return Conflict(new { error = "A future subscription period must be established before reactivation." });
+        if (request.Status == "Active" && sub.Status == "Suspended" &&
+            (request.PeriodEndsAt ?? sub.CurrentPeriodEndsAt) <= DateTime.UtcNow)
+            return Conflict(new { error = "The expired subscription period must be renewed before reactivation." });
+        if (request.Status == "Trial" && sub.Status != "Trial")
+            return Conflict(new { error = "An existing subscription cannot be returned to trial. Provision a new trial through the tenant provisioning workflow." });
+        if (request.SeatOverride.HasValue && request.SeatOverride.Value < 1)
+            return BadRequest(new { error = "Seat override must be positive." });
+        if (request.CompanyOverride.HasValue && request.CompanyOverride.Value < 1)
+            return BadRequest(new { error = "Company override must be positive." });
+
+        var previousStatus = sub.Status;
+        var previousPeriodEnd = sub.CurrentPeriodEndsAt;
         sub.Status = request.Status;
-        sub.SuspendedAt = request.Status == "Suspended" ? DateTime.UtcNow : null;
-        sub.CancelledAt = request.Status == "Cancelled" ? DateTime.UtcNow : null;
+        if (request.Status == "Suspended") sub.SuspendedAt = DateTime.UtcNow;
+        else if (previousStatus == "Suspended") sub.SuspendedAt = null;
+        if (request.Status == "Cancelled") sub.CancelledAt = DateTime.UtcNow;
         if (request.Status == "Active") sub.TrialEndsAt = null;
-        if (request.Status == "Trial") sub.TrialEndsAt = request.PeriodEndsAt ?? DateTime.UtcNow.AddDays(30);
         if (request.PeriodEndsAt.HasValue) sub.CurrentPeriodEndsAt = request.PeriodEndsAt.Value;
-        if (request.Status == "Trial" && !request.PeriodEndsAt.HasValue) sub.CurrentPeriodEndsAt = sub.TrialEndsAt;
-        if (request.PlanId.HasValue)
-        {
-            if (!await _db.SubscriptionPlans.AnyAsync(x => x.Id == request.PlanId && x.IsActive, ct)) return BadRequest(new { error = "The selected plan is not active." });
-            sub.PlanId = request.PlanId.Value;
-        }
-        if (request.SeatOverride.HasValue) { if (request.SeatOverride < 1) return BadRequest(new { error = "Seat override must be positive." }); sub.SeatOverride = request.SeatOverride.Value; }
-        if (request.CompanyOverride.HasValue) { if (request.CompanyOverride < 1) return BadRequest(new { error = "Company override must be positive." }); sub.CompanyOverride = request.CompanyOverride.Value; }
+        if (request.SeatOverride.HasValue) sub.SeatOverride = request.SeatOverride.Value;
+        if (request.CompanyOverride.HasValue) sub.CompanyOverride = request.CompanyOverride.Value;
         await _db.SaveChangesAsync(ct);
-        await AuditAsync("subscription.status-changed", "TenantSubscription", sub.Id.ToString(),
-            new { status = sub.Status }, ct);
-        return Ok(new { sub.Id, sub.Status, sub.SuspendedAt, sub.CancelledAt });
+        await AuditAsync("subscription.lifecycle-transitioned", "TenantSubscription", sub.Id.ToString(),
+            new { tenantId, from = previousStatus, to = sub.Status, previousPeriodEnd,
+                currentPeriodEnd = sub.CurrentPeriodEndsAt, sub.SeatOverride, sub.CompanyOverride }, ct, tenantId);
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        return Ok(new { sub.Id, sub.Status, sub.SuspendedAt, sub.CancelledAt, sub.CurrentPeriodEndsAt });
     }
 
 
@@ -535,6 +562,8 @@ public sealed class PlatformAdministrationController : ControllerBase
         using var scope = _db.SystemAccessScope("platform admin: update subscription plan");
         var plan = await _db.SubscriptionPlans.SingleOrDefaultAsync(x => x.Id == planId, ct);
         if (plan is null) return NotFound();
+        if (await _db.TenantSubscriptions.AnyAsync(x => x.PlanId == planId, ct))
+            return Conflict(new { error = "A plan assigned to a tenant subscription is immutable. Create a new plan code for revised pricing, limits or modules, then move customers through an effective-dated plan change." });
         plan.Name = request.Name.Trim(); plan.Description = request.Description ?? "";
         plan.MaxSeats = request.MaxSeats; plan.MaxCompanies = request.MaxCompanies;
         plan.ModuleCodesJson = System.Text.Json.JsonSerializer.Serialize(request.ModuleCodes ?? Array.Empty<string>());
@@ -705,11 +734,12 @@ public sealed class PlatformAdministrationController : ControllerBase
     private Guid CurrentActorId() => Guid.TryParse(User.FindFirst("sub")?.Value, out var id)
         ? id : throw new UnauthorizedAccessException("Platform actor identity is missing.");
 
-    private async Task AuditAsync(string action, string targetType, string targetId, object? details, CancellationToken ct)
+    private async Task AuditAsync(string action, string targetType, string targetId, object? details, CancellationToken ct, Guid? tenantId = null)
     {
         _db.PlatformAuditEvents.Add(new PlatformAuditEvent
         {
             ActorUserId = Guid.TryParse(User.FindFirst("sub")?.Value, out var actor) ? actor : null,
+            TenantId = tenantId,
             Action = action, TargetType = targetType, TargetId = targetId,
             CorrelationId = HttpContext.TraceIdentifier,
             DetailsJson = details is null ? null : System.Text.Json.JsonSerializer.Serialize(details)
