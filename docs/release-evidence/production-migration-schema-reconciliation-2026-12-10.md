@@ -1011,3 +1011,80 @@ Engineering verification is green. Production release remains fail-closed until 
 5. The controlled production workflow is run from `main`; it must verify the signed acceptance, take/verify the release backup, reconcile only the nine proven pre-existing migration effects, apply and verify the complete 64-migration chain, provision the existing runtime role without changing its password, enable RLS, configure Render, deploy the exact main commit, and pass live smoke/tenant-isolation checks.
 
 No production DDL/DML, migration-history write, RLS activation, role/grant change, credential/password change, Render service configuration change, merge or deployment was performed during this preflight. The PR remains draft until the release gates above are satisfied.
+
+
+## Superseding production deployment, recovery and isolated RLS rehearsal — 13 December 2026
+
+This section supersedes the earlier 13 December preflight statements above that described the live backup/restore and production deployment as outstanding. It records the completed current-main cycle; historical findings remain useful only for their dated scope.
+
+### Exact production release commit
+
+- Main commit: `cb73ba8276dc12d4646d17e3529f011953286859`.
+- Full mainline CI [#49158085711](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49158085711): backend/PostgreSQL integration tests, frontend typecheck/tests/build and migration lifecycle/hardening checks all passed.
+- Managed Neon migration workflow [#49158085726](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49158085726) completed successfully. The encrypted pre-migration backup was uploaded, guarded schema migrations were applied, and the Render `/health/ready` post-deployment check passed with HTTP 200.
+- The Vercel commit status for this exact main commit is `success` and reports “Deployment has completed”. No paid Vercel, Render or Neon upgrade was used; the existing Free hosting configuration was retained.
+
+### Encrypted Neon backup and isolated restore
+
+Workflow [#49158085700](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49158085700) completed both jobs successfully:
+
+- Encrypted daily logical backup, source metadata, SHA-256 checksums and keyed HMAC sidecars created and uploaded.
+- The restore target ran PostgreSQL 18.7 with PostGIS 3.6.4 and source-compatible `pg_session_jwt` 0.5.0.
+- Authenticated metadata and archive integrity checks passed before decryption.
+- The encrypted archive decrypted and restored successfully.
+- Exact source/restore schema-object counts, 65-row migration history, extension names/versions, tenant keys, policy counts and RLS-state metadata matched.
+- Restored object count: 174 table/view objects; migration history: 65 rows; required core tables: 7; tenant-keyed tables: 139.
+- Recovery evidence artifact: `apexerp-neon-recovery-evidence-49158085700`, SHA-256 `7b6f185beea21e3e193bf39b5294472050daa935244da8d1276bed5ed34e5d39`.
+- Migration rehearsal evidence artifact: `apexerp-neon-migration-rehearsal-49158085700`, SHA-256 `3aedb24ab2d556effe1fafd127210ca72c7be63cc3dc703702459b243f241094`.
+- Encrypted backup artifact: `apexerp-neon-backup-49158085700`, SHA-256 `a344edbd634e785d9c165fd5b90b6544700e854b8427c6c232abb2aaa800e962`.
+
+Measured recovery evidence:
+
+| Measure | Result |
+|---|---:|
+| Backup age at restore start (measured RPO scope) | 59 seconds |
+| Restore duration | 1 second |
+| Restore start through RLS-enabled API readiness (measured RTO scope) | 60 seconds |
+| Point-in-time recovery | Not available in this logical-backup test |
+
+The 59-second RPO is the age of this specific daily logical backup at restore start; it is not the worst-case data-loss window under a daily schedule. This run is not a Neon WAL/PITR drill and does not claim continuous recovery.
+
+### Production-derived migration and RLS rehearsal — isolated copy only
+
+The same run completed the full migration and RLS rehearsal against the disposable restored copy:
+
+- The source migration history already contained all 65 reviewed migration IDs. Exact ID-set and EF Core 8.0.10 product-version checks passed. **Zero** history rows were reconciled or inserted; the EF migration update completed with the inventory still at 65/65.
+- RLS and FORCE RLS were enabled on 163/163 tenant/company tables in the isolated copy; 161 tenant policies were created. The Neon-managed PostGIS reference relation remains outside the tenant-keyed table count.
+- All four production company-to-tenant assignments remained complete; no missing tenant assignments and no cross-tenant parent-company links were found.
+- The non-owner runtime role was verified. A valid signed tenant/company HMAC context passed; a forged bypass request was rejected.
+- The RLS-enabled API booted against the isolated restored database and returned readiness HTTP 200.
+- Evidence explicitly records `productionDatabaseModified: false` and `restoredCloneModified: true`.
+
+### Read-only live production recheck after deployment
+
+A separate read-only Neon query against project `crimson-lab-38309546`, production branch `br-broad-butterfly-adcwvczy`, database `neondb` returned:
+
+| Control | Current production result |
+|---|---:|
+| EF migration-history rows | 65 |
+| Migration IDs matching reviewed inventory | 65/65 |
+| Non-8.0.10 EF product versions | 0 |
+| PostGIS | 3.6.4 |
+| Companies | 4 |
+| Distinct assigned tenants | 4 |
+| Missing tenant assignments | 0 |
+| Cross-tenant parent-company links | 0 |
+| RLS-enabled public tables | 0 |
+| FORCE-RLS public tables | 0 |
+| Public RLS policies | 0 |
+
+**Production RLS remains inactive.** The 163/163 RLS result belongs exclusively to the isolated restored copy. No production RLS activation, policy creation, runtime-role change, signing-key change or RLS secret configuration was performed. Treat production RLS activation as a separate authorised operation; do not infer it from the rehearsal.
+
+### Remaining boundaries
+
+- Core frontend/backend deployment, managed Neon migrations, encrypted logical backup, isolated restore and production-derived migration/RLS rehearsal are verified on the current main commit.
+- The managed Neon strategy remains a daily encrypted logical backup plus the configured Neon history window; it is not a continuous WAL/PITR service.
+- Production RLS activation remains outstanding and must be handled separately with its signing-key/runtime configuration prerequisites and explicit authorisation.
+- PRAZ/e-GP, statutory identity, qualified signatures, independent performance-security issuer confirmation, third-party DMS, notification delivery, payments, authoritative FX, object-store retention and physical-erasure evidence remain optional provider/acceptance workstreams. They do not invalidate unrelated core ERP functionality.
+- No paid hosting plan or backup service was introduced.
+
