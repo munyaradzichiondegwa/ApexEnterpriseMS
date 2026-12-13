@@ -13,6 +13,7 @@ on:
       - 'backend/src/ApexERP.Infrastructure/Data/Migrations/**'
       - 'backend/database/hardening/**'
       - 'docs/release-evidence/migration-operation-inventory-2026-12-11.json'
+      - 'docs/release-evidence/production-migration-schema-reconciliation-2026-12-10.md'
   schedule:
     - cron: "15 2 * * *"
   workflow_dispatch:
