@@ -1009,5 +1009,6 @@ public sealed record InviteCompanyUserRequest(string Email, Guid RoleId);
 public sealed record ConfigureJurisdictionRequest(string CountryCode, string FunctionalCurrency, int FiscalYearStartMonth,
     string ReportingFramework, bool IsPrimary = false, Guid? CompanyId = null, string? Timezone = null, string? BaseCurrency = null);
 public sealed record UpdateOnboardingRequest(string[] CompletedSteps, Guid? DeploymentProfileId = null, bool Completed = false);
+public sealed record SubscriptionPlanChangeRequest(Guid PlanId, DateTime EffectiveAt);
 
 public sealed record UpdateZimbabweTaxProfileRequest(string ZimbabweTaxpayerTin);
