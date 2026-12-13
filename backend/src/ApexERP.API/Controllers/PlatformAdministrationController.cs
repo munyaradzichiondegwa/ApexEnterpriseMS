@@ -723,6 +723,11 @@ public sealed class PlatformAdministrationController : ControllerBase
             using var scope = _db.SystemAccessScope("operations worker: authenticated lifecycle callback");
             var job = await _db.TenantLifecycleJobs.SingleOrDefaultAsync(x => x.Id == jobId, ct);
             if (job is null) return NotFound();
+            await using var callbackTransaction = _db.Database.IsRelational()
+                ? await _db.Database.BeginTransactionAsync(ct) : null;
+            if (job.JobType == "Renewal")
+                await _db.AcquireTenantCapacityLockAsync(job.TenantId, "subscription-commercial", ct);
+            await _db.Entry(job).ReloadAsync(ct);
             if (job.Status is "Succeeded" or "Failed" or "Cancelled")
             {
                 if (job.Status == status) return Ok(new { job.Id, job.Status, job.CompletedAt, replayed = true });
@@ -765,8 +770,6 @@ public sealed class PlatformAdministrationController : ControllerBase
                 }
             }
 
-            await using var callbackTransaction = _db.Database.IsRelational()
-                ? await _db.Database.BeginTransactionAsync(ct) : null;
             job.Status = status;
             if (status == "Running") job.StartedAt ??= DateTime.UtcNow;
             if (status is "Succeeded" or "Failed") job.CompletedAt = DateTime.UtcNow;
