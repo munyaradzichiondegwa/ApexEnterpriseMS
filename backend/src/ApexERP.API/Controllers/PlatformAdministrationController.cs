@@ -755,7 +755,8 @@ public sealed class PlatformAdministrationController : ControllerBase
         job.Status = request.Status; job.ExternalJobReference = request.ExternalJobReference ?? job.ExternalJobReference;
         job.ResultSummary = request.ResultSummary;
         await _db.SaveChangesAsync(ct);
-        await AuditAsync("tenant.lifecycle-job.status-changed", "TenantLifecycleJob", job.Id.ToString(), new { request.Status }, ct);
+        await AuditAsync("tenant.lifecycle-job.status-changed", "TenantLifecycleJob", job.Id.ToString(),
+            new { request.Status }, ct, job.TenantId);
         return Ok(new { job.Id, job.Status, job.StartedAt, job.CompletedAt });
     }
 
