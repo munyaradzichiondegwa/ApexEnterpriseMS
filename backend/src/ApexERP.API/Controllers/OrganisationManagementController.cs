@@ -84,7 +84,14 @@ public sealed class OrganisationManagementController : ApiControllerBase
         if (pending is not null)
             return Accepted(new { requestId = pending.Id, status = pending.Status, alreadyRequested = true });
         var job = new TenantLifecycleJob { TenantId = TenantId, JobType = "Renewal",
-            RequestedBy = UserId.ToString(), Status = "Queued" };
+            RequestedBy = UserId.ToString(), Status = "Queued",
+            ResultSummary = JsonSerializer.Serialize(new
+            {
+                subscriptionId = sub.Id,
+                requestedStatus = sub.Status,
+                requestedPeriodEnd = sub.CurrentPeriodEndsAt,
+                requestedAt = DateTime.UtcNow
+            }) };
         _db.TenantLifecycleJobs.Add(job);
         _db.PlatformAuditEvents.Add(new PlatformAuditEvent
         {
