@@ -1185,14 +1185,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.HasIndex("TenantId", "Status", "CreatedAt");
 
-                    b.HasIndex("TenantId", "JobType", "IdempotencyKey")
-                        .IsUnique()
-                        .HasFilter("\"IdempotencyKey\" IS NOT NULL");
-
                     b.ToTable("TenantLifecycleJobs", t =>
                         {
-                            t.HasCheckConstraint("CK_TenantLifecycleJobs_RenewalIdempotencyKey", "\"IdempotencyKey\" IS NULL OR (\"JobType\" = 'Renewal' AND length(\"IdempotencyKey\") BETWEEN 8 AND 128 AND \"IdempotencyKey\" ~ '^[A-Za-z0-9_.:-]+$')");
-                        });
+                            t.HasCheckConstraint("CK_TenantLifecycleJobs_RenewalIdempotencyKey", "\"IdempotencyKey\" IS NULL OR (\"JobType\" = 'Renewal' AND length(\"IdempotencyKey\") BETWEEN 8 AND 128 AND \"IdempotencyKey\" ~ '^[A-Za-z0-9_.:-]+
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.AccountingPeriod", b =>
@@ -8755,7 +8750,6 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
             modelBuilder.Entity("ApexERP.Domain.Entities.TenantSubscription", b =>
                 {
                     b.HasIndex("PlanId");
-
                     b.HasIndex("PendingPlanId");
                 });
 
@@ -9181,6 +9175,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
         }
     }
 }
+)");
+                        });
+                });
+
             modelBuilder.Entity("ApexERP.Domain.Entities.AccountingPeriod", b =>
                 {
                     b.Property<Guid>("Id")
@@ -16741,8 +16739,6 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
             modelBuilder.Entity("ApexERP.Domain.Entities.TenantSubscription", b =>
                 {
                     b.HasIndex("PlanId");
-
-                    b.HasIndex("PendingPlanId");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.TenantJurisdiction", b =>
@@ -16828,11 +16824,6 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("PlanId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
-
-                    b.HasOne("ApexERP.Domain.Entities.SubscriptionPlan", null)
-                        .WithMany()
-                        .HasForeignKey("PendingPlanId")
-                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.TenantJurisdiction", b =>
