@@ -1185,6 +1185,10 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.HasIndex("TenantId", "Status", "CreatedAt");
 
+                    b.HasIndex("TenantId", "JobType", "IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("\\"IdempotencyKey\\" IS NOT NULL");
+
                     b.ToTable("TenantLifecycleJobs", t =>
                         {
                             t.HasCheckConstraint("CK_TenantLifecycleJobs_RenewalIdempotencyKey", "\"IdempotencyKey\" IS NULL OR (\"JobType\" = 'Renewal' AND length(\"IdempotencyKey\") BETWEEN 8 AND 128 AND \"IdempotencyKey\" ~ '^[A-Za-z0-9_.:-]+$')");
