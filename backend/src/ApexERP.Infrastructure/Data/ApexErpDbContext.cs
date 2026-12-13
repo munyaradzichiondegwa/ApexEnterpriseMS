@@ -297,7 +297,7 @@ namespace ApexERP.Infrastructure.Data
                 .IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
             modelBuilder.Entity<TenantLifecycleJob>().ToTable(t =>
                 t.HasCheckConstraint("CK_TenantLifecycleJobs_RenewalIdempotencyKey",
-                    "\"IdempotencyKey\" IS NULL OR (\"JobType\" = 'Renewal' AND length(\"IdempotencyKey\") BETWEEN 8 AND 128 AND \"IdempotencyKey\" ~ '^[A-Za-z0-9_.:-]+
+                    "\"IdempotencyKey\" IS NULL OR (\"JobType\" = 'Renewal' AND length(\"IdempotencyKey\") BETWEEN 8 AND 128 AND \"IdempotencyKey\" ~ '^[A-Za-z0-9_.:-]+$')"));
             modelBuilder.Entity<TenantJurisdiction>().HasIndex(x => x.CompanyId);
             modelBuilder.Entity<TenantJurisdiction>().HasIndex(x => x.CountryCode);
             modelBuilder.Entity<TenantOnboarding>().HasIndex(x => x.DeploymentProfileId);
