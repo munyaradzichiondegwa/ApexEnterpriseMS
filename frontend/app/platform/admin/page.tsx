@@ -16,6 +16,8 @@ export default function PlatformAdminPage() {
   const [selectedTenant, setSelectedTenant] = useState<any>(null);
   const [planForm, setPlanForm] = useState({ code: "", name: "", maxSeats: "10", maxCompanies: "1", modules: "*", monthlyPrice: "0", currency: "USD" });
   const [tenantForm, setTenantForm] = useState({ organisationName: "", initialCompanyName: "", administratorEmail: "", planId: "", currency: "USD", fiscalYearStartMonth: "1", trialDays: "30" });
+  const [lifecycleForm, setLifecycleForm] = useState({ status: "Active", planId: "", periodEndsAt: "", seatOverride: "", companyOverride: "" });
+  const [planChangeForm, setPlanChangeForm] = useState({ planId: "", effectiveAt: "", seatOverride: "", companyOverride: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -84,8 +86,78 @@ export default function PlatformAdminPage() {
 
   async function inspectTenant(id: string) {
     setBusy(true); setError(null);
-    try { const response = await client().get("/api/platform/tenants/" + id); setSelectedTenant(response.data); }
-    catch (e: any) { setError(e?.response?.data?.error || e.message); }
+    try {
+      const response = await client().get("/api/platform/tenants/" + id);
+      setSelectedTenant(response.data);
+      const subscription = response.data.subscription;
+      setLifecycleForm({
+        status: subscription?.status || "Active",
+        planId: subscription?.planId || "",
+        periodEndsAt: "",
+        seatOverride: subscription?.seatOverride > 0 ? String(subscription.seatOverride) : "",
+        companyOverride: subscription?.companyOverride > 0 ? String(subscription.companyOverride) : "",
+      });
+      setPlanChangeForm({
+        planId: subscription?.pendingPlanId || subscription?.planId || plans.find((x) => x.isActive)?.id || "",
+        effectiveAt: "",
+        seatOverride: subscription?.pendingSeatOverride ? String(subscription.pendingSeatOverride) : "",
+        companyOverride: subscription?.pendingCompanyOverride ? String(subscription.pendingCompanyOverride) : "",
+      });
+    } catch (e: any) { setError(e?.response?.data?.error || e.message); }
+    finally { setBusy(false); }
+  }
+
+  async function changeSubscriptionLifecycle(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedTenant?.subscription?.id) return;
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      const body: Record<string, unknown> = { status: lifecycleForm.status };
+      if (lifecycleForm.periodEndsAt) body.periodEndsAt = new Date(lifecycleForm.periodEndsAt).toISOString();
+      if (lifecycleForm.planId) body.planId = lifecycleForm.planId;
+      if (lifecycleForm.seatOverride) body.seatOverride = Number(lifecycleForm.seatOverride);
+      if (lifecycleForm.companyOverride) body.companyOverride = Number(lifecycleForm.companyOverride);
+      await client().post(
+        `/api/platform/tenants/${selectedTenant.tenant.id}/subscriptions/${selectedTenant.subscription.id}/lifecycle`,
+        body,
+      );
+      await inspectTenant(selectedTenant.tenant.id);
+      setNotice("Subscription lifecycle updated.");
+    } catch (e: any) { setError(e?.response?.data?.error || e.message); }
+    finally { setBusy(false); }
+  }
+
+  async function schedulePlanChange(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedTenant?.subscription?.id || !planChangeForm.planId || !planChangeForm.effectiveAt) return;
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      const body: Record<string, unknown> = {
+        planId: planChangeForm.planId,
+        effectiveAt: new Date(planChangeForm.effectiveAt).toISOString(),
+      };
+      if (planChangeForm.seatOverride) body.seatOverride = Number(planChangeForm.seatOverride);
+      if (planChangeForm.companyOverride) body.companyOverride = Number(planChangeForm.companyOverride);
+      await client().post(
+        `/api/platform/tenants/${selectedTenant.tenant.id}/subscriptions/${selectedTenant.subscription.id}/plan-change`,
+        body,
+      );
+      await inspectTenant(selectedTenant.tenant.id);
+      setNotice("Plan and capacity change scheduled.");
+    } catch (e: any) { setError(e?.response?.data?.error || e.message); }
+    finally { setBusy(false); }
+  }
+
+  async function cancelScheduledPlanChange() {
+    if (!selectedTenant?.subscription?.id) return;
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      await client().delete(
+        `/api/platform/tenants/${selectedTenant.tenant.id}/subscriptions/${selectedTenant.subscription.id}/plan-change`,
+      );
+      await inspectTenant(selectedTenant.tenant.id);
+      setNotice("Scheduled plan change cancelled.");
+    } catch (e: any) { setError(e?.response?.data?.error || e.message); }
     finally { setBusy(false); }
   }
 
@@ -154,9 +226,64 @@ export default function PlatformAdminPage() {
             <tbody>{tenants.map((tenant) => <tr key={tenant.id}><td>{tenant.name}</td><td>{tenant.legalName || "—"}</td><td>{tenant.companyCount}</td><td>{tenant.isActive ? "Active" : "Inactive"}</td><td><button className="text-brand-700 underline" onClick={() => void inspectTenant(tenant.id)}>Inspect</button></td></tr>)}</tbody>
           </table>
         </section>
-        {selectedTenant && <section className="card mt-5">
-          <div className="flex justify-between"><h2 className="font-semibold">Tenant detail: {selectedTenant.tenant.name}</h2><button className="text-sm underline" onClick={() => setSelectedTenant(null)}>Close</button></div>
-          <pre className="text-xs bg-slate-50 p-3 rounded mt-3 overflow-auto">{JSON.stringify(selectedTenant, null, 2)}</pre>
+        {selectedTenant && <section className="card mt-5 space-y-5">
+          <div className="flex justify-between gap-3"><h2 className="font-semibold">Tenant detail: {selectedTenant.tenant.name}</h2><button className="text-sm underline" onClick={() => setSelectedTenant(null)}>Close</button></div>
+          {selectedTenant.subscription ? <>
+            <div className="rounded-lg border p-3">
+              <h3 className="font-semibold">Current subscription</h3>
+              <p className="text-sm mt-1">Status: <strong>{selectedTenant.subscription.status}</strong></p>
+              <p className="text-sm">Plan: {plans.find((x) => x.id === selectedTenant.subscription.planId)?.name || selectedTenant.subscription.planId}</p>
+              <p className="text-sm">Current period ends: {selectedTenant.subscription.currentPeriodEndsAt ? new Date(selectedTenant.subscription.currentPeriodEndsAt).toLocaleString() : "—"}</p>
+              {selectedTenant.subscription.pendingPlanId && <p className="text-sm text-amber-700 mt-2">Pending plan: {plans.find((x) => x.id === selectedTenant.subscription.pendingPlanId)?.name || selectedTenant.subscription.pendingPlanId} from {selectedTenant.subscription.pendingPlanEffectiveAt ? new Date(selectedTenant.subscription.pendingPlanEffectiveAt).toLocaleString() : "—"}</p>}
+            </div>
+            <form onSubmit={changeSubscriptionLifecycle} className="grid gap-3 sm:grid-cols-2 border rounded-lg p-3">
+              <h3 className="font-semibold sm:col-span-2">Subscription lifecycle</h3>
+              <label className="text-sm">Target status
+                <select className="input mt-1" value={lifecycleForm.status} onChange={(e) => setLifecycleForm({ ...lifecycleForm, status: e.target.value })}>
+                  {["Trial", "Active", "Suspended", "Cancelled"].map((status) => <option key={status}>{status}</option>)}
+                </select>
+              </label>
+              <label className="text-sm">Plan (required to reactivate a cancelled subscription)
+                <select className="input mt-1" value={lifecycleForm.planId} onChange={(e) => setLifecycleForm({ ...lifecycleForm, planId: e.target.value })}>
+                  <option value="">Keep current plan</option>
+                  {plans.filter((plan) => plan.isActive).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} ({plan.code})</option>)}
+                </select>
+              </label>
+              <label className="text-sm">New period end (required for trial and cancelled reactivation)
+                <input className="input mt-1" type="datetime-local" value={lifecycleForm.periodEndsAt} onChange={(e) => setLifecycleForm({ ...lifecycleForm, periodEndsAt: e.target.value })} />
+              </label>
+              <label className="text-sm">Seat override
+                <input className="input mt-1" type="number" min="1" value={lifecycleForm.seatOverride} onChange={(e) => setLifecycleForm({ ...lifecycleForm, seatOverride: e.target.value })} />
+              </label>
+              <label className="text-sm">Company override
+                <input className="input mt-1" type="number" min="1" value={lifecycleForm.companyOverride} onChange={(e) => setLifecycleForm({ ...lifecycleForm, companyOverride: e.target.value })} />
+              </label>
+              <button className="btn-primary sm:col-span-2" disabled={busy}>Apply lifecycle transition</button>
+            </form>
+            <form onSubmit={schedulePlanChange} className="grid gap-3 sm:grid-cols-2 border rounded-lg p-3">
+              <h3 className="font-semibold sm:col-span-2">Schedule a plan change</h3>
+              <label className="text-sm">New plan
+                <select className="input mt-1" required value={planChangeForm.planId} onChange={(e) => setPlanChangeForm({ ...planChangeForm, planId: e.target.value })}>
+                  {plans.filter((plan) => plan.isActive).map((plan) => <option key={plan.id} value={plan.id}>{plan.name} ({plan.code})</option>)}
+                </select>
+              </label>
+              <label className="text-sm">Effective date and time
+                <input className="input mt-1" type="datetime-local" required value={planChangeForm.effectiveAt} onChange={(e) => setPlanChangeForm({ ...planChangeForm, effectiveAt: e.target.value })} />
+              </label>
+              <label className="text-sm">Seat override (optional)
+                <input className="input mt-1" type="number" min="1" value={planChangeForm.seatOverride} onChange={(e) => setPlanChangeForm({ ...planChangeForm, seatOverride: e.target.value })} />
+              </label>
+              <label className="text-sm">Company override (optional)
+                <input className="input mt-1" type="number" min="1" value={planChangeForm.companyOverride} onChange={(e) => setPlanChangeForm({ ...planChangeForm, companyOverride: e.target.value })} />
+              </label>
+              <button className="btn-primary sm:col-span-2" disabled={busy || !planChangeForm.planId}>Schedule change</button>
+              {selectedTenant.subscription.pendingPlanId && <button type="button" className="btn-secondary sm:col-span-2" disabled={busy} onClick={() => void cancelScheduledPlanChange()}>Cancel scheduled plan change</button>}
+            </form>
+          </> : <p className="text-sm text-slate-500">No subscription record exists for this tenant.</p>}
+          <details>
+            <summary className="cursor-pointer text-sm text-slate-600">Technical tenant record</summary>
+            <pre className="text-xs bg-slate-50 p-3 rounded mt-3 overflow-auto">{JSON.stringify(selectedTenant, null, 2)}</pre>
+          </details>
         </section>}
       </div>
     </main>
