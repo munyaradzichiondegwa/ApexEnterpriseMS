@@ -47,13 +47,35 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var seats = await _db.CompanyMemberships.IgnoreQueryFilters()
             .Join(_db.Companies.IgnoreQueryFilters().Where(x => x.TenantId == TenantId), m => m.CompanyId, x => x.Id, (m,x) => new { m.UserId, m.IsActive })
             .Where(x => x.IsActive).Select(x => x.UserId).Distinct().CountAsync(ct);
+        var renewalJob = await _db.TenantLifecycleJobs.AsNoTracking().Where(x => x.TenantId == TenantId && x.JobType == "Renewal")
+            .OrderByDescending(x => x.CreatedAt).Select(x => new { x.Id, x.Status, x.CreatedAt }).FirstOrDefaultAsync(ct);
+        var planChangeJob = await _db.TenantLifecycleJobs.AsNoTracking().Where(x => x.TenantId == TenantId && x.JobType == "PlanChange")
+            .OrderByDescending(x => x.CreatedAt).Select(x => new { x.Id, x.Status, x.CreatedAt, x.ResultSummary }).FirstOrDefaultAsync(ct);
+        string? requestedPlanCode = null;
+        DateTime? planChangeEffectiveAt = null;
+        if (planChangeJob?.ResultSummary is { Length: > 0 } planChangeMetadata)
+        {
+            try
+            {
+                using var metadata = JsonDocument.Parse(planChangeMetadata);
+                requestedPlanCode = metadata.RootElement.TryGetProperty("planCode", out var codeValue) ? codeValue.GetString() : null;
+                planChangeEffectiveAt = metadata.RootElement.TryGetProperty("effectiveAt", out var dateValue) &&
+                    dateValue.ValueKind == JsonValueKind.String ? dateValue.GetDateTime() : null;
+            }
+            catch (JsonException) { /* Keep the status visible; malformed metadata is investigated by platform operations. */ }
+        }
         return Ok(new { subscriptionId = sub.Id, planId = sub.PlanId, status = sub.Status, plan = plan == null ? null : new {
             plan.Code, plan.Name, plan.MaxSeats, plan.MaxCompanies, plan.ModuleCodesJson, plan.MonthlyPrice, plan.Currency },
             trialEndsAt = sub.TrialEndsAt, currentPeriodEndsAt = sub.CurrentPeriodEndsAt,
             suspendedAt = sub.SuspendedAt, cancelledAt = sub.CancelledAt,
             usage = new { seats, companyCount = companies },
             limits = new { seats = sub.SeatOverride > 0 ? sub.SeatOverride : plan?.MaxSeats,
-                companies = sub.CompanyOverride > 0 ? sub.CompanyOverride : plan?.MaxCompanies } });
+                companies = sub.CompanyOverride > 0 ? sub.CompanyOverride : plan?.MaxCompanies },
+            requests = new {
+                renewal = renewalJob is null ? null : new { requestId = renewalJob.Id, renewalJob.Status, renewalJob.CreatedAt },
+                planChange = planChangeJob is null ? null : new { requestId = planChangeJob.Id, planChangeJob.Status,
+                    planChangeJob.CreatedAt, requestedPlanCode, effectiveAt = planChangeEffectiveAt }
+            } });
     }
 
     [HttpGet("subscription/plans")]
