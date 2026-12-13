@@ -122,7 +122,7 @@ public sealed class PlatformAdministrationController : ControllerBase
             (appUri.Scheme == Uri.UriSchemeHttps || appUri.Scheme == Uri.UriSchemeHttp)
             ? new UriBuilder(new Uri(appUri, "/accept-invitation"))
             {
-                Query = $"token={Uri.EscapeDataString(rawToken)}&email={Uri.EscapeDataString(adminInvitation.Email)}"
+                Fragment = $"token={Uri.EscapeDataString(rawToken)}&email={Uri.EscapeDataString(adminInvitation.Email)}"
             }.Uri.ToString()
             : null;
         var acceptanceInstructions = invitationUrl is not null
