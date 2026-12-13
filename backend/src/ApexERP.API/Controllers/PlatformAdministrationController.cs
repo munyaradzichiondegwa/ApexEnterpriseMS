@@ -223,6 +223,20 @@ public sealed class PlatformAdministrationController : ControllerBase
         return Ok(new { sub.Id, sub.Status, sub.SuspendedAt, sub.CancelledAt, sub.CurrentPeriodEndsAt });
     }
 
+    public static bool CanTransitionLifecycleJob(string current, string target)
+    {
+        if (current == target) return true;
+        return (current, target) switch
+        {
+            ("Queued", "Dispatched" or "Running" or "Failed" or "Cancelled") => true,
+            ("AwaitingProvider", "Queued" or "Dispatched" or "Running" or "Failed" or "Cancelled") => true,
+            ("Dispatching", "Queued" or "Dispatched" or "Running" or "Failed") => true,
+            ("Dispatched", "Running" or "Succeeded" or "Failed" or "Cancelled") => true,
+            ("Running", "Succeeded" or "Failed" or "Cancelled") => true,
+            _ => false
+        };
+    }
+
     public static bool CanTransitionSubscription(string current, string target) =>
         (current, target) switch
         {
@@ -697,7 +711,14 @@ public sealed class PlatformAdministrationController : ControllerBase
             using var scope = _db.SystemAccessScope("operations worker: authenticated lifecycle callback");
             var job = await _db.TenantLifecycleJobs.SingleOrDefaultAsync(x => x.Id == jobId, ct);
             if (job is null) return NotFound();
-            if (job.Status is "Succeeded" or "Failed" or "Cancelled") return Conflict(new { error = "Lifecycle job is already terminal." });
+            if (job.Status is "Succeeded" or "Failed" or "Cancelled")
+            {
+                if (job.Status == status) return Ok(new { job.Id, job.Status, job.CompletedAt, replayed = true });
+                return Conflict(new { error = "Lifecycle job is already terminal." });
+            }
+            if (!CanTransitionLifecycleJob(job.Status, status))
+                return Conflict(new { error = $"Lifecycle job cannot transition from {job.Status} to {status}." });
+
             TenantSubscription? renewedSubscription = null;
             DateTime? renewalPeriodEnd = null;
             if (job.JobType == "Renewal" && status == "Succeeded")
@@ -709,16 +730,31 @@ public sealed class PlatformAdministrationController : ControllerBase
                 renewedSubscription = await _db.TenantSubscriptions.Where(x => x.TenantId == job.TenantId)
                     .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
                 if (renewedSubscription is null) return Conflict(new { error = "Tenant subscription record is missing." });
+                if (renewedSubscription.Status == "Cancelled")
+                    return Conflict(new { error = "A cancelled subscription cannot be renewed through a pending renewal request; the platform administrator must reactivate it." });
                 renewalPeriodEnd = parsedPeriod.UtcDateTime;
-                if (root.TryGetProperty("planId", out var planValue) && Guid.TryParse(planValue.GetString(), out var planId))
+                if (root.TryGetProperty("planId", out var planValue))
                 {
-                    if (!await _db.SubscriptionPlans.AnyAsync(x => x.Id == planId && x.IsActive, ct))
-                        return BadRequest(new { error = "Renewal callback referenced an inactive plan." });
+                    if (!Guid.TryParse(planValue.GetString(), out var planId) ||
+                        !await _db.SubscriptionPlans.AnyAsync(x => x.Id == planId && x.IsActive, ct))
+                        return BadRequest(new { error = "Renewal callback referenced an invalid or inactive plan." });
                     renewedSubscription.PlanId = planId;
+                    renewedSubscription.PendingPlanId = null;
+                    renewedSubscription.PendingPlanEffectiveAt = null;
+                    renewedSubscription.PendingSeatOverride = null;
+                    renewedSubscription.PendingCompanyOverride = null;
                 }
                 if (root.TryGetProperty("externalBillingReference", out var billingRef))
-                    renewedSubscription.ExternalBillingReference = billingRef.GetString();
+                {
+                    var value = billingRef.GetString();
+                    if (value is { Length: > 200 })
+                        return BadRequest(new { error = "External billing reference cannot exceed 200 characters." });
+                    renewedSubscription.ExternalBillingReference = value;
+                }
             }
+
+            await using var callbackTransaction = _db.Database.IsRelational()
+                ? await _db.Database.BeginTransactionAsync(ct) : null;
             job.Status = status;
             if (status == "Running") job.StartedAt ??= DateTime.UtcNow;
             if (status is "Succeeded" or "Failed") job.CompletedAt = DateTime.UtcNow;
@@ -731,7 +767,9 @@ public sealed class PlatformAdministrationController : ControllerBase
                 renewedSubscription.SuspendedAt = null; renewedSubscription.CancelledAt = null;
             }
             await _db.SaveChangesAsync(ct);
-            await AuditAsync("tenant.lifecycle-job.worker-callback", "TenantLifecycleJob", job.Id.ToString(), new { status }, ct);
+            await AuditAsync("tenant.lifecycle-job.worker-callback", "TenantLifecycleJob", job.Id.ToString(),
+                new { status, jobType = job.JobType, renewalApplied = renewedSubscription is not null }, ct, job.TenantId);
+            if (callbackTransaction is not null) await callbackTransaction.CommitAsync(ct);
             return Ok(new { job.Id, job.Status, job.CompletedAt });
         }
     }
@@ -745,6 +783,8 @@ public sealed class PlatformAdministrationController : ControllerBase
         var job = await _db.TenantLifecycleJobs.SingleOrDefaultAsync(x => x.Id == jobId, ct);
         if (job is null) return NotFound();
         if (job.Status is "Succeeded" or "Failed" or "Cancelled") return Conflict(new { error = "Terminal lifecycle jobs cannot be changed." });
+        if (!CanTransitionLifecycleJob(job.Status, request.Status))
+            return Conflict(new { error = $"Lifecycle job cannot transition from {job.Status} to {request.Status}." });
         if (request.Status == "Running") { job.StartedAt ??= DateTime.UtcNow; }
         if (request.Status is "Succeeded" or "Failed" or "Cancelled") job.CompletedAt = DateTime.UtcNow;
         job.Status = request.Status; job.ExternalJobReference = request.ExternalJobReference ?? job.ExternalJobReference;
