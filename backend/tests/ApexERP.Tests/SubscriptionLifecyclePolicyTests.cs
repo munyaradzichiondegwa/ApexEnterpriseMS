@@ -25,6 +25,21 @@ public sealed class SubscriptionLifecyclePolicyTests
         Assert.Equal(expected, PlatformAdministrationController.CanTransitionSubscription(current, target));
     }
 
+
+    [Theory]
+    [InlineData("renewal-2026-001", true)]
+    [InlineData("a1234567", true)]
+    [InlineData("ABC_1234:xyz", true)]
+    [InlineData("", false)]
+    [InlineData("short", false)]
+    [InlineData("bad key 123", false)]
+    [InlineData("bad/key/123", false)]
+    [InlineData("this-key-is-deliberately-longer-than-one-hundred-and-twenty-eight-characters-this-key-is-deliberately-longer-than-one-hundred-and-twenty-eight-characters", false)]
+    public void Renewal_idempotency_keys_are_bounded_and_header_safe(string key, bool expected)
+    {
+        Assert.Equal(expected, OrganisationManagementController.IsValidRenewalIdempotencyKey(key));
+    }
+
     [Theory]
     [InlineData("Queued", "Dispatched", true)]
     [InlineData("Dispatching", "Running", true)]
