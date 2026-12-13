@@ -20,13 +20,13 @@ public sealed class OrganisationHierarchyIntegrationTests
             Task.FromResult(false);
     }
 
-    private static OrganisationManagementController Controller(ApexErpDbContext db, Guid companyId, Guid tenantId)
+    private static OrganisationManagementController Controller(ApexErpDbContext db, Guid companyId, Guid tenantId, Guid? userId = null)
     {
         var claims = new[]
         {
             new Claim("company_id", companyId.ToString()),
             new Claim("tenant_id", tenantId.ToString()),
-            new Claim("sub", Guid.NewGuid().ToString()),
+            new Claim("sub", (userId ?? Guid.NewGuid()).ToString()),
             new Claim(ClaimTypes.Role, "Administrator")
         };
         var controller = new OrganisationManagementController(db, new NoopEmailDeliveryService(), new AuditService(db));
@@ -231,7 +231,7 @@ public sealed class OrganisationHierarchyIntegrationTests
 
         var userId = Guid.NewGuid();
         await using var ctx = db.NewContext(seeded.Company.Id, userId, seeded.TenantId);
-        var api = Controller(ctx, seeded.Company.Id, seeded.TenantId);
+        var api = Controller(ctx, seeded.Company.Id, seeded.TenantId, userId);
 
         var preview = await api.PreviewDeploymentProfile(profile.Id, CancellationToken.None);
         Assert.IsType<OkObjectResult>(preview);
