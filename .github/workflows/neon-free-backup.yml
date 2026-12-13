@@ -106,6 +106,9 @@ jobs:
             gpg --batch --dearmor -o /etc/apt/keyrings/pigsty.gpg /tmp/pigsty.key
             printf "%s\n" "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] https://repo.pigsty.io/apt/pgsql/trixie trixie main" > /etc/apt/sources.list.d/pigsty.list
             apt-get update
+            # pg_session_jwt 0.5.0 is rebuilt against PostgreSQL 18.7 headers
+            # for CVE-2026-6460; the 18.6 server cannot load that binary.
+            apt-get install -y --no-install-recommends postgresql-18
             apt-get install -y --no-install-recommends postgresql-18-pg-session-jwt
             test -f "$(pg_config --sharedir)/extension/pg_session_jwt.control"
             test -f "$(pg_config --sharedir)/extension/pgcrypto.control"
@@ -114,8 +117,21 @@ jobs:
             test "$postgis_default_version" = "3.6.4"
             rm -rf /var/lib/apt/lists/* /tmp/pigsty.key
           '
+          # Restart the isolated service so the upgraded 18.7 server binary is active.
+          docker restart "$container_id" >/dev/null
+          ready=false
+          for attempt in $(seq 1 30); do
+            if docker exec "$container_id" pg_isready --username apex_restore --dbname apexerp_restore >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = true
           server_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command 'SHOW server_version;')"
-          [[ "$server_version" == 18.* ]]
+          [[ "$server_version" == 18.7* ]]
+          postgis_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command 'SELECT postgis_lib_version();')"
+          test "$postgis_version" = "3.6.4"
           installed_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command "SELECT default_version FROM pg_available_extensions WHERE name = chr(112)||chr(103)||chr(95)||chr(115)||chr(101)||chr(115)||chr(115)||chr(105)||chr(111)||chr(110)||chr(95)||chr(106)||chr(119)||chr(116);")"
           test "$installed_version" = "0.5.0"
           docker exec "$container_id" psql --username apex_restore --dbname apexerp_restore --set=ON_ERROR_STOP=1 --command 'CREATE EXTENSION pg_session_jwt WITH SCHEMA public' --command 'DROP EXTENSION pg_session_jwt'
