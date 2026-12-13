@@ -226,6 +226,13 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
             MatchBankAsync(duplicateBankRowId));
         Assert.Single(bankResults.OfType<OkObjectResult>());
         Assert.Single(bankResults.OfType<BadRequestObjectResult>());
+        // Both requests race for the same posted bank transaction. The winner is intentionally
+        // nondeterministic; assert that exactly the winning row is linked and the loser remains
+        // imported rather than assuming scheduler order.
+        var winningBankResult = Assert.IsType<OkObjectResult>(bankResults.Single(x => x is OkObjectResult));
+        var matchedBankRowId = (Guid)winningBankResult.Value!.GetType().GetProperty("Id")!
+            .GetValue(winningBankResult.Value)!;
+        Assert.Contains(matchedBankRowId, new[] { bankRowId, duplicateBankRowId });
 
         IActionResult arMatch;
         await using (var context = db.NewContext(companyId, matcherId))
@@ -260,9 +267,11 @@ public sealed class ExternalCashbookImportLifecycleControllerIntegrationTests
         var apRow = await verify.ExternalCashbookImportedTransactions.SingleAsync(x => x.Id == apRowId);
         var excludedRow = await verify.ExternalCashbookImportedTransactions.SingleAsync(x => x.Id == excludedRowId);
 
-        Assert.Equal(ExternalCashbookTransactionStatus.MatchedToBank, bankRow.Status);
-        Assert.Equal(bankTransactionId, bankRow.MatchedBankTransactionId);
-        Assert.Equal(ExternalCashbookTransactionStatus.Imported, duplicateBankRow.Status);
+        var winningRow = matchedBankRowId == bankRowId ? bankRow : duplicateBankRow;
+        var losingRow = matchedBankRowId == bankRowId ? duplicateBankRow : bankRow;
+        Assert.Equal(ExternalCashbookTransactionStatus.MatchedToBank, winningRow.Status);
+        Assert.Equal(bankTransactionId, winningRow.MatchedBankTransactionId);
+        Assert.Equal(ExternalCashbookTransactionStatus.Imported, losingRow.Status);
         Assert.Equal(ExternalCashbookTransactionStatus.MatchedToArReceipt, arRow.Status);
         Assert.Equal(receiptId, arRow.MatchedArReceiptId);
         Assert.Equal(ExternalCashbookTransactionStatus.MatchedToApPayment, apRow.Status);
