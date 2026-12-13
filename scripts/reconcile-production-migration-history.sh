@@ -30,8 +30,9 @@ psql --no-psqlrc --set=ON_ERROR_STOP=1 \
     --host "$PGHOST" --port "${PGPORT:-5432}" --username "$PGUSER" --dbname "$PGDATABASE" <<'SQL'
 BEGIN;
 
-CREATE TEMP TABLE expected_migration_ids AS
-SELECT jsonb_array_elements_text(:'expected_migration_ids'::jsonb) AS "MigrationId";
+CREATE TEMP TABLE expected_migration_ids ("MigrationId" text PRIMARY KEY);
+INSERT INTO pg_temp.expected_migration_ids ("MigrationId")
+SELECT jsonb_array_elements_text(:'expected_migration_ids'::jsonb);
 
 CREATE FUNCTION pg_temp.assert_column(
     p_table text,
