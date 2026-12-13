@@ -941,3 +941,72 @@ Measured evidence: backup completed at `2026-12-11T16:25:40Z`; restore began at 
 A read-only `pg_stat_activity` inspection of the live production branch observed three idle application sessions authenticated as `apex_app` and one active `neondb_owner` session used for the inspection. The `apex_app` role is LOGIN-enabled, is not superuser, has no `BYPASSRLS`, `CREATEDB` or `CREATEROLE` privileges, and owns zero public tables. The live Neon read-write compute reports `pooler_enabled=false`; the application is therefore not configured to use Neon transaction pooling for these sessions. No database connection string or password was read or changed.
 
 This confirms the live application already connects as the intended non-owner runtime role. Its existing grants still include migration-history access in the pre-release baseline; the controlled release must revoke those grants and keep the signing-key table inaccessible to `apex_app` before enabling RLS.
+
+
+## Controlled production preflight — 2026-12-13
+
+This section records a fresh, read-only inspection performed against the managed Neon production branch and the Render ApexERP service. It supersedes the older catalog counts above only where the same measurement was repeated; no production writes were performed.
+
+### Live Neon production catalog
+
+Read-only query target: project `crimson-lab-38309546`, branch `br-broad-butterfly-adcwvczy` (`production`), database `neondb`, PostgreSQL `18.7`.
+
+| Control | Observed result |
+|---|---:|
+| EF migration-history rows | 10 |
+| Public base tables | 132 |
+| RLS-enabled public tables | 0 |
+| FORCE-RLS public tables | 0 |
+| Public RLS policies | 0 |
+| PostGIS installed | No |
+| Companies | 4 |
+| Companies with TenantId | 4 |
+| Distinct assigned tenants | 4 |
+| apex_app superuser / BYPASSRLS / CREATEDB / CREATEROLE | No / No / No / No |
+| apex_app grants on __EFMigrationsHistory | 4 |
+
+The four company-to-tenant assignments remain present and distinct. They are authoritative and must be preserved unchanged. This read-only query did not enumerate or export company names, tenant identifiers, credentials or business rows.
+
+### Live Render deployment configuration
+
+Service: `ApexEnterpriseMS` (`srv-d9avajtaeets73a0ihs0`), URL `https://apexenterprisems.onrender.com`, health path `/health/ready`.
+
+- Configured branch: `main`.
+- Automatic deployment: enabled on commit.
+- Service plan: `free`.
+- The six service environment-variable names observed were `ASPNETCORE_ENVIRONMEN`, `ASPNETCORE_ENVIRONMENT`, `ConnectionStrings__Default`, `Frontend__Origin`, `Jwt__Issuer`, and `Jwt__Secret`.
+- Neither `APEX_RLS_CONTEXT_HMAC_KEY` nor `Security__RowLevelSecurity__Enabled` is present in the service's directly configured environment-variable names.
+- Variable values were not read or exposed.
+
+The release workflow correctly fails closed unless Render automatic deployment is Off, the service is on a non-Free plan, and the RLS signing key is supplied. The service configuration has not been changed.
+
+### Managed Neon recovery controls
+
+- Project history retention is configured for 21,600 seconds (six hours).
+- The production branch has no automatic snapshot schedule.
+- The project currently exposes one manual snapshot, `ApexERP pre-release audit checkpoint 2026-12-09`, timestamped `2026-12-09T10:24:46Z`.
+- A request to create a new point-in-time snapshot at `2026-12-13T08:45:00Z` was rejected by Neon with `snapshots limit exceeded`. No snapshot was created or deleted; the existing checkpoint was preserved.
+- Consequently, a fresh point-in-time restore drill has not been completed. The six-hour configured history window is not itself proof of a successful PITR restore.
+
+The latest successful encrypted logical backup/restore and production-derived migration rehearsal remain run [#48824684972](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48824684972). Its recovery measurement was 63 seconds of backup age at restore start and 68 seconds end-to-end restore-to-API-readiness time. The 63 seconds is not the worst-case RPO under the daily backup schedule. That run restored into an isolated PostgreSQL 18.7 target, reconciled the nine reviewed effect-present migration IDs, applied all 64 migration IDs, verified tenant assignments, enabled RLS/FORCE RLS on all 163 tenant/company tables, and passed signed-context and forged-bypass checks. Production was not modified.
+
+### Exact-head engineering verification
+
+The PR head `f655f874354a11b0462108d743806501d11e8187` passed workflow run [#48829673761](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48829673761):
+- Backend: 611 passed, 0 failed, 0 skipped.
+- Frontend: dependency installation and lockfile integrity, type-check, tests, production build, dependency audits and IFRS 18 browser/permission tests passed.
+- Migration/operations: no model drift, clean migration install, production migration SQL generation, final migration rollback/reapply, idempotent hardening, target-guard tests, least-privilege runtime role, signed-RLS boot, CI backup/restore/PITR fixture, procurement acceptance gate and RLS rollback checks passed.
+
+The production-derived restore rehearsal is on the same implementation code baseline with a later documentation-only descendant; the exact current PR head has the separate full CI verification above.
+
+### Controlled-release decision
+
+Engineering verification is green. Production release remains fail-closed until all of the following are evidenced and completed in order:
+
+1. A current signed production acceptance bundle with valid evidence and explicit RPO/RTO targets is configured in the GitHub `production` environment; required-reviewer protection is verified.
+2. A fresh managed-Neon recovery/PITR control is demonstrated or the signed acceptance explicitly adopts the documented six-hour history window and daily encrypted logical-backup limitations within an approved RPO.
+3. Render is upgraded from Free to an appropriate paid production plan and automatic deployment is switched Off before any merge.
+4. A new RLS context HMAC key (at least 32 bytes) is configured through the approved secret stores, without changing existing database or JWT passwords.
+5. The controlled production workflow is run from `main`; it must verify the signed acceptance, take/verify the release backup, reconcile only the nine proven pre-existing migration effects, apply and verify the complete 64-migration chain, provision the existing runtime role without changing its password, enable RLS, configure Render, deploy the exact main commit, and pass live smoke/tenant-isolation checks.
+
+No production DDL/DML, migration-history write, RLS activation, role/grant change, credential/password change, Render service configuration change, merge or deployment was performed during this preflight. The PR remains draft until the release gates above are satisfied.
