@@ -1584,7 +1584,7 @@
   "latestMainlineVerification": {
     "verifiedAtUtc": "2026-12-13T20:26:45.955241Z",
     "mainCommit": "d4c988a729ddd071805bf992444902a001833af2",
-    "applicationCodeCommit": "cb73ba8276dc12a953425c395cc439771e5de9bf",
+    "applicationCodeCommit": "cb73ba8276dc12d4646d17e3529f011953286859",
     "workflowRuns": {
       "mainCi": 49159269466,
       "managedNeonMigration": 49159269529,
@@ -1598,7 +1598,7 @@
     "deployment": {
       "renderApiReadinessStatus": 200,
       "vercelDeploymentForDocumentationCommit": "rate_limited_free_daily_quota",
-      "deployedApplicationCodeCommit": "cb73ba8276dc12a953425c395cc439771e5de9bf",
+      "deployedApplicationCodeCommit": "cb73ba8276dc12d4646d17e3529f011953286859",
       "paidPlanChanges": false
     },
     "recovery": {
