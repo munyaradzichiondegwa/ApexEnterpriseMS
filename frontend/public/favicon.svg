@@ -1,5 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="13" fill="#19385d"/>
-  <path d="M7 49 25 13 39 34 47 22 59 49H44L38 38 31 49Z" fill="#1597d4"/>
-  <path d="m28 31 16-15-3-1 16-9-6 18-2-4-17 17Z" fill="#f28b28"/>
+  <title>ApexERP</title>
+  <path d="M5 53 23 20 34 37 44 19 52 31 59 18" fill="none" stroke="#1597d4" stroke-width="7" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="m29 35 25-24-5 1 13-9-4 16-2-5-22 22Z" fill="#f28b28"/>
+  <path d="M5 53h13" stroke="#19385d" stroke-width="5" stroke-linecap="square"/>
 </svg>
