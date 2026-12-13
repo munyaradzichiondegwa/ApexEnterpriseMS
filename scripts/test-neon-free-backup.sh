@@ -41,12 +41,13 @@ chmod +x "$tmp/bin/pg_dump" "$tmp/bin/pg_restore" "$tmp/bin/psql"
 export PATH="$tmp/bin:$PATH" BACKUP_DIR="$tmp/out" BACKUP_PASSPHRASE="test-passphrase-with-adequate-length"
 export DATABASE_URL="postgresql://backup:test@ep-test.c-2.us-east-1.aws.neon.tech/neondb?sslmode=require"
 export MOCK_PG_DUMP_MAJOR=18 MOCK_PG_RESTORE_MAJOR=18 MOCK_SERVER_VERSION_NUM=180007
-export MOCK_SOURCE_METADATA='{"serverVersion":"18.7","serverVersionNum":180007,"publicTableCount":132,"allTableCount":136,"migrationCount":10,"tenantPolicyCount":0,"rlsEnabledTables":0,"rlsForcedTables":0,"tenantKeyTableCount":100,"coreTableCount":7,"extensions":[{"name":"pg_session_jwt","version":"0.5.0"},{"name":"plpgsql","version":"1.0"}]}'
+export MOCK_SOURCE_METADATA='{"serverVersion":"18.7","serverVersionNum":180007,"publicTableCount":132,"allTableCount":136,"schemaObjectCounts":{"public":132,"neon_auth":4},"migrationCount":10,"tenantPolicyCount":0,"rlsEnabledTables":0,"rlsForcedTables":0,"tenantKeyTableCount":100,"coreTableCount":7,"extensions":[{"name":"pg_session_jwt","version":"0.5.0"},{"name":"plpgsql","version":"1.0"}]}'
 bash "$ROOT/scripts/neon-free-backup.sh"
 archive="$(find "$tmp/out" -name '*.dump.enc' -print -quit)"
 metadata="$tmp/out/backup-source-metadata.json"
 [[ -n "$archive" && -s "$archive" && -s "$archive.sha256" && -s "$archive.hmac" ]]
 [[ -s "$metadata" && -s "$metadata.sha256" && -s "$metadata.hmac" ]]
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schemaObjectCounts"] == {"public":132,"neon_auth":4}' "$metadata"
 (cd "$tmp/out" && sha256sum -c "$(basename "$archive").sha256" && sha256sum -c "$(basename "$metadata").sha256")
 expected_hmac="$(openssl dgst -sha256 -hmac "$BACKUP_PASSPHRASE" "$archive" | awk '{print $2}')"
 actual_hmac="$(awk '{print $2}' "$archive.hmac")"

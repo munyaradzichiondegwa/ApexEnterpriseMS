@@ -182,6 +182,7 @@ jobs:
           pg_restore --list /tmp/apexerp.dump >/dev/null
           pg_restore --exit-on-error --no-owner --no-privileges --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore /tmp/apexerp.dump
           restored_tables="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema');")"
+          restored_schema_counts="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT coalesce(jsonb_object_agg(schema_name, object_count ORDER BY schema_name), '{}'::jsonb)::text FROM (SELECT table_schema AS schema_name, count(*)::integer AS object_count FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') GROUP BY table_schema) schema_counts;")"
           restored_public_tables="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';")"
           migration_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command 'SELECT count(*) FROM public."__EFMigrationsHistory";')"
           tenant_policy_count="$(psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT count(*) FROM pg_policies WHERE schemaname = 'public';")"
@@ -199,6 +200,7 @@ jobs:
           export RESTORE_STARTED_EPOCH="$restore_started_epoch"
           export RESTORE_COMPLETED_EPOCH="$restore_completed_epoch"
           export RESTORED_TABLES="$restored_tables"
+          export RESTORED_SCHEMA_COUNTS="$restored_schema_counts"
           export RESTORED_PUBLIC_TABLES="$restored_public_tables"
           export MIGRATION_COUNT="$migration_count"
           export TENANT_POLICY_COUNT="$tenant_policy_count"
@@ -217,6 +219,13 @@ jobs:
           with open(os.environ["SOURCE_METADATA_FILE"], encoding="utf-8") as source_file:
               source = json.load(source_file)
           restored_extensions = json.loads(os.environ["RESTORED_EXTENSIONS"])
+          source_schema_counts = {name: int(count) for name, count in source.get("schemaObjectCounts", {}).items()}
+          restored_schema_counts = {name: int(count) for name, count in json.loads(os.environ["RESTORED_SCHEMA_COUNTS"]).items()}
+          if source_schema_counts != restored_schema_counts:
+              raise SystemExit(
+                  "restored per-schema object counts differ from source: "
+                  f"source={source_schema_counts}; restored={restored_schema_counts}"
+              )
           comparisons = {
               "allTableCount": int(os.environ["RESTORED_TABLES"]),
               "publicTableCount": int(os.environ["RESTORED_PUBLIC_TABLES"]),
