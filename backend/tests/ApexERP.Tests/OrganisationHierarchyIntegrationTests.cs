@@ -20,13 +20,13 @@ public sealed class OrganisationHierarchyIntegrationTests
             Task.FromResult(false);
     }
 
-    private static OrganisationManagementController Controller(ApexErpDbContext db, Guid companyId, Guid tenantId)
+    private static OrganisationManagementController Controller(ApexErpDbContext db, Guid companyId, Guid tenantId, Guid? userId = null)
     {
         var claims = new[]
         {
             new Claim("company_id", companyId.ToString()),
             new Claim("tenant_id", tenantId.ToString()),
-            new Claim("sub", Guid.NewGuid().ToString()),
+            new Claim("sub", (userId ?? Guid.NewGuid()).ToString()),
             new Claim(ClaimTypes.Role, "Administrator")
         };
         var controller = new OrganisationManagementController(db, new NoopEmailDeliveryService(), new AuditService(db));
@@ -210,4 +210,115 @@ public sealed class OrganisationHierarchyIntegrationTests
         Assert.DoesNotContain("1234567890", audit.AfterValueJson);
         Assert.DoesNotContain("1234567890", audit.BeforeValueJson);
     }
+
+    [PostgresFact]
+    public async Task Deployment_profile_preview_and_application_are_validated_tenant_scoped_and_audited()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedCompanyAsync(db);
+        var profile = new DeploymentProfile
+        {
+            Code = "TEST_SME", Name = "Test SME", Sector = "COMMERCIAL",
+            ConfigurationJson = """{"features":["general-ledger","accounts-payable"],"reportingFramework":"IFRS","multiEntity":false,"multiCurrency":true,"approvalWorkflow":"standard"}"""
+        };
+        var onboarding = new TenantOnboarding { TenantId = seeded.TenantId };
+        var plan = new SubscriptionPlan
+        {
+            Code = "PROFILE_TEST", Name = "Profile test", MaxSeats = 10, MaxCompanies = 5,
+            ModuleCodesJson = "[\"*\"]", Currency = "USD", IsActive = true
+        };
+        var userId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.DeploymentProfiles.Add(profile);
+            seed.TenantOnboardings.Add(onboarding);
+            seed.SubscriptionPlans.Add(plan);
+            seed.TenantSubscriptions.Add(new TenantSubscription
+            {
+                TenantId = seeded.TenantId, PlanId = plan.Id, Status = "Active",
+                StartsAt = DateTime.UtcNow, CurrentPeriodEndsAt = DateTime.UtcNow.AddDays(30)
+            });
+            var adminRole = new Role
+            {
+                CompanyId = seeded.Company.Id, Name = "Administrator", IsSystemRole = true,
+                PermissionsJson = "[\"*\"]"
+            };
+            seed.Roles.Add(adminRole);
+            seed.Users.Add(new User
+            {
+                Id = userId, CompanyId = seeded.Company.Id, RoleId = adminRole.Id,
+                Email = "deployment-profile-admin@example.test", PasswordHash = "test-only",
+                FirstName = "Profile", LastName = "Administrator", IsActive = true
+            });
+            var existingCompany = await seed.Companies.IgnoreQueryFilters()
+                .SingleAsync(x => x.Id == seeded.Company.Id);
+            existingCompany.Sector = "FINANCIAL_SERVICES";
+            existingCompany.IsPublicSectorEntity = true;
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(seeded.Company.Id, userId, seeded.TenantId);
+        var api = Controller(ctx, seeded.Company.Id, seeded.TenantId, userId);
+
+        var preview = await api.PreviewDeploymentProfile(profile.Id, CancellationToken.None);
+        Assert.IsType<OkObjectResult>(preview);
+
+        var applied = await api.UpdateOnboarding(
+            new UpdateOnboardingRequest(new[] { "organisation" }, profile.Id), CancellationToken.None);
+        Assert.IsType<OkObjectResult>(applied);
+        var preservedCompany = await ctx.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == seeded.Company.Id);
+        Assert.Equal("FINANCIAL_SERVICES", preservedCompany.Sector);
+        Assert.True(preservedCompany.IsPublicSectorEntity);
+
+        var audit = await ctx.PlatformAuditEvents.IgnoreQueryFilters().SingleAsync(x =>
+            x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied");
+        Assert.Equal(userId, audit.ActorUserId);
+        Assert.Equal(profile.Id.ToString(), audit.TargetId);
+        Assert.Contains("configurationSha256", audit.DetailsJson);
+        Assert.DoesNotContain("general-ledger", audit.DetailsJson);
+
+        var reapplied = await api.UpdateOnboarding(
+            new UpdateOnboardingRequest(new[] { "organisation" }, profile.Id), CancellationToken.None);
+        Assert.IsType<OkObjectResult>(reapplied);
+        Assert.Equal(1, await ctx.PlatformAuditEvents.IgnoreQueryFilters()
+            .CountAsync(x => x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied"));
+
+        var created = await api.CreateCompany(
+            new CreateLegalCompanyRequest("New subsidiary", null), CancellationToken.None);
+        Assert.IsType<CreatedAtActionResult>(created);
+        var newCompany = await ctx.Companies.IgnoreQueryFilters()
+            .SingleAsync(x => x.TenantId == seeded.TenantId && x.Name == "New subsidiary");
+        Assert.Equal("COMMERCIAL", newCompany.Sector);
+        Assert.False(newCompany.IsPublicSectorEntity);
+    }
+
+    [PostgresFact]
+    public async Task Invalid_deployment_profile_configuration_fails_closed_without_changing_tenant_state()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedCompanyAsync(db);
+        var profile = new DeploymentProfile
+        {
+            Code = "INVALID_PROFILE", Name = "Invalid profile", Sector = "COMMERCIAL",
+            ConfigurationJson = """{"features":["general-ledger","general-ledger"],"multiEntity":"yes"}"""
+        };
+        await using (var seed = db.NewContext(null))
+        {
+            seed.DeploymentProfiles.Add(profile);
+            seed.TenantOnboardings.Add(new TenantOnboarding { TenantId = seeded.TenantId });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(seeded.Company.Id, Guid.NewGuid(), seeded.TenantId);
+        var api = Controller(ctx, seeded.Company.Id, seeded.TenantId);
+        var result = await api.UpdateOnboarding(
+            new UpdateOnboardingRequest(new[] { "organisation" }, profile.Id), CancellationToken.None);
+
+        Assert.IsType<ConflictObjectResult>(result);
+        Assert.Null((await ctx.TenantOnboardings.SingleAsync(x => x.TenantId == seeded.TenantId)).DeploymentProfileId);
+        Assert.Null((await ctx.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == seeded.Company.Id)).Sector);
+        Assert.Empty(await ctx.PlatformAuditEvents.IgnoreQueryFilters()
+            .Where(x => x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied").ToListAsync());
+    }
+
 }

@@ -125,6 +125,11 @@ public sealed class OrganisationManagementController : ApiControllerBase
             !await _db.Companies.IgnoreQueryFilters().AnyAsync(x => x.Id == request.ParentCompanyId && x.TenantId == TenantId && x.IsActive, ct))
             return BadRequest(new { error = "The parent company must be an active legal entity in this tenant." });
 
+        var tenantProfileId = await _db.TenantOnboardings.AsNoTracking()
+            .Where(x => x.TenantId == TenantId).Select(x => x.DeploymentProfileId).SingleOrDefaultAsync(ct);
+        var tenantProfile = tenantProfileId.HasValue
+            ? await _db.DeploymentProfiles.AsNoTracking().SingleOrDefaultAsync(x => x.Id == tenantProfileId.Value && x.IsActive, ct)
+            : null;
         var sourceRoles = await _db.Roles.IgnoreQueryFilters().Where(x => x.CompanyId == CompanyId).AsNoTracking().ToListAsync(ct);
         if (sourceRoles.Count == 0) sourceRoles.Add(new Role { CompanyId = CompanyId, Name = "Administrator", IsSystemRole = true, PermissionsJson = System.Text.Json.JsonSerializer.Serialize(new[] { "*" }) });
         var company = new Company
@@ -133,8 +138,10 @@ public sealed class OrganisationManagementController : ApiControllerBase
             BaseCurrency = (request.Currency ?? "USD").ToUpperInvariant(),
             FunctionalCurrency = (request.FunctionalCurrency ?? request.Currency ?? "USD").ToUpperInvariant(),
             FiscalYearStartMonth = request.FiscalYearStartMonth, Timezone = request.Timezone ?? "UTC",
-            Sector = request.Sector, ParentCompanyId = request.ParentCompanyId,
-            OwnershipPercentage = request.OwnershipPercentage, IsPublicSectorEntity = request.IsPublicSectorEntity
+            Sector = string.IsNullOrWhiteSpace(request.Sector) ? tenantProfile?.Sector : request.Sector.Trim(),
+            ParentCompanyId = request.ParentCompanyId,
+            OwnershipPercentage = request.OwnershipPercentage,
+            IsPublicSectorEntity = request.IsPublicSectorEntity ?? (tenantProfile?.Sector is "PUBLIC_SECTOR" or "STATE_OWNED")
         };
         _db.Companies.Add(company);
         await _db.SaveChangesAsync(ct);
@@ -775,6 +782,75 @@ public sealed class OrganisationManagementController : ApiControllerBase
             .Select(x => new { x.Id, x.Code, x.Name, x.Sector, x.ConfigurationJson }).ToListAsync(ct));
     }
 
+    [HttpGet("deployment-profiles/{profileId:guid}/preview")]
+    public async Task<IActionResult> PreviewDeploymentProfile(Guid profileId, CancellationToken ct)
+    {
+        using var scope = _db.SystemAccessScope("tenant configuration: preview deployment profile");
+        var profile = await _db.DeploymentProfiles.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == profileId && x.IsActive, ct);
+        if (profile is null) return NotFound();
+        var validationError = ValidateDeploymentProfileConfiguration(profile.ConfigurationJson, out var configuration);
+        if (validationError is not null)
+            return Conflict(new { error = "The deployment profile configuration is invalid.", detail = validationError });
+        return Ok(new
+        {
+            profile.Id, profile.Code, profile.Name, profile.Sector,
+            configuration,
+            application = new
+            {
+                scope = "Tenant default; legal-company settings remain individually configurable.",
+                statutoryConfigurationApplied = false,
+                subscriptionEntitlementsOverridden = false,
+                existingCompanySettingsOverwritten = false
+            },
+            requiredCustomerConfiguration = new[]
+            {
+                "Confirm legal entities and ownership structure.",
+                "Configure each company's jurisdiction, functional currency and fiscal year.",
+                "Select and validate the applicable accounting framework and statutory tax pack.",
+                "Review module entitlements against the active subscription."
+            }
+        });
+    }
+
+    private static string? ValidateDeploymentProfileConfiguration(string json, out JsonElement configuration)
+    {
+        configuration = default;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return "Configuration must be a JSON object.";
+            if (!root.TryGetProperty("features", out var features) || features.ValueKind != JsonValueKind.Array ||
+                features.GetArrayLength() == 0 ||
+                features.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(x.GetString())))
+                return "A non-empty features array of non-blank feature codes is required.";
+            var featureCodes = features.EnumerateArray().Select(x => x.GetString()!).ToArray();
+            if (featureCodes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != featureCodes.Length)
+                return "Feature codes must be unique.";
+            foreach (var flag in new[] { "multiEntity", "multiCurrency", "multiJurisdiction" })
+                if (root.TryGetProperty(flag, out var value) && value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    return $"'{flag}' must be a boolean.";
+            if (root.TryGetProperty("approvalWorkflow", out var workflow) &&
+                (workflow.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(workflow.GetString())))
+                return "'approvalWorkflow' must be a non-blank string.";
+            if (root.TryGetProperty("reportingFramework", out var framework) &&
+                (framework.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(framework.GetString())))
+                return "'reportingFramework' must be a non-blank string.";
+            if (root.TryGetProperty("reportingFrameworkOptions", out var frameworks) &&
+                (frameworks.ValueKind != JsonValueKind.Array || frameworks.GetArrayLength() == 0 ||
+                 frameworks.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(x.GetString()))))
+                return "'reportingFrameworkOptions' must be a non-empty array of framework codes.";
+            configuration = root.Clone();
+            return null;
+        }
+        catch (JsonException)
+        {
+            return "ConfigurationJson is not valid JSON.";
+        }
+    }
+
     [HttpPut("onboarding")]
     public async Task<IActionResult> UpdateOnboarding([FromBody] UpdateOnboardingRequest request, CancellationToken ct)
     {
@@ -789,6 +865,9 @@ public sealed class OrganisationManagementController : ApiControllerBase
         {
             selectedProfile = await _db.DeploymentProfiles.SingleOrDefaultAsync(x => x.Id == request.DeploymentProfileId && x.IsActive, ct);
             if (selectedProfile is null) return BadRequest(new { error = "The selected deployment profile is unavailable." });
+            var profileError = ValidateDeploymentProfileConfiguration(selectedProfile.ConfigurationJson, out _);
+            if (profileError is not null)
+                return Conflict(new { error = "The selected deployment profile has an invalid configuration and cannot be applied.", detail = profileError });
         }
         if (request.Completed)
         {
@@ -808,18 +887,34 @@ public sealed class OrganisationManagementController : ApiControllerBase
             if (!hasAdminMembership) return BadRequest(new { error = "An active company administrator membership is required." });
         }
         row.CompletedStepsJson = JsonSerializer.Serialize(request.CompletedSteps.Distinct());
+        var previousProfileId = row.DeploymentProfileId;
         row.DeploymentProfileId = request.DeploymentProfileId;
-        if (selectedProfile is not null)
-        {
-            var tenantCompanies = await _db.Companies.IgnoreQueryFilters().Where(x => x.TenantId == TenantId && x.IsActive).ToListAsync(ct);
-            foreach (var company in tenantCompanies)
-            {
-                company.Sector = selectedProfile.Sector;
-                company.IsPublicSectorEntity = selectedProfile.Sector is "PUBLIC_SECTOR" or "STATE_OWNED";
-            }
-        }
+        // A deployment profile is a tenant default, not a legal-entity amendment.
+        // Existing companies retain their independently configured sector and status.
         row.Status = request.Completed ? "Completed" : "InProgress";
         row.CompletedAt = request.Completed ? DateTime.UtcNow : null;
+        if (selectedProfile is not null && previousProfileId != selectedProfile.Id)
+        {
+            var configurationHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(selectedProfile.ConfigurationJson)));
+            _db.PlatformAuditEvents.Add(new PlatformAuditEvent
+            {
+                ActorUserId = UserId,
+                TenantId = TenantId,
+                Action = "Tenant.DeploymentProfileApplied",
+                TargetType = "DeploymentProfile",
+                TargetId = selectedProfile.Id.ToString(),
+                Outcome = "Succeeded",
+                DetailsJson = JsonSerializer.Serialize(new
+                {
+                    selectedProfile.Code,
+                    selectedProfile.Sector,
+                    configurationSha256 = configurationHash,
+                    applicationScope = "TenantDefault",
+                    statutoryConfigurationApplied = false,
+                    subscriptionEntitlementsOverridden = false
+                })
+            });
+        }
         await _db.SaveChangesAsync(ct);
         return Ok(new { row.Status, row.CompletedStepsJson, row.CompletedAt });
     }
@@ -827,7 +922,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
 
 public sealed record CreateLegalCompanyRequest(string Name, string? RegistrationNo, string? Currency = "USD",
     string? FunctionalCurrency = null, int FiscalYearStartMonth = 1, string? Timezone = "UTC",
-    string? Sector = null, Guid? ParentCompanyId = null, decimal? OwnershipPercentage = null, bool IsPublicSectorEntity = false);
+    string? Sector = null, Guid? ParentCompanyId = null, decimal? OwnershipPercentage = null, bool? IsPublicSectorEntity = null);
 public sealed record CreateBranchRequest(string Code, string Name, Guid? ParentBranchId = null);
 public sealed record AssignBranchRequest(Guid? BranchId);
 public sealed record CreateDepartmentRequest(string Name, Guid? BranchId = null, Guid? CostCentreId = null, Guid? ManagerId = null);

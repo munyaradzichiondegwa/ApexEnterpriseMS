@@ -48,6 +48,7 @@ export default function OrganisationPage() {
   const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
   const [completedSteps, setCompletedSteps] = useState<string[]>([]);
   const [profileId, setProfileId] = useState("");
+  const [profilePreview, setProfilePreview] = useState<any>(null);
   const [tab, setTab] = useState("overview");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -259,6 +260,15 @@ export default function OrganisationPage() {
     } catch (e) { setError(extractErrorMessage(e)); } finally { finish(); }
   }
 
+  async function previewDeploymentProfile() {
+    if (!profileId) return;
+    begin();
+    try {
+      const response = await api.get(`/organisation/deployment-profiles/${profileId}/preview`);
+      setProfilePreview(response.data);
+    } catch (e) { setError(extractErrorMessage(e)); setProfilePreview(null); } finally { finish(); }
+  }
+
   async function saveOnboarding(completed: boolean) {
     begin();
     try {
@@ -456,6 +466,27 @@ export default function OrganisationPage() {
               {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
             </select>
           </label>
+          <div className="mb-5 flex flex-wrap items-center gap-3">
+            <button type="button" className="btn-secondary" disabled={busy || !profileId} onClick={() => void previewDeploymentProfile()}>
+              Preview selected profile
+            </button>
+            {profilePreview && <span className="text-xs text-slate-500">Preview: {profilePreview.code} · {profilePreview.sector}</span>}
+          </div>
+          {profilePreview && profilePreview.id === profileId && (
+            <div className="mb-5 rounded-lg border p-4">
+              <h3 className="font-semibold">Tenant configuration preview</h3>
+              <p className="mt-1 text-sm text-slate-600">{profilePreview.application.scope}</p>
+              <div className="mt-3 grid gap-2 sm:grid-cols-3 text-xs">
+                <p>Statutory packs applied: <strong>{profilePreview.application.statutoryConfigurationApplied ? "Yes" : "No"}</strong></p>
+                <p>Subscription limits overridden: <strong>{profilePreview.application.subscriptionEntitlementsOverridden ? "Yes" : "No"}</strong></p>
+                <p>Existing company settings overwritten: <strong>{profilePreview.application.existingCompanySettingsOverwritten ? "Yes" : "No"}</strong></p>
+              </div>
+              <h4 className="mt-4 text-sm font-semibold">Profile configuration</h4>
+              <pre className="mt-2 max-h-64 overflow-auto rounded bg-slate-50 p-3 text-xs">{JSON.stringify(profilePreview.configuration, null, 2)}</pre>
+              <h4 className="mt-4 text-sm font-semibold">Customer actions still required</h4>
+              <ul className="mt-2 list-disc pl-5 text-sm">{profilePreview.requiredCustomerConfiguration.map((item: string) => <li key={item}>{item}</li>)}</ul>
+            </div>
+          )}
           <div className="grid gap-2 sm:grid-cols-2 mb-5">
             {STEPS.map(([key, label]) => <label key={key} className="flex items-center gap-2 text-sm border rounded-lg p-3">
               <input type="checkbox" checked={completedSteps.includes(key)} onChange={() => toggleStep(key)} />
