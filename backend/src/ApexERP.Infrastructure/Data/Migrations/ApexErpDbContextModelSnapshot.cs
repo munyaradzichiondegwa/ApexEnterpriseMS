@@ -702,6 +702,18 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<int>("CompanyOverride")
                         .HasColumnType("integer");
 
+                    b.Property<Guid?>("PendingPlanId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("PendingPlanEffectiveAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("PendingSeatOverride")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PendingCompanyOverride")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -718,7 +730,12 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.HasIndex("TenantId", "Status");
 
-                    b.ToTable("TenantSubscriptions");
+                    b.ToTable("TenantSubscriptions", t =>
+                        {
+                            t.HasCheckConstraint("CK_TenantSubscriptions_PendingPlanSchedule", "(\"PendingPlanId\" IS NULL) = (\"PendingPlanEffectiveAt\" IS NULL) AND (\"PendingPlanId\" IS NOT NULL OR (\"PendingSeatOverride\" IS NULL AND \"PendingCompanyOverride\" IS NULL))");
+                            t.HasCheckConstraint("CK_TenantSubscriptions_PendingSeatOverride", "\"PendingSeatOverride\" IS NULL OR \"PendingSeatOverride\" > 0");
+                            t.HasCheckConstraint("CK_TenantSubscriptions_PendingCompanyOverride", "\"PendingCompanyOverride\" IS NULL OR \"PendingCompanyOverride\" > 0");
+                        });
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.JurisdictionProfile", b =>
@@ -1125,6 +1142,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<int>("DispatchAttempts")
                         .HasColumnType("integer");
 
+                    b.Property<string>("IdempotencyKey")
+                        .HasColumnType("text");
+
                     b.Property<string>("JobType")
                         .IsRequired()
                         .HasColumnType("text");
@@ -1165,7 +1185,14 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.HasIndex("TenantId", "Status", "CreatedAt");
 
-                    b.ToTable("TenantLifecycleJobs");
+                    b.HasIndex("TenantId", "JobType", "IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("\"IdempotencyKey\" IS NOT NULL");
+
+                    b.ToTable("TenantLifecycleJobs", t =>
+                        {
+                            t.HasCheckConstraint("CK_TenantLifecycleJobs_RenewalIdempotencyKey", "\"IdempotencyKey\" IS NULL OR (\"JobType\" = 'Renewal' AND length(\"IdempotencyKey\") BETWEEN 8 AND 128 AND \"IdempotencyKey\" ~ '^[A-Za-z0-9_.:-]+$')");
+                        });
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.AccountingPeriod", b =>
@@ -8728,6 +8755,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
             modelBuilder.Entity("ApexERP.Domain.Entities.TenantSubscription", b =>
                 {
                     b.HasIndex("PlanId");
+                    b.HasIndex("PendingPlanId");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.TenantJurisdiction", b =>
@@ -8813,6 +8841,11 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("PlanId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("ApexERP.Domain.Entities.SubscriptionPlan", null)
+                        .WithMany()
+                        .HasForeignKey("PendingPlanId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.TenantJurisdiction", b =>

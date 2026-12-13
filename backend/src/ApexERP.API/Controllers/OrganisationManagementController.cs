@@ -47,10 +47,18 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var seats = await _db.CompanyMemberships.IgnoreQueryFilters()
             .Join(_db.Companies.IgnoreQueryFilters().Where(x => x.TenantId == TenantId), m => m.CompanyId, x => x.Id, (m,x) => new { m.UserId, m.IsActive })
             .Where(x => x.IsActive).Select(x => x.UserId).Distinct().CountAsync(ct);
+        var pendingPlan = sub.PendingPlanId.HasValue
+            ? await _db.SubscriptionPlans.AsNoTracking().Where(x => x.Id == sub.PendingPlanId.Value)
+                .Select(x => new { x.Id, x.Code, x.Name }).SingleOrDefaultAsync(ct)
+            : null;
         return Ok(new { subscriptionId = sub.Id, status = sub.Status, plan = plan == null ? null : new {
             plan.Code, plan.Name, plan.MaxSeats, plan.MaxCompanies, plan.ModuleCodesJson, plan.MonthlyPrice, plan.Currency },
             trialEndsAt = sub.TrialEndsAt, currentPeriodEndsAt = sub.CurrentPeriodEndsAt,
             suspendedAt = sub.SuspendedAt, cancelledAt = sub.CancelledAt,
+            pendingPlan,
+            pendingPlanEffectiveAt = sub.PendingPlanEffectiveAt,
+            pendingSeatOverride = sub.PendingSeatOverride,
+            pendingCompanyOverride = sub.PendingCompanyOverride,
             usage = new { seats, companyCount = companies },
             limits = new { seats = sub.SeatOverride > 0 ? sub.SeatOverride : plan?.MaxSeats,
                 companies = sub.CompanyOverride > 0 ? sub.CompanyOverride : plan?.MaxCompanies } });
@@ -70,19 +78,50 @@ public sealed class OrganisationManagementController : ApiControllerBase
     public async Task<IActionResult> RequestSubscriptionRenewal(CancellationToken ct)
     {
         if (DenyManagement() is { } denied) return denied;
+        var idempotencyKey = Request.Headers["Idempotency-Key"].ToString().Trim();
+        if (!IsValidRenewalIdempotencyKey(idempotencyKey))
+            return BadRequest(new { error = "A valid Idempotency-Key header (8-128 letters, digits, or - _ . :) is required." });
+
         using var scope = _db.SystemAccessScope("tenant self-service: request subscription renewal");
+        await using var transaction = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await _db.AcquireTenantCapacityLockAsync(TenantId, "subscription-commercial", ct);
+        var existingRequest = await _db.TenantLifecycleJobs.AsNoTracking().SingleOrDefaultAsync(
+            x => x.TenantId == TenantId && x.JobType == "Renewal" && x.IdempotencyKey == idempotencyKey, ct);
+        if (existingRequest is not null)
+            return Accepted(new { requestId = existingRequest.Id, status = existingRequest.Status, replayed = true });
+
         var sub = await _db.TenantSubscriptions.Where(x => x.TenantId == TenantId)
             .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
         if (sub is null) return NotFound();
-        if (sub.Status == "Cancelled") return Conflict(new { error = "A cancelled subscription must be reactivated by the platform administrator." });
+        if (sub.Status == "Cancelled")
+            return Conflict(new { error = "A cancelled subscription must be reactivated by the platform administrator." });
         var pending = await _db.TenantLifecycleJobs.AnyAsync(x => x.TenantId == TenantId &&
-            x.JobType == "Renewal" && (x.Status == "Queued" || x.Status == "AwaitingProvider" || x.Status == "Dispatching" || x.Status == "Dispatched" || x.Status == "Running"), ct);
-        if (pending) return Conflict(new { error = "A renewal request is already pending." });
-        var job = new TenantLifecycleJob { TenantId = TenantId, JobType = "Renewal", RequestedBy = UserId.ToString(), Status = "AwaitingProvider" };
+            x.JobType == "Renewal" && (x.Status == "Queued" || x.Status == "AwaitingProvider" ||
+                x.Status == "Dispatching" || x.Status == "Dispatched" || x.Status == "Running"), ct);
+        if (pending) return Conflict(new { error = "A renewal request is already pending under a different idempotency key." });
+
+        var job = new TenantLifecycleJob
+        {
+            TenantId = TenantId, JobType = "Renewal", RequestedBy = UserId.ToString(),
+            Status = "AwaitingProvider", IdempotencyKey = idempotencyKey
+        };
         _db.TenantLifecycleJobs.Add(job);
+        _db.PlatformAuditEvents.Add(new PlatformAuditEvent
+        {
+            ActorUserId = UserId, TenantId = TenantId,
+            Action = "subscription.renewal.requested", TargetType = "TenantLifecycleJob",
+            TargetId = job.Id.ToString(), Outcome = "Succeeded",
+            DetailsJson = System.Text.Json.JsonSerializer.Serialize(new { job.IdempotencyKey })
+        });
         await _db.SaveChangesAsync(ct);
-        return Accepted(new { requestId = job.Id, status = job.Status });
+        if (transaction is not null) await transaction.CommitAsync(ct);
+        return Accepted(new { requestId = job.Id, status = job.Status, replayed = false });
     }
+
+    public static bool IsValidRenewalIdempotencyKey(string? value) =>
+        value is { Length: >= 8 and <= 128 } &&
+        value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '.' or ':');
 
     [HttpGet("companies")]
     public async Task<IActionResult> Companies(CancellationToken ct)

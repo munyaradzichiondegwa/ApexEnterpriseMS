@@ -134,7 +134,7 @@ jobs:
             | sort -u > /tmp/apexerp-ef-migrations.txt
           applied_before="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
           expected_migrations="$(wc -l < /tmp/apexerp-ef-migrations.txt | tr -d ' ')"
-          inventory_migrations="$(jq -r '.migrationIdCount' ../docs/release-evidence/migration-operation-inventory-2026-12-11.json)"
+          inventory_migrations="$(jq -r '.migrationIdCount' ../docs/release-evidence/migration-operation-inventory-2026-12-13.json)"
           echo "EF migration assembly discovered $expected_migrations migration IDs; inventory records $inventory_migrations"
           test "$expected_migrations" -eq "$inventory_migrations"
           cat /tmp/apexerp-ef-migrations.txt
@@ -148,8 +148,8 @@ jobs:
           dotnet ef database update 20261211130000_EnforceInvoiceCompanyScopedReferences -p src/ApexERP.Infrastructure -s src/ApexERP.API
           rolled_back="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
           postgis_after_rollback="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_extension WHERE extname='postgis'")"
-          echo "PostGIS rollback check: history=$rolled_back expected=$((expected_migrations - 1)); extension=$postgis_after_rollback expected=0"
-          test "$rolled_back" -eq "$((expected_migrations - 1))"
+          echo "PostGIS and subscription migration rollback check: history=$rolled_back expected=$((expected_migrations - 2)); extension=$postgis_after_rollback expected=0"
+          test "$rolled_back" -eq "$((expected_migrations - 2))"
           test "$postgis_after_rollback" -eq 0
           dotnet ef database update -p src/ApexERP.Infrastructure -s src/ApexERP.API
           reapplied="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"

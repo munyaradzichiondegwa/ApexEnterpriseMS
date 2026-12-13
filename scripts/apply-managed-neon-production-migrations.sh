@@ -18,7 +18,7 @@ case "$NEON_DIRECT_DATABASE_URL" in *-pooler*) fail "only the direct, unpooled N
 case "$NEON_DIRECT_DATABASE_URL" in *sslmode=require*|*ssl=true*) ;; *) fail "Neon TLS is required" ;; esac
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-INVENTORY="$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-11.json"
+INVENTORY="$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json"
 [ -f "$INVENTORY" ] || fail "migration operation inventory is missing"
 
 export NEON_DIRECT_DATABASE_URL PRODUCTION_MIGRATION_CONFIRMATION

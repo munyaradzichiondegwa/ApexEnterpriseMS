@@ -283,6 +283,21 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<OrganisationalBranch>().HasIndex(x => x.ParentBranchId);
             modelBuilder.Entity<CompanyMembership>().HasIndex(x => x.RoleId);
             modelBuilder.Entity<TenantSubscription>().HasIndex(x => x.PlanId);
+            modelBuilder.Entity<TenantSubscription>().HasIndex(x => x.PendingPlanId);
+            modelBuilder.Entity<TenantSubscription>().ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_TenantSubscriptions_PendingPlanSchedule",
+                    "(\"PendingPlanId\" IS NULL) = (\"PendingPlanEffectiveAt\" IS NULL) AND (\"PendingPlanId\" IS NOT NULL OR (\"PendingSeatOverride\" IS NULL AND \"PendingCompanyOverride\" IS NULL))");
+                t.HasCheckConstraint("CK_TenantSubscriptions_PendingSeatOverride",
+                    "\"PendingSeatOverride\" IS NULL OR \"PendingSeatOverride\" > 0");
+                t.HasCheckConstraint("CK_TenantSubscriptions_PendingCompanyOverride",
+                    "\"PendingCompanyOverride\" IS NULL OR \"PendingCompanyOverride\" > 0");
+            });
+            modelBuilder.Entity<TenantLifecycleJob>().HasIndex(x => new { x.TenantId, x.JobType, x.IdempotencyKey })
+                .IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
+            modelBuilder.Entity<TenantLifecycleJob>().ToTable(t =>
+                t.HasCheckConstraint("CK_TenantLifecycleJobs_RenewalIdempotencyKey",
+                    "\"IdempotencyKey\" IS NULL OR (\"JobType\" = 'Renewal' AND length(\"IdempotencyKey\") BETWEEN 8 AND 128 AND \"IdempotencyKey\" ~ '^[A-Za-z0-9_.:-]+$')"));
             modelBuilder.Entity<TenantJurisdiction>().HasIndex(x => x.CompanyId);
             modelBuilder.Entity<TenantJurisdiction>().HasIndex(x => x.CountryCode);
             modelBuilder.Entity<TenantOnboarding>().HasIndex(x => x.DeploymentProfileId);
@@ -324,6 +339,8 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<TenantSubscription>().HasOne<SubscriptionPlan>().WithMany()
                 .HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<TenantSubscription>().HasOne<SubscriptionPlan>().WithMany()
+                .HasForeignKey(x => x.PendingPlanId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<TenantJurisdiction>().HasOne<CustomerOrganisation>().WithMany()
                 .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<TenantJurisdiction>().HasOne<Company>().WithMany()
