@@ -709,7 +709,7 @@ public sealed class PlatformAdministrationController : ControllerBase
             return Unauthorized();
 
         const int maxCallbackBodyBytes = 64 * 1024;
-        if (Request.ContentLength > maxCallbackBodyBytes)
+        if (Request.ContentLength is long contentLength && contentLength > maxCallbackBodyBytes)
             return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "Callback body exceeds the 64 KiB limit." });
 
         await using var bodyBuffer = new MemoryStream();
