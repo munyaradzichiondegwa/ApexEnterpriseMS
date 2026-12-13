@@ -86,7 +86,7 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
         {
             jobId = job.Id, tenantId = job.TenantId, jobType = job.JobType,
             requestedBy = job.RequestedBy, requestedAt = job.CreatedAt,
-            jobMetadata = job.JobType == "PlanChange" ? job.ResultSummary : null
+            jobMetadata = job.JobType is "PlanChange" or "Renewal" ? job.ResultSummary : null
         });
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
         var signature = Sign(secret, timestamp + "\n" + payload);
@@ -109,7 +109,7 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
             {
                 current.Status = "Dispatched";
                 current.ExternalJobReference = response.Headers.TryGetValues("X-Apex-Job-Reference", out var refs) ? refs.FirstOrDefault() : null;
-                if (current.JobType != "PlanChange")
+                if (current.JobType is not ("PlanChange" or "Renewal"))
                     current.ResultSummary = string.IsNullOrWhiteSpace(body) ? "Accepted by configured operations worker." : body[..Math.Min(body.Length, 2000)];
             }
             else
