@@ -1580,5 +1580,69 @@
       "freeHostingPlansRetained": true,
       "paidPlanChanges": false
     }
+  },
+  "latestMainlineVerification": {
+    "verifiedAtUtc": "2026-12-13T20:26:45.955241Z",
+    "mainCommit": "d4c988a729ddd071805bf992444902a001833af2",
+    "applicationCodeCommit": "cb73ba8276dc12a953425c395cc439771e5de9bf",
+    "workflowRuns": {
+      "mainCi": 49159269466,
+      "managedNeonMigration": 49159269529,
+      "backupRestoreAndIsolatedRlsRehearsal": 49159269515
+    },
+    "ci": {
+      "backend": "success",
+      "frontend": "success",
+      "migrations": "success"
+    },
+    "deployment": {
+      "renderApiReadinessStatus": 200,
+      "vercelDeploymentForDocumentationCommit": "rate_limited_free_daily_quota",
+      "deployedApplicationCodeCommit": "cb73ba8276dc12a953425c395cc439771e5de9bf",
+      "paidPlanChanges": false
+    },
+    "recovery": {
+      "backupCompletedAtUtc": "2026-12-13T20:24:27Z",
+      "restoreStartedAtUtc": "2026-12-13T20:25:44Z",
+      "restoreCompletedAtUtc": "2026-12-13T20:25:45Z",
+      "measuredRpoSeconds": 77,
+      "measuredRestoreDurationSeconds": 1,
+      "measuredRtoSeconds": 61,
+      "backupCadence": "daily encrypted logical backup",
+      "pointInTimeRecoveryAvailable": false,
+      "recoveryEvidenceSha256": "a8b3547f6995487eb4bcfd5e446ce8d3f2ff5b047d7798523ed10cdc89bff7af",
+      "migrationRehearsalEvidenceSha256": "2e743f581c46a562052c8dfb2cc430917cb39d9456e679456e7262ed0d7dde1d",
+      "backupArtifactSha256": "716756da205193a8ab5ff3f8ed573c9fed5c13bf8bcc470d990ccad11986126e"
+    },
+    "isolatedRlsRehearsal": {
+      "succeeded": true,
+      "migrationCount": 65,
+      "expectedMigrationCount": 65,
+      "reconciledMigrationCount": 0,
+      "enabledTables": 163,
+      "forcedTables": 163,
+      "policyCount": 161,
+      "tenantKeyTableCount": 139,
+      "companyCount": 4,
+      "distinctTenantCount": 4,
+      "missingTenantAssignments": 0,
+      "crossTenantParentLinks": 0,
+      "runtimeRoleVerified": true,
+      "signedRlsContextValid": true,
+      "forgedBypassRejected": true,
+      "apiHealthStatus": 200,
+      "productionDatabaseModified": false,
+      "restoredCloneModified": true
+    },
+    "liveProductionRecheck": {
+      "migrationCount": 65,
+      "postgisVersion": "3.6.4",
+      "companyCount": 4,
+      "distinctTenantCount": 4,
+      "missingTenantAssignments": 0,
+      "crossTenantParentLinks": 0,
+      "rlsEnabledTables": 0,
+      "rlsPolicyCount": 0
+    }
   }
 }
