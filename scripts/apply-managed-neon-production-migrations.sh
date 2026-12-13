@@ -5,14 +5,19 @@
 set -euo pipefail
 
 fail() { echo "[managed-neon-release] FAIL: $*" >&2; exit 1; }
+APPLY_RLS="${APPLY_RLS:-true}"
 : "$NEON_DIRECT_DATABASE_URL"
-: "$JWT_SECRET"
-: "$FRONTEND_ORIGIN"
-: "$APEX_RLS_CONTEXT_HMAC_KEY"
 : "$PRODUCTION_MIGRATION_CONFIRMATION"
 [ "$PRODUCTION_MIGRATION_CONFIRMATION" = "APPLY_APEXERP_PRODUCTION_MIGRATIONS" ] || fail "production migration confirmation mismatch"
-key_length="$(printf '%s' "$APEX_RLS_CONTEXT_HMAC_KEY" | wc -c | tr -d ' ')"
-[ "$key_length" -ge 32 ] || fail "APEX_RLS_CONTEXT_HMAC_KEY must contain at least 32 characters"
+[ "$APPLY_RLS" = "true" ] || [ "$APPLY_RLS" = "false" ] || fail "APPLY_RLS must be true or false"
+if [ "$APPLY_RLS" = "true" ]; then
+  : "${APEX_RLS_CONTEXT_HMAC_KEY:?APEX_RLS_CONTEXT_HMAC_KEY is required when APPLY_RLS=true}"
+  key_length="$(printf '%s' "$APEX_RLS_CONTEXT_HMAC_KEY" | wc -c | tr -d ' ')"
+  [ "$key_length" -ge 32 ] || fail "APEX_RLS_CONTEXT_HMAC_KEY must contain at least 32 characters"
+fi
+# EF design-time host configuration only; these placeholders are never deployed.
+JWT_SECRET="${JWT_SECRET:-apexerp-migration-only-placeholder-signing-key-2026}"
+FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://apexerp.invalid}"
 case "$NEON_DIRECT_DATABASE_URL" in *neon.tech*) ;; *) fail "only the direct Neon endpoint is permitted" ;; esac
 case "$NEON_DIRECT_DATABASE_URL" in *-pooler*) fail "only the direct, unpooled Neon endpoint is permitted" ;; esac
 case "$NEON_DIRECT_DATABASE_URL" in *sslmode=require*|*ssl=true*) ;; *) fail "Neon TLS is required" ;; esac
@@ -77,14 +82,17 @@ if ! diff -u <(sort "$expected_ids") <(sort "$actual_ids"); then
   fail "production migration history does not exactly match the repository's 65-ID migration inventory after EF migration"
 fi
 
-echo "[managed-neon-release] Applying append-only and tenant/company RLS hardening."
-psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --file "$ROOT/backend/database/hardening/001_append_only_guards.sql"
-psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --file "$ROOT/backend/database/hardening/002_row_level_security.sql"
+if [ "$APPLY_RLS" = "true" ]; then
+  echo "[managed-neon-release] Applying append-only and tenant/company RLS hardening."
+  psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --file "$ROOT/backend/database/hardening/001_append_only_guards.sql"
+  psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --file "$ROOT/backend/database/hardening/002_row_level_security.sql"
 
-echo "[managed-neon-release] Provisioning the existing apex_app role without changing its password."
-export APEX_RLS_CONTEXT_HMAC_KEY
-bash "$ROOT/scripts/provision-runtime-role.sh"
+  echo "[managed-neon-release] Provisioning the existing apex_app role without changing its password."
+  export APEX_RLS_CONTEXT_HMAC_KEY
+  bash "$ROOT/scripts/provision-runtime-role.sh"
+fi
 
+if [ "$APPLY_RLS" = "true" ]; then
 verify_query="$(cat <<'SQL'
 SELECT json_build_object(
   'database', current_database(),
@@ -145,4 +153,29 @@ jq -e '
   .apexAppRole.spatialWrite == false
 ' <<<"$verify_json" >/dev/null || fail "post-migration production verification failed; do not deploy the application"
 
-echo "[managed-neon-release] PASS: all 65 migrations are present; PostGIS and RLS hardening are active; four authoritative tenant assignments are intact; apex_app remains non-owner/non-BYPASSRLS and cannot access migration history or the signing key; existing password was not changed."
+echo "[managed-neon-release] PASS: all 65 migrations are present; PostGIS is installed; four authoritative tenant assignments are intact."
+else
+verify_query="$(cat <<'SQL'
+SELECT json_build_object(
+  'database', current_database(),
+  'role', current_user,
+  'projectId', current_setting('neon.project_id', true),
+  'branchId', current_setting('neon.branch_id', true),
+  'migrationCount', (SELECT count(*) FROM public."__EFMigrationsHistory"),
+  'companyCount', (SELECT count(*) FROM public."Companies"),
+  'distinctTenantCount', (SELECT count(DISTINCT "TenantId") FROM public."Companies"),
+  'missingTenantCount', (SELECT count(*) FROM public."Companies" WHERE "TenantId" IS NULL),
+  'crossTenantParentCount', (SELECT count(*) FROM public."Companies" child JOIN public."Companies" parent ON parent."Id"=child."ParentCompanyId" WHERE child."TenantId" IS DISTINCT FROM parent."TenantId"),
+  'postgisInstalled', EXISTS (SELECT 1 FROM pg_extension WHERE extname='postgis')
+)::text;
+SQL
+)"
+verify_json="$(psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "$verify_query")"
+jq -e '
+  .database == "neondb" and .role == "neondb_owner" and
+  .projectId == "crimson-lab-38309546" and .branchId == "br-broad-butterfly-adcwvczy" and
+  .migrationCount == 65 and .companyCount == 4 and .distinctTenantCount == 4 and
+  .missingTenantCount == 0 and .crossTenantParentCount == 0 and .postgisInstalled == true
+' <<<"$verify_json" >/dev/null || fail "schema-only production migration verification failed"
+echo "[managed-neon-release] PASS: all 65 migrations are present; PostGIS is installed; four authoritative tenant assignments are intact. RLS activation remains a separate operation."
+fi
