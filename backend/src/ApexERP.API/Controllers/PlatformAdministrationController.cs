@@ -144,8 +144,9 @@ public sealed class PlatformAdministrationController : ControllerBase
             .Select(x => new { x.Id, x.Name, x.IsActive }).ToListAsync(ct);
         var subscription = await _db.TenantSubscriptions.AsNoTracking()
             .Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAt)
-            .Select(x => new { x.PlanId, x.Status, x.TrialEndsAt, x.CurrentPeriodEndsAt, x.SuspendedAt, x.CancelledAt,
-                x.PendingPlanId, x.PendingPlanEffectiveAt, x.PendingSeatOverride, x.PendingCompanyOverride })
+            .Select(x => new { x.Id, x.PlanId, x.Status, x.TrialEndsAt, x.CurrentPeriodEndsAt, x.SuspendedAt, x.CancelledAt,
+                x.PendingPlanId, x.PendingPlanEffectiveAt, x.PendingSeatOverride, x.PendingCompanyOverride,
+                x.SeatOverride, x.CompanyOverride })
             .FirstOrDefaultAsync(ct);
         var onboarding = await _db.TenantOnboardings.AsNoTracking()
             .Where(x => x.TenantId == tenantId)
