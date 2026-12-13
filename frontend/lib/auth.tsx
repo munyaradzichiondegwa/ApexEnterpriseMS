@@ -139,7 +139,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (details: { companyName: string; legalName: string; registrationNumber: string; countryCode: string; functionalCurrency: string; reportingFramework: string; fiscalYearStartMonth: number; timeZone: string; email: string; password: string; firstName: string; lastName: string }) => {
       try {
         const { data } = await api.post<LoginResponse>("/auth/register", details);
-        startSession(data, email);
+        startSession(data, details.email);
       } catch (err) {
         throw new Error(extractErrorMessage(err));
       }
