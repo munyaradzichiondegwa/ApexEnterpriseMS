@@ -47,13 +47,15 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var seats = await _db.CompanyMemberships.IgnoreQueryFilters()
             .Join(_db.Companies.IgnoreQueryFilters().Where(x => x.TenantId == TenantId), m => m.CompanyId, x => x.Id, (m,x) => new { m.UserId, m.IsActive })
             .Where(x => x.IsActive).Select(x => x.UserId).Distinct().CountAsync(ct);
+        var pendingPlan = sub.PendingPlanId.HasValue
+            ? await _db.SubscriptionPlans.AsNoTracking().Where(x => x.Id == sub.PendingPlanId.Value)
+                .Select(x => new { x.Id, x.Code, x.Name }).SingleOrDefaultAsync(ct)
+            : null;
         return Ok(new { subscriptionId = sub.Id, status = sub.Status, plan = plan == null ? null : new {
             plan.Code, plan.Name, plan.MaxSeats, plan.MaxCompanies, plan.ModuleCodesJson, plan.MonthlyPrice, plan.Currency },
             trialEndsAt = sub.TrialEndsAt, currentPeriodEndsAt = sub.CurrentPeriodEndsAt,
             suspendedAt = sub.SuspendedAt, cancelledAt = sub.CancelledAt,
-            pendingPlan = sub.PendingPlanId.HasValue ? _db.SubscriptionPlans.AsNoTracking()
-                .Where(x => x.Id == sub.PendingPlanId.Value)
-                .Select(x => new { x.Id, x.Code, x.Name }).SingleOrDefault() : null,
+            pendingPlan,
             pendingPlanEffectiveAt = sub.PendingPlanEffectiveAt,
             pendingSeatOverride = sub.PendingSeatOverride,
             pendingCompanyOverride = sub.PendingCompanyOverride,
