@@ -1,3 +1,19 @@
+## Current mainline production deployment and recovery — 13 December 2026
+
+**Supersedes the earlier 13 December preflight entries below wherever they describe the current commit, backup/restore status, or deployment status.**
+
+- Current main commit: `cb73ba8276dc12d4646d17e3529f011953286859`.
+- Main CI [#49158085711](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49158085711) passed frontend, backend/PostgreSQL integration and migration lifecycle/hardening checks.
+- Managed Neon production migration [#49158085726](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49158085726) succeeded, including encrypted pre-migration backup and Render post-deployment readiness HTTP 200.
+- Vercel production deployment for the same commit completed successfully. Existing Free hosting configuration retained; no paid upgrades.
+- Encrypted backup and isolated restore [#49158085700](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49158085700) passed end-to-end. Source/restore schema, 65 migration IDs, EF 8.0.10 and extension catalog parity all matched. The backup, recovery evidence and migration rehearsal evidence artifacts were uploaded.
+- Measured managed-Neon recovery evidence: backup-age RPO 59 seconds; restore duration 1 second; restore-start through RLS-enabled API readiness RTO 60 seconds. This is a daily encrypted logical-backup strategy, not continuous WAL/PITR.
+- The production-derived isolated migration/RLS rehearsal passed: 65/65 migration IDs exact, zero migration-history reconciliation writes, RLS and FORCE RLS on 163/163 tenant/company tables, 161 policies, 139 tenant-keyed tables, four complete company-to-tenant assignments, valid signed context, forged bypass rejected, non-owner runtime role verified and isolated API readiness HTTP 200. The restored clone was modified; the production database was not.
+- Live production recheck: 65 migration rows; PostGIS 3.6.4; four companies assigned to four tenants; zero missing assignments and zero cross-tenant parent links. Production RLS remains intentionally inactive (0 enabled tables, 0 FORCE-RLS tables, 0 policies). The isolated rehearsal does not authorise or imply production RLS activation.
+- Remaining boundaries: production RLS activation still requires its signing-key/runtime prerequisites and separate authorisation. PRAZ/e-GP, statutory identity, qualified signatures, issuer checks, DMS, notification, payment, authoritative FX and independent retention/erasure acceptance remain provider-specific deferred capabilities.
+
+---
+
 ## Production release evidence — 13 December 2026
 
 - PR #72, **Harden operations worker callback input validation**, was merged to `main` as `1bb7d500e4f723e90c0d3b245362c33d4a8d3c84`. Exact-head PR verification run [#49105471598](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49105471598) passed backend build and unit/PostgreSQL integration tests, migration drift/clean-install/rollback/reapply/RLS boot/recovery acceptance checks, and frontend typecheck/tests/build/dependency audit.
