@@ -7,6 +7,22 @@ namespace ApexERP.API.Middleware;
 /// <summary>Enforces subscription state and module entitlements on every tenant API request.</summary>
 public sealed class SubscriptionEntitlementMiddleware
 {
+    // Deliberately maps only the stable pre-schedule columns. This keeps tenant
+    // module enforcement available while an additive subscription migration is
+    // being applied during an automatic production deployment.
+    private sealed class SubscriptionSnapshot
+    {
+        public Guid Id { get; set; }
+        public Guid TenantId { get; set; }
+        public Guid PlanId { get; set; }
+        public string Status { get; set; } = "";
+        public DateTime? TrialEndsAt { get; set; }
+        public DateTime? CurrentPeriodEndsAt { get; set; }
+        public int SeatOverride { get; set; }
+        public int CompanyOverride { get; set; }
+        public DateTime CreatedAt { get; set; }
+    }
+
     private readonly RequestDelegate _next;
     public SubscriptionEntitlementMiddleware(RequestDelegate next) => _next = next;
 
@@ -30,10 +46,15 @@ public sealed class SubscriptionEntitlementMiddleware
 
         using (db.SystemAccessScope("subscription enforcement: resolve tenant entitlement"))
         {
-            var subscription = await db.TenantSubscriptions.AsNoTracking()
-                .Where(x => x.TenantId == tenantId)
-                .OrderByDescending(x => x.CreatedAt)
-                .FirstOrDefaultAsync(context.RequestAborted);
+            var subscription = await db.Database.SqlQueryRaw<SubscriptionSnapshot>(
+                """
+                SELECT "Id", "TenantId", "PlanId", "Status", "TrialEndsAt", "CurrentPeriodEndsAt",
+                       "SeatOverride", "CompanyOverride", "CreatedAt"
+                FROM public."TenantSubscriptions"
+                WHERE "TenantId" = {0}
+                ORDER BY "CreatedAt" DESC
+                LIMIT 1
+                """, tenantId).SingleOrDefaultAsync(context.RequestAborted);
             if (subscription is null || subscription.Status is not ("Active" or "Trial") ||
                 (subscription.TrialEndsAt.HasValue && subscription.TrialEndsAt.Value <= DateTime.UtcNow) ||
                 (subscription.CurrentPeriodEndsAt.HasValue && subscription.CurrentPeriodEndsAt.Value <= DateTime.UtcNow))
