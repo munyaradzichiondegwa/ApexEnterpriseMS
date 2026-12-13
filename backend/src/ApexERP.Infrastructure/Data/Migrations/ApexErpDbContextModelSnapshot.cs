@@ -9180,10 +9180,6 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
         }
     }
 }
-)");
-                        });
-                });
-
             modelBuilder.Entity("ApexERP.Domain.Entities.AccountingPeriod", b =>
                 {
                     b.Property<Guid>("Id")
