@@ -64,7 +64,7 @@ jobs:
           export PROCUREMENT_ACCEPTANCE_EVIDENCE_DIR="$work/evidence"
           bash scripts/procurement-deployment-gate.sh
 
-      - name: Check release secrets and Render auto-deploy safety
+      - name: Check release secrets, approved Render Free service and auto-deploy safety
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           APEX_RLS_CONTEXT_HMAC_KEY: ${{ secrets.APEX_RLS_CONTEXT_HMAC_KEY }}
@@ -83,8 +83,10 @@ jobs:
             echo "::error::Render auto-deploy must be set to Off before production migration or merge."
             exit 1
           }
-          echo "$service" | jq -e '.serviceDetails.plan != "free"' >/dev/null || {
-            echo "::error::A free Render web-service plan is not an acceptable production ERP runtime. Upgrade the service to a paid plan before release."
+          # ApexERP's approved hosting budget is Render Free. Validate the
+          # intended service identity and deployment safety, not a paid-plan tier.
+          echo "$service" | jq -e '.type == "web_service" and .serviceDetails.plan == "free"' >/dev/null || {
+            echo "::error::Render service identity/plan differs from the approved Free web-service runtime."
             exit 1
           }
 
