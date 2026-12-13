@@ -58,7 +58,7 @@ public sealed class TenantLifecycleDispatcherPolicyTests
 
         Assert.StartsWith(new string('x', TenantLifecycleDispatcher.MaxWorkerResponseBodyBytes), result);
         Assert.EndsWith(
-            $"\\n[worker response truncated at {TenantLifecycleDispatcher.MaxWorkerResponseBodyBytes} bytes]",
+            $"\n[worker response truncated at {TenantLifecycleDispatcher.MaxWorkerResponseBodyBytes} bytes]",
             result);
     }
 
