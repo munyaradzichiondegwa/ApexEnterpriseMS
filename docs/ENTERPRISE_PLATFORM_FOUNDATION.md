@@ -14,7 +14,7 @@ A government department may be provisioned as an independent tenant or as a comp
 
 ### Tenant onboarding
 - Public self-registration creates a tenant, first company, administrator, primary membership, onboarding record and a 30-day trial subscription.
-- Platform-assisted provisioning creates the same foundation and issues a 48-hour, one-time initial-administrator invitation.
+- Platform-assisted provisioning creates the same foundation and issues a 48-hour, one-time initial-administrator invitation. The invited administrator accepts it at `/accept-invitation`; the API atomically claims the invitation, validates the tenant, company, administrator role, subscription and seat reservation, creates the first user and administrator membership, audits acceptance, and starts the tenant session.
 - Initial administrator and company-user invitations store only SHA-256 token hashes. Tokens are returned once to the inviter only when SMTP delivery is not configured or fails.
 - Invitation acceptance validates expiry, email, account uniqueness, tenant activity, subscription status and available seat entitlement before creating a user.
 - The onboarding wizard tracks completion and validates that every active company has a primary jurisdiction, a deployment profile is selected, and an active administrator membership exists before marking onboarding complete.
@@ -56,6 +56,11 @@ A government department may be provisioned as an independent tenant or as a comp
 - The API stores job metadata and results only. Backup payloads, database credentials and cloud secrets remain with the operations worker.
 
 ## Key API routes
+
+### Public onboarding routes (no existing tenant session)
+- `POST /api/v1/auth/register` — self-service tenant registration and first administrator creation.
+- `POST /api/v1/auth/accept-tenant-administrator-invitation` — one-time acceptance of a platform-issued initial administrator invitation.
+- `POST /api/v1/auth/accept-company-invitation` — one-time acceptance of a company-user invitation.
 
 ### Tenant routes (normal tenant JWT)
 - `GET /api/v1/auth/companies`
