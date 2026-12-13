@@ -45,10 +45,11 @@ export MIGRATION_REHEARSAL_DB_OWNER
 
 inventory="$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json"
 expected_migration_count="$(jq -r '.migrationIdCount' "$inventory")"
+expected_ids="$(jq -r '.migrations[].migrationId' "$inventory" | LC_ALL=C sort)"
 history_count="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
 reconciled_migration_count=0
 reconciled_migration_ids='[]'
-migration_history_mode="already-current"
+migration_history_mode="already-current-65-row"
 
 if [[ "$history_count" == "10" ]]; then
   # Legacy production baseline: reconcile only the nine independently
@@ -60,7 +61,6 @@ if [[ "$history_count" == "10" ]]; then
 elif [[ "$history_count" == "$expected_migration_count" ]]; then
   # Current production baseline: verify the full ID set and EF product version.
   # Never re-run the obsolete 10-row reconciliation against a fully migrated DB.
-  expected_ids="$(jq -r '.migrations[].migrationId' "$inventory" | LC_ALL=C sort)"
   actual_ids="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"')"
   [[ "$actual_ids" == "$expected_ids" ]] || fail "the full migration-history ID set differs from the reviewed source inventory"
   wrong_product_versions="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command "SELECT count(*) FROM public.\"__EFMigrationsHistory\" WHERE \"ProductVersion\" <> '8.0.10'")"
@@ -93,6 +93,10 @@ dotnet build "$ROOT/backend/ApexERP.sln" --configuration Release --no-restore
 
 actual_migration_count="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
 [[ "$actual_migration_count" == "$expected_migration_count" ]] || fail "expected $expected_migration_count applied migrations, found $actual_migration_count"
+actual_ids="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"')"
+[[ "$actual_ids" == "$expected_ids" ]] || fail "applied migration IDs differ from the reviewed source inventory"
+wrong_product_versions="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command "SELECT count(*) FROM public.\"__EFMigrationsHistory\" WHERE \"ProductVersion\" <> '8.0.10'")"
+[[ "$wrong_product_versions" == "0" ]] || fail "applied migration history contains unexpected EF product versions"
 
 # Apply the same append-only and tenant-isolation controls intended for production.
 for pass in 1 2; do
@@ -344,6 +348,7 @@ evidence = {
     "restoredCloneModified": True,
     "sourceMigrationHistoryCount": int(recovery["migrationCount"]),
     "migrationHistoryMode": os.environ["MIGRATION_HISTORY_MODE"],
+    "migrationHistoryIdsMatched": True,
     "reconciledMigrationCount": int(os.environ["RECONCILED_MIGRATION_COUNT"]),
     "payrollRowsBeforeMigration": 0 if os.environ["MIGRATION_HISTORY_MODE"] == "legacy-baseline-reconciled" else None,
     "invoiceCompanyReferenceMismatches": 0 if os.environ["MIGRATION_HISTORY_MODE"] == "legacy-baseline-reconciled" else None,
