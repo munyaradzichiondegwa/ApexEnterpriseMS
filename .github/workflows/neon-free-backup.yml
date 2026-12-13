@@ -100,7 +100,11 @@ jobs:
           test -n "$container_id"
           docker exec "$container_id" bash -euc '
             apt-get update
-            apt-get install -y --no-install-recommends ca-certificates curl gnupg postgresql-contrib-18 postgresql-18-postgis-3 postgresql-18-postgis-3-scripts
+            postgis_package_version="$(apt-cache madison postgresql-18-postgis-3 | awk '$3 ~ /^3\\.6\\.4/ {print $3; exit}')"
+            postgis_scripts_version="$(apt-cache madison postgresql-18-postgis-3-scripts | awk '$3 ~ /^3\\.6\\.4/ {print $3; exit}')"
+            test -n "$postgis_package_version"
+            test "$postgis_scripts_version" = "$postgis_package_version"
+            apt-get install -y --no-install-recommends ca-certificates curl gnupg postgresql-contrib-18 "postgresql-18-postgis-3=$postgis_package_version" "postgresql-18-postgis-3-scripts=$postgis_scripts_version"
             install -d -m 0755 /etc/apt/keyrings
             curl -fsSL https://repo.pigsty.io/key -o /tmp/pigsty.key
             gpg --batch --dearmor -o /etc/apt/keyrings/pigsty.gpg /tmp/pigsty.key
@@ -110,6 +114,8 @@ jobs:
             test -f "$(pg_config --sharedir)/extension/pg_session_jwt.control"
             test -f "$(pg_config --sharedir)/extension/pgcrypto.control"
             test -f "$(pg_config --sharedir)/extension/postgis.control"
+            postgis_default_version="$(psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command "SELECT default_version FROM pg_available_extensions WHERE name = 'postgis';")"
+            test "$postgis_default_version" = "3.6.4"
             rm -rf /var/lib/apt/lists/* /tmp/pigsty.key
           '
           server_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command 'SHOW server_version;')"
