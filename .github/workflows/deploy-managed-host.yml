@@ -15,14 +15,14 @@ concurrency:
 jobs:
   production:
     if: github.ref == 'refs/heads/main'
-    name: Verify acceptance, migrate Neon, activate RLS, deploy and smoke-test
+    name: Migrate Neon, activate RLS, deploy and smoke-test
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: production
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check release secrets, approved Render Free service and auto-deploy safety
+      - name: Check release secrets and approved Render Free service
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           APEX_RLS_CONTEXT_HMAC_KEY: ${{ secrets.APEX_RLS_CONTEXT_HMAC_KEY }}
@@ -54,7 +54,7 @@ jobs:
       - name: Install PostgreSQL 18 client tools
         run: bash scripts/install-postgresql-client-18.sh
 
-      - name: Apply reviewed Neon migrations, RLS and runtime-role controls
+      - name: Apply Neon migrations, RLS and runtime-role controls
         env:
           NEON_DIRECT_DATABASE_URL: ${{ secrets.NEON_DIRECT_DATABASE_URL }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
