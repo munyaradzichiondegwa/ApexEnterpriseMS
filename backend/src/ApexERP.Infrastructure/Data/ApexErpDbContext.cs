@@ -283,6 +283,9 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<OrganisationalBranch>().HasIndex(x => x.ParentBranchId);
             modelBuilder.Entity<CompanyMembership>().HasIndex(x => x.RoleId);
             modelBuilder.Entity<TenantSubscription>().HasIndex(x => x.PlanId);
+            modelBuilder.Entity<TenantSubscription>().HasIndex(x => x.PendingPlanId);
+            modelBuilder.Entity<TenantLifecycleJob>().HasIndex(x => new { x.TenantId, x.JobType, x.IdempotencyKey })
+                .IsUnique().HasFilter("\"IdempotencyKey\" IS NOT NULL");
             modelBuilder.Entity<TenantJurisdiction>().HasIndex(x => x.CompanyId);
             modelBuilder.Entity<TenantJurisdiction>().HasIndex(x => x.CountryCode);
             modelBuilder.Entity<TenantOnboarding>().HasIndex(x => x.DeploymentProfileId);
@@ -324,6 +327,8 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<TenantSubscription>().HasOne<SubscriptionPlan>().WithMany()
                 .HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<TenantSubscription>().HasOne<SubscriptionPlan>().WithMany()
+                .HasForeignKey(x => x.PendingPlanId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<TenantJurisdiction>().HasOne<CustomerOrganisation>().WithMany()
                 .HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<TenantJurisdiction>().HasOne<Company>().WithMany()
