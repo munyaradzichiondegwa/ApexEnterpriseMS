@@ -4,9 +4,25 @@
 - Managed Neon production workflow [#49105947107](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49105947107) completed successfully. It created and uploaded the encrypted pre-migration logical backup and integrity sidecars (artifact ID `16671869871`, SHA-256 `39eec9ed9f1e6c2fcf63b13e4194510af9ab768e93d69b6377d62cb622deb719`). The guarded migration script verified all 65 migration IDs, PostGIS installation and four authoritative tenant assignments. No pending migration was reported by the gate.
 - The migration workflow explicitly ran with `APPLY_RLS=false`. RLS activation is **not** claimed by this release; it remains a separate operation requiring the approved production prerequisites.
 - Render Free web service deployment `dep-dcf8cs95efls73ee7u90` is live on the merged commit. The workflow's post-deployment `/health/ready` check passed; Render logs show repeated HTTP 200 responses.
-- Vercel's status on the merged commit remains failed with `build-rate-limit`. This is a provider quota/rate-limit outcome, not a frontend compilation failure. No paid plan or upgrade was used.
+- The earlier Vercel `build-rate-limit` status is superseded: the Vercel commit check for current main `f0b92d3ebc0261e1e6d37f426ddd62b5f74be948` now reports **success**. No paid plan or upgrade was used.
 - The Render API service currently has no `OPERATIONS_WORKER_URL` or `OPERATIONS_WORKER_SECRET` configuration. Therefore the external tenant lifecycle worker is not connected and backup/restore/offboarding jobs must not be represented as operationally completed. The platform identity public-key configuration is also not present in the service environment. These external capabilities remain deferred until their providers and credentials are configured.
 - The uploaded artifact is a **pre-migration backup**, not evidence of a completed isolated restore. A fresh restore drill, measured RPO/RTO and approved recovery acceptance remain outstanding.
+
+
+## Live production state recheck — 13 December 2026
+
+A read-only Neon catalog query was run against the production branch after the 65-migration workflow. It confirms:
+
+- EF migration history: **65 rows**, latest ID `20261213100000_AddSubscriptionLifecycleIntegrity`; the current 65-ID migration inventory is applied.
+- Public base tables: **163**; PostGIS is installed.
+- Four companies still have four distinct, non-null tenant assignments.
+- PostgreSQL RLS remains **disabled**: 0 RLS-enabled tables, 0 FORCE-RLS tables and 0 policies. The release workflow's `APPLY_RLS=false` setting remains intentional; no RLS activation is inferred.
+- Existing `apex_app` runtime role is LOGIN, non-superuser, NOBYPASSRLS, owns no public tables, but still has SELECT and INSERT privileges on `__EFMigrationsHistory`. The `ApexRlsContextSigningKeys` table is absent. These are explicit prerequisites to resolve before RLS can be enabled; do not turn RLS on until the signing-key table/key, runtime grants and Render configuration are provisioned and verified together.
+- Render remains on the existing Free web-service plan with automatic commit deployment enabled. The current live deployment remains on commit `1bb7d500e4f723e90c0d3b245362c33d4a8d3c84`; the recent application-log window contained repeated readiness HTTP 200 responses and no warning/error-level application events.
+- The Vercel status check for current main is now successful; the earlier rate-limit status is historical.
+- No production SQL writes, privilege changes, RLS activation, secret changes, or hosting-plan changes were made during this read-only recheck.
+
+The latest encrypted backup artifacts are checkpoints only. Neither the 13 December pre-migration backup nor the follow-up artifact is an isolated restore drill or measured production RPO/RTO acceptance. The external tenant lifecycle worker and platform identity public key remain unconfigured; worker-dependent backup/restore/offboarding and dedicated platform identity must remain explicitly unavailable rather than shown as operational.
 
 ## Purchase-order currency control finding — 2 December 2026
 
