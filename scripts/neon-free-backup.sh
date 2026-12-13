@@ -39,6 +39,7 @@ SELECT jsonb_build_object(
   'serverVersionNum', current_setting('server_version_num')::integer,
   'publicTableCount', (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'),
   'allTableCount', (SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema')),
+  'schemaObjectCounts', (SELECT coalesce(jsonb_object_agg(schema_name, object_count ORDER BY schema_name), '{}'::jsonb) FROM (SELECT table_schema AS schema_name, count(*)::integer AS object_count FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') GROUP BY table_schema) schema_counts),
   'migrationCount', (SELECT count(*) FROM public.\"__EFMigrationsHistory\"),
   'tenantPolicyCount', (SELECT count(*) FROM pg_policies WHERE schemaname = 'public'),
   'rlsEnabledTables', (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity),
