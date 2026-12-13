@@ -156,7 +156,15 @@ namespace ApexERP.Tests
         {
             NpgsqlConnection.ClearAllPools();
             await Execute(_serverConnection, $"DROP DATABASE IF EXISTS \"{_name}\" WITH (FORCE)");
-            if (_rlsRole != null) await Execute(_serverConnection, $"DROP ROLE IF EXISTS \"{_rlsRole}\"");
+            if (_rlsRole != null)
+            {
+                // The RLS runtime-role test grants membership to the database login.
+                // Dropping the test database removes database-local grants, but role
+                // membership is cluster-wide and must be revoked before the role drops.
+                var loginRole = new NpgsqlConnectionStringBuilder(_serverConnection).Username;
+                await Execute(_serverConnection, $"REVOKE \"{_rlsRole}\" FROM \"{loginRole}\"");
+                await Execute(_serverConnection, $"DROP ROLE IF EXISTS \"{_rlsRole}\"");
+            }
         }
 
         private static async Task Execute(string connectionString, string sql)
