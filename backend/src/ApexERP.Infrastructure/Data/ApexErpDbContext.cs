@@ -645,7 +645,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<PublicSectorExpectedCashSourceRegisterAttestation>()
                 .HasIndex(x => new { x.CompanyId, x.BudgetVersionId })
                 .HasDatabaseName("IX_ExpectedCashSourceRegisterAttestation_BudgetVersion");
-            modelBuilder.Entity<TaxAccountMapping>().HasIndex(x => new { x.CompanyId, x.Purpose, x.TaxCodeId, x.VersionNumber }).IsUnique();
+            modelBuilder.Entity<TaxAccountMapping>().HasIndex(x => new { x.CompanyId, x.Purpose, x.TaxCodeId, x.VersionNumber }).IsUnique().AreNullsDistinct(false);
             modelBuilder.Entity<TaxAccountMapping>().HasIndex(x => new { x.CompanyId, x.Purpose, x.TaxCodeId, x.EffectiveFrom, x.EffectiveTo }).HasDatabaseName("IX_TaxAccountMappings_Effective");
             modelBuilder.Entity<InvoiceTaxComponent>().HasIndex(x => new { x.CompanyId, x.InvoiceKind, x.InvoiceId, x.JournalLineId, x.InvoiceLineId }).IsUnique();
             modelBuilder.Entity<InvoiceTaxComponent>().HasIndex(x => new { x.CompanyId, x.TaxAccountMappingId, x.InvoiceId });
@@ -656,9 +656,10 @@ namespace ApexERP.Infrastructure.Data
                 t.HasCheckConstraint("CK_InvoiceTaxComponents_Kind", "\"InvoiceKind\" IN ('AR','AP')");
                 t.HasCheckConstraint("CK_InvoiceTaxComponents_TaxCode",
                     "((\"TaxType\" = 0 AND \"TaxCodeId\" IS NOT NULL) OR (\"TaxType\" = 1 AND \"TaxCodeId\" IS NULL))");
+                t.HasCheckConstraint("CK_InvoiceTaxComponents_LineKind", "((\"TaxType\" = 0 AND \"InvoiceLineId\" IS NOT NULL) OR (\"TaxType\" = 1 AND \"InvoiceLineId\" IS NULL))");
             });
             modelBuilder.Entity<SettlementComponentAllocation>().Property(x => x.SettlementKind).HasMaxLength(2);
-            modelBuilder.Entity<PublicSectorTaxBudgetPolicy>().HasIndex(x => new { x.CompanyId, x.TaxType, x.TaxCodeId, x.VersionNumber }).IsUnique();
+            modelBuilder.Entity<PublicSectorTaxBudgetPolicy>().HasIndex(x => new { x.CompanyId, x.TaxType, x.TaxCodeId, x.VersionNumber }).IsUnique().AreNullsDistinct(false);
             modelBuilder.Entity<PublicSectorTaxBudgetPolicy>().HasIndex(x => new { x.CompanyId, x.TaxType, x.TaxCodeId, x.EffectiveFrom, x.EffectiveTo }).HasDatabaseName("IX_PublicSectorTaxBudgetPolicies_Effective");
             modelBuilder.Entity<SettlementComponentAllocation>().HasIndex(x => new { x.CompanyId, x.SettlementKind, x.SettlementAllocationId, x.InvoiceLineId, x.TaxComponentId }).IsUnique().HasDatabaseName("IX_SettlementComponentAllocations_Allocation");
             modelBuilder.Entity<SettlementComponentAllocation>().HasIndex(x => x.TaxComponentId).HasDatabaseName("IX_SettlementComponentAllocations_TaxComponentId");
@@ -681,7 +682,7 @@ namespace ApexERP.Infrastructure.Data
             {
                 t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Version", "\"VersionNumber\" > 0");
                 t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Period", "\"EffectiveTo\" IS NULL OR \"EffectiveTo\" > \"EffectiveFrom\"");
-                t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Separate", "\"Treatment\" <> 2 OR \"BudgetGlAccountId\" IS NOT NULL");
+                t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_Separate", "\"Treatment\" <> 2 OR (\"BudgetGlAccountId\" IS NOT NULL AND \"FundCentreId\" IS NOT NULL)");
                 t.HasCheckConstraint("CK_PublicSectorTaxBudgetPolicies_TaxCode",
                     "((\"TaxType\" = 0 AND \"TaxCodeId\" IS NOT NULL) OR (\"TaxType\" = 1 AND \"TaxCodeId\" IS NULL))");
             });

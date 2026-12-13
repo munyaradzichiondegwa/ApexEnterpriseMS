@@ -1,46 +1,50 @@
--- Removes the row-level security installed by 002_row_level_security.sql.
--- This is an administrative rollback script; execute only with the database owner's role.
+-- Removes every RLS object installed by 002_row_level_security.sql.
+-- Run only with the database-owner role and only after the API has been redeployed
+-- with Security:RowLevelSecurity:Enabled=false. This is a full rollback, not a
+-- selective policy edit: all public-table policies created by that script are removed.
 
 BEGIN;
 
-DROP POLICY IF EXISTS apex_user_membership_access ON "Users";
-DROP POLICY IF EXISTS apex_tenant_isolation ON "Companies";
-ALTER TABLE "Companies" NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE "Companies" DISABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS apex_tenant_isolation ON "CustomerOrganisations";
-ALTER TABLE "CustomerOrganisations" NO FORCE ROW LEVEL SECURITY;
-ALTER TABLE "CustomerOrganisations" DISABLE ROW LEVEL SECURITY;
-
-DO $$
-DECLARE t record;
+DO $apex$
+DECLARE
+    p record;
+    t record;
 BEGIN
-    FOR t IN
-        SELECT tb.table_schema, tb.table_name
-        FROM information_schema.tables tb
-        WHERE tb.table_schema = current_schema()
-          AND tb.table_type = 'BASE TABLE'
-          AND tb.table_name NOT IN ('Companies', 'CustomerOrganisations')
-          AND (
-              EXISTS (
-                  SELECT 1 FROM information_schema.columns c
-                  WHERE c.table_schema = tb.table_schema AND c.table_name = tb.table_name
-                    AND c.column_name = 'CompanyId' AND c.data_type = 'uuid'
-              )
-              OR EXISTS (
-                  SELECT 1 FROM information_schema.columns c
-                  WHERE c.table_schema = tb.table_schema AND c.table_name = tb.table_name
-                    AND c.column_name = 'TenantId' AND c.data_type = 'uuid'
-              )
+    FOR p IN
+        SELECT schemaname, tablename, policyname
+        FROM pg_policies
+        WHERE schemaname = current_schema()
+          AND policyname IN (
+              'apex_tenant_isolation',
+              'apex_user_membership_access',
+              'apex_global_read_only'
           )
     LOOP
-        EXECUTE format('DROP POLICY IF EXISTS apex_tenant_isolation ON %I.%I', t.table_schema, t.table_name);
-        EXECUTE format('DROP POLICY IF EXISTS apex_user_membership_access ON %I.%I', t.table_schema, t.table_name);
-        EXECUTE format('ALTER TABLE %I.%I NO FORCE ROW LEVEL SECURITY', t.table_schema, t.table_name);
-        EXECUTE format('ALTER TABLE %I.%I DISABLE ROW LEVEL SECURITY', t.table_schema, t.table_name);
+        EXECUTE format(
+            'DROP POLICY IF EXISTS %I ON %I.%I',
+            p.policyname, p.schemaname, p.tablename
+        );
     END LOOP;
-END $$;
 
-DROP FUNCTION IF EXISTS apex_rls_allowed(uuid);
+    -- Include child tables, global reference tables, the migration-history table
+    -- and the signing-key table; many have neither CompanyId nor TenantId.
+    FOR t IN
+        SELECT n.nspname, c.relname
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = current_schema()
+          AND c.relkind IN ('r', 'p')
+          AND (c.relrowsecurity OR c.relforcerowsecurity)
+    LOOP
+        EXECUTE format('ALTER TABLE %I.%I NO FORCE ROW LEVEL SECURITY', t.nspname, t.relname);
+        EXECUTE format('ALTER TABLE %I.%I DISABLE ROW LEVEL SECURITY', t.nspname, t.relname);
+    END LOOP;
+END
+$apex$;
+
+DROP FUNCTION IF EXISTS public.apex_rls_allowed(uuid);
+DROP FUNCTION IF EXISTS public.apex_rls_bypass_allowed();
+DROP FUNCTION IF EXISTS public.apex_rls_context_valid();
+DROP TABLE IF EXISTS public."ApexRlsContextSigningKeys";
 
 COMMIT;

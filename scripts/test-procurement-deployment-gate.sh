@@ -112,25 +112,49 @@ jq -n --arg now "$now" --arg backup_ago "$backup_ago" --arg restore_started "$re
   databaseService:"neon-managed",backupSucceeded:true,restoreSucceeded:true,
   backupCompletedAtUtc:$backup_ago,restoreStartedAtUtc:$restore_started,restoreCompletedAtUtc:$now,
   measuredRpoSeconds:3600,measuredRtoSeconds:120,restoredTableCount:162,
-  migrationCount:200,tenantPolicyCount:35,postgisInstalled:true,requiredCoreTableCount:7,
+  migrationCount:10,tenantPolicyCount:0,tenantKeyTableCount:139,
+  rlsEnabledTables:0,rlsForcedTables:0,extensionsMatched:true,
+  postgisInstalled:false,requiredCoreTableCount:7,sourceServerVersion:"18.7",restoreTargetServerVersion:"18.7",
   workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
   backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }' > "$tmp/evidence/neonBackupRestore.json"
+jq -n --arg backup_ago "$backup_ago" '{
+  migrationRehearsalSucceeded:true,productionDatabaseModified:false,restoredCloneModified:true,
+  sourceRestoreSucceeded:true,sourceExtensionsMatched:true,sourceMigrationHistoryCount:10,
+  reconciledMigrationCount:9,expectedMigrationCount:64,migrationCount:64,
+  payrollRowsBeforeMigration:0,invoiceCompanyReferenceMismatches:0,
+  companyCount:4,distinctTenantCount:4,missingTenantAssignments:0,crossTenantParentLinks:0,
+  companyTenantAssignmentsComplete:true,tenantKeyTableCount:139,rlsEnabledTables:163,
+  rlsForcedTables:163,tenantPolicyCount:161,postgisInstalled:true,postgisVersion:"3.6.4",
+  runtimeRoleVerified:true,signedRlsContextValid:true,forgedBypassRejected:true,apiHealthStatus:200,
+  workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
+  backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  backupCompletedAtUtc:$backup_ago,measuredRpoSeconds:3600,measuredRtoSeconds:120
+}' > "$tmp/evidence/neonMigrationRehearsal.json"
 neon_digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1}')"
-printf '{"control":"neonHistoryWindow","fixture":"synthetic-ci-only"}\\n' > "$tmp/evidence/neonHistoryWindow.json"
+migration_digest="$(sha256sum "$tmp/evidence/neonMigrationRehearsal.json" | awk '{print $1}')"
+printf '%s\n' '{"control":"neonHistoryWindow","fixture":"synthetic-ci-only"}' > "$tmp/evidence/neonHistoryWindow.json"
 history_digest="$(sha256sum "$tmp/evidence/neonHistoryWindow.json" | awk '{print $1}')"
-jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --arg history_digest "$history_digest" '
+jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --arg migration_digest "$migration_digest" --arg history_digest "$history_digest" '
   .controls.neonBackupRestore={status:"accepted",evidenceReference:"ci:neon-backup",evidenceFile:"neonBackupRestore.json",
     evidenceSha256:$neon_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",
     backupSucceeded:true,restoreSucceeded:true,workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
     artifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     backupCompletedAtUtc:$backup_ago,measuredRpoSeconds:3600,measuredRtoSeconds:120} |
+  .controls.neonMigrationRehearsal={status:"accepted",evidenceReference:"ci:neon-migration-rehearsal",evidenceFile:"neonMigrationRehearsal.json",
+    evidenceSha256:$migration_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
+    verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",
+    workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
+    backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    backupCompletedAtUtc:$backup_ago,measuredRpoSeconds:3600,measuredRtoSeconds:120,
+    migrationCount:64,reconciledMigrationCount:9} |
   .controls.neonHistoryWindow={status:"accepted",evidenceReference:"ci:neon-history",evidenceFile:"neonHistoryWindow.json",
     evidenceSha256:$history_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",historyWindowHours:6}
 ' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
+cp "$tmp/manifest.json" "$tmp/managed-neon-manifest.baseline.json"
 echo "TEST: switch fixture to managed Neon recovery profile"
 export PRODUCTION_DATABASE_RECOVERY_MODE=managed_neon
 export NEON_DIRECT_DATABASE_URL='postgresql://ci:ci@ep-example.c-2.us-east-1.aws.neon.tech/apex?sslmode=require'
@@ -140,6 +164,52 @@ unset POSTGRES_PASSWORD BACKUP_PASSPHRASE BACKUP_COPY_CMD BACKUP_PRUNE_CMD BACKU
 unset WAL_ARCHIVE_DESTINATION WAL_RETENTION_DAYS POSTGRES_WAL_ARCHIVE_COMMAND POSTGRES_WAL_RESTORE_COMMAND PHYSICAL_BACKUP_FETCH_CMD
 echo "TEST: managed Neon profile without self-hosted WAL configuration"
 bash "$GATE" >/dev/null
+cp "$tmp/evidence/neonBackupRestore.json" "$tmp/neonBackupRestore.baseline.json"
+cp "$tmp/evidence/neonMigrationRehearsal.json" "$tmp/neonMigrationRehearsal.baseline.json"
+refresh_neon_evidence_digest() {
+  local digest
+  digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1}')"
+  jq --arg digest "$digest" '.controls.neonBackupRestore.evidenceSha256=$digest' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+  mv "$tmp/manifest.next.json" "$tmp/manifest.json"
+  sign_manifest
+}
+refresh_migration_evidence_digest() {
+  local digest
+  digest="$(sha256sum "$tmp/evidence/neonMigrationRehearsal.json" | awk '{print $1}')"
+  jq --arg digest "$digest" '.controls.neonMigrationRehearsal.evidenceSha256=$digest' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+  mv "$tmp/manifest.next.json" "$tmp/manifest.json"
+  sign_manifest
+}
+jq '.rlsEnabledTables=138' "$tmp/neonMigrationRehearsal.baseline.json" > "$tmp/evidence/neonMigrationRehearsal.json"
+refresh_migration_evidence_digest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: incomplete tenant-table RLS enablement was accepted" >&2; exit 1; fi
+cp "$tmp/neonMigrationRehearsal.baseline.json" "$tmp/evidence/neonMigrationRehearsal.json"
+jq '.rlsForcedTables=138' "$tmp/neonMigrationRehearsal.baseline.json" > "$tmp/evidence/neonMigrationRehearsal.json"
+refresh_migration_evidence_digest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: incomplete tenant-table FORCE RLS coverage was accepted" >&2; exit 1; fi
+cp "$tmp/neonMigrationRehearsal.baseline.json" "$tmp/evidence/neonMigrationRehearsal.json"
+jq '.postgisInstalled=false' "$tmp/neonMigrationRehearsal.baseline.json" > "$tmp/evidence/neonMigrationRehearsal.json"
+refresh_migration_evidence_digest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: migration rehearsal without PostGIS was accepted" >&2; exit 1; fi
+cp "$tmp/neonMigrationRehearsal.baseline.json" "$tmp/evidence/neonMigrationRehearsal.json"
+jq '.signedRlsContextValid=false' "$tmp/neonMigrationRehearsal.baseline.json" > "$tmp/evidence/neonMigrationRehearsal.json"
+refresh_migration_evidence_digest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: migration rehearsal with invalid signed RLS context was accepted" >&2; exit 1; fi
+cp "$tmp/neonMigrationRehearsal.baseline.json" "$tmp/evidence/neonMigrationRehearsal.json"
+jq '.migrationCount=63' "$tmp/neonMigrationRehearsal.baseline.json" > "$tmp/evidence/neonMigrationRehearsal.json"
+refresh_migration_evidence_digest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: incomplete migration chain was accepted" >&2; exit 1; fi
+cp "$tmp/neonMigrationRehearsal.baseline.json" "$tmp/evidence/neonMigrationRehearsal.json"
+jq '.productionDatabaseModified=true' "$tmp/neonMigrationRehearsal.baseline.json" > "$tmp/evidence/neonMigrationRehearsal.json"
+refresh_migration_evidence_digest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: rehearsal that modified production was accepted" >&2; exit 1; fi
+cp "$tmp/neonMigrationRehearsal.baseline.json" "$tmp/evidence/neonMigrationRehearsal.json"
+refresh_migration_evidence_digest
+jq '.extensionsMatched=false' "$tmp/neonBackupRestore.baseline.json" > "$tmp/evidence/neonBackupRestore.json"
+refresh_neon_evidence_digest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: restore with extension drift was accepted" >&2; exit 1; fi
+cp "$tmp/neonBackupRestore.baseline.json" "$tmp/evidence/neonBackupRestore.json"
+refresh_neon_evidence_digest
 # A backup can become stale between its restore drill and a later deployment.
 export PRODUCTION_RPO_TARGET_SECONDS=3600
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: stale Neon backup was accepted at deployment time" >&2; exit 1; fi
@@ -150,6 +220,11 @@ if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: pooled Neon endpoint was accep
 export NEON_DIRECT_DATABASE_URL='postgresql://ci:ci@ep-example.c-2.us-east-1.aws.neon.tech/apex?sslmode=require' NEON_HISTORY_WINDOW_HOURS=0
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: zero-hour Neon history window was accepted" >&2; exit 1; fi
 export NEON_HISTORY_WINDOW_HOURS=6
+cp "$tmp/managed-neon-manifest.baseline.json" "$tmp/manifest.json"
+jq 'del(.controls.neonMigrationRehearsal)' "$tmp/manifest.json" > "$tmp/manifest.next.json"
+mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
+if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: missing Neon migration rehearsal evidence was accepted" >&2; exit 1; fi
+cp "$tmp/managed-neon-manifest.baseline.json" "$tmp/manifest.json"; sign_manifest
 jq 'del(.controls.neonBackupRestore)' "$tmp/manifest.json" > "$tmp/manifest.next.json"
 mv "$tmp/manifest.next.json" "$tmp/manifest.json"; sign_manifest
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: missing Neon backup/restore evidence was accepted" >&2; exit 1; fi

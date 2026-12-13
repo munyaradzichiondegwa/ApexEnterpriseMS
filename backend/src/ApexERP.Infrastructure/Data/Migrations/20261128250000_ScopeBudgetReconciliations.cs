@@ -52,7 +52,7 @@ public sealed class ScopeBudgetReconciliations : Migration
             name: "CK_PublicSectorBudgetRecon_StatementPeriod",
             table: "PublicSectorBudgetReconciliations");
         migrationBuilder.DropIndex(
-            name: "UX_PublicSectorBudgetRecon_ScopeDescription",
+            name: "UX_PublicSectorBudgetRecon_SourceScope",
             table: "PublicSectorBudgetReconciliations");
         migrationBuilder.DropColumn(name: "BudgetVersionId", table: "PublicSectorBudgetReconciliations");
         migrationBuilder.DropColumn(name: "StatementPeriodStart", table: "PublicSectorBudgetReconciliations");

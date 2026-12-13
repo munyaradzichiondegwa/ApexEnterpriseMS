@@ -2124,6 +2124,37 @@ namespace ApexERP.Application.Services
             var registered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var source in sources)
             {
+                if (source.Status != "Approved" || !source.ApprovedBy.HasValue || !source.ApprovedAt.HasValue)
+                    return false;
+
+                if (source.SourceKind == "ExternalCashbook")
+                {
+                    // External cashbooks are identified by their provider-neutral system/ledger/account
+                    // tuple, not by an internal UUID. Their documentary authority review is the
+                    // completeness evidence; requiring SourceIdentifier here made every valid
+                    // external cashbook register impossible to certify.
+                    if (string.IsNullOrWhiteSpace(source.ExternalSourceSystemCode) ||
+                        !string.Equals(source.ExternalSourceSystemCode,
+                            source.ExternalSourceSystemCode.ToUpperInvariant(), StringComparison.Ordinal) ||
+                        string.IsNullOrWhiteSpace(source.ExternalLedgerIdentifier) ||
+                        string.IsNullOrWhiteSpace(source.ExternalAccountCode) ||
+                        !string.Equals(source.SourceCode, source.ExternalAccountCode, StringComparison.Ordinal) ||
+                        string.IsNullOrWhiteSpace(source.ExternalCurrency) ||
+                        !string.Equals(source.ExternalCurrency, source.ExternalCurrency.ToUpperInvariant(), StringComparison.Ordinal) ||
+                        !source.ExternalCreditsIncreaseBalance.HasValue ||
+                        string.IsNullOrWhiteSpace(source.SourceOwnerName) ||
+                        string.IsNullOrWhiteSpace(source.SourceOwnerRole) ||
+                        string.IsNullOrWhiteSpace(source.SourceOwnerWorkContact) ||
+                        string.IsNullOrWhiteSpace(source.SourceOwnerAuthorityEvidenceReference) ||
+                        source.SourceOwnerAuthorityReviewStatus != "DocumentaryEvidenceReviewed" ||
+                        !source.SourceOwnerAuthorityReviewedBy.HasValue ||
+                        !source.SourceOwnerAuthorityReviewedAt.HasValue ||
+                        source.SourceOwnerAuthorityReviewedBy == source.CreatedBy ||
+                        source.SourceOwnerAuthorityReviewedBy == source.SubmittedBy)
+                        return false;
+                    continue;
+                }
+
                 if (!Guid.TryParse(source.SourceIdentifier, out var sourceId)) return false;
                 if (source.SourceKind == "ReceivablesControl" || source.SourceKind == "PayablesControl")
                     registered.Add($"{source.SourceKind}:{sourceId:N}");

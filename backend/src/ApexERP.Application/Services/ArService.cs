@@ -29,6 +29,10 @@ namespace ApexERP.Application.Services
             var customer = await _db.Customers.FirstOrDefaultAsync(c => c.Id == customerId && c.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Customer not found.");
 
+            if (fundCentreId.HasValue && !await _db.FundCentres.AnyAsync(f =>
+                f.Id == fundCentreId.Value && f.CompanyId == companyId && !f.IsClosed, ct))
+                throw new InvalidOperationException("Invoice fund centre is closed or does not belong to this company.");
+
             var taxCodeIds = lineRequests.Where(l => l.TaxCodeId.HasValue).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
             var taxCodes = await _db.TaxCodes.Where(t => t.CompanyId == companyId && taxCodeIds.Contains(t.Id) &&
                 t.IsActive && t.EffectiveFrom <= invoiceDate && (!t.EffectiveTo.HasValue || t.EffectiveTo >= invoiceDate))

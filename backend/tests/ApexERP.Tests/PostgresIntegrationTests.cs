@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Cryptography;
+using System.Text;
 using ApexERP.Application.Security;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
@@ -85,6 +88,68 @@ namespace ApexERP.Tests
             await Execute(_serverConnection, $"GRANT CONNECT ON DATABASE \"{_name}\" TO \"{role}\"");
             await Execute(ConnectionString, $"GRANT USAGE ON SCHEMA public TO \"{role}\"");
             await Execute(ConnectionString, $"GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{role}\"");
+            await Execute(ConnectionString, $"REVOKE ALL ON TABLE public.\"ApexRlsContextSigningKeys\" FROM \"{role}\"");
+            await Execute(ConnectionString, $"REVOKE ALL ON TABLE public.\"__EFMigrationsHistory\" FROM \"{role}\"");
+            await Execute(ConnectionString, $"GRANT EXECUTE ON FUNCTION public.apex_rls_context_valid() TO \"{role}\"");
+            await Execute(ConnectionString, $"GRANT EXECUTE ON FUNCTION public.apex_rls_bypass_allowed() TO \"{role}\"");
+            await Execute(ConnectionString, $"GRANT EXECUTE ON FUNCTION public.apex_rls_allowed(uuid) TO \"{role}\"");
+        }
+
+        public async Task CreateRuntimeRlsRoleBeforeHardeningAsync(string role)
+        {
+            _rlsRole = role;
+            await Execute(_serverConnection, $"CREATE ROLE \"{role}\" NOLOGIN NOBYPASSRLS");
+            await Execute(_serverConnection, $"GRANT CONNECT ON DATABASE \"{_name}\" TO \"{role}\"");
+            await Execute(ConnectionString, $"GRANT USAGE ON SCHEMA public TO \"{role}\"");
+            // Simulate the current production runtime grants. The hardening script
+            // must revoke access to migration history and signing material.
+            await Execute(ConnectionString, $"GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{role}\"");
+        }
+
+        internal const string RlsContextSigningKey = "ci-only-apexerp-rls-context-key-2026-12-11";
+
+        public async Task SeedRlsContextSigningKeyAsync()
+        {
+            await Execute(ConnectionString, $"""
+                UPDATE public."ApexRlsContextSigningKeys"
+                SET "IsActive" = false
+                WHERE "KeyId" <> 'ci-test';
+                INSERT INTO public."ApexRlsContextSigningKeys" ("KeyId", "Secret", "IsActive", "CreatedAt")
+                VALUES ('ci-test', convert_to('{RlsContextSigningKey}', 'UTF8'), true, now())
+                ON CONFLICT ("KeyId") DO UPDATE
+                SET "Secret" = EXCLUDED."Secret", "IsActive" = true, "CreatedAt" = now();
+                """);
+        }
+
+        internal static async Task SetRlsContextAsync(
+            NpgsqlConnection connection, Guid? tenant, Guid? company, Guid? user = null, bool bypass = false)
+        {
+            var tenantValue = tenant?.ToString("D") ?? string.Empty;
+            var companyValue = company?.ToString("D") ?? string.Empty;
+            var userValue = user?.ToString("D") ?? string.Empty;
+            var bypassValue = bypass ? "on" : "off";
+            var expiresValue = DateTimeOffset.UtcNow.AddMinutes(30).ToUnixTimeSeconds()
+                .ToString(CultureInfo.InvariantCulture);
+            var payload = string.Join("|", "v1", tenantValue, companyValue, userValue, bypassValue, expiresValue);
+            var signature = Convert.ToHexString(HMACSHA256.HashData(
+                Encoding.UTF8.GetBytes(RlsContextSigningKey), Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
+
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT set_config('app.company_id', @company, false),
+                       set_config('app.tenant_id', @tenant, false),
+                       set_config('app.user_id', @user, false),
+                       set_config('app.rls_bypass', @bypass, false),
+                       set_config('app.context_expires_at', @expires, false),
+                       set_config('app.context_signature', @signature, false)
+                """;
+            command.Parameters.AddWithValue("@company", companyValue);
+            command.Parameters.AddWithValue("@tenant", tenantValue);
+            command.Parameters.AddWithValue("@user", userValue);
+            command.Parameters.AddWithValue("@bypass", bypassValue);
+            command.Parameters.AddWithValue("@expires", expiresValue);
+            command.Parameters.AddWithValue("@signature", signature);
+            await command.ExecuteNonQueryAsync();
         }
 
         public async ValueTask DisposeAsync()
@@ -357,6 +422,36 @@ namespace ApexERP.Tests
                     CompanyId = companyA2, UserId = memberUserId, RoleId = subsidiaryRole.Id,
                     MembershipRole = "Subsidiary role", IsActive = true, ValidFrom = DateTime.UtcNow
                 });
+
+                // WorkflowApprovals has its own CompanyId and a parent WorkflowRequest.
+                // Seed both cross-company mismatches so RLS must enforce both scopes.
+                var workflowA = new WorkflowRequest
+                {
+                    CompanyId = companyA1, RequestType = "RlsProbe", ReferenceId = Guid.NewGuid(),
+                    ReferenceTable = "RlsProbe", SubmittedBy = memberUserId
+                };
+                var workflowB = new WorkflowRequest
+                {
+                    CompanyId = companyB1, RequestType = "RlsProbe", ReferenceId = Guid.NewGuid(),
+                    ReferenceTable = "RlsProbe", SubmittedBy = memberUserId
+                };
+                seed.WorkflowRequests.AddRange(workflowA, workflowB);
+                seed.WorkflowApprovals.AddRange(
+                    new WorkflowApproval
+                    {
+                        CompanyId = companyA1, WorkflowRequestId = workflowA.Id,
+                        Tier = 1, ApproverId = memberUserId, Approved = true
+                    },
+                    new WorkflowApproval
+                    {
+                        CompanyId = companyB1, WorkflowRequestId = workflowA.Id,
+                        Tier = 1, ApproverId = memberUserId, Approved = true
+                    },
+                    new WorkflowApproval
+                    {
+                        CompanyId = companyA1, WorkflowRequestId = workflowB.Id,
+                        Tier = 1, ApproverId = memberUserId, Approved = true
+                    });
                 var plan = new SubscriptionPlan { Id = Guid.NewGuid(), Code = "RLS-TEST", Name = "RLS test", MaxSeats = 10, MaxCompanies = 5, ModuleCodesJson = "[\"*\"]", Currency = "USD", IsActive = true };
                 seed.SubscriptionPlans.Add(plan);
                 seed.TenantSubscriptions.AddRange(
@@ -394,6 +489,7 @@ namespace ApexERP.Tests
 
             var rlsSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql");
             await db.ExecuteDatabaseAsync(rlsSql);
+            await db.SeedRlsContextSigningKeyAsync();
 
             var role = "apex_rls_" + Guid.NewGuid().ToString("N");
             await db.CreateReadOnlyRlsRoleAsync(role);
@@ -415,16 +511,8 @@ namespace ApexERP.Tests
                     return (long)(await command.ExecuteScalarAsync())!;
                 }
 
-                async Task SetContextAsync(Guid? tenant, Guid? company, Guid? user = null, bool bypass = false)
-                {
-                    await using var command = connection.CreateCommand();
-                    command.CommandText = "SELECT set_config('app.tenant_id', @tenant, false), set_config('app.company_id', @company, false), set_config('app.user_id', @user, false), set_config('app.rls_bypass', @bypass, false)";
-                    command.Parameters.AddWithValue("@tenant", tenant?.ToString() ?? string.Empty);
-                    command.Parameters.AddWithValue("@company", company?.ToString() ?? string.Empty);
-                    command.Parameters.AddWithValue("@user", user?.ToString() ?? string.Empty);
-                    command.Parameters.AddWithValue("@bypass", bypass ? "on" : "off");
-                    await command.ExecuteNonQueryAsync();
-                }
+                Task SetContextAsync(Guid? tenant, Guid? company, Guid? user = null, bool bypass = false) =>
+                    TestDb.SetRlsContextAsync(connection, tenant, company, user, bypass);
 
                 // A normal application role is not the table owner, is not a superuser and cannot bypass RLS.
                 await using (var roleCheck = connection.CreateCommand())
@@ -441,11 +529,40 @@ namespace ApexERP.Tests
                 Assert.Equal(0L, await CountAsync("GlAccounts"));
                 Assert.Equal(0L, await CountAsync("JournalEntries"));
                 Assert.Equal(0L, await CountAsync("JournalLines"));
+                Assert.Equal(0L, await CountAsync("WorkflowApprovals"));
                 Assert.Equal(0L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(0L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(0L, await CountAsync("AuditEvidenceReferences"));
                 Assert.Equal(0L, await CountAsync("JobExecutions"));
                 Assert.Equal(0L, await CountAsync("TenantLifecycleJobs"));
+
+                // Setting a raw bypass GUC must not create a valid signed system context.
+                await using (var forgedBypass = connection.CreateCommand())
+                {
+                    forgedBypass.CommandText = "SELECT set_config('app.rls_bypass', 'on', false)";
+                    await forgedBypass.ExecuteNonQueryAsync();
+                }
+                Assert.Equal(0L, await CountAsync("Companies"));
+
+                await SetContextAsync(tenantA, companyA1);
+
+                // Changing tenant or company GUCs after signing invalidates the complete context.
+                await using (var forgedTenant = connection.CreateCommand())
+                {
+                    forgedTenant.CommandText = "SELECT set_config('app.tenant_id', @tenant, false)";
+                    forgedTenant.Parameters.AddWithValue("@tenant", tenantB.ToString("D"));
+                    await forgedTenant.ExecuteNonQueryAsync();
+                }
+                Assert.Equal(0L, await CountAsync("Companies"));
+
+                await SetContextAsync(tenantA, companyA1);
+                await using (var forgedCompany = connection.CreateCommand())
+                {
+                    forgedCompany.CommandText = "SELECT set_config('app.company_id', @company, false)";
+                    forgedCompany.Parameters.AddWithValue("@company", companyB1.ToString("D"));
+                    await forgedCompany.ExecuteNonQueryAsync();
+                }
+                Assert.Equal(0L, await CountAsync("GlAccounts"));
 
                 await SetContextAsync(tenantA, companyA1);
                 Assert.Equal(2L, await CountAsync("Companies"));                 // all legal entities in this tenant
@@ -453,6 +570,7 @@ namespace ApexERP.Tests
                 Assert.Equal(1L, await CountAsync("GlAccounts"));                // only the selected company
                 Assert.Equal(1L, await CountAsync("JournalEntries"));            // parent is tenant/company scoped
                 Assert.Equal(2L, await CountAsync("JournalLines"));              // child rows inherit the parent scope
+                Assert.Equal(1L, await CountAsync("WorkflowApprovals"));           // child and parent company scopes must both match
                 Assert.Equal(1L, await CountAsync("TenantSubscriptions"));      // tenant-only records follow tenant identity
                 Assert.Equal(1L, await CountAsync("TenantJurisdictions"));      // tenant + selected company
                 Assert.Equal(1L, await CountAsync("AuditEvidenceReferences"));    // uploaded file bytes are company-scoped
@@ -465,6 +583,7 @@ namespace ApexERP.Tests
                 Assert.Equal(1L, await CountAsync("GlAccounts"));                // company A2 only
                 Assert.Equal(0L, await CountAsync("JournalEntries"));
                 Assert.Equal(0L, await CountAsync("JournalLines"));
+                Assert.Equal(0L, await CountAsync("WorkflowApprovals"));
                 Assert.Equal(1L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(1L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(1L, await CountAsync("AuditEvidenceReferences"));
@@ -493,6 +612,7 @@ namespace ApexERP.Tests
                 Assert.Equal(0L, await CountAsync("GlAccounts"));                // A1 does not belong to tenant B
                 Assert.Equal(0L, await CountAsync("JournalEntries"));
                 Assert.Equal(0L, await CountAsync("JournalLines"));
+                Assert.Equal(0L, await CountAsync("WorkflowApprovals"));
                 Assert.Equal(1L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(0L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(0L, await CountAsync("AuditEvidenceReferences"));
@@ -503,6 +623,7 @@ namespace ApexERP.Tests
                 Assert.Equal(3L, await CountAsync("Companies"));
                 Assert.Equal(2L, await CountAsync("CustomerOrganisations"));
                 Assert.Equal(3L, await CountAsync("GlAccounts"));
+                Assert.Equal(3L, await CountAsync("WorkflowApprovals"));
                 Assert.Equal(2L, await CountAsync("TenantSubscriptions"));
                 Assert.Equal(3L, await CountAsync("TenantJurisdictions"));
                 Assert.Equal(3L, await CountAsync("AuditEvidenceReferences"));
@@ -526,6 +647,93 @@ namespace ApexERP.Tests
                 await reset.ExecuteNonQueryAsync();
                 NpgsqlConnection.ClearPool(connection);
             }
+        }
+
+        [PostgresFact]
+        public async Task Rls_runtime_validation_and_full_rollback_cover_every_public_table()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var runtimeRole = "apex_rls_runtime_" + Guid.NewGuid().ToString("N");
+            await db.CreateRuntimeRlsRoleBeforeHardeningAsync(runtimeRole);
+
+            var enableSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql")
+                .Replace("'apex_app'", $"'{runtimeRole}'", StringComparison.Ordinal);
+            await db.ExecuteDatabaseAsync(enableSql);
+            await db.SeedRlsContextSigningKeyAsync();
+
+            var shortKey = await Assert.ThrowsAsync<PostgresException>(() =>
+                db.ExecuteDatabaseAsync("""
+                    INSERT INTO public."ApexRlsContextSigningKeys" ("KeyId", "Secret", "IsActive", "CreatedAt")
+                    VALUES ('short-key-negative-test', convert_to('too-short', 'UTF8'), false, now());
+                    """));
+            Assert.Contains("CK_ApexRlsContextSigningKeys_SecretLength", shortKey.MessageText);
+
+            var tenantId = Guid.NewGuid();
+            var companyId = Guid.NewGuid();
+            var userId = Guid.NewGuid();
+            await using (var runtimeContext = db.NewContext(companyId, userId, tenantId))
+            {
+                await runtimeContext.Database.OpenConnectionAsync();
+                var connection = (NpgsqlConnection)runtimeContext.Database.GetDbConnection();
+                await TestDb.SetRlsContextAsync(connection, tenantId, companyId, userId);
+
+                await using (var setRole = connection.CreateCommand())
+                {
+                    setRole.CommandText = "SET ROLE \"" + runtimeRole + "\"";
+                    await setRole.ExecuteNonQueryAsync();
+                }
+
+                await TenantSession.ValidateRuntimeRoleAsync(runtimeContext);
+
+                await using (var resetRole = connection.CreateCommand())
+                {
+                    resetRole.CommandText = "RESET ROLE";
+                    await resetRole.ExecuteNonQueryAsync();
+                }
+                await runtimeContext.Database.CloseConnectionAsync();
+            }
+
+            await db.ExecuteDatabaseAsync(
+                ReadRepositoryFile("backend/database/hardening/002_row_level_security_disable.sql"));
+
+            async Task<long> ScalarAsync(string sql)
+            {
+                await using var connection = new NpgsqlConnection(db.ConnectionString);
+                await connection.OpenAsync();
+                await using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                return Convert.ToInt64(await command.ExecuteScalarAsync());
+            }
+
+            Assert.Equal(0L, await ScalarAsync("""
+                SELECT COUNT(*)
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relkind IN ('r', 'p')
+                  AND (c.relrowsecurity OR c.relforcerowsecurity);
+                """));
+            Assert.Equal(0L, await ScalarAsync(
+                "SELECT COUNT(*) FROM pg_policies WHERE schemaname = 'public';"));
+            Assert.Equal(0L, await ScalarAsync("""
+                SELECT COUNT(*)
+                FROM pg_proc p
+                JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'public'
+                  AND p.proname IN ('apex_rls_context_valid', 'apex_rls_bypass_allowed', 'apex_rls_allowed');
+                """));
+            Assert.Equal(0L, await ScalarAsync("""
+                SELECT CASE WHEN to_regclass('public."ApexRlsContextSigningKeys"') IS NULL THEN 0 ELSE 1 END;
+                """));
+            Assert.Equal(0L, await ScalarAsync("""
+                SELECT CASE WHEN c.relrowsecurity OR c.relforcerowsecurity THEN 1 ELSE 0 END
+                FROM pg_class c
+                WHERE c.oid = 'public."__EFMigrationsHistory"'::regclass;
+                """));
+            Assert.Equal(0L, await ScalarAsync($"""
+                SELECT CASE WHEN has_table_privilege('{runtimeRole}', 'public."__EFMigrationsHistory"', 'SELECT')
+                    THEN 1 ELSE 0 END;
+                """));
         }
 
         private static string ReadRepositoryFile(string relativePath)
@@ -947,9 +1155,23 @@ namespace ApexERP.Tests
         {
             await using var db = await TestDb.CreateAsync();
             var company = Guid.NewGuid();
+            var otherCompany = Guid.NewGuid();
             var customerId = Guid.NewGuid();
             var supplierId = Guid.NewGuid();
             var taxCodeId = Guid.NewGuid();
+            var otherTaxCodeId = Guid.NewGuid();
+            var otherGlAccountId = Guid.NewGuid();
+            var arMappingId = Guid.NewGuid();
+            var apMappingId = Guid.NewGuid();
+            var whtMappingId = Guid.NewGuid();
+            var policyId = Guid.NewGuid();
+            var whtPolicyId = Guid.NewGuid();
+            var bankAccountId = Guid.NewGuid();
+            Guid arAllocationId;
+            Guid apAllocationId;
+            Guid arSettlementComponentId;
+            Guid arJournalEntryId;
+            Guid arJournalLineId;
             var accounts = new Dictionary<string, GlAccount>
             {
                 ["bank"] = new() { CompanyId = company, Code = "1000", Name = "Bank", Type = GlAccountType.Asset },
@@ -967,6 +1189,12 @@ namespace ApexERP.Tests
             await using (var seed = db.NewContext(company))
             {
                 seed.GlAccounts.AddRange(accounts.Values);
+                seed.BankAccounts.Add(new BankAccount
+                {
+                    Id = bankAccountId, CompanyId = company, Name = "Operating bank",
+                    AccountNo = "BANK-001", BankName = "Test Bank", Currency = "USD",
+                    GlAccountId = accounts["bank"].Id, CurrentBalance = 1000m
+                });
                 seed.Customers.Add(new Customer { Id = customerId, CompanyId = company, Code = "C-TAX", Name = "Tax customer" });
                 seed.Suppliers.Add(new Supplier
                 {
@@ -981,7 +1209,7 @@ namespace ApexERP.Tests
                 seed.TaxAccountMappings.AddRange(
                     new TaxAccountMapping
                     {
-                        CompanyId = company, TaxType = TaxType.VAT, Purpose = "AR-VAT-OUTPUT",
+                        Id = arMappingId, CompanyId = company, TaxType = TaxType.VAT, Purpose = "AR-VAT-OUTPUT",
                         TaxCodeId = taxCodeId, GlAccountId = accounts["vatOut"].Id, VersionNumber = 1,
                         EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
                         SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
@@ -989,7 +1217,7 @@ namespace ApexERP.Tests
                     },
                     new TaxAccountMapping
                     {
-                        CompanyId = company, TaxType = TaxType.VAT, Purpose = "AP-VAT-INPUT",
+                        Id = apMappingId, CompanyId = company, TaxType = TaxType.VAT, Purpose = "AP-VAT-INPUT",
                         TaxCodeId = taxCodeId, GlAccountId = accounts["vatIn"].Id, VersionNumber = 1,
                         EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
                         SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
@@ -997,13 +1225,46 @@ namespace ApexERP.Tests
                     },
                     new TaxAccountMapping
                     {
-                        CompanyId = company, TaxType = TaxType.WHT, Purpose = "AP-WHT-PAYABLE",
+                        Id = whtMappingId, CompanyId = company, TaxType = TaxType.WHT, Purpose = "AP-WHT-PAYABLE",
                         TaxCodeId = null, GlAccountId = accounts["wht"].Id, VersionNumber = 1,
                         EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
                         SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
                         ApprovedBy = Guid.NewGuid(), ApprovedAt = effectiveFrom
                     });
+                seed.PublicSectorTaxBudgetPolicies.AddRange(
+                    new PublicSectorTaxBudgetPolicy
+                    {
+                        Id = policyId, CompanyId = company, TaxType = TaxType.VAT, TaxCodeId = taxCodeId,
+                        Treatment = TaxBudgetTreatment.IncludeInBudgetActual, VersionNumber = 1,
+                        EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
+                        SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
+                        ApprovedBy = Guid.NewGuid(), ApprovedAt = effectiveFrom
+                    },
+                    new PublicSectorTaxBudgetPolicy
+                    {
+                        Id = whtPolicyId, CompanyId = company, TaxType = TaxType.WHT, TaxCodeId = null,
+                        Treatment = TaxBudgetTreatment.ExcludeFromBudgetActual, VersionNumber = 1,
+                        EffectiveFrom = effectiveFrom, Status = TaxConfigurationStatus.Approved,
+                        SubmittedBy = Guid.NewGuid(), SubmittedAt = effectiveFrom,
+                        ApprovedBy = Guid.NewGuid(), ApprovedAt = effectiveFrom
+                    });
                 await seed.SaveChangesAsync();
+            }
+
+            await using (var otherSeed = db.NewContext(otherCompany))
+            {
+                otherSeed.GlAccounts.Add(new GlAccount
+                {
+                    Id = otherGlAccountId, CompanyId = otherCompany, Code = "2100",
+                    Name = "Other-company VAT account", Type = GlAccountType.Liability
+                });
+                otherSeed.TaxCodes.Add(new TaxCode
+                {
+                    Id = otherTaxCodeId, CompanyId = otherCompany, Code = "VAT15",
+                    Name = "Other-company VAT 15%", Rate = 0.15m, Type = TaxType.VAT,
+                    IsActive = true, EffectiveFrom = effectiveFrom
+                });
+                await otherSeed.SaveChangesAsync();
             }
 
             Guid arInvoiceId;
@@ -1053,7 +1314,10 @@ namespace ApexERP.Tests
             {
                 var arTaxes = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AR" && x.InvoiceId == arInvoiceId).ToListAsync();
                 var apTaxes = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AP" && x.InvoiceId == apInvoiceId).ToListAsync();
-                arVat1 = arTaxes.Single(x => x.InvoiceLineId == arLine1Id).Id;
+                var arTaxEvidence = arTaxes.Single(x => x.InvoiceLineId == arLine1Id);
+                arVat1 = arTaxEvidence.Id;
+                arJournalEntryId = arTaxEvidence.JournalEntryId;
+                arJournalLineId = arTaxEvidence.JournalLineId;
                 arVat2 = arTaxes.Single(x => x.InvoiceLineId == arLine2Id).Id;
                 apVat1 = apTaxes.Single(x => x.InvoiceLineId == apLine1Id && x.TaxType == TaxType.VAT).Id;
                 apVat2 = apTaxes.Single(x => x.InvoiceLineId == apLine2Id && x.TaxType == TaxType.VAT).Id;
@@ -1112,14 +1376,17 @@ namespace ApexERP.Tests
             await using (var verify = db.NewContext(company))
             {
                 var arAllocation = await verify.ArReceiptAllocations.SingleAsync(x => x.ArInvoiceId == arInvoiceId);
+                arAllocationId = arAllocation.Id;
                 var arComponents = await verify.SettlementComponentAllocations.Where(x =>
                     x.CompanyId == company && x.SettlementKind == "AR" &&
                     x.SettlementAllocationId == arAllocation.Id).ToListAsync();
+                arSettlementComponentId = arComponents.First(x => x.ComponentKind == SettlementComponentKind.InvoiceLine).Id;
                 Assert.Equal(115m, arComponents.Sum(x => x.AmountApplied));
                 Assert.Equal(2, arComponents.Count(x => x.ComponentKind == SettlementComponentKind.InvoiceLine));
                 Assert.Equal(2, arComponents.Count(x => x.ComponentKind == SettlementComponentKind.TaxComponent));
 
                 var apAllocation = await verify.ApPaymentAllocations.SingleAsync(x => x.ApInvoiceId == apInvoiceId);
+                apAllocationId = apAllocation.Id;
                 var apComponents = await verify.SettlementComponentAllocations.Where(x =>
                     x.CompanyId == company && x.SettlementKind == "AP" &&
                     x.SettlementAllocationId == apAllocation.Id).ToListAsync();
@@ -1128,58 +1395,13 @@ namespace ApexERP.Tests
                 Assert.Equal(2, apComponents.Count(x => x.ComponentKind == SettlementComponentKind.TaxComponent));
                 Assert.DoesNotContain(apComponents, x => x.TaxComponentId == apWht);
             }
-        }
 
-        [PostgresFact]
-        public async Task Approved_tax_mappings_policies_and_posted_tax_settlement_evidence_are_immutable()
-        {
-            await using var db = await TestDb.CreateAsync();
-            var company = Guid.NewGuid();
-            var taxCodeId = Guid.NewGuid();
-            var mappingId = Guid.NewGuid();
-            var policyId = Guid.NewGuid();
-            var componentId = Guid.NewGuid();
-            var settlementId = Guid.NewGuid();
-            await using (var seed = db.NewContext(company))
-            {
-                seed.TaxAccountMappings.Add(new TaxAccountMapping
-                {
-                    Id = mappingId, CompanyId = company, TaxType = TaxType.VAT,
-                    Purpose = "AR-VAT-OUTPUT", TaxCodeId = taxCodeId, GlAccountId = Guid.NewGuid(),
-                    VersionNumber = 1, EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                    Status = TaxConfigurationStatus.Approved, SubmittedBy = Guid.NewGuid(),
-                    SubmittedAt = Oct15, ApprovedBy = Guid.NewGuid(), ApprovedAt = Oct15
-                });
-                seed.PublicSectorTaxBudgetPolicies.Add(new PublicSectorTaxBudgetPolicy
-                {
-                    Id = policyId, CompanyId = company, TaxType = TaxType.VAT, TaxCodeId = taxCodeId,
-                    Treatment = TaxBudgetTreatment.IncludeInBudgetActual, VersionNumber = 1,
-                    EffectiveFrom = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-                    Status = TaxConfigurationStatus.Approved, SubmittedBy = Guid.NewGuid(),
-                    SubmittedAt = Oct15, ApprovedBy = Guid.NewGuid(), ApprovedAt = Oct15
-                });
-                seed.InvoiceTaxComponents.Add(new InvoiceTaxComponent
-                {
-                    Id = componentId, CompanyId = company, InvoiceKind = "AR", InvoiceId = Guid.NewGuid(),
-                    InvoiceLineId = Guid.NewGuid(), TaxCodeId = taxCodeId, TaxType = TaxType.VAT,
-                    TaxableBase = 100m, Rate = 0.15m, Amount = 15m, GlAccountId = Guid.NewGuid(),
-                    TaxAccountMappingId = mappingId, MappingVersionNumber = 1,
-                    JournalEntryId = Guid.NewGuid(), JournalLineId = Guid.NewGuid()
-                });
-                seed.SettlementComponentAllocations.Add(new SettlementComponentAllocation
-                {
-                    Id = settlementId, CompanyId = company, SettlementKind = "AR",
-                    SettlementAllocationId = Guid.NewGuid(), InvoiceId = Guid.NewGuid(),
-                    ComponentKind = SettlementComponentKind.InvoiceLine, InvoiceLineId = Guid.NewGuid(),
-                    AmountApplied = 10m
-                });
-                await seed.SaveChangesAsync();
-            }
-
+            // Approved mappings, budget policies, posted tax components and settlement
+            // evidence remain immutable after their valid source relationships exist.
             await using (var ctx = db.NewContext(company))
             {
-                var mapping = await ctx.TaxAccountMappings.SingleAsync(x => x.Id == mappingId);
-                mapping.GlAccountId = Guid.NewGuid();
+                var mapping = await ctx.TaxAccountMappings.SingleAsync(x => x.Id == arMappingId);
+                mapping.GlAccountId = accounts["vatIn"].Id;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
             await using (var ctx = db.NewContext(company))
@@ -1190,16 +1412,175 @@ namespace ApexERP.Tests
             }
             await using (var ctx = db.NewContext(company))
             {
-                var component = await ctx.InvoiceTaxComponents.SingleAsync(x => x.Id == componentId);
+                var component = await ctx.InvoiceTaxComponents.SingleAsync(x => x.Id == arVat1);
                 component.Amount = 16m;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
             await using (var ctx = db.NewContext(company))
             {
-                var allocation = await ctx.SettlementComponentAllocations.SingleAsync(x => x.Id == settlementId);
+                var allocation = await ctx.SettlementComponentAllocations.SingleAsync(x => x.Id == arSettlementComponentId);
                 allocation.AmountApplied = 11m;
                 await Assert.ThrowsAsync<InvalidOperationException>(() => ctx.SaveChangesAsync());
             }
+
+            async Task AssertTaxIntegrityRejectedAsync(string sql)
+            {
+                var error = await Assert.ThrowsAsync<PostgresException>(() => db.ExecuteDatabaseAsync(sql));
+                Assert.Equal("23514", error.SqlState);
+            }
+
+            // Database triggers enforce the same immutability boundary as EF Core; direct
+            // SQL cannot rewrite approved tax versions or posted tax/settlement evidence.
+            await AssertTaxIntegrityRejectedAsync($"""
+                UPDATE public."TaxAccountMappings"
+                SET "GlAccountId" = '{accounts["vatIn"].Id}'
+                WHERE "Id" = '{arMappingId}';
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                DELETE FROM public."PublicSectorTaxBudgetPolicies"
+                WHERE "Id" = '{policyId}';
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                UPDATE public."InvoiceTaxComponents"
+                SET "Amount" = 16
+                WHERE "Id" = '{arVat1}';
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                DELETE FROM public."SettlementComponentAllocations"
+                WHERE "Id" = '{arSettlementComponentId}';
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."TaxAccountMappings"
+                    ("Id", "CompanyId", "TaxType", "Purpose", "TaxCodeId", "GlAccountId",
+                     "VersionNumber", "EffectiveFrom", "Status", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 0, 'AR-VAT-OUTPUT', '{taxCodeId}',
+                     '{otherGlAccountId}', 2, '2026-01-01T00:00:00Z', 0, NOW());
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."PublicSectorTaxBudgetPolicies"
+                    ("Id", "CompanyId", "TaxType", "TaxCodeId", "Treatment", "VersionNumber",
+                     "EffectiveFrom", "Status", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 0, '{otherTaxCodeId}', 0, 2,
+                     '2026-01-01T00:00:00Z', 0, NOW());
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."InvoiceTaxComponents"
+                    ("Id", "CompanyId", "InvoiceKind", "InvoiceId", "InvoiceLineId", "TaxCodeId",
+                     "TaxType", "TaxableBase", "Rate", "Amount", "GlAccountId", "TaxAccountMappingId",
+                     "MappingVersionNumber", "JournalEntryId", "JournalLineId", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'AP', '{arInvoiceId}', NULL, '{taxCodeId}',
+                     0, 100, 0.15, 15, '{accounts["vatOut"].Id}', '{arMappingId}', 1,
+                     '{arJournalEntryId}', '{arJournalLineId}', NOW());
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."InvoiceTaxComponents"
+                    ("Id", "CompanyId", "InvoiceKind", "InvoiceId", "InvoiceLineId", "TaxCodeId",
+                     "TaxType", "TaxableBase", "Rate", "Amount", "GlAccountId", "TaxAccountMappingId",
+                     "MappingVersionNumber", "JournalEntryId", "JournalLineId", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'AR', '{arInvoiceId}', '{apLine1Id}', '{taxCodeId}',
+                     0, 100, 0.15, 15, '{accounts["vatOut"].Id}', '{arMappingId}', 1,
+                     '{arJournalEntryId}', '{arJournalLineId}', NOW());
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'AR', '{apAllocationId}', '{arInvoiceId}',
+                     1, NULL, '{arVat1}', 1, NOW());
+                """);
+
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'TX', '{apAllocationId}', '{apInvoiceId}',
+                     1, NULL, '{apWht}', 1, NOW());
+                """);
+
+            async Task<Guid> SeedWhtRemittanceBankTransactionAsync(
+                decimal journalAmount, decimal debit, decimal credit, string reference)
+            {
+                await using var ctx = db.NewContext(company);
+                var journal = await Gl(ctx).PostAsync(company, Oct15, JournalSource.Manual,
+                    "WHT remittance", reference,
+                    new[] { Dr(accounts["wht"].Id, journalAmount), Cr(accounts["bank"].Id, journalAmount) });
+                var transaction = new BankTransaction
+                {
+                    CompanyId = company, BankAccountId = bankAccountId, TransactionDate = Oct15,
+                    Description = "ZIMRA WHT remittance", Debit = debit, Credit = credit,
+                    Reference = reference, IsReconciled = true, JournalEntryId = journal.Id
+                };
+                ctx.BankTransactions.Add(transaction);
+                await ctx.SaveChangesAsync();
+                return transaction.Id;
+            }
+
+            // A remittance must be a debit-only outgoing movement, tied to a posted journal,
+            // exactly balanced to the bank GL credit and the WHT payable GL debit.
+            var incompleteRemittanceId = await SeedWhtRemittanceBankTransactionAsync(
+                20m, 20m, 0m, "WHT-REMIT-INCOMPLETE");
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'TX', '{incompleteRemittanceId}', '{apInvoiceId}',
+                     1, NULL, '{apWht}', 19, NOW());
+                """);
+
+            var validRemittanceId = await SeedWhtRemittanceBankTransactionAsync(
+                20m, 20m, 0m, "WHT-REMIT-VALID");
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'TX', '{validRemittanceId}', '{apInvoiceId}',
+                     1, NULL, '{apWht}', 20, NOW());
+                """);
+            await using (var verifyRemittance = db.NewContext(company))
+            {
+                var remittance = await verifyRemittance.SettlementComponentAllocations.SingleAsync(x =>
+                    x.SettlementKind == "TX" && x.SettlementAllocationId == validRemittanceId);
+                Assert.Equal(apWht, remittance.TaxComponentId);
+                Assert.Equal(20m, remittance.AmountApplied);
+            }
+
+            var incomingRemittanceId = await SeedWhtRemittanceBankTransactionAsync(
+                20m, 0m, 20m, "WHT-REMIT-INCOMING");
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'TX', '{incomingRemittanceId}', '{apInvoiceId}',
+                     1, NULL, '{apWht}', 20, NOW());
+                """);
+
+            var overAllocationId = await SeedWhtRemittanceBankTransactionAsync(
+                1m, 1m, 0m, "WHT-REMIT-OVERALLOC");
+            await AssertTaxIntegrityRejectedAsync($"""
+                INSERT INTO public."SettlementComponentAllocations"
+                    ("Id", "CompanyId", "SettlementKind", "SettlementAllocationId", "InvoiceId",
+                     "ComponentKind", "InvoiceLineId", "TaxComponentId", "AmountApplied", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{company}', 'TX', '{overAllocationId}', '{apInvoiceId}',
+                     1, NULL, '{apWht}', 1, NOW());
+                """);
         }
 
         [PostgresFact]
@@ -1566,6 +1947,131 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.Equal(1L, reader.GetInt64(2));
             Assert.Equal(1L, reader.GetInt64(3));
             Assert.Equal(0L, reader.GetInt64(4));
+        }
+
+
+        [PostgresFact]
+        public async Task Tax_mapping_versions_enforce_unique_null_tax_code_keys()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var tenantId = Guid.NewGuid();
+            var companyId = Guid.NewGuid();
+            var accountId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(null))
+            {
+                seed.CustomerOrganisations.Add(new CustomerOrganisation
+                {
+                    Id = tenantId,
+                    Name = "Tax mapping uniqueness tenant"
+                });
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId,
+                    TenantId = tenantId,
+                    Name = "Tax mapping uniqueness company",
+                    BaseCurrency = "USD",
+                    FunctionalCurrency = "USD"
+                });
+                seed.GlAccounts.Add(new GlAccount
+                {
+                    Id = accountId, CompanyId = companyId, Code = "2230",
+                    Name = "WHT Payable", Type = GlAccountType.Liability
+                });
+                await seed.SaveChangesAsync();
+            }
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."TaxAccountMappings"
+                    ("Id", "CompanyId", "TaxType", "Purpose", "TaxCodeId", "GlAccountId",
+                     "VersionNumber", "EffectiveFrom", "Status", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{companyId}', 1, 'AP-WHT-PAYABLE', NULL,
+                     '{accountId}', 1, '2026-01-01T00:00:00Z', 0, NOW());
+                """);
+
+            var duplicateMapping = await Assert.ThrowsAsync<PostgresException>(() =>
+                db.ExecuteDatabaseAsync($"""
+                    INSERT INTO public."TaxAccountMappings"
+                        ("Id", "CompanyId", "TaxType", "Purpose", "TaxCodeId", "GlAccountId",
+                         "VersionNumber", "EffectiveFrom", "Status", "CreatedAt")
+                    VALUES
+                        ('{Guid.NewGuid()}', '{companyId}', 1, 'AP-WHT-PAYABLE', NULL,
+                         '{accountId}', 1, '2026-01-01T00:00:00Z', 0, NOW());
+                    """));
+            Assert.Equal("23505", duplicateMapping.SqlState);
+
+            await db.ExecuteDatabaseAsync($"""
+                INSERT INTO public."PublicSectorTaxBudgetPolicies"
+                    ("Id", "CompanyId", "TaxType", "TaxCodeId", "Treatment", "VersionNumber",
+                     "EffectiveFrom", "Status", "CreatedAt")
+                VALUES
+                    ('{Guid.NewGuid()}', '{companyId}', 1, NULL, 0, 1,
+                     '2026-01-01T00:00:00Z', 0, NOW());
+                """);
+
+            var duplicatePolicy = await Assert.ThrowsAsync<PostgresException>(() =>
+                db.ExecuteDatabaseAsync($"""
+                    INSERT INTO public."PublicSectorTaxBudgetPolicies"
+                        ("Id", "CompanyId", "TaxType", "TaxCodeId", "Treatment", "VersionNumber",
+                         "EffectiveFrom", "Status", "CreatedAt")
+                    VALUES
+                        ('{Guid.NewGuid()}', '{companyId}', 1, NULL, 0, 1,
+                         '2026-01-01T00:00:00Z', 0, NOW());
+                    """));
+            Assert.Equal("23505", duplicatePolicy.SqlState);
+        }
+
+        [PostgresFact]
+        public async Task Ipsas24_settlement_source_migration_rolls_back_its_own_foreign_key_name()
+        {
+            await using var db = await TestDb.CreateAsync();
+            await using var ctx = db.NewContext(null);
+            var migrator = ctx.Database.GetService<IMigrator>();
+
+            await migrator.MigrateAsync("20261128040000_AddIpsas24BudgetExecutionActuals");
+
+            await using var connection = new NpgsqlConnection(db.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT
+                    (SELECT COUNT(*) FROM information_schema.columns
+                     WHERE table_schema = 'public' AND table_name = 'ArInvoices'
+                       AND column_name = 'FundCentreId'),
+                    (SELECT COUNT(*) FROM pg_constraint
+                     WHERE conname = 'FK_ArInvoices_FundCentres_FundCentreId');
+                """;
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(0L, reader.GetInt64(0));
+            Assert.Equal(0L, reader.GetInt64(1));
+        }
+
+        [PostgresFact]
+        public async Task Ipsas24_budget_reconciliation_migration_restores_the_original_index_on_rollback()
+        {
+            await using var db = await TestDb.CreateAsync();
+            await using var ctx = db.NewContext(null);
+            var migrator = ctx.Database.GetService<IMigrator>();
+
+            await migrator.MigrateAsync("20261128240000_AddIpsas24TaxAllocationControls");
+
+            await using var connection = new NpgsqlConnection(db.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT
+                    (SELECT COUNT(*) FROM pg_indexes
+                     WHERE schemaname = 'public'
+                       AND indexname = 'UX_PublicSectorBudgetRecon_SourceScope'),
+                    (SELECT COUNT(*) FROM pg_indexes
+                     WHERE schemaname = 'public'
+                       AND indexname = 'UX_PublicSectorBudgetRecon_Description');
+                """;
+            await using var reader = await command.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(0L, reader.GetInt64(0));
+            Assert.Equal(1L, reader.GetInt64(1));
         }
 
     }

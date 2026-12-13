@@ -60,6 +60,12 @@ connectionString = PostgresConnectionStringNormalizer.Normalize(
 // ---- Database ----
 // Optional PostgreSQL row-level security: see backend/database/hardening/002_row_level_security.sql and docs/OPERATIONS.md.
 TenantSession.Enabled = builder.Configuration.GetValue<bool>("Security:RowLevelSecurity:Enabled");
+if (TenantSession.Enabled)
+{
+    // The database validates this HMAC independently; it is not a password and does
+    // not replace or rotate Jwt:Secret or any database login credential.
+    TenantSession.ConfigureContextSigningKey(builder.Configuration["APEX_RLS_CONTEXT_HMAC_KEY"]);
+}
 if (applyMigrationsOnStartup && !isDevelopment)
     throw new InvalidOperationException("Automatic schema migration is permitted only in Development. Use a separate deployment migration identity in other environments.");
 if (applyMigrationsOnStartup && TenantSession.Enabled)
@@ -497,3 +503,6 @@ app.MapGet(
     }));
 
 app.Run();
+
+// Exposes the minimal-host entry point to WebApplicationFactory integration tests.
+public partial class Program { }

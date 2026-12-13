@@ -1,0 +1,363 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Npgsql;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class InvoiceCompanyScopedReferenceIntegrationTests
+{
+    private static readonly DateTime InvoiceDate = new(2026, 10, 15, 0, 0, 0, DateTimeKind.Utc);
+
+    private sealed record Fixture(
+        Guid TenantA, Guid TenantB, Guid CompanyA, Guid CompanyB,
+        Guid CustomerA, Guid SupplierA,
+        Guid FundA, Guid FundB, Guid CostA, Guid CostB, Guid GlA, Guid GlB);
+
+    private static GlPostingService Gl(ApexErpDbContext db) =>
+        new(db, new AuditService(db), new JournalControlOptions());
+
+    private static async Task<Fixture> SeedAsync(TestDb db)
+    {
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var companyA = Guid.NewGuid();
+        var companyB = Guid.NewGuid();
+        var customerA = Guid.NewGuid();
+        var supplierA = Guid.NewGuid();
+        var fundA = Guid.NewGuid();
+        var fundB = Guid.NewGuid();
+        var costA = Guid.NewGuid();
+        var costB = Guid.NewGuid();
+        var glA = Guid.NewGuid();
+        var glB = Guid.NewGuid();
+
+        await using var seed = db.NewContext(null);
+        seed.CustomerOrganisations.AddRange(
+            new CustomerOrganisation { Id = tenantA, Name = "Invoice tenant A" },
+            new CustomerOrganisation { Id = tenantB, Name = "Invoice tenant B" });
+        seed.Companies.AddRange(
+            new Company { Id = companyA, TenantId = tenantA, Name = "Invoice company A" },
+            new Company { Id = companyB, TenantId = tenantB, Name = "Invoice company B" });
+        seed.Customers.Add(new Customer
+        {
+            Id = customerA, CompanyId = companyA, Code = "AR-COMPANY-A", Name = "AR customer A"
+        });
+        seed.Suppliers.Add(new Supplier
+        {
+            Id = supplierA, CompanyId = companyA, Code = "AP-COMPANY-A", Name = "AP supplier A"
+        });
+        seed.FundCentres.AddRange(
+            new FundCentre { Id = fundA, CompanyId = companyA, Code = "FUND-A", Name = "Fund A", FinancialYear = 2026 },
+            new FundCentre { Id = fundB, CompanyId = companyB, Code = "FUND-B", Name = "Fund B", FinancialYear = 2026 });
+        seed.CostCentres.AddRange(
+            new CostCentre { Id = costA, CompanyId = companyA, Code = "COST-A", Name = "Cost centre A" },
+            new CostCentre { Id = costB, CompanyId = companyB, Code = "COST-B", Name = "Cost centre B" });
+        seed.GlAccounts.AddRange(
+            new GlAccount { Id = glA, CompanyId = companyA, Code = "4000-A", Name = "Company A control account", Type = GlAccountType.Liability },
+            new GlAccount { Id = glB, CompanyId = companyB, Code = "4000-B", Name = "Company B control account", Type = GlAccountType.Liability });
+        await seed.SaveChangesAsync();
+
+        return new Fixture(tenantA, tenantB, companyA, companyB, customerA, supplierA,
+            fundA, fundB, costA, costB, glA, glB);
+    }
+
+    private static ArInvoice NewArInvoice(Fixture f, string number, Guid? fundCentreId, Guid? vatOutputAccountId) =>
+        new()
+        {
+            CompanyId = f.CompanyA,
+            InvoiceNo = number,
+            CustomerId = f.CustomerA,
+            InvoiceDate = InvoiceDate,
+            DueDate = InvoiceDate.AddDays(30),
+            Currency = "USD",
+            ExchangeRate = 1m,
+            Subtotal = 100m,
+            VatAmount = 0m,
+            Total = 100m,
+            Outstanding = 100m,
+            Status = InvoiceStatus.Draft,
+            FundCentreId = fundCentreId,
+            VatOutputAccountId = vatOutputAccountId
+        };
+
+    private static ApInvoice NewApInvoice(Fixture f, string number, Guid? fundCentreId,
+        Guid? vatInputAccountId, Guid? whtPayableAccountId) =>
+        new()
+        {
+            CompanyId = f.CompanyA,
+            InvoiceNo = number,
+            SupplierId = f.SupplierA,
+            InvoiceDate = InvoiceDate,
+            DueDate = InvoiceDate.AddDays(30),
+            Currency = "USD",
+            ExchangeRate = 1m,
+            Subtotal = 100m,
+            VatAmount = 0m,
+            WhtAmount = 0m,
+            Total = 100m,
+            Outstanding = 100m,
+            Status = InvoiceStatus.Draft,
+            FundCentreId = fundCentreId,
+            VatInputAccountId = vatInputAccountId,
+            WhtPayableAccountId = whtPayableAccountId
+        };
+
+    private static async Task<Guid> CreateArInvoiceAsync(TestDb db, Fixture f, string number)
+    {
+        await using var context = db.NewContext(f.CompanyA, tenantId: f.TenantA);
+        var invoice = NewArInvoice(f, number, f.FundA, f.GlA);
+        context.ArInvoices.Add(invoice);
+        await context.SaveChangesAsync();
+        return invoice.Id;
+    }
+
+    private static async Task<Guid> CreateApInvoiceAsync(TestDb db, Fixture f, string number)
+    {
+        await using var context = db.NewContext(f.CompanyA, tenantId: f.TenantA);
+        var invoice = NewApInvoice(f, number, f.FundA, f.GlA, f.GlA);
+        context.ApInvoices.Add(invoice);
+        await context.SaveChangesAsync();
+        return invoice.Id;
+    }
+
+    private static async Task AssertCompanyScopeRejectedAsync(Func<Task> action)
+    {
+        var error = await Assert.ThrowsAsync<DbUpdateException>(action);
+        Assert.Equal("23514", error.GetBaseException() is PostgresException postgres ? postgres.SqlState : null);
+    }
+
+    [PostgresFact]
+    public async Task AR_and_AP_services_reject_foreign_or_closed_fund_centres_before_invoice_creation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            var ar = new ArService(context, Gl(context));
+            var lines = new[] { new ArInvoiceLineRequest("Service", 1m, 100m, null, f.GlA) };
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ar.CreateInvoiceAsync(
+                f.CompanyA, f.CustomerA, InvoiceDate, "USD", 1m, lines, f.GlA,
+                fundCentreId: f.FundB));
+
+            var closedFund = await context.FundCentres.SingleAsync(x => x.Id == f.FundA);
+            closedFund.IsClosed = true;
+            await context.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ar.CreateInvoiceAsync(
+                f.CompanyA, f.CustomerA, InvoiceDate, "USD", 1m, lines, f.GlA,
+                fundCentreId: f.FundA));
+        }
+
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            var ap = new ApService(context, Gl(context));
+            var lines = new[] { new ApInvoiceLineRequest("Service", 1m, 100m, null, f.GlA) };
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ap.CreateInvoiceAsync(
+                f.CompanyA, f.SupplierA, InvoiceDate, "USD", 1m, lines,
+                fundCentreId: f.FundB));
+
+            var closedFund = await context.FundCentres.SingleAsync(x => x.Id == f.FundA);
+            closedFund.IsClosed = true;
+            await context.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ap.CreateInvoiceAsync(
+                f.CompanyA, f.SupplierA, InvoiceDate, "USD", 1m, lines,
+                fundCentreId: f.FundA));
+        }
+
+        await using var verify = db.NewContext(f.CompanyA, tenantId: f.TenantA);
+        Assert.Empty(await verify.ArInvoices.ToListAsync());
+        Assert.Empty(await verify.ApInvoices.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Database_rejects_cross_company_invoice_header_and_line_references()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+
+        var arId = await CreateArInvoiceAsync(db, f, "AR-COMPANY-SCOPE-1");
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            var invoice = await context.ArInvoices.SingleAsync(x => x.Id == arId);
+            invoice.FundCentreId = f.FundB;
+            await AssertCompanyScopeRejectedAsync(() => context.SaveChangesAsync());
+        }
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            var invoice = await context.ArInvoices.SingleAsync(x => x.Id == arId);
+            invoice.VatOutputAccountId = f.GlB;
+            await AssertCompanyScopeRejectedAsync(() => context.SaveChangesAsync());
+        }
+
+        var apId = await CreateApInvoiceAsync(db, f, "AP-COMPANY-SCOPE-1");
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            var invoice = await context.ApInvoices.SingleAsync(x => x.Id == apId);
+            invoice.FundCentreId = f.FundB;
+            await AssertCompanyScopeRejectedAsync(() => context.SaveChangesAsync());
+        }
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            var invoice = await context.ApInvoices.SingleAsync(x => x.Id == apId);
+            invoice.VatInputAccountId = f.GlB;
+            await AssertCompanyScopeRejectedAsync(() => context.SaveChangesAsync());
+        }
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            var invoice = await context.ApInvoices.SingleAsync(x => x.Id == apId);
+            invoice.WhtPayableAccountId = f.GlB;
+            await AssertCompanyScopeRejectedAsync(() => context.SaveChangesAsync());
+        }
+
+        var arLineId = Guid.NewGuid();
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            context.ArInvoiceLines.Add(new ArInvoiceLine
+            {
+                Id = arLineId, ArInvoiceId = arId, Description = "AR line",
+                Quantity = 1m, UnitPrice = 100m, LineSubtotal = 100m, LineVat = 0m,
+                LineTotal = 100m, GlAccountId = f.GlA, CostCentreId = f.CostA
+            });
+            await context.SaveChangesAsync();
+        }
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            var line = await context.ArInvoiceLines.SingleAsync(x => x.Id == arLineId);
+            line.CostCentreId = f.CostB;
+            await AssertCompanyScopeRejectedAsync(() => context.SaveChangesAsync());
+        }
+
+        var apLineId = Guid.NewGuid();
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            context.ApInvoiceLines.Add(new ApInvoiceLine
+            {
+                Id = apLineId, ApInvoiceId = apId, Description = "AP line",
+                Quantity = 1m, UnitCost = 100m, LineSubtotal = 100m, LineVat = 0m,
+                LineTotal = 100m, GlAccountId = f.GlA, CostCentreId = f.CostA
+            });
+            await context.SaveChangesAsync();
+        }
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            var line = await context.ApInvoiceLines.SingleAsync(x => x.Id == apLineId);
+            line.CostCentreId = f.CostB;
+            await AssertCompanyScopeRejectedAsync(() => context.SaveChangesAsync());
+        }
+    }
+
+    [PostgresFact]
+    public async Task Same_company_invoice_references_are_accepted_and_referenced_accounts_cannot_be_deleted()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var f = await SeedAsync(db);
+
+        var arId = await CreateArInvoiceAsync(db, f, "AR-COMPANY-SCOPE-VALID");
+        var apId = await CreateApInvoiceAsync(db, f, "AP-COMPANY-SCOPE-VALID");
+
+        await using (var context = db.NewContext(f.CompanyA, tenantId: f.TenantA))
+        {
+            context.ArInvoiceLines.Add(new ArInvoiceLine
+            {
+                ArInvoiceId = arId, Description = "AR valid line", Quantity = 1m,
+                UnitPrice = 100m, LineSubtotal = 100m, LineVat = 0m, LineTotal = 100m,
+                GlAccountId = f.GlA, CostCentreId = f.CostA
+            });
+            context.ApInvoiceLines.Add(new ApInvoiceLine
+            {
+                ApInvoiceId = apId, Description = "AP valid line", Quantity = 1m,
+                UnitCost = 100m, LineSubtotal = 100m, LineVat = 0m, LineTotal = 100m,
+                GlAccountId = f.GlA, CostCentreId = f.CostA
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await using var deleteContext = db.NewContext(f.CompanyA, tenantId: f.TenantA);
+        var account = await deleteContext.GlAccounts.SingleAsync(x => x.Id == f.GlA);
+        deleteContext.GlAccounts.Remove(account);
+        var error = await Assert.ThrowsAsync<DbUpdateException>(() => deleteContext.SaveChangesAsync());
+        Assert.Equal("23503", error.GetBaseException() is PostgresException postgres ? postgres.SqlState : null);
+    }
+
+    [PostgresFact]
+    public async Task Invoice_company_reference_migration_rolls_back_and_reapplies_cleanly()
+    {
+        const string baseline = "20261211120000_EnforceIpsas24TaxReferentialIntegrity";
+        const string migration = "20261211130000_EnforceInvoiceCompanyScopedReferences";
+        await using var db = await TestDb.CreateAsync(baseline);
+        await using var context = db.NewContext(null);
+        var migrator = context.Database.GetService<IMigrator>();
+
+        await migrator.MigrateAsync(migration);
+        await AssertMigrationObjectsAsync(db, expected: true);
+
+        await migrator.MigrateAsync(baseline);
+        await AssertMigrationObjectsAsync(db, expected: false);
+
+        await migrator.MigrateAsync(migration);
+        await AssertMigrationObjectsAsync(db, expected: true);
+    }
+
+    private static async Task AssertMigrationObjectsAsync(TestDb db, bool expected)
+    {
+        const string foreignKeys = """
+            SELECT COUNT(*) FROM pg_constraint
+            WHERE conname IN (
+                'FK_ApInvoices_FundCentres_FundCentreId',
+                'FK_ArInvoices_GlAccounts_VatOutputAccountId',
+                'FK_ApInvoices_GlAccounts_VatInputAccountId',
+                'FK_ApInvoices_GlAccounts_WhtPayableAccountId'
+            );
+            """;
+        const string triggers = """
+            SELECT COUNT(*) FROM pg_trigger
+            WHERE NOT tgisinternal AND tgname IN (
+                'TR_ArInvoices_ValidateCompanyReferences',
+                'TR_ApInvoices_ValidateCompanyReferences',
+                'TR_ArInvoiceLines_ValidateCostCentreCompany',
+                'TR_ApInvoiceLines_ValidateCostCentreCompany'
+            );
+            """;
+        const string functions = """
+            SELECT COUNT(*) FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.proname IN (
+                'apex_validate_ar_invoice_company_references',
+                'apex_validate_ap_invoice_company_references',
+                'apex_validate_ar_invoice_line_cost_centre_company',
+                'apex_validate_ap_invoice_line_cost_centre_company'
+            );
+            """;
+        const string indexes = """
+            SELECT COUNT(*) FROM pg_indexes
+            WHERE schemaname = 'public' AND indexname IN (
+                'IX_ApInvoices_FundCentreId',
+                'IX_ArInvoices_VatOutputAccountId',
+                'IX_ApInvoices_VatInputAccountId',
+                'IX_ApInvoices_WhtPayableAccountId'
+            );
+            """;
+
+        Assert.Equal(expected ? 4L : 0L, await ScalarAsync(db, foreignKeys));
+        Assert.Equal(expected ? 4L : 0L, await ScalarAsync(db, triggers));
+        Assert.Equal(expected ? 4L : 0L, await ScalarAsync(db, functions));
+        Assert.Equal(expected ? 4L : 0L, await ScalarAsync(db, indexes));
+    }
+
+    private static async Task<long> ScalarAsync(TestDb db, string sql)
+    {
+        await using var connection = new NpgsqlConnection(db.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return Convert.ToInt64(await command.ExecuteScalarAsync());
+    }
+}

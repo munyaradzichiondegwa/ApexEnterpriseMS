@@ -36,7 +36,7 @@ public sealed class AddIpsas24SettlementSources : Migration
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.DropForeignKey(
-            name: "FK_ArInvoice_FundCentre",
+            name: "FK_ArInvoices_FundCentres_FundCentreId",
             table: "ArInvoices");
         migrationBuilder.DropIndex(
             name: "IX_ArInvoices_FundCentreId",
