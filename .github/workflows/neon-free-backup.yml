@@ -175,13 +175,15 @@ jobs:
           # necessarily present in the source database. Remove only target
           # schemas absent from the authenticated source metadata.
           target_schemas_file="/tmp/apexerp-restore-target-schemas.txt"
+          target_extensions_file="/tmp/apexerp-restore-target-extensions.txt"
           cleanup_schemas_file="/tmp/apexerp-restore-cleanup-schemas.sql"
           psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT nspname FROM pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema') AND nspname !~ '^pg_toast' AND nspname !~ '^pg_temp_' AND nspname !~ '^pg_toast_temp_' ORDER BY nspname;" > "$target_schemas_file"
-          python3 "$GITHUB_WORKSPACE/scripts/clean-neon-restore-schemas.py" "$metadata" "$target_schemas_file" > "$cleanup_schemas_file"
+          psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT extname FROM pg_extension ORDER BY extname;" > "$target_extensions_file"
+          python3 "$GITHUB_WORKSPACE/scripts/clean-neon-restore-schemas.py" "$metadata" "$target_schemas_file" "$target_extensions_file" > "$cleanup_schemas_file"
           if [[ -s "$cleanup_schemas_file" ]]; then
             psql --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --file "$cleanup_schemas_file"
           fi
-          rm -f "$target_schemas_file" "$cleanup_schemas_file"
+          rm -f "$target_schemas_file" "$target_extensions_file" "$cleanup_schemas_file"
           archive="$(find . -maxdepth 1 -name '*.dump.enc' -print -quit)"
           test -n "$archive"
           sha256sum -c "$archive.sha256"
