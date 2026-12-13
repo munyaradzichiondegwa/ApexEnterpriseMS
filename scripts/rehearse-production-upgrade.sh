@@ -42,7 +42,32 @@ actual_user="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align -
 
 export MIGRATION_REHEARSAL_CONFIRMATION
 export MIGRATION_REHEARSAL_DB_OWNER
-bash "$ROOT/scripts/reconcile-production-migration-history.sh"
+
+inventory="$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json"
+expected_migration_count="$(jq -r '.migrationIdCount' "$inventory")"
+history_count="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+reconciled_migration_count=0
+reconciled_migration_ids='[]'
+migration_history_mode="already-current"
+
+if [[ "$history_count" == "10" ]]; then
+  # Legacy production baseline: reconcile only the nine independently
+  # verified schema effects before applying the remaining EF migration chain.
+  bash "$ROOT/scripts/reconcile-production-migration-history.sh"
+  reconciled_migration_count=9
+  reconciled_migration_ids='["20261127170000_AddDepartmentActiveState","20261127220000_AddPayrollRunCurrency","20261127230000_AddTaxCodeEffectiveEndDate","20261127250000_AddVendorEligibilityControls","20261127260000_RequirePayrollRunCurrency","20261128060000_AddIpsas24SettlementSources","20261128120000_PersistArApTaxPostingAccounts","20261128230000_AddIpsas24InvoiceLineCostCentres","20261202190000_AddPurchaseOrderCurrency"]'
+  migration_history_mode="legacy-baseline-reconciled"
+elif [[ "$history_count" == "$expected_migration_count" ]]; then
+  # Current production baseline: verify the full ID set and EF product version.
+  # Never re-run the obsolete 10-row reconciliation against a fully migrated DB.
+  expected_ids="$(jq -r '.migrations[].migrationId' "$inventory" | LC_ALL=C sort)"
+  actual_ids="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"')"
+  [[ "$actual_ids" == "$expected_ids" ]] || fail "the full migration-history ID set differs from the reviewed source inventory"
+  wrong_product_versions="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command "SELECT count(*) FROM public.\"__EFMigrationsHistory\" WHERE \"ProductVersion\" <> '8.0.10'")"
+  [[ "$wrong_product_versions" == "0" ]] || fail "migration history contains unexpected EF product versions"
+else
+  fail "migration history has $history_count rows; expected legacy baseline 10 or current inventory $expected_migration_count"
+fi
 
 export ASPNETCORE_ENVIRONMENT=Development
 export ConnectionStrings__Default="Host=$PGHOST;Port=$PGPORT;Database=$PGDATABASE;Username=$PGUSER;Password=$PGPASSWORD;SSL Mode=Disable"
@@ -66,7 +91,6 @@ dotnet build "$ROOT/backend/ApexERP.sln" --configuration Release --no-restore
     --no-build
 )
 
-expected_migration_count="$(jq -r '.migrationIdCount' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
 actual_migration_count="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
 [[ "$actual_migration_count" == "$expected_migration_count" ]] || fail "expected $expected_migration_count applied migrations, found $actual_migration_count"
 
@@ -287,6 +311,8 @@ trap - EXIT
 evidence_path="$ROOT/neon-backups/neon-production-migration-rehearsal.json"
 mkdir -p "$(dirname "$evidence_path")"
 MIGRATION_COUNT="$actual_migration_count" EXPECTED_MIGRATION_COUNT="$expected_migration_count" \
+RECONCILED_MIGRATION_COUNT="$reconciled_migration_count" RECONCILIATION_MIGRATION_IDS_JSON="$reconciled_migration_ids" \
+MIGRATION_HISTORY_MODE="$migration_history_mode" \
 COMPANY_COUNT="$company_count" DISTINCT_TENANT_COUNT="$distinct_tenant_count" \
 MISSING_TENANT_ASSIGNMENTS="$missing_tenant_assignments" CROSS_TENANT_PARENT_LINKS="$cross_tenant_parent_links" \
 RLS_ENABLED_TABLES="$rls_enabled_tables" RLS_FORCED_TABLES="$rls_forced_tables" \
@@ -317,20 +343,11 @@ evidence = {
     "productionDatabaseModified": False,
     "restoredCloneModified": True,
     "sourceMigrationHistoryCount": int(recovery["migrationCount"]),
-    "reconciledMigrationCount": 9,
-    "payrollRowsBeforeMigration": 0,
-    "invoiceCompanyReferenceMismatches": 0,
-    "reconciliationMigrationIds": [
-        "20261127170000_AddDepartmentActiveState",
-        "20261127220000_AddPayrollRunCurrency",
-        "20261127230000_AddTaxCodeEffectiveEndDate",
-        "20261127250000_AddVendorEligibilityControls",
-        "20261127260000_RequirePayrollRunCurrency",
-        "20261128060000_AddIpsas24SettlementSources",
-        "20261128120000_PersistArApTaxPostingAccounts",
-        "20261128230000_AddIpsas24InvoiceLineCostCentres",
-        "20261202190000_AddPurchaseOrderCurrency"
-    ],
+    "migrationHistoryMode": os.environ["MIGRATION_HISTORY_MODE"],
+    "reconciledMigrationCount": int(os.environ["RECONCILED_MIGRATION_COUNT"]),
+    "payrollRowsBeforeMigration": 0 if os.environ["MIGRATION_HISTORY_MODE"] == "legacy-baseline-reconciled" else None,
+    "invoiceCompanyReferenceMismatches": 0 if os.environ["MIGRATION_HISTORY_MODE"] == "legacy-baseline-reconciled" else None,
+    "reconciliationMigrationIds": json.loads(os.environ["RECONCILIATION_MIGRATION_IDS_JSON"]),
     "expectedMigrationCount": int(os.environ["EXPECTED_MIGRATION_COUNT"]),
     "migrationCount": int(os.environ["MIGRATION_COUNT"]),
     "companyCount": int(os.environ["COMPANY_COUNT"]),
