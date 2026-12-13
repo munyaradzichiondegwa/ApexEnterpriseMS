@@ -348,9 +348,31 @@ namespace ApexERP.Application.Security
             await RevokeAllForUserAsync(targetUserId, "MFA reset by administrator", ct);
         }
 
-        public async Task<User> RegisterCompanyAndAdminAsync(string companyName, string email, string password, string firstName, string lastName, CancellationToken ct = default)
+        public async Task<User> RegisterCompanyAndAdminAsync(string companyName, string legalName, string? registrationNumber, string countryCode, string functionalCurrency, string reportingFramework, int fiscalYearStartMonth, string timeZone, string email, string password, string firstName, string lastName, CancellationToken ct = default)
         {
             using var systemAccess = _db.SystemAccessScope("registration: global email uniqueness and tenant provisioning");
+            companyName = (companyName ?? string.Empty).Trim();
+            legalName = (legalName ?? string.Empty).Trim();
+            registrationNumber = string.IsNullOrWhiteSpace(registrationNumber) ? null : registrationNumber.Trim();
+            countryCode = (countryCode ?? string.Empty).Trim().ToUpperInvariant();
+            functionalCurrency = (functionalCurrency ?? string.Empty).Trim().ToUpperInvariant();
+            reportingFramework = (reportingFramework ?? string.Empty).Trim();
+            timeZone = (timeZone ?? string.Empty).Trim();
+            if (companyName.Length is < 2 or > 200 || legalName.Length is < 2 or > 250)
+                throw new InvalidOperationException("Organisation and legal entity names are required (2–250 characters).");
+            if (countryCode.Length != 2 || countryCode.Any(c => c is < 'A' or > 'Z'))
+                throw new InvalidOperationException("Enter the two-letter ISO country code for the legal entity.");
+            if (functionalCurrency.Length != 3 || functionalCurrency.Any(c => c is < 'A' or > 'Z'))
+                throw new InvalidOperationException("Enter the three-letter ISO 4217 functional currency code.");
+            if (string.IsNullOrWhiteSpace(reportingFramework) || reportingFramework.Length > 80)
+                throw new InvalidOperationException("Select the reporting framework for the legal entity.");
+            if (fiscalYearStartMonth is < 1 or > 12)
+                throw new InvalidOperationException("Fiscal year start month must be between 1 and 12.");
+            if (string.IsNullOrWhiteSpace(timeZone) || timeZone.Length > 100)
+                throw new InvalidOperationException("Enter the legal entity's IANA time-zone identifier.");
+            try { _ = TimeZoneInfo.FindSystemTimeZoneById(timeZone); }
+            catch (TimeZoneNotFoundException) { throw new InvalidOperationException("The time-zone identifier is not recognised."); }
+            catch (InvalidTimeZoneException) { throw new InvalidOperationException("The time-zone identifier is invalid."); }
             var normalisedEmail = (email ?? string.Empty).Trim().ToLowerInvariant();
             if (await _db.Users.IgnoreQueryFilters().AnyAsync(u => u.Email == normalisedEmail, ct))
                 throw new InvalidOperationException("A user with this email already exists.");
@@ -360,11 +382,12 @@ namespace ApexERP.Application.Security
             if (ownsTransaction) transaction = await _db.Database.BeginTransactionAsync(ct);
             try
             {
-                var tenant = new CustomerOrganisation { Name = companyName, LegalName = companyName };
+                var tenant = new CustomerOrganisation { Name = companyName, LegalName = legalName, RegistrationNumber = registrationNumber };
                 var company = new Company
                 {
-                    TenantId = tenant.Id, Tenant = tenant, Name = companyName,
-                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                    TenantId = tenant.Id, Tenant = tenant, Name = legalName, RegistrationNo = registrationNumber,
+                    BaseCurrency = functionalCurrency, FunctionalCurrency = functionalCurrency,
+                    FiscalYearStartMonth = fiscalYearStartMonth, Timezone = timeZone
                 };
                 var trialPlan = await _db.SubscriptionPlans.SingleOrDefaultAsync(p => p.Code == "TRIAL", ct);
                 if (trialPlan is null)
@@ -383,8 +406,15 @@ namespace ApexERP.Application.Security
 
                 _db.TenantSubscriptions.Add(new TenantSubscription { TenantId = tenant.Id, PlanId = trialPlan.Id, Status = "Trial",
                     StartsAt = DateTime.UtcNow, TrialEndsAt = DateTime.UtcNow.AddDays(30), CurrentPeriodEndsAt = DateTime.UtcNow.AddDays(30) });
+                _db.TenantJurisdictions.Add(new TenantJurisdiction
+                {
+                    TenantId = tenant.Id, CompanyId = company.Id, CountryCode = countryCode,
+                    FunctionalCurrency = functionalCurrency, FiscalYearStartMonth = fiscalYearStartMonth,
+                    ReportingFramework = reportingFramework, TaxConfigurationJson = "{}",
+                    IsPrimary = true, ConfigurationStatus = "PendingStatutoryReview"
+                });
                 _db.TenantOnboardings.Add(new TenantOnboarding { TenantId = tenant.Id, Status = "AdministratorCreated",
-                    CompletedStepsJson = "[\"organisation\",\"companies\",\"members\"]" });
+                    CompletedStepsJson = "[\"administrator\"]" });
                 await _db.SaveChangesAsync(ct);
 
                 var adminRole = new Role { CompanyId = company.Id, Name = "Administrator", IsSystemRole = true, PermissionsJson = "[\"*\"]" };

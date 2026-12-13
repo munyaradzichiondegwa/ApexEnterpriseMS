@@ -11,7 +11,7 @@ using Microsoft.AspNetCore.RateLimiting;
 
 namespace ApexERP.API.Controllers
 {
-    public record RegisterRequest(string CompanyName, string Email, string Password, string FirstName, string LastName);
+    public record RegisterRequest(string CompanyName, string LegalName, string? RegistrationNumber, string CountryCode, string FunctionalCurrency, string ReportingFramework, int FiscalYearStartMonth, string TimeZone, string Email, string Password, string FirstName, string LastName);
     public record LoginRequest(string Email, string Password, string? TotpCode = null);
     public record RefreshRequest(string? RefreshToken = null);
     public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
@@ -60,7 +60,7 @@ namespace ApexERP.API.Controllers
             if (passwordProblem != null) return BadRequest(new { error = passwordProblem });
             try
             {
-                var user = await _auth.RegisterCompanyAndAdminAsync(req.CompanyName, req.Email, req.Password, req.FirstName, req.LastName);
+                var user = await _auth.RegisterCompanyAndAdminAsync(req.CompanyName, req.LegalName, req.RegistrationNumber, req.CountryCode, req.FunctionalCurrency, req.ReportingFramework, req.FiscalYearStartMonth, req.TimeZone, req.Email, req.Password, req.FirstName, req.LastName);
                 return Ok(Deliver(await _auth.IssueTokensAsync(user, Ip, null)));
             }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
