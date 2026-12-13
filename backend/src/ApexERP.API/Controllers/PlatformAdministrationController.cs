@@ -797,6 +797,11 @@ public sealed class PlatformAdministrationController : ControllerBase
         using var scope = _db.SystemAccessScope("platform admin: update tenant lifecycle job");
         var job = await _db.TenantLifecycleJobs.SingleOrDefaultAsync(x => x.Id == jobId, ct);
         if (job is null) return NotFound();
+        await using var transaction = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(ct) : null;
+        if (job.JobType == "Renewal")
+            await _db.AcquireTenantCapacityLockAsync(job.TenantId, "subscription-commercial", ct);
+        await _db.Entry(job).ReloadAsync(ct);
         if (job.Status is "Succeeded" or "Failed" or "Cancelled") return Conflict(new { error = "Terminal lifecycle jobs cannot be changed." });
         if (!CanTransitionLifecycleJob(job.Status, request.Status))
             return Conflict(new { error = $"Lifecycle job cannot transition from {job.Status} to {request.Status}." });
@@ -806,6 +811,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         job.ResultSummary = request.ResultSummary;
         await _db.SaveChangesAsync(ct);
         await AuditAsync("tenant.lifecycle-job.status-changed", "TenantLifecycleJob", job.Id.ToString(), new { request.Status }, ct, job.TenantId);
+        if (transaction is not null) await transaction.CommitAsync(ct);
         return Ok(new { job.Id, job.Status, job.StartedAt, job.CompletedAt });
     }
 
