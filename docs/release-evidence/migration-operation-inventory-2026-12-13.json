@@ -1517,5 +1517,68 @@
       "ciBackupRestoreFixture": true
     },
     "note": "Exact-head CI baseline only. This does not replace the production-derived backup restore and full migration rehearsal."
+  },
+  "productionVerification": {
+    "verifiedAtUtc": "2026-12-13T20:15:00.203367Z",
+    "mainCommit": "cb73ba8276dc12d4646d17e3529f011953286859",
+    "workflowRuns": {
+      "mainCi": 49158085711,
+      "managedNeonMigration": 49158085726,
+      "backupRestoreAndIsolatedRlsRehearsal": 49158085700
+    },
+    "migrationHistory": {
+      "rowCount": 65,
+      "expectedRowCount": 65,
+      "exactInventoryMatch": true,
+      "efCoreProductVersion": "8.0.10",
+      "reconciledRowCount": 0
+    },
+    "database": {
+      "postgisVersion": "3.6.4",
+      "restoredTableViewCount": 174,
+      "requiredCoreTableCount": 7,
+      "tenantKeyTableCount": 139
+    },
+    "recovery": {
+      "backupSucceeded": true,
+      "restoreSucceeded": true,
+      "measuredBackupAgeRpoSeconds": 59,
+      "measuredRestoreDurationSeconds": 1,
+      "measuredRestoreStartToApiReadyRtoSeconds": 60,
+      "backupCadence": "daily encrypted logical backup",
+      "pointInTimeRecoveryAvailable": false
+    },
+    "isolatedRlsRehearsal": {
+      "succeeded": true,
+      "enabledTables": 163,
+      "forcedTables": 163,
+      "policyCount": 161,
+      "companyCount": 4,
+      "distinctTenantCount": 4,
+      "missingTenantAssignments": 0,
+      "crossTenantParentLinks": 0,
+      "runtimeRoleVerified": true,
+      "signedRlsContextValid": true,
+      "forgedBypassRejected": true,
+      "apiHealthStatus": 200,
+      "productionDatabaseModified": false,
+      "restoredCloneModified": true
+    },
+    "liveProductionRecheck": {
+      "companyCount": 4,
+      "distinctTenantCount": 4,
+      "missingTenantAssignments": 0,
+      "crossTenantParentLinks": 0,
+      "rlsEnabledTables": 0,
+      "rlsForcedTables": 0,
+      "rlsPolicyCount": 0,
+      "productionRlsActivated": false
+    },
+    "deployment": {
+      "vercelProductionDeployment": "success",
+      "renderApiReadinessStatus": 200,
+      "freeHostingPlansRetained": true,
+      "paidPlanChanges": false
+    }
   }
 }
