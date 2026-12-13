@@ -1,0 +1,104 @@
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class TenantSessionRuntimeRoleIntegrationTests
+{
+    [PostgresFact]
+    public async Task Rls_interceptor_assumes_apex_app_and_resets_role_before_connection_returns_to_pool()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var companyA1 = Guid.NewGuid();
+        var companyA2 = Guid.NewGuid();
+        var companyB = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantA, Name = "Runtime role tenant A" },
+                new CustomerOrganisation { Id = tenantB, Name = "Runtime role tenant B" });
+            seed.Companies.AddRange(
+                new Company { Id = companyA1, TenantId = tenantA, Name = "Runtime role company A1", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = companyA2, TenantId = tenantA, Name = "Runtime role company A2", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = companyB, TenantId = tenantB, Name = "Runtime role company B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            await seed.SaveChangesAsync();
+        }
+
+        var rlsSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql");
+        await db.ExecuteDatabaseAsync(rlsSql);
+        await db.SeedRlsContextSigningKeyAsync();
+        await db.CreateReadOnlyRlsRoleAsync("apex_app");
+        await db.ExecuteDatabaseAsync("GRANT apex_app TO CURRENT_USER");
+
+        var originalEnabled = TenantSession.Enabled;
+        try
+        {
+            TenantSession.Enabled = true;
+            TenantSession.ConfigureContextSigningKey(TestDb.RlsContextSigningKey);
+
+            var options = new DbContextOptionsBuilder<ApexErpDbContext>()
+                .UseNpgsql(db.ConnectionString)
+                .AddInterceptors(new TenantSessionInterceptor())
+                .Options;
+
+            await using (var tenant = new ApexErpDbContext(options)
+            {
+                CurrentCompanyId = companyA1,
+                CurrentTenantId = tenantA
+            })
+            {
+                await tenant.Database.OpenConnectionAsync();
+                var connection = tenant.Database.GetDbConnection();
+
+                await using (var role = connection.CreateCommand())
+                {
+                    role.CommandText = "SELECT current_user";
+                    Assert.Equal("apex_app", (string?)await role.ExecuteScalarAsync());
+                }
+
+                var visibleCompanies = await tenant.Companies
+                    .OrderBy(x => x.Name)
+                    .Select(x => x.Id)
+                    .ToListAsync();
+                Assert.Equal(new[] { companyA1, companyA2 }.OrderBy(x => x).ToArray(),
+                    visibleCompanies.OrderBy(x => x).ToArray());
+                Assert.DoesNotContain(companyB, visibleCompanies);
+
+                await tenant.Database.CloseConnectionAsync();
+            }
+
+            // The pooled physical connection must not retain the assumed role after
+            // the context closes; subsequent owner/migration work must retain its identity.
+            await using var ownerConnection = new NpgsqlConnection(db.ConnectionString);
+            await ownerConnection.OpenAsync();
+            await using var ownerRole = ownerConnection.CreateCommand();
+            ownerRole.CommandText = "SELECT current_user";
+            var loginUser = new NpgsqlConnectionStringBuilder(db.ConnectionString).Username;
+            Assert.Equal(loginUser, (string?)await ownerRole.ExecuteScalarAsync());
+        }
+        finally
+        {
+            TenantSession.Enabled = false;
+            TenantSession.ConfigureContextSigningKey(null);
+            TenantSession.Enabled = originalEnabled;
+        }
+    }
+
+    private static string ReadRepositoryFile(string relativePath)
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory != null)
+        {
+            var path = Path.Combine(directory.FullName, relativePath);
+            if (File.Exists(path)) return File.ReadAllText(path);
+            directory = directory.Parent;
+        }
+        throw new FileNotFoundException($"Repository file not found: {relativePath}");
+    }
+}
