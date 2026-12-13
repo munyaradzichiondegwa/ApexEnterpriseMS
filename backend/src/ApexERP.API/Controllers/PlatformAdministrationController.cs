@@ -191,7 +191,12 @@ public sealed class PlatformAdministrationController : ControllerBase
             ? await _db.Database.BeginTransactionAsync(ct) : null;
         var previousStatus = sub.Status;
         var previousPlanId = sub.PlanId;
-        if (request.PlanId.HasValue) sub.PlanId = request.PlanId.Value;
+        if (request.PlanId.HasValue)
+        {
+            sub.PlanId = request.PlanId.Value;
+            sub.PendingPlanId = null; sub.PendingPlanEffectiveAt = null;
+            sub.PendingSeatOverride = null; sub.PendingCompanyOverride = null;
+        }
         if (request.SeatOverride.HasValue) sub.SeatOverride = request.SeatOverride.Value;
         if (request.CompanyOverride.HasValue) sub.CompanyOverride = request.CompanyOverride.Value;
         if (request.PeriodEndsAt.HasValue) sub.CurrentPeriodEndsAt = request.PeriodEndsAt.Value.UtcDateTime;
