@@ -166,6 +166,9 @@ public sealed class PlatformAdministrationController : ControllerBase
             return BadRequest(new { error = "The subscription period end must be in the future." });
 
         using var scope = _db.SystemAccessScope("platform admin: change subscription lifecycle");
+        await using var transaction = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await _db.AcquireTenantCapacityLockAsync(tenantId, "subscription-commercial", ct);
         var sub = await _db.TenantSubscriptions.SingleOrDefaultAsync(
             x => x.Id == subscriptionId && x.TenantId == tenantId, ct);
         if (sub is null) return NotFound();
@@ -187,8 +190,6 @@ public sealed class PlatformAdministrationController : ControllerBase
             (!request.PlanId.HasValue || !request.PeriodEndsAt.HasValue))
             return BadRequest(new { error = "Reactivation of a cancelled subscription requires an active plan and a new future period end." });
 
-        await using var transaction = _db.Database.IsRelational()
-            ? await _db.Database.BeginTransactionAsync(ct) : null;
         var previousStatus = sub.Status;
         var previousPlanId = sub.PlanId;
         if (request.PlanId.HasValue)
@@ -262,6 +263,9 @@ public sealed class PlatformAdministrationController : ControllerBase
         if (request.SeatOverride is < 1 || request.CompanyOverride is < 1)
             return BadRequest(new { error = "Seat and company overrides must be positive when supplied." });
         using var scope = _db.SystemAccessScope("platform admin: schedule subscription plan change");
+        await using var transaction = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await _db.AcquireTenantCapacityLockAsync(tenantId, "subscription-commercial", ct);
         var sub = await _db.TenantSubscriptions.SingleOrDefaultAsync(
             x => x.Id == subscriptionId && x.TenantId == tenantId, ct);
         if (sub is null) return NotFound();
@@ -273,8 +277,6 @@ public sealed class PlatformAdministrationController : ControllerBase
         if (plan.Id == sub.PlanId && !request.SeatOverride.HasValue && !request.CompanyOverride.HasValue)
             return BadRequest(new { error = "The selected plan and limits are already in effect." });
 
-        await using var transaction = _db.Database.IsRelational()
-            ? await _db.Database.BeginTransactionAsync(ct) : null;
         sub.PendingPlanId = plan.Id;
         sub.PendingPlanEffectiveAt = request.EffectiveAt.UtcDateTime;
         sub.PendingSeatOverride = request.SeatOverride;
@@ -292,6 +294,9 @@ public sealed class PlatformAdministrationController : ControllerBase
     public async Task<IActionResult> CancelSubscriptionPlanChange(Guid tenantId, Guid subscriptionId, CancellationToken ct)
     {
         using var scope = _db.SystemAccessScope("platform admin: cancel scheduled subscription plan change");
+        await using var transaction = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await _db.AcquireTenantCapacityLockAsync(tenantId, "subscription-commercial", ct);
         var sub = await _db.TenantSubscriptions.SingleOrDefaultAsync(
             x => x.Id == subscriptionId && x.TenantId == tenantId, ct);
         if (sub is null) return NotFound();
@@ -302,6 +307,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         await _db.SaveChangesAsync(ct);
         await AuditAsync("subscription.plan-change.cancelled", "TenantSubscription", sub.Id.ToString(),
             new { tenantId, cancelledPlanId }, ct, tenantId);
+        if (transaction is not null) await transaction.CommitAsync(ct);
         return Ok(new { sub.Id, planChangeCancelled = true });
     }
 
