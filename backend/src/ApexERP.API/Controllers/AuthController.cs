@@ -198,6 +198,7 @@ namespace ApexERP.API.Controllers
                 IsActive = true,
                 ValidFrom = now
             });
+            invitation.AcceptedAt = now;
             invitation.AcceptedUserId = user.Id;
 
             var onboarding = await _db.TenantOnboardings.SingleOrDefaultAsync(
