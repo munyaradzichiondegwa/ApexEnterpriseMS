@@ -101,8 +101,9 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
         {
             using var response = await _clients.CreateClient(nameof(TenantLifecycleDispatcher))
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            await using var responseStream = await response.Content.ReadAsStreamAsync(ct);
             var body = await ReadBoundedResponseBodyAsync(
-                response.Content, MaxWorkerResponseBodyBytes, ct);
+                responseStream, MaxWorkerResponseBodyBytes, ct);
             using var inner = _scopeFactory.CreateScope();
             var updateDb = inner.ServiceProvider.GetRequiredService<ApexErpDbContext>();
             using var system = updateDb.SystemAccessScope("operations worker: record lifecycle dispatch result");
@@ -185,7 +186,7 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
 
         var truncated = total > maxBytes;
         var body = Encoding.UTF8.GetString(buffer, 0, Math.Min(total, maxBytes));
-        return truncated ? body + $"\\n[worker response truncated at {maxBytes} bytes]" : body;
+        return truncated ? body + $"\n[worker response truncated at {maxBytes} bytes]" : body;
     }
 
     public static bool IsTransientFailure(HttpStatusCode statusCode) =>
