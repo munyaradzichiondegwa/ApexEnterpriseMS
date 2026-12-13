@@ -41,7 +41,7 @@ public sealed class AddSubscriptionLifecycleIntegrity : Migration
         migrationBuilder.AddCheckConstraint(
             name: "CK_TenantSubscriptions_PendingPlanSchedule",
             table: "TenantSubscriptions",
-            sql: "(\"PendingPlanId\" IS NULL) = (\"PendingPlanEffectiveAt\" IS NULL)");
+            sql: "(\"PendingPlanId\" IS NULL) = (\"PendingPlanEffectiveAt\" IS NULL) AND (\"PendingPlanId\" IS NOT NULL OR (\"PendingSeatOverride\" IS NULL AND \"PendingCompanyOverride\" IS NULL))");
         migrationBuilder.AddCheckConstraint(
             name: "CK_TenantSubscriptions_PendingSeatOverride",
             table: "TenantSubscriptions",
