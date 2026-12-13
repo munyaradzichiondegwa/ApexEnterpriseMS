@@ -315,6 +315,8 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<OrganisationalBranch>().Property(x => x.Code).HasMaxLength(40);
             modelBuilder.Entity<SubscriptionPlan>().Property(x => x.ModuleCodesJson).HasColumnType("jsonb");
             modelBuilder.Entity<DeploymentProfile>().Property(x => x.ConfigurationJson).HasColumnType("jsonb");
+            modelBuilder.Entity<DeploymentProfile>().Property(x => x.Version).HasDefaultValue(1);
+            modelBuilder.Entity<DeploymentProfile>().Property(x => x.ConfigurationSchemaVersion).HasDefaultValue(1);
             modelBuilder.Entity<TenantJurisdiction>().Property(x => x.TaxConfigurationJson).HasColumnType("jsonb");
             modelBuilder.Entity<TenantOnboarding>().Property(x => x.CompletedStepsJson).HasColumnType("jsonb");
             modelBuilder.Entity<PlatformAuditEvent>().Property(x => x.DetailsJson).HasColumnType("jsonb");
