@@ -287,7 +287,7 @@ namespace ApexERP.Infrastructure.Data
             modelBuilder.Entity<TenantSubscription>().ToTable(t =>
             {
                 t.HasCheckConstraint("CK_TenantSubscriptions_PendingPlanSchedule",
-                    "(\"PendingPlanId\" IS NULL) = (\"PendingPlanEffectiveAt\" IS NULL)");
+                    "(\"PendingPlanId\" IS NULL) = (\"PendingPlanEffectiveAt\" IS NULL) AND (\"PendingPlanId\" IS NOT NULL OR (\"PendingSeatOverride\" IS NULL AND \"PendingCompanyOverride\" IS NULL))");
                 t.HasCheckConstraint("CK_TenantSubscriptions_PendingSeatOverride",
                     "\"PendingSeatOverride\" IS NULL OR \"PendingSeatOverride\" > 0");
                 t.HasCheckConstraint("CK_TenantSubscriptions_PendingCompanyOverride",
