@@ -54,20 +54,23 @@ migration_history_mode="already-current-65-row"
 if [[ "$history_count" == "10" ]]; then
   # Legacy production baseline: reconcile only the nine independently
   # verified schema effects before applying the remaining EF migration chain.
-  bash "$ROOT/scripts/reconcile-production-migration-history.sh"
   reconciled_migration_count=9
   reconciled_migration_ids='["20261127170000_AddDepartmentActiveState","20261127220000_AddPayrollRunCurrency","20261127230000_AddTaxCodeEffectiveEndDate","20261127250000_AddVendorEligibilityControls","20261127260000_RequirePayrollRunCurrency","20261128060000_AddIpsas24SettlementSources","20261128120000_PersistArApTaxPostingAccounts","20261128230000_AddIpsas24InvoiceLineCostCentres","20261202190000_AddPurchaseOrderCurrency"]'
   migration_history_mode="legacy-baseline-reconciled"
 elif [[ "$history_count" == "$expected_migration_count" ]]; then
   # Current production baseline: verify the full ID set and EF product version.
   # Never re-run the obsolete 10-row reconciliation against a fully migrated DB.
-  actual_ids="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"')"
+  actual_ids="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId" COLLATE "C"')"
   [[ "$actual_ids" == "$expected_ids" ]] || fail "the full migration-history ID set differs from the reviewed source inventory"
   wrong_product_versions="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command "SELECT count(*) FROM public.\"__EFMigrationsHistory\" WHERE \"ProductVersion\" <> '8.0.10'")"
   [[ "$wrong_product_versions" == "0" ]] || fail "migration history contains unexpected EF product versions"
 else
   fail "migration history has $history_count rows; expected legacy baseline 10 or current inventory $expected_migration_count"
 fi
+
+# Run the same isolated schema-effect and company-scope preflight in both modes.
+# The reconciliation script now validates a complete history without changing it.
+bash "$ROOT/scripts/reconcile-production-migration-history.sh"
 
 export ASPNETCORE_ENVIRONMENT=Development
 export ConnectionStrings__Default="Host=$PGHOST;Port=$PGPORT;Database=$PGDATABASE;Username=$PGUSER;Password=$PGPASSWORD;SSL Mode=Disable"
