@@ -100,7 +100,11 @@ jobs:
           test -n "$container_id"
           docker exec "$container_id" bash -euc '
             apt-get update
-            apt-get install -y --no-install-recommends ca-certificates curl gnupg postgresql-contrib-18 "postgresql-18-postgis-3=3.6.4+dfsg-2.pgdg13+1" "postgresql-18-postgis-3-scripts=3.6.4+dfsg-2.pgdg13+1"
+            postgis_package_version="$(apt-cache madison postgresql-18-postgis-3 | awk '$3 ~ /^3\\.6\\.4/ {print $3; exit}')"
+            postgis_scripts_version="$(apt-cache madison postgresql-18-postgis-3-scripts | awk '$3 ~ /^3\\.6\\.4/ {print $3; exit}')"
+            test -n "$postgis_package_version"
+            test "$postgis_scripts_version" = "$postgis_package_version"
+            apt-get install -y --no-install-recommends ca-certificates curl gnupg postgresql-contrib-18 "postgresql-18-postgis-3=$postgis_package_version" "postgresql-18-postgis-3-scripts=$postgis_scripts_version"
             install -d -m 0755 /etc/apt/keyrings
             curl -fsSL https://repo.pigsty.io/key -o /tmp/pigsty.key
             gpg --batch --dearmor -o /etc/apt/keyrings/pigsty.gpg /tmp/pigsty.key
