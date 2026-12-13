@@ -36,6 +36,19 @@ public sealed class TenantSubscriptionChangeProcessor : BackgroundService
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApexErpDbContext>();
         using var system = db.SystemAccessScope("subscription processor: apply effective-dated plan changes");
+        // Render auto-deploys the API when main advances. During the brief interval
+        // before the managed-Neon migration job applies the additive schedule columns,
+        // defer processing instead of flooding production logs with missing-column errors.
+        var scheduleColumns = await db.Database.SqlQueryRaw<int>(
+            "SELECT count(*)::int AS \"Value\" FROM information_schema.columns " +
+            "WHERE table_schema = 'public' AND table_name = 'TenantSubscriptions' " +
+            "AND column_name IN ('PendingPlanId', 'PendingPlanEffectiveAt', 'PendingSeatOverride', 'PendingCompanyOverride')")
+            .SingleAsync(ct);
+        if (scheduleColumns != 4)
+        {
+            _logger.LogWarning("Subscription change processor is waiting for migration 20261213100000_AddSubscriptionLifecycleIntegrity.");
+            return;
+        }
         var now = DateTime.UtcNow;
         var due = await db.TenantSubscriptions.AsNoTracking()
             .Where(x => x.PendingPlanId != null && x.PendingPlanEffectiveAt <= now)
