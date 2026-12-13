@@ -382,4 +382,22 @@ public sealed class OrganisationHierarchyIntegrationTests
             .Where(x => x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied").ToListAsync());
     }
 
+    [Fact]
+    public void Jurisdiction_currency_codes_require_three_ascii_letters()
+    {
+        Assert.True(OrganisationManagementController.IsThreeLetterCurrencyCode("USD"));
+        Assert.True(OrganisationManagementController.IsThreeLetterCurrencyCode("ZWG"));
+        Assert.False(OrganisationManagementController.IsThreeLetterCurrencyCode("US"));
+        Assert.False(OrganisationManagementController.IsThreeLetterCurrencyCode("US1"));
+        Assert.False(OrganisationManagementController.IsThreeLetterCurrencyCode(" U "));
+    }
+
+    [Fact]
+    public void Jurisdiction_timezone_must_be_recognized_by_the_runtime()
+    {
+        Assert.True(OrganisationManagementController.IsValidTimeZoneId("Africa/Harare"));
+        Assert.False(OrganisationManagementController.IsValidTimeZoneId("Mars/Olympus_Mons"));
+        Assert.False(OrganisationManagementController.IsValidTimeZoneId(" "));
+    }
+
 }
