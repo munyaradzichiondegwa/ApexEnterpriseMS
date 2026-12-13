@@ -66,7 +66,7 @@ dotnet build "$ROOT/backend/ApexERP.sln" --configuration Release --no-restore
     --no-build
 )
 
-expected_migration_count="$(jq -r '.migrationIdCount' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-11.json")"
+expected_migration_count="$(jq -r '.migrationIdCount' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
 actual_migration_count="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
 [[ "$actual_migration_count" == "$expected_migration_count" ]] || fail "expected $expected_migration_count applied migrations, found $actual_migration_count"
 
