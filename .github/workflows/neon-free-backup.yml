@@ -100,8 +100,10 @@ jobs:
           test -n "$container_id"
           docker exec "$container_id" bash -euc '
             apt-get update
-            postgis_package_version="$(apt-cache madison postgresql-18-postgis-3 | grep -Eo "3\\.6\\.4[^ |]*" | head -n 1)"
-            postgis_scripts_version="$(apt-cache madison postgresql-18-postgis-3-scripts | grep -Eo "3\\.6\\.4[^ |]*" | head -n 1)"
+            apt-cache madison postgresql-18-postgis-3
+            apt-cache madison postgresql-18-postgis-3-scripts
+            postgis_package_version="$(apt-cache madison postgresql-18-postgis-3 | awk "\\$3 ~ /^3[.]6[.]4/ {print \\$3; exit}")"
+            postgis_scripts_version="$(apt-cache madison postgresql-18-postgis-3-scripts | awk "\\$3 ~ /^3[.]6[.]4/ {print \\$3; exit}")"
             test -n "$postgis_package_version"
             test "$postgis_scripts_version" = "$postgis_package_version"
             apt-get install -y --no-install-recommends ca-certificates curl gnupg postgresql-contrib-18 "postgresql-18-postgis-3=$postgis_package_version" "postgresql-18-postgis-3-scripts=$postgis_scripts_version"
