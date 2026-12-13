@@ -48,6 +48,16 @@ metadata="$tmp/out/backup-source-metadata.json"
 [[ -n "$archive" && -s "$archive" && -s "$archive.sha256" && -s "$archive.hmac" ]]
 [[ -s "$metadata" && -s "$metadata.sha256" && -s "$metadata.hmac" ]]
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schemaObjectCounts"] == {"public":132,"neon_auth":4}' "$metadata"
+target_schemas="$tmp/target-schemas.txt"
+cleanup_sql="$tmp/cleanup-schemas.sql"
+printf '%s\n' public neon_auth tiger topology 'quoted"name' > "$target_schemas"
+python3 "$ROOT/scripts/clean-neon-restore-schemas.py" "$metadata" "$target_schemas" > "$cleanup_sql"
+grep -Fxq 'DROP SCHEMA IF EXISTS "tiger" CASCADE;' "$cleanup_sql"
+grep -Fxq 'DROP SCHEMA IF EXISTS "topology" CASCADE;' "$cleanup_sql"
+grep -Fxq 'DROP SCHEMA IF EXISTS "quoted""name" CASCADE;' "$cleanup_sql"
+if grep -Eq 'DROP SCHEMA.*"(public|neon_auth)"' "$cleanup_sql"; then
+  echo "FAIL: source schemas were scheduled for removal" >&2; exit 1
+fi
 (cd "$tmp/out" && sha256sum -c "$(basename "$archive").sha256" && sha256sum -c "$(basename "$metadata").sha256")
 expected_hmac="$(openssl dgst -sha256 -hmac "$BACKUP_PASSPHRASE" "$archive" | awk '{print $2}')"
 actual_hmac="$(awk '{print $2}' "$archive.hmac")"
