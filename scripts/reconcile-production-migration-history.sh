@@ -20,11 +20,11 @@ actual_user="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align -
 
 expected_migration_ids="$(jq -c '[.migrations[].migrationId]' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
 expected_migration_count="$(jq -r '.migrationIdCount' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
-[[ "$expected_migration_count" =~ ^[0-9]+$ ]] || fail "migration inventory count is invalid"
+actual_inventory_count="$(jq -r '.migrations | length' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
+[[ "$expected_migration_count" =~ ^[0-9]+$ && "$expected_migration_count" == "$actual_inventory_count" ]] || fail "migration inventory count is invalid or inconsistent"
 
 psql --no-psqlrc --set=ON_ERROR_STOP=1 \
     --set=expected_migration_ids="$expected_migration_ids" \
-    --set=expected_migration_count="$expected_migration_count" \
     --host "$PGHOST" --port "${PGPORT:-5432}" --username "$PGUSER" --dbname "$PGDATABASE" <<'SQL'
 BEGIN;
 
@@ -140,9 +140,6 @@ BEGIN
 
     SELECT count(*) INTO history_count FROM public."__EFMigrationsHistory";
     SELECT count(*) INTO expected_count FROM pg_temp.expected_migration_ids;
-    IF expected_count <> :'expected_migration_count'::integer THEN
-        RAISE EXCEPTION 'Migration inventory count differs from its declared count.';
-    END IF;
     IF history_count NOT IN (10, expected_count) THEN
         RAISE EXCEPTION 'Expected either the reviewed 10-row legacy baseline or the complete % migration history; found % rows.',
             expected_count, history_count;
@@ -322,11 +319,13 @@ END
 $record_legacy_effects$;
 
 DO $verify$
-DECLARE actual_count integer;
+DECLARE actual_count integer; expected_count integer;
 BEGIN
     SELECT count(*) INTO actual_count FROM public."__EFMigrationsHistory";
-    IF actual_count NOT IN (19, (SELECT count(*) FROM pg_temp.expected_migration_ids)) THEN
-        RAISE EXCEPTION 'Migration reconciliation produced an unexpected history count: %.', actual_count;
+    SELECT count(*) INTO expected_count FROM pg_temp.expected_migration_ids;
+    IF actual_count <> 19 AND actual_count <> expected_count THEN
+        RAISE EXCEPTION 'Migration reconciliation produced an unexpected history count: % (expected legacy intermediate 19 or complete %).',
+            actual_count, expected_count;
     END IF;
 END
 $verify$;
