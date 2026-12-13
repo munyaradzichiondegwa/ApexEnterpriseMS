@@ -144,7 +144,8 @@ public sealed class PlatformAdministrationController : ControllerBase
             .Select(x => new { x.Id, x.Name, x.IsActive }).ToListAsync(ct);
         var subscription = await _db.TenantSubscriptions.AsNoTracking()
             .Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAt)
-            .Select(x => new { x.PlanId, x.Status, x.TrialEndsAt, x.CurrentPeriodEndsAt, x.SuspendedAt, x.CancelledAt })
+            .Select(x => new { x.PlanId, x.Status, x.TrialEndsAt, x.CurrentPeriodEndsAt, x.SuspendedAt, x.CancelledAt,
+                x.PendingPlanId, x.PendingPlanEffectiveAt, x.PendingSeatOverride, x.PendingCompanyOverride })
             .FirstOrDefaultAsync(ct);
         var onboarding = await _db.TenantOnboardings.AsNoTracking()
             .Where(x => x.TenantId == tenantId)
@@ -790,7 +791,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         job.Status = request.Status; job.ExternalJobReference = request.ExternalJobReference ?? job.ExternalJobReference;
         job.ResultSummary = request.ResultSummary;
         await _db.SaveChangesAsync(ct);
-        await AuditAsync("tenant.lifecycle-job.status-changed", "TenantLifecycleJob", job.Id.ToString(), new { request.Status }, ct);
+        await AuditAsync("tenant.lifecycle-job.status-changed", "TenantLifecycleJob", job.Id.ToString(), new { request.Status }, ct, job.TenantId);
         return Ok(new { job.Id, job.Status, job.StartedAt, job.CompletedAt });
     }
 
