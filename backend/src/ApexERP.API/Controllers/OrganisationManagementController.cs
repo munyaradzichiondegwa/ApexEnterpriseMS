@@ -71,8 +71,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
     {
         if (DenyManagement() is { } denied) return denied;
         var idempotencyKey = Request.Headers["Idempotency-Key"].ToString().Trim();
-        if (idempotencyKey.Length is < 8 or > 128 ||
-            idempotencyKey.Any(ch => !(char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '.' or ':')))
+        if (!IsValidRenewalIdempotencyKey(idempotencyKey))
             return BadRequest(new { error = "A valid Idempotency-Key header (8-128 letters, digits, or - _ . :) is required." });
 
         using var scope = _db.SystemAccessScope("tenant self-service: request subscription renewal");
@@ -104,6 +103,10 @@ public sealed class OrganisationManagementController : ApiControllerBase
         if (transaction is not null) await transaction.CommitAsync(ct);
         return Accepted(new { requestId = job.Id, status = job.Status, replayed = false });
     }
+
+    public static bool IsValidRenewalIdempotencyKey(string? value) =>
+        value is { Length: >= 8 and <= 128 } &&
+        value.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '.' or ':');
 
     [HttpGet("companies")]
     public async Task<IActionResult> Companies(CancellationToken ct)
