@@ -94,6 +94,67 @@ public sealed class OrganisationHierarchyIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Parent_company_cannot_be_deactivated_while_active_subsidiaries_remain()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var (tenantId, parent) = await SeedCompanyAsync(db);
+        var child = new Company
+        {
+            TenantId = tenantId, Name = "Subsidiary", BaseCurrency = "USD",
+            FunctionalCurrency = "USD", ParentCompanyId = parent.Id
+        };
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(child);
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(child.Id);
+        var api = Controller(ctx, child.Id, tenantId);
+        var result = await api.DeactivateCompany(parent.Id, CancellationToken.None);
+
+        Assert.IsType<ConflictObjectResult>(result);
+        Assert.True(await ctx.Companies.IgnoreQueryFilters()
+            .AnyAsync(x => x.Id == parent.Id && x.TenantId == tenantId && x.IsActive));
+    }
+
+    [PostgresFact]
+    public async Task Cost_centre_branch_assignments_remain_consistent_across_parent_child_hierarchy()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var (tenantId, company) = await SeedCompanyAsync(db);
+        var branch = new OrganisationalBranch { CompanyId = company.Id, Code = "HQ", Name = "Head office" };
+        var parent = new CostCentre
+        {
+            CompanyId = company.Id, Code = "ROOT", Name = "Root", BranchId = branch.Id
+        };
+        var child = new CostCentre
+        {
+            CompanyId = company.Id, Code = "CHILD", Name = "Child",
+            ParentId = parent.Id, BranchId = branch.Id
+        };
+        await using (var seed = db.NewContext(company.Id))
+        {
+            seed.OrganisationalBranches.Add(branch);
+            seed.CostCentres.AddRange(parent, child);
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(company.Id);
+        var api = Controller(ctx, company.Id, tenantId);
+        var mismatchedCreate = await api.CreateCostCentre(company.Id,
+            new CreateCostCentreRequest("BAD", "Mismatched child", parent.Id, null), CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(mismatchedCreate);
+
+        var mismatchedParentUpdate = await api.UpdateCostCentre(company.Id, parent.Id,
+            new UpdateCostCentreRequest("ROOT", "Root", null, null), CancellationToken.None);
+        Assert.IsType<ConflictObjectResult>(mismatchedParentUpdate);
+
+        var preservedParent = await ctx.CostCentres.SingleAsync(x => x.Id == parent.Id);
+        Assert.Equal(branch.Id, preservedParent.BranchId);
+    }
+
+    [PostgresFact]
     public async Task Branch_updates_reject_cycles_and_deactivation_respects_active_children()
     {
         await using var db = await TestDb.CreateAsync();
