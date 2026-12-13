@@ -345,6 +345,8 @@ public sealed class OrganisationHierarchyIntegrationTests
         var reapplied = await api.UpdateOnboarding(
             new UpdateOnboardingRequest(new[] { "organisation" }, profile.Id), CancellationToken.None);
         Assert.IsType<OkObjectResult>(reapplied);
+        Assert.Equal(appliedOnboarding.AppliedDeploymentProfileAt,
+            (await ctx.TenantOnboardings.SingleAsync(x => x.TenantId == seeded.TenantId)).AppliedDeploymentProfileAt);
         Assert.Equal(1, await ctx.PlatformAuditEvents.IgnoreQueryFilters()
             .CountAsync(x => x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied"));
 
