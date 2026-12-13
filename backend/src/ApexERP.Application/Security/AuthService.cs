@@ -370,6 +370,9 @@ namespace ApexERP.Application.Security
                 throw new InvalidOperationException("Fiscal year start month must be between 1 and 12.");
             if (string.IsNullOrWhiteSpace(timeZone) || timeZone.Length > 100)
                 throw new InvalidOperationException("Enter the legal entity's IANA time-zone identifier.");
+            try { _ = TimeZoneInfo.FindSystemTimeZoneById(timeZone); }
+            catch (TimeZoneNotFoundException) { throw new InvalidOperationException("The time-zone identifier is not recognised."); }
+            catch (InvalidTimeZoneException) { throw new InvalidOperationException("The time-zone identifier is invalid."); }
             var normalisedEmail = (email ?? string.Empty).Trim().ToLowerInvariant();
             if (await _db.Users.IgnoreQueryFilters().AnyAsync(u => u.Email == normalisedEmail, ct))
                 throw new InvalidOperationException("A user with this email already exists.");
