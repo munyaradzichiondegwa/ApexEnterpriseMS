@@ -26,6 +26,7 @@ interface AuthContextValue {
   can: (permission: string) => boolean;
   login: (email: string, password: string, totpCode?: string) => Promise<void>;
   register: (companyName: string, email: string, password: string, firstName: string, lastName: string) => Promise<void>;
+  acceptTenantAdministratorInvitation: (token: string, email: string, password: string, firstName: string, lastName: string) => Promise<void>;
   logout: () => void;
   /** Replace the cached profile (e.g. after the role or permissions changed). */
   refreshProfile: () => Promise<void>;
@@ -147,6 +148,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
 
+  const acceptTenantAdministratorInvitation = useCallback(
+    async (token: string, email: string, password: string, firstName: string, lastName: string) => {
+      try {
+        const { data } = await api.post<LoginResponse>("/auth/accept-tenant-administrator-invitation", {
+          token, email, password, firstName, lastName,
+        });
+        startSession(data, email);
+      } catch (err) {
+        throw new Error(extractErrorMessage(err));
+      }
+    },
+    [startSession]
+  );
+
   const refreshProfile = useCallback(async () => {
     const outcome = await refreshSession();
     if (outcome.ok) {
@@ -158,8 +173,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const can = useCallback((permission: string) => hasPermission(user?.permissions, permission), [user]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, loading, sessionNotice, configError: API_CONFIG_ERROR, can, login, register, logout, refreshProfile }),
-    [user, loading, sessionNotice, can, login, register, logout, refreshProfile]
+    () => ({ user, loading, sessionNotice, configError: API_CONFIG_ERROR, can, login, register, acceptTenantAdministratorInvitation, logout, refreshProfile }),
+    [user, loading, sessionNotice, can, login, register, acceptTenantAdministratorInvitation, logout, refreshProfile]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

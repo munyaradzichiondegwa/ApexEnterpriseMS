@@ -117,10 +117,21 @@ public sealed class PlatformAdministrationController : ControllerBase
         await transaction.CommitAsync(ct);
 
         var emailSent = false;
+        var publicAppUrl = _configuration["PUBLIC_APP_URL"];
+        var invitationUrl = Uri.TryCreate(publicAppUrl, UriKind.Absolute, out var appUri) &&
+            (appUri.Scheme == Uri.UriSchemeHttps || appUri.Scheme == Uri.UriSchemeHttp)
+            ? new UriBuilder(new Uri(appUri, "/accept-invitation"))
+            {
+                Fragment = $"token={Uri.EscapeDataString(rawToken)}&email={Uri.EscapeDataString(adminInvitation.Email)}"
+            }.Uri.ToString()
+            : null;
+        var acceptanceInstructions = invitationUrl is not null
+            ? $"Accept your invitation here: {invitationUrl}"
+            : "Open your ApexERP site and visit /accept-invitation, then enter the invitation token and invited email below.";
         try
         {
             emailSent = await _email.SendAsync(adminInvitation.Email, "ApexERP organisation administrator invitation",
-                $"You have been invited as the initial administrator for {tenant.Name}.\n\nInvitation token: {rawToken}\n\nAccept it at the configured ApexERP onboarding page within 48 hours.");
+                $"You have been invited as the initial administrator for {tenant.Name}.\n\n{acceptanceInstructions}\n\nInvitation token: {rawToken}\n\nThis single-use invitation expires in 48 hours.");
         }
         catch { emailSent = false; }
         return Created($"/api/platform/tenants/{tenant.Id}", new
