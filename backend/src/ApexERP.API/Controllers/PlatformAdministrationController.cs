@@ -703,11 +703,30 @@ public sealed class PlatformAdministrationController : ControllerBase
         if (string.IsNullOrWhiteSpace(secret)) return StatusCode(503, new { error = "Operations callback authentication is not configured." });
         var timestamp = Request.Headers["X-Apex-Timestamp"].ToString();
         var signature = Request.Headers["X-Apex-Signature"].ToString();
-        if (!long.TryParse(timestamp, NumberStyles.None, CultureInfo.InvariantCulture, out var epoch) ||
-            Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - epoch) > 300 || string.IsNullOrWhiteSpace(signature))
+        if (!OperationsWorkerCallbackSecurity.IsTimestampValid(
+                timestamp, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), out _) ||
+            string.IsNullOrWhiteSpace(signature))
             return Unauthorized();
-        using var reader = new StreamReader(Request.Body, Encoding.UTF8, leaveOpen: true);
-        var body = await reader.ReadToEndAsync(ct);
+
+        const int maxCallbackBodyBytes = 64 * 1024;
+        if (Request.ContentLength > maxCallbackBodyBytes)
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "Callback body exceeds the 64 KiB limit." });
+
+        await using var bodyBuffer = new MemoryStream();
+        var bodyChunk = new byte[8192];
+        while (true)
+        {
+            var bytesRead = await Request.Body.ReadAsync(bodyChunk.AsMemory(), ct);
+            if (bytesRead == 0) break;
+            if (bodyBuffer.Length + bytesRead > maxCallbackBodyBytes)
+                return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "Callback body exceeds the 64 KiB limit." });
+            await bodyBuffer.WriteAsync(bodyChunk.AsMemory(0, bytesRead), ct);
+        }
+
+        string body;
+        try { body = new UTF8Encoding(false, true).GetString(bodyBuffer.ToArray()); }
+        catch (DecoderFallbackException) { return BadRequest(new { error = "Callback body must be valid UTF-8 JSON." }); }
+
         var expected = TenantLifecycleDispatcher.Sign(secret, timestamp + "\n" + body);
         byte[] suppliedBytes;
         try { suppliedBytes = Convert.FromHexString(signature); } catch { return Unauthorized(); }
@@ -719,7 +738,22 @@ public sealed class PlatformAdministrationController : ControllerBase
         using (payload)
         {
             var root = payload.RootElement;
-            var status = root.TryGetProperty("status", out var s) ? s.GetString() : null;
+            if (root.ValueKind != JsonValueKind.Object)
+                return BadRequest(new { error = "Callback body must be a JSON object." });
+
+            if (!TryGetOptionalString(root, "status", out var status) ||
+                !TryGetOptionalString(root, "periodEndsAt", out var periodEndsAt) ||
+                !TryGetOptionalString(root, "planId", out var planIdValue) ||
+                !TryGetOptionalString(root, "externalBillingReference", out var externalBillingReference) ||
+                !TryGetOptionalString(root, "externalJobReference", out var externalJobReference) ||
+                !TryGetOptionalString(root, "resultSummary", out var resultSummary))
+                return BadRequest(new { error = "Callback string fields must contain JSON strings or null." });
+
+            if (periodEndsAt?.Length > 64 || planIdValue?.Length > 36 ||
+                externalBillingReference?.Length > 200 || externalJobReference?.Length > 200 ||
+                resultSummary?.Length > 2000)
+                return BadRequest(new { error = "Callback field length exceeds the permitted limit." });
+
             if (status is not ("Running" or "Succeeded" or "Failed")) return BadRequest(new { error = "Callback status must be Running, Succeeded or Failed." });
             using var scope = _db.SystemAccessScope("operations worker: authenticated lifecycle callback");
             var job = await _db.TenantLifecycleJobs.SingleOrDefaultAsync(x => x.Id == jobId, ct);
@@ -741,8 +775,8 @@ public sealed class PlatformAdministrationController : ControllerBase
             DateTime? renewalPeriodEnd = null;
             if (job.JobType == "Renewal" && status == "Succeeded")
             {
-                if (!root.TryGetProperty("periodEndsAt", out var periodValue) ||
-                    !DateTimeOffset.TryParse(periodValue.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedPeriod) ||
+                if (periodEndsAt is null ||
+                    !DateTimeOffset.TryParse(periodEndsAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedPeriod) ||
                     parsedPeriod <= DateTimeOffset.UtcNow)
                     return BadRequest(new { error = "A successful renewal callback must include a future periodEndsAt timestamp." });
                 renewedSubscription = await _db.TenantSubscriptions.Where(x => x.TenantId == job.TenantId)
@@ -751,9 +785,9 @@ public sealed class PlatformAdministrationController : ControllerBase
                 if (renewedSubscription.Status == "Cancelled")
                     return Conflict(new { error = "A cancelled subscription cannot be renewed through a pending renewal request; the platform administrator must reactivate it." });
                 renewalPeriodEnd = parsedPeriod.UtcDateTime;
-                if (root.TryGetProperty("planId", out var planValue))
+                if (root.TryGetProperty("planId", out _))
                 {
-                    if (!Guid.TryParse(planValue.GetString(), out var planId) ||
+                    if (!Guid.TryParse(planIdValue, out var planId) ||
                         !await _db.SubscriptionPlans.AnyAsync(x => x.Id == planId && x.IsActive, ct))
                         return BadRequest(new { error = "Renewal callback referenced an invalid or inactive plan." });
                     renewedSubscription.PlanId = planId;
@@ -762,20 +796,15 @@ public sealed class PlatformAdministrationController : ControllerBase
                     renewedSubscription.PendingSeatOverride = null;
                     renewedSubscription.PendingCompanyOverride = null;
                 }
-                if (root.TryGetProperty("externalBillingReference", out var billingRef))
-                {
-                    var value = billingRef.GetString();
-                    if (value is { Length: > 200 })
-                        return BadRequest(new { error = "External billing reference cannot exceed 200 characters." });
-                    renewedSubscription.ExternalBillingReference = value;
-                }
+                if (root.TryGetProperty("externalBillingReference", out _))
+                    renewedSubscription.ExternalBillingReference = externalBillingReference;
             }
 
             job.Status = status;
             if (status == "Running") job.StartedAt ??= DateTime.UtcNow;
             if (status is "Succeeded" or "Failed") job.CompletedAt = DateTime.UtcNow;
-            if (root.TryGetProperty("externalJobReference", out var reference)) job.ExternalJobReference = reference.GetString();
-            if (root.TryGetProperty("resultSummary", out var summary)) job.ResultSummary = summary.GetString();
+            if (root.TryGetProperty("externalJobReference", out _)) job.ExternalJobReference = externalJobReference;
+            if (root.TryGetProperty("resultSummary", out _)) job.ResultSummary = resultSummary;
             if (renewedSubscription is not null && renewalPeriodEnd.HasValue)
             {
                 renewedSubscription.Status = "Active"; renewedSubscription.TrialEndsAt = null;
@@ -832,6 +861,16 @@ public sealed class PlatformAdministrationController : ControllerBase
         return Ok(new { grant.TenantId, grant.ExpiresAt, checks, jobs });
     }
 
+
+    private static bool TryGetOptionalString(JsonElement root, string propertyName, out string? value)
+    {
+        value = null;
+        if (!root.TryGetProperty(propertyName, out var property)) return true;
+        if (property.ValueKind == JsonValueKind.Null) return true;
+        if (property.ValueKind != JsonValueKind.String) return false;
+        value = property.GetString();
+        return true;
+    }
 
     private static double BusinessMinutesBetween(DateTime startUtc, DateTime endUtc, string timeZoneId, string hoursJson)
     {
