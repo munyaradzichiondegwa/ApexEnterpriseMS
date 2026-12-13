@@ -262,6 +262,10 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var company = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == companyId && x.TenantId == TenantId, ct);
         if (company is null) return NotFound();
         if (!company.IsActive) return Ok(new { deactivated = true });
+        var hasActiveSubsidiaries = await _db.Companies.IgnoreQueryFilters()
+            .AnyAsync(x => x.TenantId == TenantId && x.ParentCompanyId == companyId && x.IsActive, ct);
+        if (hasActiveSubsidiaries)
+            return Conflict(new { error = "Reassign or deactivate active subsidiary companies before deactivating this parent company." });
         var activeCount = await _db.Companies.IgnoreQueryFilters().CountAsync(x => x.TenantId == TenantId && x.IsActive, ct);
         if (activeCount <= 1) return Conflict(new { error = "A tenant must retain at least one active legal company." });
         company.IsActive = false;
@@ -530,8 +534,8 @@ public sealed class OrganisationManagementController : ApiControllerBase
             var parent = await _db.CostCentres.IgnoreQueryFilters()
                 .SingleOrDefaultAsync(x => x.Id == request.ParentId && x.CompanyId == companyId && x.IsActive, ct);
             if (parent is null) return BadRequest(new { error = "Parent cost centre must be active and belong to the same company." });
-            if (parent.BranchId.HasValue && parent.BranchId != request.BranchId)
-                return BadRequest(new { error = "A child cost centre must use the same branch as its parent." });
+            if (parent.BranchId != request.BranchId)
+                return BadRequest(new { error = "A child cost centre must use the same branch assignment as its parent." });
         }
         if (request.BranchId.HasValue && !await _db.OrganisationalBranches.IgnoreQueryFilters()
             .AnyAsync(x => x.Id == request.BranchId && x.CompanyId == companyId && x.IsActive, ct))
@@ -581,13 +585,19 @@ public sealed class OrganisationManagementController : ApiControllerBase
         if (request.SegmentId.HasValue && !await _db.Segments.IgnoreQueryFilters()
             .AnyAsync(x => x.Id == request.SegmentId && x.CompanyId == companyId && x.IsActive, ct))
             return BadRequest(new { error = "Segment must be active and belong to the same company." });
-        if (request.ParentId.HasValue && request.BranchId.HasValue)
+        if (request.ParentId.HasValue)
         {
             var parentBranch = await _db.CostCentres.IgnoreQueryFilters().Where(x => x.Id == request.ParentId && x.CompanyId == companyId)
                 .Select(x => x.BranchId).SingleAsync(ct);
-            if (parentBranch.HasValue && parentBranch != request.BranchId)
-                return BadRequest(new { error = "A child cost centre must use the same branch as its parent." });
+            if (parentBranch != request.BranchId)
+                return BadRequest(new { error = "A child cost centre must use the same branch assignment as its parent." });
         }
+        var hasMismatchedActiveChildren = await _db.CostCentres.IgnoreQueryFilters()
+            .AnyAsync(x => x.CompanyId == companyId && x.ParentId == costCentreId && x.IsActive && x.BranchId != request.BranchId, ct);
+        var hasMismatchedActiveDepartments = await _db.Departments.IgnoreQueryFilters()
+            .AnyAsync(x => x.CompanyId == companyId && x.CostCentreId == costCentreId && x.IsActive && x.BranchId != request.BranchId, ct);
+        if (hasMismatchedActiveChildren || hasMismatchedActiveDepartments)
+            return Conflict(new { error = "Reassign active child cost centres and departments before changing this cost centre's branch." });
         centre.Code = code; centre.Name = request.Name.Trim(); centre.ParentId = request.ParentId;
         centre.BranchId = request.BranchId; centre.SegmentId = request.ClearSegment ? null : request.SegmentId ?? centre.SegmentId;
         await _db.SaveChangesAsync(ct);
