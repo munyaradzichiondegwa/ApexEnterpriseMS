@@ -210,4 +210,78 @@ public sealed class OrganisationHierarchyIntegrationTests
         Assert.DoesNotContain("1234567890", audit.AfterValueJson);
         Assert.DoesNotContain("1234567890", audit.BeforeValueJson);
     }
+
+    [PostgresFact]
+    public async Task Deployment_profile_preview_and_application_are_validated_tenant_scoped_and_audited()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedCompanyAsync(db);
+        var profile = new DeploymentProfile
+        {
+            Code = "TEST_SME", Name = "Test SME", Sector = "COMMERCIAL",
+            ConfigurationJson = """{"features":["general-ledger","accounts-payable"],"reportingFramework":"IFRS","multiEntity":false,"multiCurrency":true,"approvalWorkflow":"standard"}"""
+        };
+        var onboarding = new TenantOnboarding { TenantId = seeded.TenantId };
+        await using (var seed = db.NewContext(null))
+        {
+            seed.DeploymentProfiles.Add(profile);
+            seed.TenantOnboardings.Add(onboarding);
+            await seed.SaveChangesAsync();
+        }
+
+        var userId = Guid.NewGuid();
+        await using var ctx = db.NewContext(seeded.Company.Id, userId, seeded.TenantId);
+        var api = Controller(ctx, seeded.Company.Id, seeded.TenantId);
+
+        var preview = await api.PreviewDeploymentProfile(profile.Id, CancellationToken.None);
+        Assert.IsType<OkObjectResult>(preview);
+
+        var applied = await api.UpdateOnboarding(
+            new UpdateOnboardingRequest(new[] { "organisation" }, profile.Id), CancellationToken.None);
+        Assert.IsType<OkObjectResult>(applied);
+        Assert.Equal("COMMERCIAL", (await ctx.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == seeded.Company.Id)).Sector);
+
+        var audit = await ctx.PlatformAuditEvents.IgnoreQueryFilters().SingleAsync(x =>
+            x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied");
+        Assert.Equal(userId, audit.ActorUserId);
+        Assert.Equal(profile.Id.ToString(), audit.TargetId);
+        Assert.Contains("configurationSha256", audit.DetailsJson);
+        Assert.DoesNotContain("general-ledger", audit.DetailsJson);
+
+        var reapplied = await api.UpdateOnboarding(
+            new UpdateOnboardingRequest(new[] { "organisation" }, profile.Id), CancellationToken.None);
+        Assert.IsType<OkObjectResult>(reapplied);
+        Assert.Equal(1, await ctx.PlatformAuditEvents.IgnoreQueryFilters()
+            .CountAsync(x => x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied"));
+    }
+
+    [PostgresFact]
+    public async Task Invalid_deployment_profile_configuration_fails_closed_without_changing_tenant_state()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var seeded = await SeedCompanyAsync(db);
+        var profile = new DeploymentProfile
+        {
+            Code = "INVALID_PROFILE", Name = "Invalid profile", Sector = "COMMERCIAL",
+            ConfigurationJson = """{"features":["general-ledger","general-ledger"],"multiEntity":"yes"}"""
+        };
+        await using (var seed = db.NewContext(null))
+        {
+            seed.DeploymentProfiles.Add(profile);
+            seed.TenantOnboardings.Add(new TenantOnboarding { TenantId = seeded.TenantId });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(seeded.Company.Id, Guid.NewGuid(), seeded.TenantId);
+        var api = Controller(ctx, seeded.Company.Id, seeded.TenantId);
+        var result = await api.UpdateOnboarding(
+            new UpdateOnboardingRequest(new[] { "organisation" }, profile.Id), CancellationToken.None);
+
+        Assert.IsType<ConflictObjectResult>(result);
+        Assert.Null((await ctx.TenantOnboardings.SingleAsync(x => x.TenantId == seeded.TenantId)).DeploymentProfileId);
+        Assert.Null((await ctx.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == seeded.Company.Id)).Sector);
+        Assert.Empty(await ctx.PlatformAuditEvents.IgnoreQueryFilters()
+            .Where(x => x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied").ToListAsync());
+    }
+
 }
