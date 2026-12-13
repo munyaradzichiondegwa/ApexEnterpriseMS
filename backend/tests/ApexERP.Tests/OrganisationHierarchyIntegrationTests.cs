@@ -329,7 +329,8 @@ public sealed class OrganisationHierarchyIntegrationTests
         Assert.IsType<OkObjectResult>(applied);
         var appliedOnboarding = await ctx.TenantOnboardings.SingleAsync(x => x.TenantId == seeded.TenantId);
         Assert.Equal(1, appliedOnboarding.AppliedDeploymentProfileVersion);
-        Assert.Matches("^[A-F0-9]{64}$", appliedOnboarding.AppliedDeploymentProfileConfigurationSha256!);
+        var firstConfigurationHash = appliedOnboarding.AppliedDeploymentProfileConfigurationSha256;
+        Assert.Matches("^[A-F0-9]{64}$", firstConfigurationHash!);
         Assert.NotNull(appliedOnboarding.AppliedDeploymentProfileAt);
         var preservedCompany = await ctx.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == seeded.Company.Id);
         Assert.Equal("FINANCIAL_SERVICES", preservedCompany.Sector);
@@ -366,7 +367,7 @@ public sealed class OrganisationHierarchyIntegrationTests
         Assert.IsType<OkObjectResult>(versionTwoApplied);
         var afterVersionTwo = await ctx.TenantOnboardings.SingleAsync(x => x.TenantId == seeded.TenantId);
         Assert.Equal(2, afterVersionTwo.AppliedDeploymentProfileVersion);
-        Assert.NotEqual(appliedOnboarding.AppliedDeploymentProfileConfigurationSha256, afterVersionTwo.AppliedDeploymentProfileConfigurationSha256);
+        Assert.NotEqual(firstConfigurationHash, afterVersionTwo.AppliedDeploymentProfileConfigurationSha256);
         Assert.Equal(2, await ctx.PlatformAuditEvents.IgnoreQueryFilters()
             .CountAsync(x => x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied"));
 
