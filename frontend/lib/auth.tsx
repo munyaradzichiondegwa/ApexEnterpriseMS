@@ -25,7 +25,7 @@ interface AuthContextValue {
   /** Does the signed-in user's role grant this permission? (UI convenience; the API enforces it for real.) */
   can: (permission: string) => boolean;
   login: (email: string, password: string, totpCode?: string) => Promise<void>;
-  register: (companyName: string, email: string, password: string, firstName: string, lastName: string) => Promise<void>;
+  register: (details: { companyName: string; legalName: string; registrationNumber: string; countryCode: string; functionalCurrency: string; reportingFramework: string; fiscalYearStartMonth: number; timeZone: string; email: string; password: string; firstName: string; lastName: string }) => Promise<void>;
   acceptTenantAdministratorInvitation: (token: string, email: string, password: string, firstName: string, lastName: string) => Promise<void>;
   logout: () => void;
   /** Replace the cached profile (e.g. after the role or permissions changed). */
@@ -136,9 +136,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const register = useCallback(
-    async (companyName: string, email: string, password: string, firstName: string, lastName: string) => {
+    async (details: { companyName: string; legalName: string; registrationNumber: string; countryCode: string; functionalCurrency: string; reportingFramework: string; fiscalYearStartMonth: number; timeZone: string; email: string; password: string; firstName: string; lastName: string }) => {
       try {
-        const { data } = await api.post<LoginResponse>("/auth/register", { companyName, email, password, firstName, lastName });
+        const { data } = await api.post<LoginResponse>("/auth/register", details);
         startSession(data, email);
       } catch (err) {
         throw new Error(extractErrorMessage(err));
