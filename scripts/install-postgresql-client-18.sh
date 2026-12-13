@@ -10,9 +10,28 @@ command -v gpg >/dev/null 2>&1 || fail "gpg is required"
 codename="${VERSION_CODENAME:-}"
 [[ "$codename" == "noble" ]] || fail "This workflow is pinned to Ubuntu 24.04 (noble); detected '${codename:-unknown}'"
 
+# The hosted image may contain a Microsoft package feed that returns HTTP 403.
+# Temporarily exclude only that unrelated feed while refreshing/installing PGDG.
+source_backup="$(mktemp -d)"
+restore_apt_sources() {
+  shopt -s nullglob
+  for saved in "$source_backup"/*; do
+    sudo mv "$saved" "/etc/apt/sources.list.d/$(basename "$saved")"
+  done
+  sudo rm -rf "$source_backup"
+}
+trap restore_apt_sources EXIT
+
 sudo install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --yes -o /etc/apt/keyrings/postgresql.gpg
 echo "deb [signed-by=/etc/apt/keyrings/postgresql.gpg] https://apt.postgresql.org/pub/repos/apt ${codename}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+
+while IFS= read -r -d '' source_file; do
+  if sudo grep -q 'packages\.microsoft\.com' "$source_file"; then
+    sudo mv "$source_file" "$source_backup/$(basename "$source_file")"
+  fi
+done < <(find /etc/apt/sources.list.d -maxdepth 1 -type f \( -name '*.list' -o -name '*.sources' \) -print0)
+
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends postgresql-client-18
 
