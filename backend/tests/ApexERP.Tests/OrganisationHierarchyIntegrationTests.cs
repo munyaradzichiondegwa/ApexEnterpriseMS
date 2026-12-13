@@ -222,14 +222,34 @@ public sealed class OrganisationHierarchyIntegrationTests
             ConfigurationJson = """{"features":["general-ledger","accounts-payable"],"reportingFramework":"IFRS","multiEntity":false,"multiCurrency":true,"approvalWorkflow":"standard"}"""
         };
         var onboarding = new TenantOnboarding { TenantId = seeded.TenantId };
+        var plan = new SubscriptionPlan
+        {
+            Code = "PROFILE_TEST", Name = "Profile test", MaxSeats = 10, MaxCompanies = 5,
+            ModuleCodesJson = "[\"*\"]", Currency = "USD", IsActive = true
+        };
+        var userId = Guid.NewGuid();
         await using (var seed = db.NewContext(null))
         {
             seed.DeploymentProfiles.Add(profile);
             seed.TenantOnboardings.Add(onboarding);
+            seed.SubscriptionPlans.Add(plan);
+            seed.TenantSubscriptions.Add(new TenantSubscription
+            {
+                TenantId = seeded.TenantId, PlanId = plan.Id, Status = "Active",
+                StartsAt = DateTime.UtcNow, CurrentPeriodEndsAt = DateTime.UtcNow.AddDays(30)
+            });
+            seed.Roles.Add(new Role
+            {
+                CompanyId = seeded.Company.Id, Name = "Administrator", IsSystemRole = true,
+                PermissionsJson = "[\"*\"]"
+            });
+            var existingCompany = await seed.Companies.IgnoreQueryFilters()
+                .SingleAsync(x => x.Id == seeded.Company.Id);
+            existingCompany.Sector = "FINANCIAL_SERVICES";
+            existingCompany.IsPublicSectorEntity = true;
             await seed.SaveChangesAsync();
         }
 
-        var userId = Guid.NewGuid();
         await using var ctx = db.NewContext(seeded.Company.Id, userId, seeded.TenantId);
         var api = Controller(ctx, seeded.Company.Id, seeded.TenantId, userId);
 
@@ -239,7 +259,9 @@ public sealed class OrganisationHierarchyIntegrationTests
         var applied = await api.UpdateOnboarding(
             new UpdateOnboardingRequest(new[] { "organisation" }, profile.Id), CancellationToken.None);
         Assert.IsType<OkObjectResult>(applied);
-        Assert.Equal("COMMERCIAL", (await ctx.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == seeded.Company.Id)).Sector);
+        var preservedCompany = await ctx.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == seeded.Company.Id);
+        Assert.Equal("FINANCIAL_SERVICES", preservedCompany.Sector);
+        Assert.True(preservedCompany.IsPublicSectorEntity);
 
         var audit = await ctx.PlatformAuditEvents.IgnoreQueryFilters().SingleAsync(x =>
             x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied");
@@ -253,6 +275,14 @@ public sealed class OrganisationHierarchyIntegrationTests
         Assert.IsType<OkObjectResult>(reapplied);
         Assert.Equal(1, await ctx.PlatformAuditEvents.IgnoreQueryFilters()
             .CountAsync(x => x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied"));
+
+        var created = await api.CreateCompany(
+            new CreateLegalCompanyRequest("New subsidiary", null), CancellationToken.None);
+        Assert.IsType<CreatedAtActionResult>(created);
+        var newCompany = await ctx.Companies.IgnoreQueryFilters()
+            .SingleAsync(x => x.TenantId == seeded.TenantId && x.Name == "New subsidiary");
+        Assert.Equal("COMMERCIAL", newCompany.Sector);
+        Assert.False(newCompany.IsPublicSectorEntity);
     }
 
     [PostgresFact]
