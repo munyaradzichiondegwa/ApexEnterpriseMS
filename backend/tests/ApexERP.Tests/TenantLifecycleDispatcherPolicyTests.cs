@@ -1,3 +1,4 @@
+using System.Text;
 using System.Net;
 using ApexERP.API.Services;
 using Xunit;
@@ -45,4 +46,31 @@ public sealed class TenantLifecycleDispatcherPolicyTests
         Assert.NotEqual(first, changedPayload);
         Assert.Equal(64, first.Length);
     }
+
+    [Fact]
+    public async Task Worker_response_body_is_bounded_and_marks_truncation()
+    {
+        var payload = new string('x', TenantLifecycleDispatcher.MaxWorkerResponseBodyBytes + 100);
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+
+        var result = await TenantLifecycleDispatcher.ReadBoundedResponseBodyAsync(
+            stream, TenantLifecycleDispatcher.MaxWorkerResponseBodyBytes);
+
+        Assert.StartsWith(new string('x', TenantLifecycleDispatcher.MaxWorkerResponseBodyBytes), result);
+        Assert.EndsWith(
+            $"\\n[worker response truncated at {TenantLifecycleDispatcher.MaxWorkerResponseBodyBytes} bytes]",
+            result);
+    }
+
+    [Fact]
+    public async Task Worker_response_body_preserves_content_at_the_limit()
+    {
+        const string payload = "accepted";
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(payload));
+
+        var result = await TenantLifecycleDispatcher.ReadBoundedResponseBodyAsync(stream, 32);
+
+        Assert.Equal(payload, result);
+    }
 }
+
