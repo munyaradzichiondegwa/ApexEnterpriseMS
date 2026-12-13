@@ -85,7 +85,8 @@ public sealed class TenantLifecycleDispatcher : BackgroundService
         var payload = JsonSerializer.Serialize(new
         {
             jobId = job.Id, tenantId = job.TenantId, jobType = job.JobType,
-            requestedBy = job.RequestedBy, requestedAt = job.CreatedAt
+            requestedBy = job.RequestedBy, requestedAt = job.CreatedAt,
+            jobMetadata = job.JobType == "PlanChange" ? job.ResultSummary : null
         });
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
         var signature = Sign(secret, timestamp + "\n" + payload);
