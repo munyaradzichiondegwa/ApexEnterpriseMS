@@ -15,7 +15,7 @@ type Member = { id: string; userId: string; email: string; firstName: string; la
 type Role = { id: string; name: string; isSystemRole: boolean };
 type Profile = { id: string; code: string; name: string; sector: string; configurationJson: string };
 type Country = { countryCode: string; countryName: string; defaultCurrency: string; defaultTimeZone: string; defaultReportingFramework: string };
-type Subscription = { subscriptionId: string; planId: string; status: string; plan?: { code: string; name: string; maxSeats: number; maxCompanies: number; moduleCodesJson: string; monthlyPrice?: number; currency: string }; trialEndsAt?: string; currentPeriodEndsAt?: string; usage: { seats: number; companyCount: number }; limits: { seats: number; companies: number } };
+type Subscription = { subscriptionId: string; planId: string; status: string; plan?: { code: string; name: string; maxSeats: number; maxCompanies: number; moduleCodesJson: string; monthlyPrice?: number | null; currency: string }; trialEndsAt?: string | null; currentPeriodEndsAt?: string | null; usage: { seats: number; companyCount: number }; limits: { seats: number; companies: number }; requests?: { renewal?: { requestId: string; status: string; createdAt: string } | null; planChange?: { requestId: string; status: string; createdAt: string; requestedPlanCode?: string | null; effectiveAt?: string | null } | null } };
 type SubscriptionPlanOption = { id: string; code: string; name: string; description?: string; maxSeats: number; maxCompanies: number; monthlyPrice?: number; currency: string };
 type Onboarding = { status: string; completedStepsJson: string; deploymentProfileId?: string | null; completedAt?: string | null };
 
@@ -351,6 +351,8 @@ export default function OrganisationPage() {
               <p className="text-sm mt-1"><span className="text-slate-500">Seats:</span> {subscription.usage.seats} / {subscription.limits.seats}</p>
               <p className="text-sm mt-1"><span className="text-slate-500">Companies:</span> {subscription.usage.companyCount} / {subscription.limits.companies}</p>
               <p className="text-sm mt-1"><span className="text-slate-500">Period ends:</span> {subscription.currentPeriodEndsAt ? new Date(subscription.currentPeriodEndsAt).toLocaleDateString() : "—"}</p>
+              {subscription.requests?.renewal && <p className="text-xs text-slate-500 mt-2">Latest renewal request: <strong>{subscription.requests.renewal.status}</strong> · {new Date(subscription.requests.renewal.createdAt).toLocaleString()}</p>}
+              {subscription.requests?.planChange && <p className="text-xs text-slate-500 mt-1">Latest plan change: <strong>{subscription.requests.planChange.status}</strong>{subscription.requests.planChange.requestedPlanCode ? ` · ${subscription.requests.planChange.requestedPlanCode}` : ""}{subscription.requests.planChange.effectiveAt ? ` · effective ${new Date(subscription.requests.planChange.effectiveAt).toLocaleDateString()}` : ""}</p>}
               <button type="button" onClick={requestRenewal} disabled={busy} className="btn-primary mt-4">Request renewal</button>
               <div className="mt-5 border-t pt-4">
                 <h3 className="font-medium text-sm mb-2">Request a plan change</h3>
