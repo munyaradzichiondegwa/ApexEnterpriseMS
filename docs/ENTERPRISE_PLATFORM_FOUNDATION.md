@@ -115,6 +115,8 @@ Set:
 The platform identity issuer must sign platform access tokens with the corresponding private key and include `platform_admin=true` and a stable `sub` claim. The private key must never be placed in this repository or in the ERP API environment.
 
 ### Invitation delivery
+Set optional `PUBLIC_APP_URL` to the customer-facing ApexERP base URL to include a direct `/accept-invitation` link in platform-issued initial-administrator invitations. Without it, the email provides the route and one-time token for manual entry.
+
 Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM` and `SMTP_ENABLE_SSL`. Without SMTP, invitation tokens are returned once to the authorised inviter for controlled delivery.
 
 ### Operations worker
