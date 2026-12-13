@@ -299,7 +299,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
         using var scope = _db.SystemAccessScope("tenant onboarding: read wizard state");
         var row = await _db.TenantOnboardings.AsNoTracking().SingleOrDefaultAsync(x => x.TenantId == TenantId, ct);
         if (row is null) return NotFound();
-        return Ok(new { row.Status, row.CompletedStepsJson, row.DeploymentProfileId, row.CompletedAt, row.BlockedReason });
+        return Ok(new { row.Status, row.CompletedStepsJson, row.DeploymentProfileId, row.AppliedDeploymentProfileVersion, row.AppliedDeploymentProfileConfigurationSha256, row.AppliedDeploymentProfileAt, row.CompletedAt, row.BlockedReason });
     }
 
     [HttpGet("companies/{companyId:guid}/branches")]
@@ -851,8 +851,12 @@ public sealed class OrganisationManagementController : ApiControllerBase
     public async Task<IActionResult> DeploymentProfiles(CancellationToken ct)
     {
         using var scope = _db.SystemAccessScope("tenant configuration: list deployment profiles");
-        return Ok(await _db.DeploymentProfiles.Where(x => x.IsActive).OrderBy(x => x.Name)
-            .Select(x => new { x.Id, x.Code, x.Name, x.Sector, x.ConfigurationJson }).ToListAsync(ct));
+        var profiles = await _db.DeploymentProfiles.AsNoTracking().Where(x => x.IsActive)
+            .OrderBy(x => x.Code).ThenByDescending(x => x.Version).ToListAsync(ct);
+        // Customer onboarding offers only the newest active version of each profile family.
+        return Ok(profiles.GroupBy(x => x.Code, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First()).OrderBy(x => x.Name)
+            .Select(x => new { x.Id, x.Code, x.Name, x.Sector, x.Version, x.ConfigurationSchemaVersion, x.ConfigurationJson }));
     }
 
     [HttpGet("deployment-profiles/{profileId:guid}/preview")]
@@ -862,12 +866,15 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var profile = await _db.DeploymentProfiles.AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == profileId && x.IsActive, ct);
         if (profile is null) return NotFound();
+        if (profile.Version < 1 || profile.ConfigurationSchemaVersion != 1)
+            return Conflict(new { error = "The deployment profile version or configuration schema is unsupported." });
         var validationError = ValidateDeploymentProfileConfiguration(profile.ConfigurationJson, out var configuration);
         if (validationError is not null)
             return Conflict(new { error = "The deployment profile configuration is invalid.", detail = validationError });
         return Ok(new
         {
-            profile.Id, profile.Code, profile.Name, profile.Sector,
+            profile.Id, profile.Code, profile.Name, profile.Sector, profile.Version, profile.ConfigurationSchemaVersion,
+            configurationSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(profile.ConfigurationJson))),
             configuration,
             application = new
             {
@@ -886,7 +893,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
         });
     }
 
-    private static string? ValidateDeploymentProfileConfiguration(string json, out JsonElement configuration)
+    public static string? ValidateDeploymentProfileConfiguration(string json, out JsonElement configuration)
     {
         configuration = default;
         try
@@ -938,6 +945,8 @@ public sealed class OrganisationManagementController : ApiControllerBase
         {
             selectedProfile = await _db.DeploymentProfiles.SingleOrDefaultAsync(x => x.Id == request.DeploymentProfileId && x.IsActive, ct);
             if (selectedProfile is null) return BadRequest(new { error = "The selected deployment profile is unavailable." });
+            if (selectedProfile.Version < 1 || selectedProfile.ConfigurationSchemaVersion != 1)
+                return Conflict(new { error = "The selected deployment profile version or configuration schema is unsupported." });
             var profileError = ValidateDeploymentProfileConfiguration(selectedProfile.ConfigurationJson, out _);
             if (profileError is not null)
                 return Conflict(new { error = "The selected deployment profile has an invalid configuration and cannot be applied.", detail = profileError });
@@ -961,14 +970,21 @@ public sealed class OrganisationManagementController : ApiControllerBase
         }
         row.CompletedStepsJson = JsonSerializer.Serialize(request.CompletedSteps.Distinct());
         var previousProfileId = row.DeploymentProfileId;
+        var previousAppliedVersion = row.AppliedDeploymentProfileVersion;
+        var previousConfigurationHash = row.AppliedDeploymentProfileConfigurationSha256;
+        var selectedConfigurationHash = selectedProfile is null ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(selectedProfile.ConfigurationJson)));
         row.DeploymentProfileId = request.DeploymentProfileId;
+        row.AppliedDeploymentProfileVersion = selectedProfile?.Version;
+        row.AppliedDeploymentProfileConfigurationSha256 = selectedConfigurationHash;
+        row.AppliedDeploymentProfileAt = selectedProfile is null ? null : DateTime.UtcNow;
         // A deployment profile is a tenant default, not a legal-entity amendment.
         // Existing companies retain their independently configured sector and status.
         row.Status = request.Completed ? "Completed" : "InProgress";
         row.CompletedAt = request.Completed ? DateTime.UtcNow : null;
-        if (selectedProfile is not null && previousProfileId != selectedProfile.Id)
+        if (selectedProfile is not null && (previousProfileId != selectedProfile.Id ||
+            previousAppliedVersion != selectedProfile.Version ||
+            !string.Equals(previousConfigurationHash, selectedConfigurationHash, StringComparison.Ordinal)))
         {
-            var configurationHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(selectedProfile.ConfigurationJson)));
             _db.PlatformAuditEvents.Add(new PlatformAuditEvent
             {
                 ActorUserId = UserId,
@@ -981,7 +997,9 @@ public sealed class OrganisationManagementController : ApiControllerBase
                 {
                     selectedProfile.Code,
                     selectedProfile.Sector,
-                    configurationSha256 = configurationHash,
+                    selectedProfile.Version,
+                    selectedProfile.ConfigurationSchemaVersion,
+                    configurationSha256 = selectedConfigurationHash,
                     applicationScope = "TenantDefault",
                     statutoryConfigurationApplied = false,
                     subscriptionEntitlementsOverridden = false
@@ -989,7 +1007,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
             });
         }
         await _db.SaveChangesAsync(ct);
-        return Ok(new { row.Status, row.CompletedStepsJson, row.CompletedAt });
+        return Ok(new { row.Status, row.CompletedStepsJson, row.DeploymentProfileId, row.AppliedDeploymentProfileVersion, row.AppliedDeploymentProfileConfigurationSha256, row.AppliedDeploymentProfileAt, row.CompletedAt });
     }
 }
 
