@@ -130,6 +130,18 @@ public sealed class OrganisationManagementController : ApiControllerBase
             return Conflict(new { error = "The selected plan is already assigned to this subscription." });
         if (sub.CurrentPeriodEndsAt.HasValue && effectiveAt < sub.CurrentPeriodEndsAt.Value)
             return BadRequest(new { error = "A customer plan change cannot take effect before the current subscription period ends." });
+        var activeCompanies = await _db.Companies.IgnoreQueryFilters()
+            .CountAsync(x => x.TenantId == TenantId && x.IsActive, ct);
+        var activeSeats = await _db.CompanyMemberships.IgnoreQueryFilters()
+            .Join(_db.Companies.IgnoreQueryFilters().Where(x => x.TenantId == TenantId && x.IsActive),
+                membership => membership.CompanyId, company => company.Id,
+                (membership, company) => new { membership.UserId, membership.IsActive })
+            .Where(x => x.IsActive).Select(x => x.UserId).Distinct().CountAsync(ct);
+        var effectiveCompanyLimit = sub.CompanyOverride > 0 ? sub.CompanyOverride : targetPlan.MaxCompanies;
+        var effectiveSeatLimit = sub.SeatOverride > 0 ? sub.SeatOverride : targetPlan.MaxSeats;
+        if (activeCompanies > effectiveCompanyLimit || activeSeats > effectiveSeatLimit)
+            return Conflict(new { error = "Current tenant usage exceeds the selected plan limits. Reduce active companies or memberships before scheduling this plan change.",
+                activeCompanies, effectiveCompanyLimit, activeSeats, effectiveSeatLimit });
 
         var pending = await _db.TenantLifecycleJobs.Where(x => x.TenantId == TenantId &&
             x.JobType == "PlanChange" && (x.Status == "Queued" || x.Status == "AwaitingProvider" ||
