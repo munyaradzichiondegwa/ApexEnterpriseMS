@@ -41,7 +41,7 @@ chmod +x "$tmp/bin/pg_dump" "$tmp/bin/pg_restore" "$tmp/bin/psql"
 export PATH="$tmp/bin:$PATH" BACKUP_DIR="$tmp/out" BACKUP_PASSPHRASE="test-passphrase-with-adequate-length"
 export DATABASE_URL="postgresql://backup:test@ep-test.c-2.us-east-1.aws.neon.tech/neondb?sslmode=require"
 export MOCK_PG_DUMP_MAJOR=18 MOCK_PG_RESTORE_MAJOR=18 MOCK_SERVER_VERSION_NUM=180007
-export MOCK_SOURCE_METADATA='{"serverVersion":"18.7","serverVersionNum":180007,"publicTableCount":132,"allTableCount":136,"schemaObjectCounts":{"public":132,"neon_auth":4},"migrationCount":10,"tenantPolicyCount":0,"rlsEnabledTables":0,"rlsForcedTables":0,"tenantKeyTableCount":100,"coreTableCount":7,"extensions":[{"name":"pg_session_jwt","version":"0.5.0"},{"name":"plpgsql","version":"1.0"}]}'
+export MOCK_SOURCE_METADATA='{"serverVersion":"18.7","serverVersionNum":180007,"publicTableCount":132,"allTableCount":136,"schemaObjectCounts":{"public":132,"neon_auth":4},"migrationCount":10,"tenantPolicyCount":0,"rlsEnabledTables":0,"rlsForcedTables":0,"tenantKeyTableCount":100,"coreTableCount":7,"extensions":[{"name":"pg_session_jwt","version":"0.5.0"},{"name":"plpgsql","version":"1.0"},{"name":"postgis","version":"3.6.4"}]}'
 bash "$ROOT/scripts/neon-free-backup.sh"
 archive="$(find "$tmp/out" -name '*.dump.enc' -print -quit)"
 metadata="$tmp/out/backup-source-metadata.json"
@@ -49,12 +49,19 @@ metadata="$tmp/out/backup-source-metadata.json"
 [[ -s "$metadata" && -s "$metadata.sha256" && -s "$metadata.hmac" ]]
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schemaObjectCounts"] == {"public":132,"neon_auth":4}' "$metadata"
 target_schemas="$tmp/target-schemas.txt"
+target_extensions="$tmp/target-extensions.txt"
 cleanup_sql="$tmp/cleanup-schemas.sql"
 printf '%s\n' public neon_auth tiger topology 'quoted"name' > "$target_schemas"
-python3 "$ROOT/scripts/clean-neon-restore-schemas.py" "$metadata" "$target_schemas" > "$cleanup_sql"
+printf '%s\n' pg_session_jwt plpgsql postgis postgis_tiger_geocoder postgis_topology > "$target_extensions"
+python3 "$ROOT/scripts/clean-neon-restore-schemas.py" "$metadata" "$target_schemas" "$target_extensions" > "$cleanup_sql"
+grep -Fxq 'DROP EXTENSION IF EXISTS "postgis_tiger_geocoder" CASCADE;' "$cleanup_sql"
+grep -Fxq 'DROP EXTENSION IF EXISTS "postgis_topology" CASCADE;' "$cleanup_sql"
 grep -Fxq 'DROP SCHEMA IF EXISTS "tiger" CASCADE;' "$cleanup_sql"
 grep -Fxq 'DROP SCHEMA IF EXISTS "topology" CASCADE;' "$cleanup_sql"
 grep -Fxq 'DROP SCHEMA IF EXISTS "quoted""name" CASCADE;' "$cleanup_sql"
+if grep -Eq 'DROP EXTENSION.*"(pg_session_jwt|plpgsql|postgis)"' "$cleanup_sql"; then
+  echo "FAIL: source extensions were scheduled for removal" >&2; exit 1
+fi
 if grep -Eq 'DROP SCHEMA.*"(public|neon_auth)"' "$cleanup_sql"; then
   echo "FAIL: source schemas were scheduled for removal" >&2; exit 1
 fi
