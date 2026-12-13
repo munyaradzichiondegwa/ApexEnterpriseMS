@@ -1088,3 +1088,21 @@ A separate read-only Neon query against project `crimson-lab-38309546`, producti
 - PRAZ/e-GP, statutory identity, qualified signatures, independent performance-security issuer confirmation, third-party DMS, notification delivery, payments, authoritative FX, object-store retention and physical-erasure evidence remain optional provider/acceptance workstreams. They do not invalidate unrelated core ERP functionality.
 - No paid hosting plan or backup service was introduced.
 
+
+
+## Latest mainline verification after documentation merge — 13 December 2026
+
+- Documentation-only merge commit: `d4c988a729ddd071805bf992444902a001833af2`; no application source changed.
+- Exact-commit CI [#49159269466](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49159269466) passed all three jobs: backend/PostgreSQL integration, frontend typecheck/tests/build, and migration lifecycle/hardening.
+- Managed Neon production migration [#49159269529](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49159269529) completed successfully, including encrypted pre-migration backup and Render API readiness HTTP 200.
+- Encrypted daily backup, isolated restore and production-derived migration/RLS rehearsal [#49159269515](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49159269515) completed successfully. The source-compatible PostgreSQL 18.7/PostGIS 3.6.4 target passed extension installation, authenticated archive verification, decryption, restore, exact migration-history and extension parity, and isolated full migration/RLS/API rehearsal.
+- Latest evidence artifacts:
+  - Recovery evidence: `apexerp-neon-recovery-evidence-49159269515`, SHA-256 `a8b3547f6995487eb4bcfd5e446ce8d3f2ff5b047d7798523ed10cdc89bff7af`.
+  - Migration rehearsal: `apexerp-neon-migration-rehearsal-49159269515`, SHA-256 `2e743f581c46a562052c8dfb2cc430917cb39d9456e679456e7262ed0d7dde1d`.
+  - Encrypted backup: `apexerp-neon-backup-49159269515`, SHA-256 `716756da205193a8ab5ff3f8ed573c9fed5c13bf8bcc470d990ccad11986126e`.
+- Latest measured recovery values: backup completed `2026-12-13T20:24:27Z`; restore started `20:25:44Z`; restore completed `20:25:45Z`; measured backup-age RPO 77 seconds; isolated restore duration 1 second; restore-start through RLS-enabled API readiness RTO 61 seconds. RPO measures the age of this backup in the controlled run, not the maximum loss window under daily scheduling. PITR is not available in this logical-backup test.
+- The isolated rehearsal retained 65/65 migration IDs with zero history reconciliation writes, 163/163 tenant/company tables with RLS and FORCE RLS, 161 policies, 139 tenant-keyed tables, four complete company-to-tenant assignments, zero cross-tenant parent links, a verified non-owner runtime role, a valid signed context, forged-bypass rejection and API readiness HTTP 200. The production database was not modified by this rehearsal.
+- A fresh read-only production check after the migration reported 65 migration rows, PostGIS 3.6.4, four companies mapped to four tenants, zero missing assignments, zero cross-tenant parent links, and production RLS still inactive (zero RLS-enabled tables and zero policies).
+- Vercel reported `Deployment rate limited — retry in 24 hours` for documentation-only commit `d4c988a729ddd071805bf992444902a001833af2`. The deployed application code remains the successful Vercel build for `cb73ba8276dc12a953425c395cc439771e5de9bf`; no frontend source changed in the documentation merge and no paid plan was purchased.
+- No paid Render, Neon or Vercel plan was introduced. Production RLS remains inactive and requires its own prerequisites and explicit authorisation.
+
