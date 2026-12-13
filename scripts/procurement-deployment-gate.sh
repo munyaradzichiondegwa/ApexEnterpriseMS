@@ -188,7 +188,7 @@ if [[ "$recovery_mode" == "managed_neon" ]]; then
 
   neon_migration_evidence_file="$(jq -r '.controls.neonMigrationRehearsal.evidenceFile' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   neon_migration_evidence_path="$(realpath -e "$evidence_root/$neon_migration_evidence_file")"
-  expected_migration_count="$(jq -r '.migrationIdCount' "$repo_root/docs/release-evidence/migration-operation-inventory-2026-12-11.json")"
+  expected_migration_count="$(jq -r '.migrationIdCount' "$repo_root/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
   migration_rpo="$(jq -r '.controls.neonMigrationRehearsal.measuredRpoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   migration_rto="$(jq -r '.controls.neonMigrationRehearsal.measuredRtoSeconds' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
   migration_run="$(jq -r '.controls.neonMigrationRehearsal.workflowRunUrl' "$PROCUREMENT_ACCEPTANCE_MANIFEST")"
