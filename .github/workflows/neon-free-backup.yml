@@ -175,13 +175,15 @@ jobs:
           # necessarily present in the source database. Remove only target
           # schemas absent from the authenticated source metadata.
           target_schemas_file="/tmp/apexerp-restore-target-schemas.txt"
+          target_extensions_file="/tmp/apexerp-restore-target-extensions.txt"
           cleanup_schemas_file="/tmp/apexerp-restore-cleanup-schemas.sql"
           psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT nspname FROM pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema') AND nspname !~ '^pg_toast' AND nspname !~ '^pg_temp_' AND nspname !~ '^pg_toast_temp_' ORDER BY nspname;" > "$target_schemas_file"
-          python3 "$GITHUB_WORKSPACE/scripts/clean-neon-restore-schemas.py" "$metadata" "$target_schemas_file" > "$cleanup_schemas_file"
+          psql --no-align --tuples-only --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --command "SELECT extname FROM pg_extension ORDER BY extname;" > "$target_extensions_file"
+          python3 "$GITHUB_WORKSPACE/scripts/clean-neon-restore-schemas.py" "$metadata" "$target_schemas_file" "$target_extensions_file" > "$cleanup_schemas_file"
           if [[ -s "$cleanup_schemas_file" ]]; then
             psql --host 127.0.0.1 --port 5432 --username apex_restore --dbname apexerp_restore --set ON_ERROR_STOP=1 --file "$cleanup_schemas_file"
           fi
-          rm -f "$target_schemas_file" "$cleanup_schemas_file"
+          rm -f "$target_schemas_file" "$target_extensions_file" "$cleanup_schemas_file"
           archive="$(find . -maxdepth 1 -name '*.dump.enc' -print -quit)"
           test -n "$archive"
           sha256sum -c "$archive.sha256"
@@ -256,7 +258,10 @@ jobs:
           if source_major != target_major:
               raise SystemExit(f"source PostgreSQL major {source_major} differs from restore target {target_major}")
           if source["extensions"] != restored_extensions:
-              raise SystemExit("restored PostgreSQL extensions/versions differ from the source catalog")
+              raise SystemExit(
+                  "restored PostgreSQL extensions/versions differ from source: "
+                  f"source={source['extensions']}; restored={restored_extensions}"
+              )
           postgis_installed = any(extension["name"] == "postgis" for extension in restored_extensions)
           backup_completed = datetime.datetime.strptime(os.environ["BACKUP_COMPLETED_AT_UTC"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
           restore_started = datetime.datetime.fromtimestamp(int(os.environ["RESTORE_STARTED_EPOCH"]), datetime.timezone.utc)
