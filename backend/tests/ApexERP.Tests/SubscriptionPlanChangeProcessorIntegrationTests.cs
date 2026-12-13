@@ -67,6 +67,26 @@ public sealed class SubscriptionPlanChangeProcessorIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Renewal_idempotency_key_database_constraint_rejects_invalid_values()
+    {
+        await using var testDb = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        await using var db = testDb.NewContext(null, tenantId: tenantId);
+        using var system = db.SystemAccessScope("test: verify renewal idempotency key check");
+        db.CustomerOrganisations.Add(new CustomerOrganisation
+        {
+            Id = tenantId, Name = "Renewal key validation tenant", IsActive = true
+        });
+        await db.SaveChangesAsync();
+        db.TenantLifecycleJobs.Add(new TenantLifecycleJob
+        {
+            TenantId = tenantId, JobType = "Renewal", Status = "AwaitingProvider",
+            RequestedBy = "test", IdempotencyKey = "invalid renewal key"
+        });
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+    }
+
+    [PostgresFact]
     public async Task Renewal_idempotency_key_is_unique_per_tenant_and_job_type()
     {
         await using var testDb = await TestDb.CreateAsync();
