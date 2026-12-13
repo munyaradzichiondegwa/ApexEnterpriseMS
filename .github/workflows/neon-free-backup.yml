@@ -303,12 +303,12 @@ jobs:
           PY
           rm -f /tmp/apexerp.dump
       - name: Setup .NET SDK for production-derived migration rehearsal
-        if: ${{ github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
       - name: Rehearse full migration chain and RLS on the isolated production restore
-        if: ${{ github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         env:
           PGHOST: 127.0.0.1
           PGPORT: 5432
@@ -322,7 +322,7 @@ jobs:
           WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash scripts/rehearse-production-upgrade.sh
       - name: Upload production-derived migration rehearsal evidence
-        if: ${{ github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         uses: actions/upload-artifact@v4
         with:
           name: apexerp-neon-migration-rehearsal-${{ github.run_id }}
