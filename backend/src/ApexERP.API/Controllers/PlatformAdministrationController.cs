@@ -637,10 +637,26 @@ public sealed class PlatformAdministrationController : ControllerBase
                     !DateTimeOffset.TryParse(periodValue.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedPeriod) ||
                     parsedPeriod <= DateTimeOffset.UtcNow)
                     return BadRequest(new { error = "A successful renewal callback must include a future periodEndsAt timestamp." });
-                affectedSubscription = await _db.TenantSubscriptions.Where(x => x.TenantId == job.TenantId)
-                    .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
-                if (affectedSubscription is null || affectedSubscription.Status == "Cancelled")
-                    return Conflict(new { error = "The tenant subscription is missing or cancelled; renewal cannot be applied." });
+                JsonDocument renewalMetadata;
+                try { renewalMetadata = JsonDocument.Parse(job.ResultSummary ?? "{}"); }
+                catch { return Conflict(new { error = "The stored renewal request metadata is invalid." }); }
+                using (renewalMetadata)
+                {
+                    var details = renewalMetadata.RootElement;
+                    if (!details.TryGetProperty("subscriptionId", out var subscriptionValue) ||
+                        !Guid.TryParse(subscriptionValue.GetString(), out var requestedSubscriptionId) ||
+                        !details.TryGetProperty("requestedStatus", out var requestedStatusValue) ||
+                        string.IsNullOrWhiteSpace(requestedStatusValue.GetString()) ||
+                        !details.TryGetProperty("requestedPeriodEnd", out var requestedPeriodValue))
+                        return Conflict(new { error = "The stored renewal request is incomplete." });
+                    DateTime? requestedPeriodEnd = requestedPeriodValue.ValueKind == JsonValueKind.Null
+                        ? null : requestedPeriodValue.GetDateTime();
+                    affectedSubscription = await _db.TenantSubscriptions.SingleOrDefaultAsync(
+                        x => x.Id == requestedSubscriptionId && x.TenantId == job.TenantId, ct);
+                    if (affectedSubscription is null || affectedSubscription.Status != requestedStatusValue.GetString() ||
+                        affectedSubscription.CurrentPeriodEndsAt != requestedPeriodEnd)
+                        return Conflict(new { error = "The subscription changed after the renewal request; the renewal must be reviewed and resubmitted." });
+                }
                 if (affectedSubscription.CurrentPeriodEndsAt.HasValue &&
                     parsedPeriod.UtcDateTime <= affectedSubscription.CurrentPeriodEndsAt.Value)
                     return BadRequest(new { error = "The renewed period must extend beyond the current subscription period." });
@@ -689,7 +705,7 @@ public sealed class PlatformAdministrationController : ControllerBase
             if (status == "Running") job.StartedAt ??= DateTime.UtcNow;
             if (status is "Succeeded" or "Failed") job.CompletedAt = DateTime.UtcNow;
             if (root.TryGetProperty("externalJobReference", out var reference)) job.ExternalJobReference = reference.GetString();
-            if (root.TryGetProperty("resultSummary", out var summary) && job.JobType != "PlanChange")
+            if (root.TryGetProperty("resultSummary", out var summary) && job.JobType is not ("PlanChange" or "Renewal"))
                 job.ResultSummary = summary.GetString();
             await _db.SaveChangesAsync(ct);
             await AuditAsync("tenant.lifecycle-job.worker-callback", "TenantLifecycleJob", job.Id.ToString(),
