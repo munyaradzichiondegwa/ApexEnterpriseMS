@@ -1,8 +1,8 @@
 {
-  "generatedFrom": "subscription-lifecycle-integrity-2026-12-13",
-  "branch": "feature/subscription-lifecycle-integrity",
-  "sourceFileCount": 64,
-  "migrationIdCount": 65,
+  "generatedFrom": "versioned-deployment-profile-application-2026-12-13",
+  "branch": "feature/versioned-deployment-profile-application-20261213",
+  "sourceFileCount": 65,
+  "migrationIdCount": 66,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1491,6 +1491,31 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261213100000"
+    },
+    {
+      "migrationId": "20261213110000_VersionDeploymentProfileApplications",
+      "className": "VersionDeploymentProfileApplications",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261213110000_VersionDeploymentProfileApplications.cs",
+      "sourceSha": "4cd247a5b06d6d982f792e5ecb4073be483accf6",
+      "operations": {
+        "AddColumn": 5,
+        "DropIndex": 1,
+        "CreateIndex": 1,
+        "Sql": 2
+      },
+      "referencedIdentifiers": [
+        "DeploymentProfiles",
+        "TenantOnboardings",
+        "Version",
+        "ConfigurationSchemaVersion",
+        "AppliedDeploymentProfileVersion",
+        "AppliedDeploymentProfileConfigurationSha256",
+        "AppliedDeploymentProfileAt",
+        "IX_DeploymentProfiles_Code",
+        "IX_DeploymentProfiles_Code_Version"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261213110000"
     }
   ],
   "verificationBaseline": {
