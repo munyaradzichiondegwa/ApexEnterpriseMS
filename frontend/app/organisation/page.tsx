@@ -15,7 +15,8 @@ type Member = { id: string; userId: string; email: string; firstName: string; la
 type Role = { id: string; name: string; isSystemRole: boolean };
 type Profile = { id: string; code: string; name: string; sector: string; configurationJson: string };
 type Country = { countryCode: string; countryName: string; defaultCurrency: string; defaultTimeZone: string; defaultReportingFramework: string };
-type Subscription = { status: string; plan?: { code: string; name: string; maxSeats: number; maxCompanies: number; moduleCodesJson: string; monthlyPrice?: number; currency: string }; trialEndsAt?: string; currentPeriodEndsAt?: string; usage: { seats: number; companyCount: number }; limits: { seats: number; companies: number } };
+type Subscription = { subscriptionId: string; planId: string; status: string; plan?: { code: string; name: string; maxSeats: number; maxCompanies: number; moduleCodesJson: string; monthlyPrice?: number; currency: string }; trialEndsAt?: string; currentPeriodEndsAt?: string; usage: { seats: number; companyCount: number }; limits: { seats: number; companies: number } };
+type SubscriptionPlanOption = { id: string; code: string; name: string; description?: string; maxSeats: number; maxCompanies: number; monthlyPrice?: number; currency: string };
 type Onboarding = { status: string; completedStepsJson: string; deploymentProfileId?: string | null; completedAt?: string | null };
 
 const STEPS = [
@@ -45,6 +46,9 @@ export default function OrganisationPage() {
   const [countries, setCountries] = useState<Country[]>([]);
   const [jurisdictions, setJurisdictions] = useState<any[]>([]);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
+  const [subscriptionPlans, setSubscriptionPlans] = useState<SubscriptionPlanOption[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState("");
+  const [planEffectiveDate, setPlanEffectiveDate] = useState("");
   const [onboarding, setOnboarding] = useState<Onboarding | null>(null);
   const [completedSteps, setCompletedSteps] = useState<string[]>([]);
   const [profileId, setProfileId] = useState("");
@@ -67,9 +71,10 @@ export default function OrganisationPage() {
   const selectedCompany = useMemo(() => companies.find((x) => x.id === selectedCompanyId) ?? null, [companies, selectedCompanyId]);
 
   async function loadCore() {
-    const [companyResult, subscriptionResult, profileResult, countryResult, jurisdictionResult, onboardingResult] = await Promise.allSettled([
+    const [companyResult, subscriptionResult, planResult, profileResult, countryResult, jurisdictionResult, onboardingResult] = await Promise.allSettled([
       api.get("/organisation/companies"),
       api.get("/organisation/subscription"),
+      api.get("/organisation/subscription/plans"),
       api.get("/organisation/deployment-profiles"),
       api.get("/organisation/jurisdiction-catalogue"),
       api.get("/organisation/jurisdictions"),
@@ -80,7 +85,16 @@ export default function OrganisationPage() {
       setCompanies(items);
       setSelectedCompanyId((current) => current || items.find((x) => x.id === user?.companyId)?.id || items[0]?.id || "");
     } else throw companyResult.reason;
-    if (subscriptionResult.status === "fulfilled") setSubscription(subscriptionResult.value.data);
+    if (subscriptionResult.status === "fulfilled") {
+      const value = subscriptionResult.value.data as Subscription;
+      setSubscription(value);
+      setSelectedPlanId((current) => current || value.planId || "");
+      const minimumDate = new Date(Date.now() + 86400000);
+      const periodDate = value.currentPeriodEndsAt ? new Date(value.currentPeriodEndsAt) : minimumDate;
+      const defaultDate = new Date(Math.max(periodDate.getTime(), minimumDate.getTime())).toISOString().slice(0, 10);
+      setPlanEffectiveDate((current) => current || defaultDate);
+    }
+    if (planResult.status === "fulfilled") setSubscriptionPlans(planResult.value.data);
     if (profileResult.status === "fulfilled") setProfiles(profileResult.value.data);
     if (countryResult.status === "fulfilled") setCountries(countryResult.value.data);
     if (jurisdictionResult.status === "fulfilled") setJurisdictions(jurisdictionResult.value.data);
@@ -284,7 +298,19 @@ export default function OrganisationPage() {
     begin();
     try {
       const response = await api.post("/organisation/subscription/renewal-request");
-      setNotice(`Renewal request ${response.data.requestId} submitted.`);
+      setNotice(`Renewal request ${response.data.requestId} ${response.data.alreadyRequested ? "is already pending" : "submitted"}.`);
+    } catch (e) { setError(extractErrorMessage(e)); } finally { finish(); }
+  }
+
+  async function requestPlanChange() {
+    if (!selectedPlanId || !planEffectiveDate) return;
+    begin();
+    try {
+      const effectiveAt = new Date(`${planEffectiveDate}T23:59:59.999Z`).toISOString();
+      const response = await api.post("/organisation/subscription/plan-change-request", {
+        planId: selectedPlanId, effectiveAt,
+      });
+      setNotice(`Plan change request ${response.data.requestId} submitted for ${new Date(response.data.effectiveAt).toLocaleDateString()}.`);
     } catch (e) { setError(extractErrorMessage(e)); } finally { finish(); }
   }
 
@@ -325,7 +351,25 @@ export default function OrganisationPage() {
               <p className="text-sm mt-1"><span className="text-slate-500">Seats:</span> {subscription.usage.seats} / {subscription.limits.seats}</p>
               <p className="text-sm mt-1"><span className="text-slate-500">Companies:</span> {subscription.usage.companyCount} / {subscription.limits.companies}</p>
               <p className="text-sm mt-1"><span className="text-slate-500">Period ends:</span> {subscription.currentPeriodEndsAt ? new Date(subscription.currentPeriodEndsAt).toLocaleDateString() : "—"}</p>
-              <button type="button" onClick={requestRenewal} disabled={busy} className="btn-primary mt-4">Request renewal / upgrade</button>
+              <button type="button" onClick={requestRenewal} disabled={busy} className="btn-primary mt-4">Request renewal</button>
+              <div className="mt-5 border-t pt-4">
+                <h3 className="font-medium text-sm mb-2">Request a plan change</h3>
+                {subscriptionPlans.filter((plan) => plan.id !== subscription.planId).length > 0 ? <>
+                  <label className="block text-xs text-slate-600 mb-1" htmlFor="subscription-plan">Available plan</label>
+                  <select id="subscription-plan" className="input w-full mb-3" value={selectedPlanId}
+                    onChange={(e) => setSelectedPlanId(e.target.value)}>
+                    <option value={subscription.planId}>Current plan — {subscription.plan?.name ?? "Selected"}</option>
+                    {subscriptionPlans.filter((plan) => plan.id !== subscription.planId).map((plan) =>
+                      <option key={plan.id} value={plan.id}>{plan.name} · {plan.maxSeats} seats · {plan.maxCompanies} companies{plan.monthlyPrice != null ? ` · ${plan.currency} ${plan.monthlyPrice}/month` : ""}</option>)}
+                  </select>
+                  <label className="block text-xs text-slate-600 mb-1" htmlFor="plan-effective-date">Effective date (not before current period ends)</label>
+                  <input id="plan-effective-date" type="date" className="input w-full mb-3"
+                    min={new Date(Math.max(Date.now() + 86400000, subscription.currentPeriodEndsAt ? new Date(subscription.currentPeriodEndsAt).getTime() : 0)).toISOString().slice(0, 10)}
+                    value={planEffectiveDate} onChange={(e) => setPlanEffectiveDate(e.target.value)} />
+                  <button type="button" onClick={requestPlanChange} disabled={busy || !selectedPlanId || selectedPlanId === subscription.planId || !planEffectiveDate}
+                    className="btn-secondary">Submit effective-dated plan change</button>
+                </> : <p className="text-xs text-slate-500">No other self-service plans are currently available. Contact the platform administrator for assistance.</p>}
+              </div>
             </> : <p className="text-sm text-slate-500">Subscription details unavailable.</p>}
           </section>
           <section className="card">
