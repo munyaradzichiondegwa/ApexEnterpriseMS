@@ -47,6 +47,7 @@ public sealed class TenantSubscriptionChangeProcessor : BackgroundService
         {
             await using var transaction = db.Database.IsRelational()
                 ? await db.Database.BeginTransactionAsync(ct) : null;
+            await db.AcquireTenantCapacityLockAsync(item.TenantId, "subscription-commercial", ct);
             var changed = await db.TenantSubscriptions
                 .Where(x => x.Id == item.Id && x.PendingPlanId == item.NewPlanId &&
                     x.PendingPlanEffectiveAt <= now)
