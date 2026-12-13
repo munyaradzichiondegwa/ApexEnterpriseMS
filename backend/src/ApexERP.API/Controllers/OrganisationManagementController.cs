@@ -47,7 +47,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
         var seats = await _db.CompanyMemberships.IgnoreQueryFilters()
             .Join(_db.Companies.IgnoreQueryFilters().Where(x => x.TenantId == TenantId), m => m.CompanyId, x => x.Id, (m,x) => new { m.UserId, m.IsActive })
             .Where(x => x.IsActive).Select(x => x.UserId).Distinct().CountAsync(ct);
-        return Ok(new { subscriptionId = sub.Id, status = sub.Status, plan = plan == null ? null : new {
+        return Ok(new { subscriptionId = sub.Id, planId = sub.PlanId, status = sub.Status, plan = plan == null ? null : new {
             plan.Code, plan.Name, plan.MaxSeats, plan.MaxCompanies, plan.ModuleCodesJson, plan.MonthlyPrice, plan.Currency },
             trialEndsAt = sub.TrialEndsAt, currentPeriodEndsAt = sub.CurrentPeriodEndsAt,
             suspendedAt = sub.SuspendedAt, cancelledAt = sub.CancelledAt,
