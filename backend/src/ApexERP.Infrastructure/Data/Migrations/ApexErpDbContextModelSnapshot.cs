@@ -1187,7 +1187,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.HasIndex("TenantId", "JobType", "IdempotencyKey")
                         .IsUnique()
-                        .HasFilter("\\"IdempotencyKey\\" IS NOT NULL");
+                        .HasFilter("\"IdempotencyKey\" IS NOT NULL");
 
                     b.ToTable("TenantLifecycleJobs", t =>
                         {
