@@ -110,13 +110,13 @@ jobs:
             test -f "$(pg_config --sharedir)/extension/pg_session_jwt.control"
             test -f "$(pg_config --sharedir)/extension/pgcrypto.control"
             test -f "$(pg_config --sharedir)/extension/postgis.control"
-            postgis_default_version="$(psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command "SELECT default_version FROM pg_available_extensions WHERE name = 'postgis';")"
+            postgis_default_version="$(psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command "SELECT default_version FROM pg_available_extensions WHERE name = chr(112)||chr(111)||chr(115)||chr(116)||chr(103)||chr(105)||chr(115);")"
             test "$postgis_default_version" = "3.6.4"
             rm -rf /var/lib/apt/lists/* /tmp/pigsty.key
           '
           server_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command 'SHOW server_version;')"
           [[ "$server_version" == 18.* ]]
-          installed_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command "SELECT default_version FROM pg_available_extensions WHERE name = 'pg_session_jwt';")"
+          installed_version="$(docker exec "$container_id" psql --no-align --tuples-only --username apex_restore --dbname apexerp_restore --command "SELECT default_version FROM pg_available_extensions WHERE name = chr(112)||chr(103)||chr(95)||chr(115)||chr(101)||chr(115)||chr(115)||chr(105)||chr(111)||chr(110)||chr(95)||chr(106)||chr(119)||chr(116);")"
           test "$installed_version" = "0.5.0"
           docker exec "$container_id" psql --username apex_restore --dbname apexerp_restore --set=ON_ERROR_STOP=1 --command 'CREATE EXTENSION pg_session_jwt WITH SCHEMA public' --command 'DROP EXTENSION pg_session_jwt'
       - name: Verify and remove image-default extensions before restoring source catalog
