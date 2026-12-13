@@ -868,10 +868,12 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .HasColumnType("jsonb");
 
                     b.Property<int>("Version")
-                        .HasColumnType("integer");
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
 
                     b.Property<int>("ConfigurationSchemaVersion")
-                        .HasColumnType("integer");
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
