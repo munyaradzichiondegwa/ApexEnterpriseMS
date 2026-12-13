@@ -775,6 +775,75 @@ public sealed class OrganisationManagementController : ApiControllerBase
             .Select(x => new { x.Id, x.Code, x.Name, x.Sector, x.ConfigurationJson }).ToListAsync(ct));
     }
 
+    [HttpGet("deployment-profiles/{profileId:guid}/preview")]
+    public async Task<IActionResult> PreviewDeploymentProfile(Guid profileId, CancellationToken ct)
+    {
+        using var scope = _db.SystemAccessScope("tenant configuration: preview deployment profile");
+        var profile = await _db.DeploymentProfiles.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == profileId && x.IsActive, ct);
+        if (profile is null) return NotFound();
+        var validationError = ValidateDeploymentProfileConfiguration(profile.ConfigurationJson, out var configuration);
+        if (validationError is not null)
+            return Conflict(new { error = "The deployment profile configuration is invalid.", detail = validationError });
+        return Ok(new
+        {
+            profile.Id, profile.Code, profile.Name, profile.Sector,
+            configuration,
+            application = new
+            {
+                scope = "Tenant default; legal-company settings remain individually configurable.",
+                statutoryConfigurationApplied = false,
+                subscriptionEntitlementsOverridden = false,
+                existingCompanySettingsOverwritten = false
+            },
+            requiredCustomerConfiguration = new[]
+            {
+                "Confirm legal entities and ownership structure.",
+                "Configure each company's jurisdiction, functional currency and fiscal year.",
+                "Select and validate the applicable accounting framework and statutory tax pack.",
+                "Review module entitlements against the active subscription."
+            }
+        });
+    }
+
+    private static string? ValidateDeploymentProfileConfiguration(string json, out JsonElement configuration)
+    {
+        configuration = default;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return "Configuration must be a JSON object.";
+            if (!root.TryGetProperty("features", out var features) || features.ValueKind != JsonValueKind.Array ||
+                features.GetArrayLength() == 0 ||
+                features.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(x.GetString())))
+                return "A non-empty features array of non-blank feature codes is required.";
+            var featureCodes = features.EnumerateArray().Select(x => x.GetString()!).ToArray();
+            if (featureCodes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != featureCodes.Length)
+                return "Feature codes must be unique.";
+            foreach (var flag in new[] { "multiEntity", "multiCurrency", "multiJurisdiction" })
+                if (root.TryGetProperty(flag, out var value) && value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    return $"'{flag}' must be a boolean.";
+            if (root.TryGetProperty("approvalWorkflow", out var workflow) &&
+                (workflow.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(workflow.GetString())))
+                return "'approvalWorkflow' must be a non-blank string.";
+            if (root.TryGetProperty("reportingFramework", out var framework) &&
+                (framework.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(framework.GetString())))
+                return "'reportingFramework' must be a non-blank string.";
+            if (root.TryGetProperty("reportingFrameworkOptions", out var frameworks) &&
+                (frameworks.ValueKind != JsonValueKind.Array || frameworks.GetArrayLength() == 0 ||
+                 frameworks.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(x.GetString()))))
+                return "'reportingFrameworkOptions' must be a non-empty array of framework codes.";
+            configuration = root.Clone();
+            return null;
+        }
+        catch (JsonException)
+        {
+            return "ConfigurationJson is not valid JSON.";
+        }
+    }
+
     [HttpPut("onboarding")]
     public async Task<IActionResult> UpdateOnboarding([FromBody] UpdateOnboardingRequest request, CancellationToken ct)
     {
@@ -789,6 +858,9 @@ public sealed class OrganisationManagementController : ApiControllerBase
         {
             selectedProfile = await _db.DeploymentProfiles.SingleOrDefaultAsync(x => x.Id == request.DeploymentProfileId && x.IsActive, ct);
             if (selectedProfile is null) return BadRequest(new { error = "The selected deployment profile is unavailable." });
+            var profileError = ValidateDeploymentProfileConfiguration(selectedProfile.ConfigurationJson, out _);
+            if (profileError is not null)
+                return Conflict(new { error = "The selected deployment profile has an invalid configuration and cannot be applied.", detail = profileError });
         }
         if (request.Completed)
         {
@@ -808,6 +880,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
             if (!hasAdminMembership) return BadRequest(new { error = "An active company administrator membership is required." });
         }
         row.CompletedStepsJson = JsonSerializer.Serialize(request.CompletedSteps.Distinct());
+        var previousProfileId = row.DeploymentProfileId;
         row.DeploymentProfileId = request.DeploymentProfileId;
         if (selectedProfile is not null)
         {
@@ -820,6 +893,28 @@ public sealed class OrganisationManagementController : ApiControllerBase
         }
         row.Status = request.Completed ? "Completed" : "InProgress";
         row.CompletedAt = request.Completed ? DateTime.UtcNow : null;
+        if (selectedProfile is not null && previousProfileId != selectedProfile.Id)
+        {
+            var configurationHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(selectedProfile.ConfigurationJson)));
+            _db.PlatformAuditEvents.Add(new PlatformAuditEvent
+            {
+                ActorUserId = UserId,
+                TenantId = TenantId,
+                Action = "Tenant.DeploymentProfileApplied",
+                TargetType = "DeploymentProfile",
+                TargetId = selectedProfile.Id.ToString(),
+                Outcome = "Succeeded",
+                DetailsJson = JsonSerializer.Serialize(new
+                {
+                    selectedProfile.Code,
+                    selectedProfile.Sector,
+                    configurationSha256 = configurationHash,
+                    applicationScope = "TenantDefault",
+                    statutoryConfigurationApplied = false,
+                    subscriptionEntitlementsOverridden = false
+                })
+            });
+        }
         await _db.SaveChangesAsync(ct);
         return Ok(new { row.Status, row.CompletedStepsJson, row.CompletedAt });
     }
