@@ -96,7 +96,7 @@ dotnet build "$ROOT/backend/ApexERP.sln" --configuration Release --no-restore
 
 actual_migration_count="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
 [[ "$actual_migration_count" == "$expected_migration_count" ]] || fail "expected $expected_migration_count applied migrations, found $actual_migration_count"
-actual_ids="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"')"
+actual_ids="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId" COLLATE "C"')"
 [[ "$actual_ids" == "$expected_ids" ]] || fail "applied migration IDs differ from the reviewed source inventory"
 wrong_product_versions="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command "SELECT count(*) FROM public.\"__EFMigrationsHistory\" WHERE \"ProductVersion\" <> '8.0.10'")"
 [[ "$wrong_product_versions" == "0" ]] || fail "applied migration history contains unexpected EF product versions"
