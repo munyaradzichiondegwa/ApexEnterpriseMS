@@ -16,9 +16,9 @@ export default function AcceptTenantAdministratorInvitationPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    setToken(query.get("token") ?? "");
-    setEmail(query.get("email") ?? "");
+    const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    setToken(fragment.get("token") ?? "");
+    setEmail(fragment.get("email") ?? "");
   }, []);
 
   async function submit(event: FormEvent) {
