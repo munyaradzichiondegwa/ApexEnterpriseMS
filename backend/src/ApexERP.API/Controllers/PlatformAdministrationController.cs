@@ -180,11 +180,10 @@ public sealed class PlatformAdministrationController : ControllerBase
             return Conflict(new { error = $"Transition from {sub.Status} to {request.Status} is not permitted." });
         if (request.PeriodEndsAt.HasValue && request.PeriodEndsAt.Value <= DateTime.UtcNow)
             return BadRequest(new { error = "The subscription period end must be in the future." });
-        if (request.Status == "Active" && sub.Status == "Suspended" &&
-            !(request.PeriodEndsAt ?? sub.CurrentPeriodEndsAt).HasValue)
+        var activationPeriodEnd = request.PeriodEndsAt ?? sub.CurrentPeriodEndsAt;
+        if (request.Status == "Active" && sub.Status == "Suspended" && !activationPeriodEnd.HasValue)
             return Conflict(new { error = "A future subscription period must be established before reactivation." });
-        if (request.Status == "Active" && sub.Status == "Suspended" &&
-            (request.PeriodEndsAt ?? sub.CurrentPeriodEndsAt) <= DateTime.UtcNow)
+        if (request.Status == "Active" && sub.Status == "Suspended" && activationPeriodEnd!.Value <= DateTime.UtcNow)
             return Conflict(new { error = "The expired subscription period must be renewed before reactivation." });
         if (request.Status == "Trial" && sub.Status != "Trial")
             return Conflict(new { error = "An existing subscription cannot be returned to trial. Provision a new trial through the tenant provisioning workflow." });
