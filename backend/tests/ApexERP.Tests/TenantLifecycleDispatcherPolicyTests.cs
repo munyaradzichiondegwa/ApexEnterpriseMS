@@ -65,7 +65,7 @@ public sealed class TenantLifecycleDispatcherPolicyTests
     [Fact]
     public async Task Worker_response_body_preserves_content_at_the_limit()
     {
-        const string payload = "accepted";
+        var payload = new string('y', 32);
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(payload));
 
         var result = await TenantLifecycleDispatcher.ReadBoundedResponseBodyAsync(stream, 32);
