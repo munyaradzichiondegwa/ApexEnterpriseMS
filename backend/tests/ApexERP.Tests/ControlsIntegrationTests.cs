@@ -122,7 +122,7 @@ namespace ApexERP.Tests
             await using var db = await TestDb.CreateAsync();
             await using var ctx = db.NewContext(null);
             var auth = new AuthService(ctx, Secret, "apex");
-            await auth.RegisterCompanyAndAdminAsync("Lock Co", "lock@example.com", "Correct-Horse-9!", "A", "B");
+            await auth.RegisterCompanyAndAdminAsync("Lock Co", "Lock Co", null, "ZW", "USD", "IFRS", 1, "Africa/Harare", "lock@example.com", "Correct-Horse-9!", "A", "B");
             for (var i = 0; i < 5; i++)
                 await Assert.ThrowsAsync<UnauthorizedAccessException>(() => auth.LoginAsync("lock@example.com", "wrong-password-" + i));
             var ex = await Assert.ThrowsAsync<UnauthorizedAccessException>(() => auth.LoginAsync("lock@example.com", "Correct-Horse-9!"));
@@ -135,7 +135,7 @@ namespace ApexERP.Tests
             await using var db = await TestDb.CreateAsync();
             await using var ctx = db.NewContext(null);
             var auth = new AuthService(ctx, Secret, "apex");
-            await auth.RegisterCompanyAndAdminAsync("Rotate Co", "rot@example.com", "Correct-Horse-9!", "A", "B");
+            await auth.RegisterCompanyAndAdminAsync("Rotate Co", "Rotate Co", null, "ZW", "USD", "IFRS", 1, "Africa/Harare", "rot@example.com", "Correct-Horse-9!", "A", "B");
             var first = await auth.LoginAsync("rot@example.com", "Correct-Horse-9!");
             var second = await auth.RefreshAsync(first.RefreshToken, "127.0.0.1");
             Assert.True(second.RefreshToken != first.RefreshToken);
@@ -150,7 +150,7 @@ namespace ApexERP.Tests
             await using var db = await TestDb.CreateAsync();
             await using var context = db.NewContext(null);
             var auth = new AuthService(context, Secret, "apex");
-            var user = await auth.RegisterCompanyAndAdminAsync("Membership Co", "membership@example.com", "Correct-Horse-9!", "A", "B");
+            var user = await auth.RegisterCompanyAndAdminAsync("Membership Co", "Membership Co", null, "ZW", "USD", "IFRS", 1, "Africa/Harare", "membership@example.com", "Correct-Horse-9!", "A", "B");
             var tenantId = await context.Companies.IgnoreQueryFilters()
                 .Where(x => x.Id == user.CompanyId).Select(x => x.TenantId).SingleAsync();
             var company = new Company { TenantId = tenantId, Name = "Membership Subsidiary", BaseCurrency = "USD", FunctionalCurrency = "USD" };
@@ -196,7 +196,7 @@ namespace ApexERP.Tests
             await using var db = await TestDb.CreateAsync();
             await using var ctx = db.NewContext(null);
             var auth = new AuthService(ctx, Secret, "apex");
-            var user = await auth.RegisterCompanyAndAdminAsync("Pwd Co", "pwd@example.com", "Correct-Horse-9!", "A", "B");
+            var user = await auth.RegisterCompanyAndAdminAsync("Pwd Co", "Pwd Co", null, "ZW", "USD", "IFRS", 1, "Africa/Harare", "pwd@example.com", "Correct-Horse-9!", "A", "B");
             var tenantId = await ctx.Companies.IgnoreQueryFilters()
                 .Where(x => x.Id == user.CompanyId).Select(x => x.TenantId).SingleAsync();
             var subsidiary = new Company
