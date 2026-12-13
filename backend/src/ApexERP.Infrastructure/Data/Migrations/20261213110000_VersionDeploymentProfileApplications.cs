@@ -47,6 +47,21 @@ public sealed class VersionDeploymentProfileApplications : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        // Downgrade to the pre-versioned unique-Code model is safe only when no
+        // profile family has more than one version. Never delete tenant-selected versions.
+        migrationBuilder.Sql("""
+            DO $
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM "DeploymentProfiles"
+                    GROUP BY "Code"
+                    HAVING count(*) > 1
+                ) THEN
+                    RAISE EXCEPTION 'Cannot downgrade deployment profile versioning while multiple versions exist for a profile code.';
+                END IF;
+            END $;
+            """);
+
         migrationBuilder.DropColumn(
             name: "AppliedDeploymentProfileAt", table: "TenantOnboardings");
         migrationBuilder.DropColumn(
