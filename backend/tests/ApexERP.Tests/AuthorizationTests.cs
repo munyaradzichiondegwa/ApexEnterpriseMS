@@ -539,6 +539,7 @@ namespace ApexERP.Tests
             Assert.Contains("perm:organisation.read", Policies(Find(typeof(OrganisationManagementController), nameof(OrganisationManagementController.Companies))));
             Assert.Contains("perm:organisation.write", Policies(Find(typeof(OrganisationManagementController), nameof(OrganisationManagementController.CreateCompany))));
             Assert.Contains("perm:organisation.write", Policies(Find(typeof(OrganisationManagementController), nameof(OrganisationManagementController.RequestSubscriptionRenewal))));
+            Assert.Contains("perm:organisation.write", Policies(Find(typeof(OrganisationManagementController), nameof(OrganisationManagementController.RequestSubscriptionPlanChange))));
         }
 
         private static string Permission(ControllerActionDescriptor d) =>
