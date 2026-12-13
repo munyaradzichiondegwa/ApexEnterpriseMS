@@ -1,3 +1,13 @@
+## Production release evidence — 13 December 2026
+
+- PR #72, **Harden operations worker callback input validation**, was merged to `main` as `1bb7d500e4f723e90c0d3b245362c33d4a8d3c84`. Exact-head PR verification run [#49105471598](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49105471598) passed backend build and unit/PostgreSQL integration tests, migration drift/clean-install/rollback/reapply/RLS boot/recovery acceptance checks, and frontend typecheck/tests/build/dependency audit.
+- Managed Neon production workflow [#49105947107](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49105947107) completed successfully. It created and uploaded the encrypted pre-migration logical backup and integrity sidecars (artifact ID `16671869871`, SHA-256 `39eec9ed9f1e6c2fcf63b13e4194510af9ab768e93d69b6377d62cb622deb719`). The guarded migration script verified all 65 migration IDs, PostGIS installation and four authoritative tenant assignments. No pending migration was reported by the gate.
+- The migration workflow explicitly ran with `APPLY_RLS=false`. RLS activation is **not** claimed by this release; it remains a separate operation requiring the approved production prerequisites.
+- Render Free web service deployment `dep-dcf8cs95efls73ee7u90` is live on the merged commit. The workflow's post-deployment `/health/ready` check passed; Render logs show repeated HTTP 200 responses.
+- Vercel's status on the merged commit remains failed with `build-rate-limit`. This is a provider quota/rate-limit outcome, not a frontend compilation failure. No paid plan or upgrade was used.
+- The Render API service currently has no `OPERATIONS_WORKER_URL` or `OPERATIONS_WORKER_SECRET` configuration. Therefore the external tenant lifecycle worker is not connected and backup/restore/offboarding jobs must not be represented as operationally completed. The platform identity public-key configuration is also not present in the service environment. These external capabilities remain deferred until their providers and credentials are configured.
+- The uploaded artifact is a **pre-migration backup**, not evidence of a completed isolated restore. A fresh restore drill, measured RPO/RTO and approved recovery acceptance remain outstanding.
+
 ## Purchase-order currency control finding — 2 December 2026
 
 - Confirmed `Vendor.Currency` exists but `PurchaseOrder` has no currency or FX snapshot.
