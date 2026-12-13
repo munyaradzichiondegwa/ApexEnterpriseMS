@@ -159,24 +159,17 @@ public sealed class PlatformAdministrationController : ControllerBase
     {
         if (request.PlanId.HasValue)
             return BadRequest(new { error = "Plan changes must use the effective-dated customer plan-change workflow." });
-        var allowedTransitions = new Dictionary<string, string[]>(StringComparer.Ordinal)
-        {
-            ["Trial"] = new[] { "Active", "Suspended", "Cancelled" },
-            ["Active"] = new[] { "Suspended", "Cancelled" },
-            ["Suspended"] = new[] { "Active", "Cancelled" },
-            ["Cancelled"] = Array.Empty<string>()
-        };
         using var scope = _db.SystemAccessScope("platform admin: change subscription lifecycle");
         await using var transaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
         var sub = await _db.TenantSubscriptions.SingleOrDefaultAsync(
             x => x.Id == subscriptionId && x.TenantId == tenantId, ct);
         if (sub is null) return NotFound();
-        if (!allowedTransitions.TryGetValue(sub.Status, out var nextStatuses))
+        if (sub.Status is not ("Trial" or "Active" or "Suspended" or "Cancelled"))
             return Conflict(new { error = "The subscription has an unknown lifecycle state and requires investigation." });
         if (sub.Status == request.Status && !request.PeriodEndsAt.HasValue &&
             !request.SeatOverride.HasValue && !request.CompanyOverride.HasValue)
             return Ok(new { sub.Id, sub.Status, sub.SuspendedAt, sub.CancelledAt, unchanged = true });
-        if (sub.Status != request.Status && !nextStatuses.Contains(request.Status, StringComparer.Ordinal))
+        if (sub.Status != request.Status && !CanTransitionSubscriptionStatus(sub.Status, request.Status))
             return Conflict(new { error = $"Transition from {sub.Status} to {request.Status} is not permitted." });
         if (request.PeriodEndsAt.HasValue && request.PeriodEndsAt.Value <= DateTime.UtcNow)
             return BadRequest(new { error = "The subscription period end must be in the future." });
@@ -707,7 +700,19 @@ public sealed class PlatformAdministrationController : ControllerBase
         using var scope = _db.SystemAccessScope("platform admin: update tenant lifecycle job");
         var job = await _db.TenantLifecycleJobs.SingleOrDefaultAsync(x => x.Id == jobId, ct);
         if (job is null) return NotFound();
+        if (job.JobType is "Renewal" or "PlanChange")
+            return Conflict(new { error = "Commercial subscription jobs can only be completed through the authenticated worker callback." });
         if (job.Status is "Succeeded" or "Failed" or "Cancelled") return Conflict(new { error = "Terminal lifecycle jobs cannot be changed." });
+        var allowedJobTransitions = job.Status switch
+        {
+            "Queued" or "AwaitingProvider" => new[] { "Dispatched", "Running", "Failed", "Cancelled" },
+            "Dispatching" => new[] { "Queued", "Dispatched", "Running", "Failed", "Cancelled" },
+            "Dispatched" => new[] { "Running", "Succeeded", "Failed", "Cancelled" },
+            "Running" => new[] { "Succeeded", "Failed", "Cancelled" },
+            _ => Array.Empty<string>()
+        };
+        if (!allowedJobTransitions.Contains(request.Status, StringComparer.Ordinal))
+            return Conflict(new { error = $"Lifecycle job transition from {job.Status} to {request.Status} is not permitted." });
         if (request.Status == "Running") { job.StartedAt ??= DateTime.UtcNow; }
         if (request.Status is "Succeeded" or "Failed" or "Cancelled") job.CompletedAt = DateTime.UtcNow;
         job.Status = request.Status; job.ExternalJobReference = request.ExternalJobReference ?? job.ExternalJobReference;
@@ -767,6 +772,16 @@ public sealed class PlatformAdministrationController : ControllerBase
         }
         return total;
     }
+
+    public static bool CanTransitionSubscriptionStatus(string current, string next) =>
+        current switch
+        {
+            "Trial" => next is "Active" or "Suspended" or "Cancelled",
+            "Active" => next is "Suspended" or "Cancelled",
+            "Suspended" => next is "Active" or "Cancelled",
+            "Cancelled" => false,
+            _ => false
+        };
 
     private Guid CurrentActorId() => Guid.TryParse(User.FindFirst("sub")?.Value, out var id)
         ? id : throw new UnauthorizedAccessException("Platform actor identity is missing.");
