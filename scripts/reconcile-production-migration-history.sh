@@ -18,8 +18,18 @@ fail() { echo "[migration-reconcile] FAIL: $*" >&2; exit 1; }
 actual_user="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "${PGPORT:-5432}" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT current_user')"
 [[ "$actual_user" == "$MIGRATION_REHEARSAL_DB_OWNER" ]] || fail "connected role does not match the declared rehearsal database owner"
 
-psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "${PGPORT:-5432}" --username "$PGUSER" --dbname "$PGDATABASE" <<'SQL'
+expected_migration_ids="$(jq -c '[.migrations[].migrationId]' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
+expected_migration_count="$(jq -r '.migrationIdCount' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
+[[ "$expected_migration_count" =~ ^[0-9]+$ ]] || fail "migration inventory count is invalid"
+
+psql --no-psqlrc --set=ON_ERROR_STOP=1 \
+    --set=expected_migration_ids="$expected_migration_ids" \
+    --set=expected_migration_count="$expected_migration_count" \
+    --host "$PGHOST" --port "${PGPORT:-5432}" --username "$PGUSER" --dbname "$PGDATABASE" <<'SQL'
 BEGIN;
+
+CREATE TEMP TABLE expected_migration_ids AS
+SELECT jsonb_array_elements_text(:'expected_migration_ids'::jsonb) AS "MigrationId";
 
 CREATE FUNCTION pg_temp.assert_column(
     p_table text,
@@ -119,6 +129,7 @@ $function$;
 DO $reconcile$
 DECLARE
     history_count integer;
+    expected_count integer;
     invalid_payroll_rows integer;
     mismatched_invoice_references integer;
     function_definition text;
@@ -128,48 +139,70 @@ BEGIN
     END IF;
 
     SELECT count(*) INTO history_count FROM public."__EFMigrationsHistory";
-    IF history_count <> 10 THEN
-        RAISE EXCEPTION 'Expected exactly 10 authoritative production migration-history rows; found %.', history_count;
+    SELECT count(*) INTO expected_count FROM pg_temp.expected_migration_ids;
+    IF expected_count <> :'expected_migration_count'::integer THEN
+        RAISE EXCEPTION 'Migration inventory count differs from its declared count.';
+    END IF;
+    IF history_count NOT IN (10, expected_count) THEN
+        RAISE EXCEPTION 'Expected either the reviewed 10-row legacy baseline or the complete % migration history; found % rows.',
+            expected_count, history_count;
     END IF;
 
-    IF EXISTS (
-        SELECT 1
-        FROM (VALUES
-            ('20260709065443_InitialCreate'),
-            ('20261024120000_AuditHardeningPhase1And2'),
-            ('20261105120000_AppendOnlyDatabaseGuards'),
-            ('20261124084104_ControlsAndAutomation'),
-            ('20261126165020_AddCustomerOrganisationTenantFoundation'),
-            ('20261127120000_AddEnterprisePlatformFoundation'),
-            ('20261127130000_BackfillApprovedLegacyTenantProvisioning'),
-            ('20261127190000_AddMonetaryAccountClassification'),
-            ('20261128320000_AddZimbabweTaxpayerTin'),
-            ('20261202170000_ProcurementLifecycleEvents')
-        ) expected("MigrationId")
-        WHERE NOT EXISTS (
-            SELECT 1 FROM public."__EFMigrationsHistory" h
-            WHERE h."MigrationId" = expected."MigrationId"
-              AND h."ProductVersion" = '8.0.10'
-        )
-    ) THEN
-        RAISE EXCEPTION 'The existing production migration-history baseline differs from the reviewed 10-row baseline.';
-    END IF;
+    IF history_count = expected_count THEN
+        IF EXISTS (
+            SELECT "MigrationId" FROM pg_temp.expected_migration_ids
+            EXCEPT
+            SELECT "MigrationId" FROM public."__EFMigrationsHistory"
+        ) OR EXISTS (
+            SELECT "MigrationId" FROM public."__EFMigrationsHistory"
+            EXCEPT
+            SELECT "MigrationId" FROM pg_temp.expected_migration_ids
+        ) OR EXISTS (
+            SELECT 1 FROM public."__EFMigrationsHistory"
+            WHERE "ProductVersion" <> '8.0.10'
+        ) THEN
+            RAISE EXCEPTION 'The complete production migration history differs from the exact reviewed source inventory.';
+        END IF;
+    ELSE
+        IF EXISTS (
+            SELECT 1
+            FROM (VALUES
+                ('20260709065443_InitialCreate'),
+                ('20261024120000_AuditHardeningPhase1And2'),
+                ('20261105120000_AppendOnlyDatabaseGuards'),
+                ('20261124084104_ControlsAndAutomation'),
+                ('20261126165020_AddCustomerOrganisationTenantFoundation'),
+                ('20261127120000_AddEnterprisePlatformFoundation'),
+                ('20261127130000_BackfillApprovedLegacyTenantProvisioning'),
+                ('20261127190000_AddMonetaryAccountClassification'),
+                ('20261128320000_AddZimbabweTaxpayerTin'),
+                ('20261202170000_ProcurementLifecycleEvents')
+            ) expected("MigrationId")
+            WHERE NOT EXISTS (
+                SELECT 1 FROM public."__EFMigrationsHistory" h
+                WHERE h."MigrationId" = expected."MigrationId"
+                  AND h."ProductVersion" = '8.0.10'
+            )
+        ) THEN
+            RAISE EXCEPTION 'The existing production migration-history baseline differs from the reviewed 10-row baseline.';
+        END IF;
 
-    IF EXISTS (
-        SELECT 1 FROM public."__EFMigrationsHistory"
-        WHERE "MigrationId" IN (
-            '20261127170000_AddDepartmentActiveState',
-            '20261127220000_AddPayrollRunCurrency',
-            '20261127230000_AddTaxCodeEffectiveEndDate',
-            '20261127250000_AddVendorEligibilityControls',
-            '20261127260000_RequirePayrollRunCurrency',
-            '20261128060000_AddIpsas24SettlementSources',
-            '20261128120000_PersistArApTaxPostingAccounts',
-            '20261128230000_AddIpsas24InvoiceLineCostCentres',
-            '20261202190000_AddPurchaseOrderCurrency'
-        )
-    ) THEN
-        RAISE EXCEPTION 'One or more effect-present migrations are already recorded; reconcile the baseline again before continuing.';
+        IF EXISTS (
+            SELECT 1 FROM public."__EFMigrationsHistory"
+            WHERE "MigrationId" IN (
+                '20261127170000_AddDepartmentActiveState',
+                '20261127220000_AddPayrollRunCurrency',
+                '20261127230000_AddTaxCodeEffectiveEndDate',
+                '20261127250000_AddVendorEligibilityControls',
+                '20261127260000_RequirePayrollRunCurrency',
+                '20261128060000_AddIpsas24SettlementSources',
+                '20261128120000_PersistArApTaxPostingAccounts',
+                '20261128230000_AddIpsas24InvoiceLineCostCentres',
+                '20261202190000_AddPurchaseOrderCurrency'
+            )
+        ) THEN
+            RAISE EXCEPTION 'One or more effect-present migrations are already recorded; reconcile the baseline again before continuing.';
+        END IF;
     END IF;
 
     -- These two migrations deliberately refuse to infer historical currency.
@@ -268,24 +301,32 @@ BEGIN
 END
 $reconcile$;
 
-INSERT INTO public."__EFMigrationsHistory" ("MigrationId", "ProductVersion")
-VALUES
-    ('20261127170000_AddDepartmentActiveState', '8.0.10'),
-    ('20261127220000_AddPayrollRunCurrency', '8.0.10'),
-    ('20261127230000_AddTaxCodeEffectiveEndDate', '8.0.10'),
-    ('20261127250000_AddVendorEligibilityControls', '8.0.10'),
-    ('20261127260000_RequirePayrollRunCurrency', '8.0.10'),
-    ('20261128060000_AddIpsas24SettlementSources', '8.0.10'),
-    ('20261128120000_PersistArApTaxPostingAccounts', '8.0.10'),
-    ('20261128230000_AddIpsas24InvoiceLineCostCentres', '8.0.10'),
-    ('20261202190000_AddPurchaseOrderCurrency', '8.0.10');
+DO $record_legacy_effects$
+DECLARE history_count integer;
+BEGIN
+    SELECT count(*) INTO history_count FROM public."__EFMigrationsHistory";
+    IF history_count = 10 THEN
+        INSERT INTO public."__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+        VALUES
+            ('20261127170000_AddDepartmentActiveState', '8.0.10'),
+            ('20261127220000_AddPayrollRunCurrency', '8.0.10'),
+            ('20261127230000_AddTaxCodeEffectiveEndDate', '8.0.10'),
+            ('20261127250000_AddVendorEligibilityControls', '8.0.10'),
+            ('20261127260000_RequirePayrollRunCurrency', '8.0.10'),
+            ('20261128060000_AddIpsas24SettlementSources', '8.0.10'),
+            ('20261128120000_PersistArApTaxPostingAccounts', '8.0.10'),
+            ('20261128230000_AddIpsas24InvoiceLineCostCentres', '8.0.10'),
+            ('20261202190000_AddPurchaseOrderCurrency', '8.0.10');
+    END IF;
+END
+$record_legacy_effects$;
 
 DO $verify$
 DECLARE actual_count integer;
 BEGIN
     SELECT count(*) INTO actual_count FROM public."__EFMigrationsHistory";
-    IF actual_count <> 19 THEN
-        RAISE EXCEPTION 'Migration reconciliation expected 19 history rows after reconciliation; found %.', actual_count;
+    IF actual_count NOT IN (19, (SELECT count(*) FROM pg_temp.expected_migration_ids)) THEN
+        RAISE EXCEPTION 'Migration reconciliation produced an unexpected history count: %.', actual_count;
     END IF;
 END
 $verify$;
@@ -293,4 +334,4 @@ $verify$;
 COMMIT;
 SQL
 
-echo "[migration-reconcile] PASS: nine schema effects were verified and recorded only on the isolated production restore."
+echo "[migration-reconcile] PASS: schema effects were verified; the legacy baseline was reconciled only when required, and a complete migration history was left unchanged."
