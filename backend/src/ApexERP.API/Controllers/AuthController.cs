@@ -19,6 +19,7 @@ namespace ApexERP.API.Controllers
     public record DisableMfaRequest(string Password, string Code);
     public record SwitchCompanyRequest(Guid CompanyId);
     public record AcceptCompanyInvitationRequest(string Token, string Email, string Password, string FirstName, string LastName);
+    public record AcceptTenantAdministratorInvitationRequest(string Token, string Email, string Password, string FirstName, string LastName);
 
     [ApiController]
     [Route("api/v1/auth")]
@@ -100,6 +101,124 @@ namespace ApexERP.API.Controllers
             return Ok(new { loggedOut = true });
         }
 
+
+        [HttpPost("accept-tenant-administrator-invitation")]
+        [AllowAnonymous]
+        [EnableRateLimiting("auth")]
+        public async Task<IActionResult> AcceptTenantAdministratorInvitation(
+            [FromBody] AcceptTenantAdministratorInvitationRequest request, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(request.Token) || string.IsNullOrWhiteSpace(request.Email) ||
+                string.IsNullOrWhiteSpace(request.FirstName) || string.IsNullOrWhiteSpace(request.LastName))
+                return BadRequest(new { error = "Invitation token, email, first name and last name are required." });
+
+            var email = request.Email.Trim().ToLowerInvariant();
+            var passwordProblem = PasswordPolicy.Validate(request.Password, email);
+            if (passwordProblem != null) return BadRequest(new { error = passwordProblem });
+
+            using var scope = _db.SystemAccessScope("onboarding: accept initial tenant administrator invitation");
+            await using var transaction = _db.Database.IsRelational()
+                ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+            var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Token)));
+            var invitation = await _db.TenantAdministratorInvitations.SingleOrDefaultAsync(
+                x => x.TokenHash == tokenHash, ct);
+            var now = DateTime.UtcNow;
+            if (invitation is null || invitation.AcceptedAt.HasValue || invitation.ExpiresAt <= now ||
+                !string.Equals(invitation.Email, email, StringComparison.OrdinalIgnoreCase))
+                return BadRequest(new { error = "Invitation is invalid, expired or already used." });
+
+            await _db.AcquireTenantCapacityLockAsync(invitation.TenantId, "seat-limit", ct);
+            if (await _db.Users.IgnoreQueryFilters().AnyAsync(x => x.Email == email, ct))
+                return Conflict(new { error = "An account with this email already exists. Contact the platform administrator." });
+
+            var tenant = await _db.CustomerOrganisations.IgnoreQueryFilters()
+                .SingleOrDefaultAsync(x => x.Id == invitation.TenantId && x.IsActive, ct);
+            var company = await _db.Companies.IgnoreQueryFilters()
+                .SingleOrDefaultAsync(x => x.Id == invitation.CompanyId &&
+                    x.TenantId == invitation.TenantId && x.IsActive, ct);
+            var adminRole = await _db.Roles.IgnoreQueryFilters()
+                .SingleOrDefaultAsync(x => x.CompanyId == invitation.CompanyId &&
+                    x.Name == "Administrator" && x.IsSystemRole, ct);
+            if (tenant is null || company is null || adminRole is null)
+                return Conflict(new { error = "The invited organisation is no longer available for administrator activation." });
+
+            var subscription = await _db.TenantSubscriptions
+                .Where(x => x.TenantId == invitation.TenantId)
+                .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
+            if (subscription is null || subscription.Status is not ("Trial" or "Active") ||
+                (subscription.TrialEndsAt.HasValue && subscription.TrialEndsAt.Value <= now) ||
+                (subscription.CurrentPeriodEndsAt.HasValue && subscription.CurrentPeriodEndsAt.Value <= now))
+                return StatusCode(402, new { error = "The organisation subscription is inactive or expired." });
+
+            var plan = await _db.SubscriptionPlans.SingleOrDefaultAsync(x => x.Id == subscription.PlanId, ct);
+            if (plan is null || !plan.IsActive)
+                return Conflict(new { error = "The organisation's subscription plan is unavailable." });
+
+            var seatLimit = subscription.SeatOverride > 0 ? subscription.SeatOverride : plan.MaxSeats;
+            var activeSeats = await _db.CompanyMemberships.IgnoreQueryFilters()
+                .Where(x => x.IsActive)
+                .Join(_db.Companies.IgnoreQueryFilters().Where(x => x.TenantId == invitation.TenantId && x.IsActive),
+                    membership => membership.CompanyId, entity => entity.Id,
+                    (membership, entity) => membership.UserId)
+                .Distinct().CountAsync(ct);
+            var pendingCompanyInvitations = await _db.CompanyUserInvitations.CountAsync(
+                x => x.TenantId == invitation.TenantId && x.AcceptedAt == null && x.ExpiresAt > now, ct);
+            var pendingAdministratorInvitations = await _db.TenantAdministratorInvitations.CountAsync(
+                x => x.TenantId == invitation.TenantId && x.AcceptedAt == null && x.ExpiresAt > now, ct);
+            if (activeSeats + pendingCompanyInvitations + pendingAdministratorInvitations > seatLimit)
+                return Conflict(new { error = "The subscription seat limit has been exceeded by current reservations.", seatLimit });
+
+            var claimed = await _db.TenantAdministratorInvitations
+                .Where(x => x.Id == invitation.Id && x.AcceptedAt == null && x.ExpiresAt > now)
+                .ExecuteUpdateAsync(update => update.SetProperty(x => x.AcceptedAt, now), ct);
+            if (claimed != 1)
+                return BadRequest(new { error = "Invitation is invalid, expired or already used." });
+
+            var user = new User
+            {
+                CompanyId = company.Id,
+                Email = email,
+                PasswordHash = AuthService.HashPassword(request.Password),
+                FirstName = request.FirstName.Trim(),
+                LastName = request.LastName.Trim(),
+                RoleId = adminRole.Id,
+                IsActive = true
+            };
+            _db.Users.Add(user);
+            await _db.SaveChangesAsync(ct);
+
+            _db.CompanyMemberships.Add(new CompanyMembership
+            {
+                CompanyId = company.Id,
+                UserId = user.Id,
+                MembershipRole = "Administrator",
+                RoleId = adminRole.Id,
+                IsDefault = true,
+                IsActive = true,
+                ValidFrom = now
+            });
+            invitation.AcceptedUserId = user.Id;
+
+            var onboarding = await _db.TenantOnboardings.SingleOrDefaultAsync(
+                x => x.TenantId == invitation.TenantId, ct);
+            if (onboarding is not null && onboarding.Status == "Provisioned")
+                onboarding.Status = "AdministratorCreated";
+
+            _db.PlatformAuditEvents.Add(new PlatformAuditEvent
+            {
+                TenantId = invitation.TenantId,
+                Action = "tenant.initial-administrator.accepted",
+                TargetType = "TenantAdministratorInvitation",
+                TargetId = invitation.Id.ToString(),
+                Outcome = "Succeeded",
+                DetailsJson = System.Text.Json.JsonSerializer.Serialize(new { companyId = company.Id, userId = user.Id })
+            });
+            await _db.SaveChangesAsync(ct);
+            if (transaction is not null) await transaction.CommitAsync(ct);
+
+            return Ok(Deliver(await _auth.IssueTokensAsync(user, Ip, null, ct)));
+        }
 
         [HttpPost("accept-company-invitation")]
         [AllowAnonymous]
