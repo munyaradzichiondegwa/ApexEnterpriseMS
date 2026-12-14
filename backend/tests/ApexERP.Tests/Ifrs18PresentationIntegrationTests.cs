@@ -70,6 +70,7 @@ public sealed class Ifrs18PresentationIntegrationTests
             businessActivityProfileId: investmentProfile.Id);
         Assert.Equal(2, drafts.Count);
         Assert.All(drafts, x => Assert.Equal("Draft", x.Status));
+        Assert.All(drafts, x => Assert.Equal(investmentProfile.Id, x.BusinessActivityProfileId));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.ApproveDraftAsync(companyId, drafts[0].Id, preparer));
@@ -112,6 +113,7 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Equal(70m, posted.ProfitOrLossBeforeIncomeTaxes);
         Assert.Equal(70m, posted.ProfitOrLoss);
         Assert.True(posted.BusinessActivityProfile?.InvestsInAssetsAsMainBusinessActivity);
+        Assert.All(posted.AccountLines, x => Assert.Equal(investmentProfile.Id, x.BusinessActivityProfileId));
 
         await gl.PostAsync(companyId, new DateTime(2028, 3, 31), JournalSource.Manual,
             "IFRS 18 pre-assessment-change activity", "IFRS18-PRESENTATION-BEFORE-CHANGE",
@@ -151,6 +153,7 @@ public sealed class Ifrs18PresentationIntegrationTests
                 [operatingExpenseId] = Ifrs18PresentationCategories.Operating
             }, changeDate, currentTo, "The entity's revised approved business-activity assessment supports this category presentation.",
             businessActivityProfileId: revisedProfile.Id);
+        Assert.All(revisedMappings, x => Assert.Equal(revisedProfile.Id, x.BusinessActivityProfileId));
         foreach (var draft in revisedMappings)
             await service.ApproveDraftAsync(companyId, draft.Id, approver);
 
@@ -165,11 +168,15 @@ public sealed class Ifrs18PresentationIntegrationTests
         var bridge = await service.GetComparativeBridgeAsync(companyId, from, to, currentFrom, currentTo);
         Assert.True(bridge.Complete);
         Assert.NotNull(bridge.BusinessActivityAssessmentChange);
-        Assert.Equal(changeDate, bridge.BusinessActivityAssessmentChange!.EffectiveFrom);
+        Assert.Equal(changeDate, assessmentChangeDisclosure.EffectiveFrom);
         Assert.Equal(-30m, bridge.OriginallyReported.OperatingProfitOrLoss);
         // IFRS 18 B41 is prospective: do not restate the comparative statement.
         Assert.Equal(-30m, bridge.RestatedUnderCurrentPolicy.OperatingProfitOrLoss);
-        Assert.Equal(70m, bridge.CurrentAssessmentComparativeAnalysis!.OperatingProfitOrLoss);
+        var currentAssessmentAnalysis = Assert.IsType<Ifrs18ProfitOrLossPresentation>(bridge.CurrentAssessmentComparativeAnalysis);
+        var assessmentChangeDisclosure = Assert.IsType<Ifrs18BusinessActivityAssessmentChangeDisclosure>(bridge.BusinessActivityAssessmentChange);
+        Assert.Equal(70m, currentAssessmentAnalysis.OperatingProfitOrLoss);
+        Assert.All(currentAssessmentAnalysis.AccountLines,
+            x => Assert.Equal(revisedProfile.Id, x.BusinessActivityProfileId));
         Assert.Equal(100m, Assert.Single(bridge.CategoryAdjustments, x =>
             x.Category == Ifrs18PresentationCategories.Investing).OriginallyReported);
         Assert.Contains(bridge.CategoryAdjustments, x =>
@@ -178,12 +185,12 @@ public sealed class Ifrs18PresentationIntegrationTests
             x.Category == Ifrs18PresentationCategories.Operating && x.Movement == 100m);
         Assert.Equal(64, bridge.SourceFingerprint.Length);
         Assert.True(bridge.RestatedUnderCurrentPolicy.BusinessActivityProfile!.InvestsInAssetsAsMainBusinessActivity);
-        Assert.False(bridge.CurrentAssessmentComparativeAnalysis.BusinessActivityProfile!.InvestsInAssetsAsMainBusinessActivity);
-        Assert.Contains(bridge.BusinessActivityAssessmentChange.PriorPeriodAffectedItems,
+        Assert.False(currentAssessmentAnalysis.BusinessActivityProfile!.InvestsInAssetsAsMainBusinessActivity);
+        Assert.Contains(assessmentChangeDisclosure.PriorPeriodAffectedItems,
             x => x.AccountId == revenueId && x.OriginallyReportedCategory == Ifrs18PresentationCategories.Investing &&
                 x.RestatedCategory == Ifrs18PresentationCategories.Operating && x.OriginallyReported == 100m);
-        Assert.Equal(-6m, bridge.BusinessActivityAssessmentChange.CurrentPeriodBeforeChange!.OperatingProfitOrLoss);
-        Assert.Equal(21m, bridge.BusinessActivityAssessmentChange.CurrentPeriodAfterChange.OperatingProfitOrLoss);
+        Assert.Equal(-6m, assessmentChangeDisclosure.CurrentPeriodBeforeChange!.OperatingProfitOrLoss);
+        Assert.Equal(21m, assessmentChangeDisclosure.CurrentPeriodAfterChange.OperatingProfitOrLoss);
 
         await using var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId);
         var otherService = new Ifrs18PresentationService(otherContext, new AuditService(otherContext));
