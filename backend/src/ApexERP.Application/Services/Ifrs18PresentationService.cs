@@ -292,15 +292,14 @@ public sealed class Ifrs18PresentationService
                 (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= currentTo.Date))
             .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
 
-        var currentMappingFrom = currentProfile?.EffectiveFrom.Date ?? currentFrom.Date;
-        var currentMappingTo = currentProfile?.EffectiveTo?.Date ?? currentTo.Date;
-        var currentAssessmentAnalysis = await GetPresentationCoreAsync(companyId,
-            comparativeFrom, comparativeTo, currentMappingFrom, currentMappingTo, ct);
-
         var previousProfile = original.BusinessActivityProfile;
         var assessmentChanged = previousProfile is not null && currentProfile is not null &&
             (previousProfile.InvestsInAssetsAsMainBusinessActivity != currentProfile.InvestsInAssetsAsMainBusinessActivity ||
              previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity);
+        var currentMappingFrom = assessmentChanged ? currentProfile!.EffectiveFrom.Date : currentFrom.Date;
+        var currentMappingTo = assessmentChanged ? currentProfile!.EffectiveTo?.Date ?? currentTo.Date : currentTo.Date;
+        var currentAssessmentAnalysis = await GetPresentationCoreAsync(companyId,
+            comparativeFrom, comparativeTo, currentMappingFrom, currentMappingTo, ct);
 
         Ifrs18BusinessActivityAssessmentChangeDisclosure? changeDisclosure = null;
         if (assessmentChanged)
