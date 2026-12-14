@@ -1,20 +1,21 @@
-## Current mainline production deployment and recovery — 13 December 2026
+## Current mainline production deployment and recovery — 14 December 2026
 
-**Supersedes the earlier 13 December preflight entries below wherever they describe the current commit, backup/restore status, or deployment status.**
+**This section is authoritative for the current release. The 13 December entries below are retained as historical evidence and must not be used to describe the current migration count or deployed commit.**
 
-- Current main commit: `cb73ba8276dc12d4646d17e3529f011953286859`.
-- Main CI [#49158085711](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49158085711) passed frontend, backend/PostgreSQL integration and migration lifecycle/hardening checks.
-- Managed Neon production migration [#49158085726](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49158085726) succeeded, including encrypted pre-migration backup and Render post-deployment readiness HTTP 200.
-- Vercel production deployment for the same commit completed successfully. Existing Free hosting configuration retained; no paid upgrades.
-- Encrypted backup and isolated restore [#49158085700](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49158085700) passed end-to-end. Source/restore schema, 65 migration IDs, EF 8.0.10 and extension catalog parity all matched. The backup, recovery evidence and migration rehearsal evidence artifacts were uploaded.
-- Measured managed-Neon recovery evidence: backup-age RPO 59 seconds; restore duration 1 second; restore-start through RLS-enabled API readiness RTO 60 seconds. This is a daily encrypted logical-backup strategy, not continuous WAL/PITR.
-- The production-derived isolated migration/RLS rehearsal passed: 65/65 migration IDs exact, zero migration-history reconciliation writes, RLS and FORCE RLS on 163/163 tenant/company tables, 161 policies, 139 tenant-keyed tables, four complete company-to-tenant assignments, valid signed context, forged bypass rejected, non-owner runtime role verified and isolated API readiness HTTP 200. The restored clone was modified; the production database was not.
-- Live production recheck: 65 migration rows; PostGIS 3.6.4; four companies assigned to four tenants; zero missing assignments and zero cross-tenant parent links. Production RLS remains intentionally inactive (0 enabled tables, 0 FORCE-RLS tables, 0 policies). The isolated rehearsal does not authorise or imply production RLS activation.
-- Remaining boundaries: production RLS activation still requires its signing-key/runtime prerequisites and separate authorisation. PRAZ/e-GP, statutory identity, qualified signatures, issuer checks, DMS, notification, payment, authoritative FX and independent retention/erasure acceptance remain provider-specific deferred capabilities.
+- Current main commit: `aef4b67592f74a3ddb00832a421dd84a83fd0c5d`.
+- Main CI [#49379095830](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49379095830) passed all three jobs: backend/PostgreSQL integration, frontend typecheck/tests/build, and migration drift/clean-install/hardening.
+- Managed Neon production migration [#49379096155](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49379096155) completed successfully.
+- Vercel reports a successful deployment status for the current mainline commit. Render reports the API deployment for the same commit as live. Existing Free hosting plans retained; no paid upgrades.
+- Current production migration evidence records 66 migration-history rows; latest migration `20261213110000_VersionDeploymentProfileApplications`; EF Core 8.0.10; PostGIS 3.6.4.
+- Encrypted daily backup and isolated restore/migration/RLS rehearsal [#49365789534](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49365789534) completed successfully. Evidence artifacts: recovery `16796796979`, encrypted backup `16797061535`, migration rehearsal `16797531730`. This is a daily encrypted logical-backup strategy; Neon PITR is not established by this workflow.
+- PR #98 versioned deployment-profile application and tenant reapplication controls are merged. PR #99 corrected migration verification for the 66-ID inventory. PR #100 delivered prospective IFRS 18 business-activity assessment changes. PR #101 added HTTP-pipeline acceptance and request-transaction handling for subscription entitlements and tenant lifecycle operations.
+- Production RLS remains intentionally inactive. No production RLS activation is claimed. Before activation, provision and verify the signing-key table/key, runtime-role permissions and Render configuration together; isolated RLS rehearsal is not production activation.
+- Provider-dependent boundaries remain: PRAZ/e-GP, statutory identity, qualified signatures, performance-security issuer checks, third-party DMS, notification delivery, payments, authoritative FX, and independent retention/erasure acceptance.
+- Recovery evidence does not establish continuous WAL/PITR. RPO/RTO targets must not be marked accepted without the corresponding measured evidence and approved recovery criteria.
 
 ---
 
-## Production release evidence — 13 December 2026
+## Historical production release evidence — 13 December 2026 (superseded by the 14 December state above)
 
 - PR #72, **Harden operations worker callback input validation**, was merged to `main` as `1bb7d500e4f723e90c0d3b245362c33d4a8d3c84`. Exact-head PR verification run [#49105471598](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49105471598) passed backend build and unit/PostgreSQL integration tests, migration drift/clean-install/rollback/reapply/RLS boot/recovery acceptance checks, and frontend typecheck/tests/build/dependency audit.
 - Managed Neon production workflow [#49105947107](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49105947107) completed successfully. It created and uploaded the encrypted pre-migration logical backup and integrity sidecars (artifact ID `16671869871`, SHA-256 `39eec9ed9f1e6c2fcf63b13e4194510af9ab768e93d69b6377d62cb622deb719`). The guarded migration script verified all 65 migration IDs, PostGIS installation and four authoritative tenant assignments. No pending migration was reported by the gate.
