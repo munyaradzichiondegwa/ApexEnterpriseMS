@@ -406,9 +406,19 @@ public sealed class Ifrs18PresentationService
         var comparativeHasMultipleAssessments = original.BusinessActivityProfiles.Count > 1;
         var incompletePriorProfileCoverage = original.BusinessActivityProfiles.Count > 0 && original.BusinessActivityProfile is null;
         var previousProfile = original.BusinessActivityProfile;
-        var assessmentChanged = previousProfile is not null && currentProfile is not null &&
-            (previousProfile.InvestsInAssetsAsMainBusinessActivity != currentProfile.InvestsInAssetsAsMainBusinessActivity ||
-             previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity);
+        var profilesInCurrentPeriod = profiles.Where(x => x.Status == "Approved" &&
+                x.EffectiveFrom.Date <= currentTo.Date &&
+                (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= currentFrom.Date))
+            .OrderBy(x => x.EffectiveFrom).ToArray();
+        var currentPeriodAssessmentOutcomeChanged = profilesInCurrentPeriod
+            .Zip(profilesInCurrentPeriod.Skip(1), (before, after) =>
+                before.InvestsInAssetsAsMainBusinessActivity != after.InvestsInAssetsAsMainBusinessActivity ||
+                before.ProvidesFinancingToCustomersAsMainBusinessActivity != after.ProvidesFinancingToCustomersAsMainBusinessActivity)
+            .Any(x => x);
+        var assessmentChanged = currentPeriodAssessmentOutcomeChanged ||
+            (previousProfile is not null && currentProfile is not null &&
+             (previousProfile.InvestsInAssetsAsMainBusinessActivity != currentProfile.InvestsInAssetsAsMainBusinessActivity ||
+              previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity));
         var missingPriorAssessment = previousProfile is null && original.BusinessActivityProfiles.Count == 0 && currentProfile is not null;
         var preserveComparativeAsReported = assessmentChanged || comparativeHasMultipleAssessments ||
             incompletePriorProfileCoverage || missingPriorAssessment;
