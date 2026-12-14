@@ -924,7 +924,7 @@ Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichi
 
 ### Retired Neon Auth grant cleanup — 14 December 2026
 
-- **Production finding:** the unused Neon `authenticated` role retained CRUD grants on 648 public relations, explicit EXECUTE grants on 33 functions, and default ACL entries for tables, sequences and functions. Neon Auth and the Data API are disabled, but these grants remain until the existing runtime-role provisioner is executed.
+- **Production finding:** the unused Neon `authenticated` role retained 648 direct CRUD privilege entries across 162 public tables, explicit EXECUTE grants on 33 functions, and six default-ACL privilege entries (four table, one sequence and one function) for future objects. Neon Auth and the Data API are disabled, but these grants remain until the existing runtime-role provisioner is executed.
 - **Engineering correction:** `scripts/provision-runtime-role.sh` now revokes the legacy role's direct public-schema table, sequence and function grants and the corresponding defaults for the current schema owner. It asserts that table/sequence privileges, explicit function grants and future default ACLs are absent.
 - **Verification:** CI now recreates the legacy grant/default-ACL state, executes the same provisioner twice, checks the existing `apex_app` password is unchanged, and probes future table/sequence creation. Production grants remain unchanged pending the full RLS activation preconditions and a fresh production backup.
 - **Status:** engineering submitted for CI; production remediation outstanding.
