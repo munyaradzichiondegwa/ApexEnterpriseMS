@@ -620,12 +620,12 @@ export default function ReportsPage() {
               <p className="text-sm mb-2">{comparative.ifrs18OperatingExpenseComparativeBridge.status}</p>
               <p className="text-xs text-slate-500 mb-3">
                 Original basis: {comparative.ifrs18OperatingExpenseComparativeBridge.originallyReported.basis} ·
-                {comparative.ifrs18OperatingExpenseComparativeBridge.businessActivityAssessmentChanged ? "Disclosure-analysis basis: " : "Restated basis: "}
+                {comparative.ifrs18OperatingExpenseComparativeBridge.comparativeMustRemainAsReported ? "Disclosure-analysis basis: " : "Restated basis: "}
                 {(comparative.ifrs18OperatingExpenseComparativeBridge.currentAssessmentComparativeAnalysis ?? comparative.ifrs18OperatingExpenseComparativeBridge.restatedUnderCurrentPolicy).basis} ·
                 Source fingerprint: {comparative.ifrs18OperatingExpenseComparativeBridge.sourceFingerprint}
               </p>
               <table className="table-base">
-                <thead><tr><th>Presentation line</th><th className="text-right">Originally reported</th><th className="text-right">{comparative.ifrs18OperatingExpenseComparativeBridge.businessActivityAssessmentChanged ? "Disclosure analysis" : "Restated"}</th><th className="text-right">Movement</th></tr></thead>
+                <thead><tr><th>Presentation line</th><th className="text-right">Originally reported</th><th className="text-right">{comparative.ifrs18OperatingExpenseComparativeBridge.comparativeMustRemainAsReported ? "Disclosure analysis" : "Restated"}</th><th className="text-right">Movement</th></tr></thead>
                 <tbody>{comparative.ifrs18OperatingExpenseComparativeBridge.lineAdjustments.map((line: any) => (
                   <tr key={line.line}><td>{line.line}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
                 ))}</tbody>
