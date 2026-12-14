@@ -201,7 +201,7 @@ export default function ReportsPage() {
       const prior = comparative.comparative;
       const bridge = comparative.ifrs18OperatingExpenseComparativeBridge;
       if (bridge) {
-        const expenseSection = bridge.businessActivityAssessmentChanged
+        const expenseSection = bridge.comparativeMustRemainAsReported
           ? "IFRS 18 Expense Assessment Impact (Disclosure only)"
           : "IFRS 18 Comparative Reclassification";
         rows.push({ section: expenseSection, name: "Bridge status", details: bridge.status });
