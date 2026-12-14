@@ -86,6 +86,8 @@ namespace ApexERP.Tests
             _rlsRole = role;
             await Execute(_serverConnection, $"CREATE ROLE \"{role}\" NOLOGIN NOBYPASSRLS");
             await Execute(_serverConnection, $"GRANT CONNECT ON DATABASE \"{_name}\" TO \"{role}\"");
+            var login = new NpgsqlConnectionStringBuilder(_serverConnection).Username;
+            await Execute(_serverConnection, $"GRANT \"{role}\" TO \"{login}\" WITH ADMIN TRUE, INHERIT FALSE, SET TRUE");
             await Execute(ConnectionString, $"GRANT USAGE ON SCHEMA public TO \"{role}\"");
             await Execute(ConnectionString, $"GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{role}\"");
             await Execute(ConnectionString, $"REVOKE ALL ON TABLE public.\"ApexRlsContextSigningKeys\" FROM \"{role}\"");
