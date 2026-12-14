@@ -404,13 +404,14 @@ public sealed class Ifrs18PresentationService
             .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
 
         var comparativeHasMultipleAssessments = original.BusinessActivityProfiles.Count > 1;
-        var previousProfile = original.BusinessActivityProfile ??
-            (original.BusinessActivityProfiles.Count == 1 ? original.BusinessActivityProfiles[0] : null);
+        var incompletePriorProfileCoverage = original.BusinessActivityProfiles.Count > 0 && original.BusinessActivityProfile is null;
+        var previousProfile = original.BusinessActivityProfile;
         var assessmentChanged = previousProfile is not null && currentProfile is not null &&
             (previousProfile.InvestsInAssetsAsMainBusinessActivity != currentProfile.InvestsInAssetsAsMainBusinessActivity ||
              previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity);
         var missingPriorAssessment = previousProfile is null && original.BusinessActivityProfiles.Count == 0 && currentProfile is not null;
-        var preserveComparativeAsReported = assessmentChanged || comparativeHasMultipleAssessments || missingPriorAssessment;
+        var preserveComparativeAsReported = assessmentChanged || comparativeHasMultipleAssessments ||
+            incompletePriorProfileCoverage || missingPriorAssessment;
         var currentMappingFrom = assessmentChanged ? currentProfile!.EffectiveFrom.Date : currentFrom.Date;
         var currentMappingTo = assessmentChanged ? currentProfile!.EffectiveTo?.Date ?? currentTo.Date : currentTo.Date;
         var currentAssessmentAnalysis = await GetPresentationCoreAsync(companyId,
@@ -518,7 +519,8 @@ public sealed class Ifrs18PresentationService
         }, JsonOptions);
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
         var completeBridge = original.MappingComplete && currentAssessmentAnalysis.MappingComplete &&
-            !comparativeHasMultipleAssessments && !missingPriorAssessment && (changeDisclosure?.Complete ?? true);
+            !comparativeHasMultipleAssessments && !incompletePriorProfileCoverage &&
+            !missingPriorAssessment && (changeDisclosure?.Complete ?? true);
         var comparativePresentation = preserveComparativeAsReported ? original : currentAssessmentAnalysis;
         var status = assessmentChanged
             ? changeDisclosure!.Status
@@ -526,7 +528,9 @@ public sealed class Ifrs18PresentationService
                 ? "The current period has an approved main-business-activity assessment but the comparative period has no approved assessment. The comparative is preserved as originally reported; do not issue a single-policy reclassification until the prior-period assessment is evidenced."
                 : comparativeHasMultipleAssessments
                     ? "The comparative period contains multiple approved main-business-activity assessments. Its effective-dated, segmented presentation is preserved as originally reported; a single-policy comparative reclassification is not issued."
-                    : completeBridge
+                    : incompletePriorProfileCoverage
+                        ? "The comparative period has incomplete main-business-activity profile coverage. Its original presentation is preserved; a single-policy comparative reclassification is not issued."
+                        : completeBridge
                     ? "Comparative profit-or-loss amounts have been recalculated from the same posted GL population using the current period's approved category mappings."
                     : "Comparative reclassification is incomplete: approved category mappings must cover every income and expense account in both reporting-policy periods.";
         return new Ifrs18ProfitOrLossComparativeBridge(companyId, comparativeFrom.Date, comparativeTo.Date,
