@@ -304,7 +304,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
             currentFrom.Date, currentTo.Date, original, comparativePresentation, adjustments, fingerprint,
             DateTime.UtcNow, complete, status)
         {
-            BusinessActivityAssessmentChanged = assessmentChanged,
+            ComparativeMustRemainAsReported = assessmentChanged,
             CurrentAssessmentComparativeAnalysis = assessmentChanged ? currentAssessmentAnalysis : null
         };
     }
