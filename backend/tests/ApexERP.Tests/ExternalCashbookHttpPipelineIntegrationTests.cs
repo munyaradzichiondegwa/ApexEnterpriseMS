@@ -280,7 +280,9 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
                 CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson));
             renewalRequest.Headers.Add("Idempotency-Key", "http-renewal-20261214-001");
             using var renewalResponse = await client.SendAsync(renewalRequest);
-            Assert.Equal(HttpStatusCode.Accepted, renewalResponse.StatusCode);
+            var renewalBody = await renewalResponse.Content.ReadAsStringAsync();
+            Assert.True(renewalResponse.StatusCode == HttpStatusCode.Accepted,
+                $"Expected an accepted renewal request, got {(int)renewalResponse.StatusCode}: {renewalBody}");
         }
     }
 
