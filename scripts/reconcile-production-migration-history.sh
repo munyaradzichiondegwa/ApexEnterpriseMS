@@ -162,21 +162,6 @@ BEGIN
         ) THEN
             RAISE EXCEPTION 'The complete migration history differs from the exact reviewed source inventory.';
         END IF;
-    ELSIF history_count = 10 THEN
-        IF EXISTS (
-            SELECT "MigrationId" FROM pg_temp.expected_migration_ids
-            EXCEPT
-            SELECT "MigrationId" FROM public."__EFMigrationsHistory"
-        ) OR EXISTS (
-            SELECT "MigrationId" FROM public."__EFMigrationsHistory"
-            EXCEPT
-            SELECT "MigrationId" FROM pg_temp.expected_migration_ids
-        ) OR EXISTS (
-            SELECT 1 FROM public."__EFMigrationsHistory"
-            WHERE "ProductVersion" <> '8.0.10'
-        ) THEN
-            RAISE EXCEPTION 'The complete production migration history differs from the exact reviewed source inventory.';
-        END IF;
     ELSE
         IF EXISTS (
             SELECT 1
