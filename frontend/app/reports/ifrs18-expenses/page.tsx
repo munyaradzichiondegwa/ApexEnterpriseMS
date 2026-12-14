@@ -130,7 +130,11 @@ export default function Ifrs18OperatingExpensesPage() {
       setPrimary(primaryRows);
       setPrimaryCategories(Object.fromEntries(primaryRows.map(x => [x.accountId, x.category ?? ""])));
       setActivityProfiles(profileRows);
-      setPrimaryProfileId(current => profileRows.some(x => x.id === current) ? current : "");
+      setPrimaryProfileId(current => profileRows.some(x =>
+        x.id === current && x.status === "Approved" &&
+        x.effectiveFrom.slice(0, 10) <= effectiveFrom &&
+        (!x.effectiveTo || (effectiveTo !== "" && x.effectiveTo.slice(0, 10) >= effectiveTo))
+      ) ? current : "");
       setMappings(expenseRows);
       setPolicies(policyRows);
       const activePolicy = policyRows.find(x => x.status === "Approved" && x.effectiveFrom.slice(0, 10) <= effectiveFrom && (!x.effectiveTo || x.effectiveTo.slice(0, 10) >= (effectiveTo || effectiveFrom)));
@@ -166,8 +170,8 @@ export default function Ifrs18OperatingExpensesPage() {
     try {
       if (!investsInAssets || !providesFinancing)
         throw new Error("Make an explicit yes/no assessment for both main-business-activity questions.");
-      const investmentEvidenceReferences = investmentActivityEvidence.split(/[\\n,;]/).map(x => x.trim()).filter(Boolean);
-      const financingActivityEvidenceReferences = financingActivityEvidence.split(/[\\n,;]/).map(x => x.trim()).filter(Boolean);
+      const investmentEvidenceReferences = investmentActivityEvidence.split(/[\n,;]/).map(x => x.trim()).filter(Boolean);
+      const financingActivityEvidenceReferences = financingActivityEvidence.split(/[\n,;]/).map(x => x.trim()).filter(Boolean);
       if (investsInAssets === "yes" && investmentEvidenceReferences.length === 0)
         throw new Error("Provide board, strategy or other evidence references for the investment activity assessment.");
       if (providesFinancing === "yes" && financingActivityEvidenceReferences.length === 0)
