@@ -45,16 +45,17 @@ expected_target="neondb|neondb_owner|crimson-lab-38309546|br-broad-butterfly-adc
 [ "$actual_target" = "$expected_target" ] || fail "connection is not the approved ApexERP production Neon branch"
 
 history_count="$(scalar 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+expected_migration_count="$(jq -r '.migrationIdCount' "$INVENTORY")"
 if [ "$history_count" = "10" ]; then
   echo "[managed-neon-release] Reconciling the nine schema effects already present in the approved production snapshot."
   export PRODUCTION_MIGRATION_DRY_RUN=true
   bash "$ROOT/scripts/reconcile-managed-neon-production-migration-history.sh"
   export PRODUCTION_MIGRATION_DRY_RUN=false
   bash "$ROOT/scripts/reconcile-managed-neon-production-migration-history.sh"
-elif [[ "$history_count" =~ ^(19|[2-5][0-9]|6[0-5])$ ]]; then
+elif [[ "$history_count" =~ ^[0-9]+$ ]] && (( history_count >= 19 && history_count <= expected_migration_count )); then
   echo "[managed-neon-release] Existing history is beyond the guarded baseline; checking all recorded IDs before resuming EF migrations."
 else
-  fail "unexpected migration-history row count $history_count; expected 10 for baseline or 19-65 for an interrupted/reconciled release"
+  fail "unexpected migration-history row count $history_count; expected 10 for baseline or 19-$expected_migration_count for an interrupted/reconciled release"
 fi
 
 expected_ids="$ROOT/.apexerp-expected-migrations.txt"
@@ -79,7 +80,7 @@ dotnet ef database update \
 
 scalar 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId"' > "$actual_ids"
 if ! diff -u <(sort "$expected_ids") <(sort "$actual_ids"); then
-  fail "production migration history does not exactly match the repository's 65-ID migration inventory after EF migration"
+  fail "production migration history does not exactly match the repository's migration inventory after EF migration"
 fi
 
 if [ "$APPLY_RLS" = "true" ]; then
@@ -134,10 +135,10 @@ SELECT json_build_object(
 SQL
 )"
 verify_json="$(psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "$verify_query")"
-jq -e '
+jq -e --argjson expected_count "$expected_migration_count" '
   .database == "neondb" and .role == "neondb_owner" and
   .projectId == "crimson-lab-38309546" and .branchId == "br-broad-butterfly-adcwvczy" and
-  .migrationCount == 65 and .companyCount == 4 and .distinctTenantCount == 4 and
+  .migrationCount == $expected_count and .companyCount == 4 and .distinctTenantCount == 4 and
   .missingTenantCount == 0 and .crossTenantParentCount == 0 and
   .postgisInstalled == true and .publicTableCount > 0 and
   .rlsEnabledCount == .publicTableCount and .rlsForcedCount == .publicTableCount and
@@ -153,7 +154,7 @@ jq -e '
   .apexAppRole.spatialWrite == false
 ' <<<"$verify_json" >/dev/null || fail "post-migration production verification failed; do not deploy the application"
 
-echo "[managed-neon-release] PASS: all 65 migrations are present; PostGIS is installed; four authoritative tenant assignments are intact."
+echo "[managed-neon-release] PASS: all $expected_migration_count migrations are present; PostGIS is installed; four authoritative tenant assignments are intact."
 else
 verify_query="$(cat <<'SQL'
 SELECT json_build_object(
@@ -171,11 +172,11 @@ SELECT json_build_object(
 SQL
 )"
 verify_json="$(psql "$NEON_DIRECT_DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --command "$verify_query")"
-jq -e '
+jq -e --argjson expected_count "$expected_migration_count" '
   .database == "neondb" and .role == "neondb_owner" and
   .projectId == "crimson-lab-38309546" and .branchId == "br-broad-butterfly-adcwvczy" and
-  .migrationCount == 65 and .companyCount == 4 and .distinctTenantCount == 4 and
+  .migrationCount == $expected_count and .companyCount == 4 and .distinctTenantCount == 4 and
   .missingTenantCount == 0 and .crossTenantParentCount == 0 and .postgisInstalled == true
 ' <<<"$verify_json" >/dev/null || fail "schema-only production migration verification failed"
-echo "[managed-neon-release] PASS: all 65 migrations are present; PostGIS is installed; four authoritative tenant assignments are intact. RLS activation remains a separate operation."
+echo "[managed-neon-release] PASS: all $expected_migration_count migrations are present; PostGIS is installed; four authoritative tenant assignments are intact. RLS activation remains a separate operation."
 fi

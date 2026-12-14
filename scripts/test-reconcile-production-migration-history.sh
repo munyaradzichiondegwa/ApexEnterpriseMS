@@ -188,9 +188,24 @@ history_after_success="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHO
   exit 1
 }
 
-# A restored production database may already contain the complete 65-row EF
-# migration history. Verify that path is accepted without inserting or rewriting
-# any history rows, while still checking the reviewed schema effects above.
+# A restored production backup can be one migration behind. Validate the
+# exact inventory prefix without modifying its history before testing the
+# complete history below.
+while IFS= read -r migration_id; do
+  psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" \
+    --file /dev/stdin <<SQL
+INSERT INTO public."__EFMigrationsHistory" ("MigrationId","ProductVersion")
+VALUES ('$migration_id','8.0.10') ON CONFLICT ("MigrationId") DO NOTHING;
+SQL
+done < <(jq -r '.migrations[:-1][].migrationId' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")
+expected_partial_count="$(($(jq -r '.migrationIdCount' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json") - 1))"
+history_before_partial_validation="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+[[ "$history_before_partial_validation" == "$expected_partial_count" ]] || { echo "FAIL: partial migration fixture count is incorrect" >&2; exit 1; }
+bash "$ROOT/scripts/reconcile-production-migration-history.sh"
+history_after_partial_validation="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
+[[ "$history_after_partial_validation" == "$history_before_partial_validation" ]] || { echo "FAIL: partial migration-history validation changed existing rows" >&2; exit 1; }
+
+# Complete history is then tested without rewriting any existing row.
 while IFS= read -r migration_id; do
   [[ "$migration_id" =~ ^[0-9]{14}_[A-Za-z0-9_]+$ ]] || {
     echo "FAIL: invalid migration ID in reviewed inventory" >&2; exit 1;
@@ -210,4 +225,4 @@ history_after_complete_validation="$(psql --no-psqlrc --tuples-only --no-align -
   echo "FAIL: complete migration-history validation changed the existing rows" >&2; exit 1;
 }
 
-echo "PASS: legacy reconciliation, complete 65-row history validation, missing schema effects, populated payroll history and cross-company references are all fail-closed and isolated."
+echo "PASS: legacy reconciliation, partial-prefix and complete inventory history validation, missing schema effects, populated payroll history and cross-company references are all fail-closed and isolated."
