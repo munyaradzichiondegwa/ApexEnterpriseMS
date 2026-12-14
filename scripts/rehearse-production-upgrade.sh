@@ -63,7 +63,7 @@ elif [[ "$history_count" =~ ^[0-9]+$ ]] && (( history_count >= 19 && history_cou
   actual_ids="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId" COLLATE "C"')"
   expected_prefix="$(printf '%s\n' "$expected_ids" | head -n "$history_count")"
   [[ "$actual_ids" == "$expected_prefix" ]] || fail "restored migration history is not an exact prefix of the reviewed source inventory"
-  wrong_product_versions="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command "SELECT count(*) FROM public.\\"__EFMigrationsHistory\\" WHERE \\"ProductVersion\\" <> '8.0.10'")"
+  wrong_product_versions="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory" WHERE "ProductVersion" <> $$8.0.10$$')"
   [[ "$wrong_product_versions" == "0" ]] || fail "migration history contains unexpected EF product versions"
   if [[ "$history_count" == "$expected_migration_count" ]]; then
     migration_history_mode="already-current-$history_count-row"
