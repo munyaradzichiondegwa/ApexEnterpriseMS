@@ -177,12 +177,12 @@ public sealed class Ifrs18PresentationIntegrationTests
         var bridge = await service.GetComparativeBridgeAsync(companyId, from, to, currentFrom, currentTo);
         Assert.True(bridge.Complete);
         Assert.NotNull(bridge.BusinessActivityAssessmentChange);
-        Assert.Equal(changeDate, assessmentChangeDisclosure.EffectiveFrom);
         Assert.Equal(-30m, bridge.OriginallyReported.OperatingProfitOrLoss);
         // IFRS 18 B41 is prospective: do not restate the comparative statement.
         Assert.Equal(-30m, bridge.RestatedUnderCurrentPolicy.OperatingProfitOrLoss);
         var currentAssessmentAnalysis = Assert.IsType<Ifrs18ProfitOrLossPresentation>(bridge.CurrentAssessmentComparativeAnalysis);
         var assessmentChangeDisclosure = Assert.IsType<Ifrs18BusinessActivityAssessmentChangeDisclosure>(bridge.BusinessActivityAssessmentChange);
+        Assert.Equal(changeDate, assessmentChangeDisclosure.EffectiveFrom);
         Assert.Equal(70m, currentAssessmentAnalysis.OperatingProfitOrLoss);
         Assert.All(currentAssessmentAnalysis.AccountLines,
             x => Assert.Equal(revisedProfile.Id, x.BusinessActivityProfileId));
