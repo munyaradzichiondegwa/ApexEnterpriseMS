@@ -472,31 +472,40 @@ public sealed class Ifrs18PresentationService
                 .ToDictionary(g => g.Key, g => g.ToArray());
             var analysisLines = currentAssessmentAnalysis.AccountLines.GroupBy(x => x.AccountId)
                 .ToDictionary(g => g.Key, g => g.ToArray());
-            var affectedItems = originalLines.Keys.Union(analysisLines.Keys)
-                .Select(accountId =>
+            var changedAccountIds = originalLines.Keys.Union(analysisLines.Keys)
+                .Where(accountId =>
                 {
-                    var before = originalLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>();
-                    var after = analysisLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>();
+                    var beforeCategories = (originalLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>())
+                        .Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
+                    var afterCategories = (analysisLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>())
+                        .Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
+                    return !beforeCategories.SequenceEqual(afterCategories, StringComparer.Ordinal);
+                }).ToArray();
+            var attributedAccountIds = changedAccountIds.Where(accountId =>
+                originalLines.GetValueOrDefault(accountId)?.Any(x => x.BusinessActivityProfileId == priorAssessment.Id) == true &&
+                analysisLines.GetValueOrDefault(accountId)?.Any(x => x.BusinessActivityProfileId == currentAssessment.Id) == true)
+                .ToArray();
+            var attributionComplete = changedAccountIds.Length == attributedAccountIds.Length;
+            var affectedItems = attributedAccountIds.Select(accountId =>
+                {
+                    var before = originalLines[accountId].Where(x => x.BusinessActivityProfileId == priorAssessment.Id).ToArray();
+                    var after = analysisLines[accountId].Where(x => x.BusinessActivityProfileId == currentAssessment.Id).ToArray();
                     var beforeCategories = before.Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
                     var afterCategories = after.Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
-                    if (beforeCategories.SequenceEqual(afterCategories, StringComparer.Ordinal)) return null;
                     var beforeAmount = before.Sum(x => x.Amount);
                     var afterAmount = after.Sum(x => x.Amount);
-                    var first = before.FirstOrDefault() ?? after.First();
+                    var first = before.First();
                     return new Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
                         accountId, first.AccountCode, first.AccountName,
-                        beforeCategories.Length == 0 ? null : string.Join(" / ", beforeCategories),
-                        afterCategories.Length == 0 ? null : string.Join(" / ", afterCategories),
+                        string.Join(" / ", beforeCategories), string.Join(" / ", afterCategories),
                         beforeAmount, afterAmount, afterAmount - beforeAmount);
                 })
-                .Where(x => x is not null)
-                .Cast<Ifrs18ProfitOrLossComparativeAccountLineAdjustment>()
                 .OrderBy(x => x.AccountCode, StringComparer.Ordinal)
                 .ToArray();
 
             var complete = previousAssessmentEndsImmediatelyBeforeChange &&
                 (effectiveFrom <= currentFrom.Date || previousAssessmentCoversCurrentPeriodStart) &&
-                original.MappingComplete && currentAssessmentAnalysis.MappingComplete &&
+                attributionComplete && original.MappingComplete && currentAssessmentAnalysis.MappingComplete &&
                 afterChange.MappingComplete &&
                 (effectiveFrom <= currentFrom.Date || beforeChange?.MappingComplete == true);
             changeDisclosure = new Ifrs18BusinessActivityAssessmentChangeDisclosure(
@@ -504,7 +513,7 @@ public sealed class Ifrs18PresentationService
                 beforeChange, afterChange, complete,
                 complete
                     ? "The main-business-activity assessment changed. The change is applied prospectively from its effective date; the comparative statement remains as originally reported. This disclosure shows current-period amounts before and after the change and prior-period items whose classifications differ under the new assessment."
-                    : "The main-business-activity assessment changed, but the paragraph B41 disclosure is incomplete. The previous assessment must run through the day before the change, and approved mappings must cover the comparative period and each current-period segment.");
+                    : "The main-business-activity assessment changed, but the paragraph B41 disclosure is incomplete. The previous assessment must run through the day before the change, approved mappings must cover the comparative period and each current-period segment, and every affected account reclassification must be explicitly linked to the previous and current approved activity profiles.");
         }
 
         var originalCategories = original.Categories.ToDictionary(x => x.Category, x => x.Amount, StringComparer.Ordinal);
