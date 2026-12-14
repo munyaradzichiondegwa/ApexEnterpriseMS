@@ -920,3 +920,11 @@ The PostgreSQL 17 restore target resolved the earlier PostgreSQL 16 transaction_
 The corrective workflow change uses the Debian-based PostgreSQL 17/PostGIS 3.5 image and installs the upstream-compatible pg_session_jwt 0.5.0 PostgreSQL 17 package from the signed Pigsty APT repository before restoring. The extension is portable to PostgreSQL deployments; the restore must still prove that the actual dump restores its extension objects and tenant policies. The extension install step and a new live run remain unverified until CI and the main-only Neon workflow complete.
 
 Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48111585978). Encrypted backup, checksum/HMAC sidecars and artifact upload passed. Restore failed at CREATE EXTENSION pg_session_jwt; no recovery-evidence artifact was emitted. Production recovery acceptance remains open.
+
+
+### Retired Neon Auth grant cleanup — 14 December 2026
+
+- **Production finding:** the unused Neon `authenticated` role retained 648 direct CRUD privilege entries across 162 public tables, explicit EXECUTE grants on 33 functions, and six default-ACL privilege entries (four table, one sequence and one function) for future objects. Neon Auth and the Data API are disabled, but these grants remain until the existing runtime-role provisioner is executed.
+- **Engineering correction:** `scripts/provision-runtime-role.sh` now revokes the legacy role's direct public-schema table, sequence and function grants and the corresponding defaults for the current schema owner. It asserts that table/sequence privileges, explicit function grants and future default ACLs are absent.
+- **Verification:** CI now recreates the legacy grant/default-ACL state, executes the same provisioner twice, checks the existing `apex_app` password is unchanged, and probes future table/sequence creation. Production grants remain unchanged pending the full RLS activation preconditions and a fresh production backup.
+- **Status:** engineering submitted for CI; production remediation outstanding.
