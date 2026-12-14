@@ -190,13 +190,13 @@ jobs:
           APEX_RLS_CONTEXT_HMAC_KEY: ci-only-apexerp-rls-context-key-2026-12-11
         run: |
           # Reproduce the production Neon Auth legacy grants and future defaults.
-          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 \\
-            -c 'CREATE ROLE authenticated NOLOGIN' \\
-            -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated' \\
-            -c 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated' \\
-            -c 'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated' \\
-            -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO authenticated' \\
-            -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO authenticated' \\
+          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 \
+            -c 'CREATE ROLE authenticated NOLOGIN' \
+            -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated' \
+            -c 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated' \
+            -c 'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated' \
+            -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO authenticated' \
+            -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO authenticated' \
             -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO authenticated'
           bash scripts/provision-runtime-role.sh
           before="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT rolpassword FROM pg_authid WHERE rolname = 'apex_app'")"
