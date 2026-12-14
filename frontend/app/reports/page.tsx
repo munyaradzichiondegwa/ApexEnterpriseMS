@@ -233,8 +233,18 @@ export default function ReportsPage() {
         if (activityChange) {
           rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Effective date", details: activityChange.effectiveFrom });
           rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Disclosure status", details: activityChange.status });
-          rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Current period before change", amount: activityChange.currentPeriodBeforeChange?.profitOrLoss ?? 0 });
+          rows.push({
+            section: "IFRS 18 B41 Assessment Change", name: "Current period before change",
+            amount: activityChange.currentPeriodBeforeChange?.profitOrLoss ?? 0,
+            details: activityChange.currentPeriodBeforeChange ? "Segment totals before the effective date" : "No pre-change segment in the current reporting period"
+          });
           rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Current period after change", amount: activityChange.currentPeriodAfterChange.profitOrLoss });
+          (activityChange.currentPeriodBeforeChange?.categories ?? []).forEach((line: any) => rows.push({
+            section: "IFRS 18 B41 Current-period pre-change categories", name: line.category, amount: line.amount
+          }));
+          activityChange.currentPeriodAfterChange.categories.forEach((line: any) => rows.push({
+            section: "IFRS 18 B41 Current-period post-change categories", name: line.category, amount: line.amount
+          }));
           activityChange.priorPeriodAffectedItems.forEach((line: any) => rows.push({
             section: "IFRS 18 B41 Prior-period affected items",
             name: line.accountCode + " — " + line.accountName,
