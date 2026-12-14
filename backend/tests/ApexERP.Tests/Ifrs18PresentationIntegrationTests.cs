@@ -62,6 +62,15 @@ public sealed class Ifrs18PresentationIntegrationTests
             financingActivityEvidenceReferences: Array.Empty<string>(), from, new DateTime(2028, 6, 30));
         await service.ApproveBusinessActivityDraftAsync(companyId, investmentProfile.Id, approver);
 
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateDraftsAsync(companyId, preparer,
+            new Dictionary<Guid, string> { [revenueId] = Ifrs18PresentationCategories.Investing },
+            from, new DateTime(2028, 6, 30), "Link only to an approved profile.",
+            businessActivityProfileId: Guid.NewGuid()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateDraftsAsync(companyId, preparer,
+            new Dictionary<Guid, string> { [revenueId] = Ifrs18PresentationCategories.Investing },
+            from, null, "The linked profile must cover the full mapping period.",
+            businessActivityProfileId: investmentProfile.Id));
+
         var drafts = await service.CreateDraftsAsync(companyId, preparer, new Dictionary<Guid, string>
         {
             [revenueId] = Ifrs18PresentationCategories.Investing,
