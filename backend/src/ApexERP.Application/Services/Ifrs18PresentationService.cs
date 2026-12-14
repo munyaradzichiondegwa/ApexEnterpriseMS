@@ -415,13 +415,14 @@ public sealed class Ifrs18PresentationService
                 before.InvestsInAssetsAsMainBusinessActivity != after.InvestsInAssetsAsMainBusinessActivity ||
                 before.ProvidesFinancingToCustomersAsMainBusinessActivity != after.ProvidesFinancingToCustomersAsMainBusinessActivity)
             .Any(x => x);
-        var assessmentChanged = currentPeriodAssessmentOutcomeChanged ||
-            (previousProfile is not null && currentProfile is not null &&
+        var assessmentChanged = currentProfile is not null && (currentPeriodAssessmentOutcomeChanged ||
+            (previousProfile is not null &&
              (previousProfile.InvestsInAssetsAsMainBusinessActivity != currentProfile.InvestsInAssetsAsMainBusinessActivity ||
-              previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity));
+              previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity)));
+        var incompleteCurrentProfileCoverage = currentProfile is null && profilesInCurrentPeriod.Length > 0;
         var missingPriorAssessment = previousProfile is null && original.BusinessActivityProfiles.Count == 0 && currentProfile is not null;
         var preserveComparativeAsReported = assessmentChanged || comparativeHasMultipleAssessments ||
-            incompletePriorProfileCoverage || missingPriorAssessment;
+            incompletePriorProfileCoverage || incompleteCurrentProfileCoverage || missingPriorAssessment;
         var currentMappingFrom = assessmentChanged ? currentProfile!.EffectiveFrom.Date : currentFrom.Date;
         var currentMappingTo = assessmentChanged ? currentProfile!.EffectiveTo?.Date ?? currentTo.Date : currentTo.Date;
         var currentAssessmentAnalysis = await GetPresentationCoreAsync(companyId,
@@ -534,15 +535,17 @@ public sealed class Ifrs18PresentationService
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
         var completeBridge = original.MappingComplete && currentAssessmentAnalysis.MappingComplete &&
             !comparativeHasMultipleAssessments && !incompletePriorProfileCoverage &&
-            !missingPriorAssessment && (changeDisclosure?.Complete ?? true);
+            !incompleteCurrentProfileCoverage && !missingPriorAssessment && (changeDisclosure?.Complete ?? true);
         var comparativePresentation = preserveComparativeAsReported ? original : currentAssessmentAnalysis;
         var status = assessmentChanged
             ? changeDisclosure!.Status
             : missingPriorAssessment
                 ? "The current period has an approved main-business-activity assessment but the comparative period has no approved assessment. The comparative is preserved as originally reported; do not issue a single-policy reclassification until the prior-period assessment is evidenced."
-                : comparativeHasMultipleAssessments
-                    ? "The comparative period contains multiple approved main-business-activity assessments. Its effective-dated, segmented presentation is preserved as originally reported; a single-policy comparative reclassification is not issued."
-                    : incompletePriorProfileCoverage
+                : incompleteCurrentProfileCoverage
+                    ? "The current reporting period has no approved main-business-activity profile covering its end date. The comparative is preserved as originally reported and the assessment-change disclosure remains incomplete."
+                    : comparativeHasMultipleAssessments
+                        ? "The comparative period contains multiple approved main-business-activity assessments. Its effective-dated, segmented presentation is preserved as originally reported; a single-policy comparative reclassification is not issued."
+                        : incompletePriorProfileCoverage
                         ? "The comparative period has incomplete main-business-activity profile coverage. Its original presentation is preserved; a single-policy comparative reclassification is not issued."
                         : completeBridge
                     ? "Comparative profit-or-loss amounts have been recalculated from the same posted GL population using the current period's approved category mappings."
