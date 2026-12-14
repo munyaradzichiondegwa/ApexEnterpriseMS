@@ -194,6 +194,7 @@ jobs:
             -c 'CREATE ROLE authenticated NOLOGIN' \\
             -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated' \\
             -c 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated' \\
+            -c 'GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated' \\
             -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO authenticated' \\
             -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO authenticated' \\
             -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO authenticated'
@@ -209,6 +210,10 @@ jobs:
           psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.apex_authenticated_default_privilege_probe (id integer)'
           future_grant="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT has_table_privilege('authenticated', 'public.apex_authenticated_default_privilege_probe', 'SELECT')")"
           test "$future_grant" = "f"
+          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'CREATE SEQUENCE public.apex_authenticated_default_privilege_probe_seq'
+          future_sequence_grant="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT has_sequence_privilege('authenticated', 'public.apex_authenticated_default_privilege_probe_seq', 'USAGE')")"
+          test "$future_sequence_grant" = "f"
+          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'DROP SEQUENCE public.apex_authenticated_default_privilege_probe_seq'
           psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'DROP TABLE public.apex_authenticated_default_privilege_probe'
       - name: API boots with signed RLS context and a non-owner runtime role
         env:
