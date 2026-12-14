@@ -12,10 +12,28 @@ type PrimaryMapping = {
   accountCode: string;
   accountName: string;
   accountType: string;
+  mappingId: string | null;
   category: string | null;
   mappingStatus: string | null;
+  businessActivityProfileId: string | null;
+  rationale: string | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;
+};
+type BusinessActivityProfile = {
+  id: string;
+  investsInAssetsAsMainBusinessActivity: boolean;
+  providesFinancingToCustomersAsMainBusinessActivity: boolean;
+  investmentActivityRationale: string;
+  investmentActivityEvidenceReferences: string[];
+  financingActivityRationale: string;
+  financingActivityEvidenceReferences: string[];
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  status: string;
+  preparedBy: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
 };
 type Allocation = { natureCategory: Nature | ""; functionLine: string };
 type ExpensePolicy = { id: string; basis: Basis; effectiveFrom: string; effectiveTo: string | null; rationale: string; status: string; preparedBy: string; approvedBy: string | null; approvedAt: string | null };
@@ -34,6 +52,14 @@ type ExpenseMapping = {
   approvedAt: string | null;
 };
 
+const PRIMARY_CATEGORIES = [
+  { value: "Operating", label: "Operating" },
+  { value: "Investing", label: "Investing" },
+  { value: "Financing", label: "Financing" },
+  { value: "IncomeTax", label: "Income tax" },
+  { value: "DiscontinuedOperations", label: "Discontinued operations" }
+];
+
 const NATURES: { value: Nature; label: string }[] = [
   { value: "EmployeeBenefits", label: "Employee benefits" },
   { value: "DepreciationAmortisation", label: "Depreciation and amortisation" },
@@ -44,6 +70,16 @@ const NATURES: { value: Nature; label: string }[] = [
 
 export default function Ifrs18OperatingExpensesPage() {
   const [primary, setPrimary] = useState<PrimaryMapping[]>([]);
+  const [activityProfiles, setActivityProfiles] = useState<BusinessActivityProfile[]>([]);
+  const [primaryCategories, setPrimaryCategories] = useState<Record<string, string>>({});
+  const [primaryProfileId, setPrimaryProfileId] = useState("");
+  const [primaryMappingRationale, setPrimaryMappingRationale] = useState("");
+  const [investsInAssets, setInvestsInAssets] = useState<"yes" | "no" | "">("");
+  const [providesFinancing, setProvidesFinancing] = useState<"yes" | "no" | "">("");
+  const [investmentActivityRationale, setInvestmentActivityRationale] = useState("");
+  const [investmentActivityEvidence, setInvestmentActivityEvidence] = useState("");
+  const [financingActivityRationale, setFinancingActivityRationale] = useState("");
+  const [financingActivityEvidence, setFinancingActivityEvidence] = useState("");
   const [mappings, setMappings] = useState<ExpenseMapping[]>([]);
   const [policies, setPolicies] = useState<ExpensePolicy[]>([]);
   const [policyRationale, setPolicyRationale] = useState("");
@@ -57,6 +93,15 @@ export default function Ifrs18OperatingExpensesPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const primaryEligible = useMemo(() => primary.filter(x =>
+    x.accountType === "Income" || x.accountType === "Revenue" || x.accountType === "Expense"
+  ).filter(x => !x.mappingStatus || x.mappingStatus === "Rejected"), [primary]);
+  const eligibleActivityProfiles = useMemo(() => activityProfiles.filter(profile =>
+    profile.status === "Approved" &&
+    profile.effectiveFrom.slice(0, 10) <= effectiveFrom &&
+    (!profile.effectiveTo || (effectiveTo !== "" && profile.effectiveTo.slice(0, 10) >= effectiveTo))
+  ), [activityProfiles, effectiveFrom, effectiveTo]);
 
   const eligible = useMemo(() => primary.filter(x =>
     x.accountType === "Expense" && x.category === "Operating" && x.mappingStatus === "Approved" &&
@@ -72,15 +117,20 @@ export default function Ifrs18OperatingExpensesPage() {
     setLoading(true);
     setError(null);
     try {
-      const [primaryResult, mappingsResult, policiesResult] = await Promise.all([
+      const [primaryResult, mappingsResult, policiesResult, profilesResult] = await Promise.all([
         api.get(`/reports/ifrs18/presentation-mappings?asOf=${effectiveFrom}`),
         api.get("/reports/ifrs18/operating-expense-mappings"),
-        api.get("/reports/ifrs18/operating-expense-policies")
+        api.get("/reports/ifrs18/operating-expense-policies"),
+        api.get("/reports/ifrs18/business-activities")
       ]);
       const primaryRows = primaryResult.data as PrimaryMapping[];
       const expenseRows = mappingsResult.data as ExpenseMapping[];
       const policyRows = policiesResult.data as ExpensePolicy[];
+      const profileRows = profilesResult.data as BusinessActivityProfile[];
       setPrimary(primaryRows);
+      setPrimaryCategories(Object.fromEntries(primaryRows.map(x => [x.accountId, x.category ?? ""])));
+      setActivityProfiles(profileRows);
+      setPrimaryProfileId(current => profileRows.some(x => x.id === current) ? current : "");
       setMappings(expenseRows);
       setPolicies(policyRows);
       const activePolicy = policyRows.find(x => x.status === "Approved" && x.effectiveFrom.slice(0, 10) <= effectiveFrom && (!x.effectiveTo || x.effectiveTo.slice(0, 10) >= (effectiveTo || effectiveFrom)));
