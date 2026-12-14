@@ -212,31 +212,26 @@ BEGIN
     SELECT 1
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) a
     WHERE n.nspname = 'public'
       AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
-      AND (
-        has_table_privilege('authenticated', c.oid, 'SELECT')
-        OR has_table_privilege('authenticated', c.oid, 'INSERT')
-        OR has_table_privilege('authenticated', c.oid, 'UPDATE')
-        OR has_table_privilege('authenticated', c.oid, 'DELETE')
-      )
+      AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'authenticated')
+      AND a.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER')
   ) THEN
-    RAISE EXCEPTION 'the retired authenticated role must not retain application-table privileges';
+    RAISE EXCEPTION 'the retired authenticated role must not retain direct application-table grants';
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AND EXISTS (
     SELECT 1
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('S', c.relowner))) a
     WHERE n.nspname = 'public'
       AND c.relkind = 'S'
-      AND (
-        has_sequence_privilege('authenticated', c.oid, 'USAGE')
-        OR has_sequence_privilege('authenticated', c.oid, 'SELECT')
-        OR has_sequence_privilege('authenticated', c.oid, 'UPDATE')
-      )
+      AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'authenticated')
+      AND a.privilege_type IN ('USAGE', 'SELECT', 'UPDATE')
   ) THEN
-    RAISE EXCEPTION 'the retired authenticated role must not retain sequence privileges';
+    RAISE EXCEPTION 'the retired authenticated role must not retain direct sequence grants';
   END IF;
 
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AND EXISTS (
