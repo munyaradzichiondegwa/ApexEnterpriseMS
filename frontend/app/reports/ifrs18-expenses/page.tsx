@@ -160,6 +160,78 @@ export default function Ifrs18OperatingExpensesPage() {
     }
   }
 
+  async function saveActivityProfile(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true); setError(null); setNotice(null);
+    try {
+      if (!investsInAssets || !providesFinancing)
+        throw new Error("Make an explicit yes/no assessment for both main-business-activity questions.");
+      const investmentEvidenceReferences = investmentActivityEvidence.split(/[\\n,;]/).map(x => x.trim()).filter(Boolean);
+      const financingActivityEvidenceReferences = financingActivityEvidence.split(/[\\n,;]/).map(x => x.trim()).filter(Boolean);
+      if (investsInAssets === "yes" && investmentEvidenceReferences.length === 0)
+        throw new Error("Provide board, strategy or other evidence references for the investment activity assessment.");
+      if (providesFinancing === "yes" && financingActivityEvidenceReferences.length === 0)
+        throw new Error("Provide evidence references for the financing-to-customers assessment.");
+      await api.put("/reports/ifrs18/business-activities", {
+        investsInAssetsAsMainBusinessActivity: investsInAssets === "yes",
+        providesFinancingToCustomersAsMainBusinessActivity: providesFinancing === "yes",
+        investmentActivityRationale, investmentActivityEvidenceReferences,
+        financingActivityRationale, financingActivityEvidenceReferences,
+        effectiveFrom, effectiveTo: effectiveTo || null
+      });
+      setNotice("Main-business-activity assessment draft saved. It is not effective until independently approved.");
+      setInvestsInAssets(""); setProvidesFinancing("");
+      setInvestmentActivityRationale(""); setInvestmentActivityEvidence("");
+      setFinancingActivityRationale(""); setFinancingActivityEvidence("");
+      await loadAll();
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setSaving(false); }
+  }
+
+  async function approveActivityProfile(profileId: string) {
+    setSaving(true); setError(null); setNotice(null);
+    try {
+      await api.post("/reports/ifrs18/business-activities/approve", { profileId });
+      setNotice("Main-business-activity assessment independently approved.");
+      await loadAll();
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setSaving(false); }
+  }
+
+  async function savePrimaryDrafts(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true); setError(null); setNotice(null);
+    try {
+      const mappings = Object.fromEntries(primaryEligible
+        .filter(account => !!primaryCategories[account.accountId])
+        .map(account => [account.accountId, primaryCategories[account.accountId]]));
+      if (Object.keys(mappings).length === 0)
+        throw new Error("Assign at least one IFRS 18 category to an unmapped income or expense account.");
+      await api.put("/reports/ifrs18/presentation-mappings", {
+        mappings, effectiveFrom, effectiveTo: effectiveTo || null,
+        rationale: primaryMappingRationale, businessActivityProfileId: primaryProfileId || null
+      });
+      setNotice("Primary IFRS 18 category drafts saved. They are not applied until independently approved.");
+      setPrimaryMappingRationale("");
+      await loadAll();
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setSaving(false); }
+  }
+
+  async function approvePrimaryMapping(mappingId: string) {
+    setSaving(true); setError(null); setNotice(null);
+    try {
+      await api.post("/reports/ifrs18/presentation-mappings/approve", { mappingId });
+      setNotice("Primary IFRS 18 account classification approved.");
+      await loadAll();
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setSaving(false); }
+  }
+
+  function updatePrimaryCategory(accountId: string, category: string) {
+    setPrimaryCategories(current => ({ ...current, [accountId]: category }));
+  }
+
   async function loadReport() {
     setLoading(true);
     setError(null);
