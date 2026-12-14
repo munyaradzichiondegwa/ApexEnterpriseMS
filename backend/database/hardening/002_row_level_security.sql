@@ -107,7 +107,14 @@ LANGUAGE sql STABLE AS $$
                 )
             )
         )
-$$;
+$;
+
+-- These helpers participate in RLS policy evaluation. They are explicitly granted
+-- to the dedicated runtime role below; PUBLIC must not receive an execution path
+-- to the SECURITY DEFINER key-validation function or its policy helpers.
+REVOKE ALL ON FUNCTION public.apex_rls_context_valid() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.apex_rls_bypass_allowed() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.apex_rls_allowed(uuid) FROM PUBLIC;
 
 -- Tenant-level tables need direct policies. Companies must not call apex_rls_allowed here:
 -- that function reads Companies, which would create an RLS policy recursion.
@@ -350,6 +357,19 @@ DECLARE runtime_role text := 'apex_app';
 BEGIN
     EXECUTE 'REVOKE ALL ON TABLE public."__EFMigrationsHistory" FROM PUBLIC';
     EXECUTE 'REVOKE ALL ON TABLE public."ApexRlsContextSigningKeys" FROM PUBLIC';
+
+    IF EXISTS (
+        SELECT 1
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+        WHERE n.nspname = 'public'
+          AND p.proname IN ('apex_rls_context_valid', 'apex_rls_bypass_allowed', 'apex_rls_allowed')
+          AND a.grantee = 0
+          AND a.privilege_type = 'EXECUTE'
+    ) THEN
+        RAISE EXCEPTION 'RLS validation and policy helper functions must not be executable by PUBLIC';
+    END IF;
 
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = runtime_role) THEN
         EXECUTE format('REVOKE ALL ON TABLE public."__EFMigrationsHistory" FROM %I', runtime_role);
