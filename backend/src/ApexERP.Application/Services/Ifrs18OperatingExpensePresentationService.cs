@@ -319,12 +319,22 @@ public sealed class Ifrs18OperatingExpensePresentationService
             currentFrom, currentTo, ct);
         var profitOrLossBridge = await _classification.GetComparativeBridgeAsync(
             companyId, comparativeFrom, comparativeTo, currentFrom, currentTo, ct);
+        var expenseAssessmentAnalysisReconciled = !bridge.BusinessActivityAssessmentChanged ||
+            (bridge.CurrentAssessmentComparativeAnalysis is { } expenseAnalysis && expenseAnalysis.Reconciled);
+        var businessActivityChange = profitOrLossBridge.BusinessActivityAssessmentChange;
+        var businessActivityChangeReconciled = businessActivityChange is null ||
+            (profitOrLossBridge.CurrentAssessmentComparativeAnalysis is { } currentAssessmentAnalysis &&
+             IsProfitOrLossReconciled(currentAssessmentAnalysis) &&
+             IsProfitOrLossReconciled(businessActivityChange.CurrentPeriodAfterChange) &&
+             (businessActivityChange.CurrentPeriodBeforeChange is null ||
+              IsProfitOrLossReconciled(businessActivityChange.CurrentPeriodBeforeChange)));
         if (!bridge.Complete || !bridge.OriginallyReported.Reconciled ||
-            !bridge.RestatedUnderCurrentPolicy.Reconciled ||
+            !bridge.RestatedUnderCurrentPolicy.Reconciled || !expenseAssessmentAnalysisReconciled ||
             !profitOrLossBridge.Complete ||
             !IsProfitOrLossReconciled(profitOrLossBridge.OriginallyReported) ||
-            !IsProfitOrLossReconciled(profitOrLossBridge.RestatedUnderCurrentPolicy))
-            throw new InvalidOperationException("An incomplete or unreconciled IFRS 18 comparative (operating-expense or profit-or-loss presentation) cannot be sealed as a disclosure snapshot.");
+            !IsProfitOrLossReconciled(profitOrLossBridge.RestatedUnderCurrentPolicy) ||
+            !businessActivityChangeReconciled)
+            throw new InvalidOperationException("An incomplete or unreconciled IFRS 18 comparative or prospective business-activity change disclosure cannot be sealed as a disclosure snapshot.");
         var snapshot = new Ifrs18ExpenseDisclosureSnapshot(Guid.NewGuid(), companyId, actorId,
             DateTime.UtcNow, bridge, profitOrLossBridge, string.Empty);
         var payload = SnapshotPayload(snapshot);
