@@ -189,11 +189,27 @@ jobs:
           APEX_RUNTIME_PASSWORD: ci_app_only_password_0123456789_abcdef
           APEX_RLS_CONTEXT_HMAC_KEY: ci-only-apexerp-rls-context-key-2026-12-11
         run: |
+          # Reproduce the production Neon Auth legacy grants and future defaults.
+          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 \\
+            -c 'CREATE ROLE authenticated NOLOGIN' \\
+            -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated' \\
+            -c 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated' \\
+            -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO authenticated' \\
+            -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO authenticated' \\
+            -c 'ALTER DEFAULT PRIVILEGES FOR ROLE apexerp IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO authenticated'
           bash scripts/provision-runtime-role.sh
           before="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT rolpassword FROM pg_authid WHERE rolname = 'apex_app'")"
           bash scripts/provision-runtime-role.sh
           after="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT rolpassword FROM pg_authid WHERE rolname = 'apex_app'")"
           test "$before" = "$after"
+          remaining="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f') AND (has_table_privilege('authenticated', c.oid, 'SELECT') OR has_table_privilege('authenticated', c.oid, 'INSERT') OR has_table_privilege('authenticated', c.oid, 'UPDATE') OR has_table_privilege('authenticated', c.oid, 'DELETE'))")"
+          test "$remaining" = "0"
+          defaults="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = 'apexerp') AND d.defaclnamespace = 'public'::regnamespace AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'authenticated')")"
+          test "$defaults" = "0"
+          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.apex_authenticated_default_privilege_probe (id integer)'
+          future_grant="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT has_table_privilege('authenticated', 'public.apex_authenticated_default_privilege_probe', 'SELECT')")"
+          test "$future_grant" = "f"
+          psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -c 'DROP TABLE public.apex_authenticated_default_privilege_probe'
       - name: API boots with signed RLS context and a non-owner runtime role
         env:
           ConnectionStrings__Default: "Host=localhost;Port=5432;Database=apexerp_ci;Username=apex_app;Password=ci_app_only_password_0123456789_abcdef"
