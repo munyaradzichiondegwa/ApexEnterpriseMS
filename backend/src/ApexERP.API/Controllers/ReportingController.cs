@@ -15,7 +15,9 @@ namespace ApexERP.API.Controllers
         DateTime PeriodStart, DateTime PeriodEnd,
         IReadOnlyList<ManagementPerformanceMeasureAdjustment> Reconciliation, decimal MeasureAmount);
 
-    public sealed record SaveIfrs18PresentationMappingsRequest(IReadOnlyDictionary<Guid, string> Mappings, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
+    public sealed record SaveIfrs18PresentationMappingsRequest(
+        IReadOnlyDictionary<Guid, string> Mappings, DateTime EffectiveFrom, DateTime? EffectiveTo,
+        string Rationale, Guid? BusinessActivityProfileId = null);
     public sealed record ApproveIfrs18PresentationMappingRequest(Guid MappingId);
     public sealed record SaveIfrs18BusinessActivityProfileRequest(
         bool? InvestsInAssetsAsMainBusinessActivity,
@@ -82,14 +84,14 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetIfrs18PresentationMappings([FromQuery] DateTime? asOf, CancellationToken ct) =>
             Ok(await _ifrs18Presentation.GetMappingsAsync(CompanyId, asOf, ct));
 
-        /// <summary>Updates explicit IFRS 18 account classifications; no account category is inferred.</summary>
+        /// <summary>Updates explicit IFRS 18 account classifications and optionally links the mapping set to an approved main-business-activity assessment; no account category is inferred.</summary>
         [HttpPut("ifrs18/presentation-mappings")]
         [HasPermission(Permissions.ReportsDisclosuresManage)]
         public async Task<IActionResult> SaveIfrs18PresentationMappings(
             [FromBody] SaveIfrs18PresentationMappingsRequest request, CancellationToken ct)
         {
             var result = await _ifrs18Presentation.CreateDraftsAsync(CompanyId, UserId, request.Mappings,
-                request.EffectiveFrom, request.EffectiveTo, request.Rationale, ct);
+                request.EffectiveFrom, request.EffectiveTo, request.Rationale, ct, request.BusinessActivityProfileId);
             return Ok(result);
         }
 
