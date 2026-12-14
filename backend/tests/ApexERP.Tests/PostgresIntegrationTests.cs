@@ -106,6 +106,26 @@ namespace ApexERP.Tests
             await Execute(ConnectionString, $"GRANT SELECT ON ALL TABLES IN SCHEMA public TO \"{role}\"");
         }
 
+        public async Task<bool> ConnectionUserCanSetRoleAsync(string role)
+        {
+            var login = new NpgsqlConnectionStringBuilder(_serverConnection).Username;
+            await using var connection = new NpgsqlConnection(_serverConnection);
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = @"
+                SELECT COALESCE((
+                    SELECT m.set_option
+                    FROM pg_auth_members m
+                    JOIN pg_roles granted ON granted.oid = m.roleid
+                    JOIN pg_roles member ON member.oid = m.member
+                    WHERE granted.rolname = @role
+                      AND member.rolname = @login
+                ), false)";
+            command.Parameters.AddWithValue("@role", role);
+            command.Parameters.AddWithValue("@login", login);
+            return (bool)(await command.ExecuteScalarAsync())!;
+        }
+
         internal const string RlsContextSigningKey = "ci-only-apexerp-rls-context-key-2026-12-11";
 
         public async Task SeedRlsContextSigningKeyAsync()
@@ -663,6 +683,7 @@ namespace ApexERP.Tests
             await using var db = await TestDb.CreateAsync();
             var runtimeRole = "apex_rls_runtime_" + Guid.NewGuid().ToString("N");
             await db.CreateRuntimeRlsRoleBeforeHardeningAsync(runtimeRole);
+            Assert.True(await db.ConnectionUserCanSetRoleAsync(runtimeRole));
 
             var enableSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql")
                 .Replace("'apex_app'", $"'{runtimeRole}'", StringComparison.Ordinal);
