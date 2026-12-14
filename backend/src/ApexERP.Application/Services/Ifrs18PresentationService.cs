@@ -93,7 +93,11 @@ public sealed record Ifrs18ProfitOrLossPresentation(
     bool MappingComplete, string Status,
     Ifrs18BusinessActivityProfileRecord? BusinessActivityProfile,
     string BusinessActivityProfileStatus,
-    string SourceFingerprint);
+    string SourceFingerprint)
+{
+    public IReadOnlyList<Ifrs18ProfitOrLossPresentation> Segments { get; init; } = Array.Empty<Ifrs18ProfitOrLossPresentation>();
+    public IReadOnlyList<Ifrs18BusinessActivityProfileRecord> BusinessActivityProfiles { get; init; } = Array.Empty<Ifrs18BusinessActivityProfileRecord>();
+}
 
 /// <summary>
 /// Company-scoped, effective-dated IFRS 18 account classification register. Classification
@@ -277,9 +281,111 @@ public sealed class Ifrs18PresentationService
         }, ct);
     }
 
-    public Task<Ifrs18ProfitOrLossPresentation> GetPresentationAsync(
-        Guid companyId, DateTime from, DateTime to, CancellationToken ct = default) =>
-        GetPresentationCoreAsync(companyId, from, to, from, to, ct);
+    public async Task<Ifrs18ProfitOrLossPresentation> GetPresentationAsync(
+        Guid companyId, DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || from == default || to == default || to.Date < from.Date ||
+            (to.Date - from.Date).TotalDays > 3660)
+            throw new InvalidOperationException("A valid reporting period of no more than ten years is required.");
+
+        var mappings = await ReadMappings(companyId, ct);
+        var profiles = await ReadBusinessActivityProfiles(companyId, ct);
+        var start = from.Date;
+        var endExclusive = to.Date.AddDays(1);
+        var boundaries = new SortedSet<DateTime> { start, endExclusive };
+        foreach (var mapping in mappings.Where(x => x.Status == "Approved"))
+        {
+            if (mapping.EffectiveFrom.Date > start && mapping.EffectiveFrom.Date < endExclusive)
+                boundaries.Add(mapping.EffectiveFrom.Date);
+            if (mapping.EffectiveTo.HasValue && mapping.EffectiveTo.Value.Date >= start &&
+                mapping.EffectiveTo.Value.Date < to.Date)
+                boundaries.Add(mapping.EffectiveTo.Value.Date.AddDays(1));
+        }
+        foreach (var profile in profiles.Where(x => x.Status == "Approved"))
+        {
+            if (profile.EffectiveFrom.Date > start && profile.EffectiveFrom.Date < endExclusive)
+                boundaries.Add(profile.EffectiveFrom.Date);
+            if (profile.EffectiveTo.HasValue && profile.EffectiveTo.Value.Date >= start &&
+                profile.EffectiveTo.Value.Date < to.Date)
+                boundaries.Add(profile.EffectiveTo.Value.Date.AddDays(1));
+        }
+
+        var points = boundaries.ToArray();
+        var segments = new List<Ifrs18ProfitOrLossPresentation>(Math.Max(1, points.Length - 1));
+        for (var index = 0; index < points.Length - 1; index++)
+        {
+            var segmentFrom = points[index];
+            var segmentTo = points[index + 1].AddDays(-1);
+            if (segmentFrom > segmentTo) continue;
+            segments.Add(await GetPresentationCoreAsync(companyId, segmentFrom, segmentTo,
+                segmentFrom, segmentTo, ct));
+        }
+        if (segments.Count == 0)
+            throw new InvalidOperationException("The selected reporting period could not be divided into effective-dated presentation segments.");
+
+        var effectiveProfiles = segments.Where(x => x.BusinessActivityProfile is not null)
+            .Select(x => x.BusinessActivityProfile!).DistinctBy(x => x.Id)
+            .OrderBy(x => x.EffectiveFrom).ToArray();
+        if (segments.Count == 1)
+            return segments[0] with
+            {
+                Segments = segments,
+                BusinessActivityProfiles = effectiveProfiles
+            };
+
+        var categoryTotals = Ifrs18PresentationCategories.All.ToDictionary(x => x, _ => 0m, StringComparer.Ordinal);
+        foreach (var segment in segments)
+            foreach (var line in segment.Categories)
+                categoryTotals[line.Category] += line.Amount;
+
+        var accountLines = segments.SelectMany(x => x.AccountLines)
+            .GroupBy(x => (x.AccountId, x.Category))
+            .Select(group =>
+            {
+                var first = group.First();
+                return new Ifrs18AccountPresentationLine(first.AccountId, first.AccountCode,
+                    first.AccountName, first.Category, group.Sum(x => x.Amount));
+            })
+            .OrderBy(x => x.AccountCode, StringComparer.Ordinal)
+            .ThenBy(x => x.Category, StringComparer.Ordinal)
+            .ToArray();
+        var unmapped = segments.SelectMany(x => x.UnmappedAccounts)
+            .GroupBy(x => x.AccountId).Select(x => x.OrderBy(y => y.EffectiveFrom).First())
+            .OrderBy(x => x.AccountCode, StringComparer.Ordinal).ToArray();
+        var totalAccounts = segments.Max(x => x.TotalProfitAndLossAccounts);
+        var complete = segments.All(x => x.MappingComplete);
+        decimal Sum(params string[] categories) => categories.Sum(x => categoryTotals[x]);
+        var operating = Sum(Ifrs18PresentationCategories.Operating);
+        var beforeFinancingAndTax = Sum(Ifrs18PresentationCategories.Operating, Ifrs18PresentationCategories.Investing);
+        var beforeTax = Sum(Ifrs18PresentationCategories.Operating, Ifrs18PresentationCategories.Investing, Ifrs18PresentationCategories.Financing);
+        var continuing = beforeTax + Sum(Ifrs18PresentationCategories.IncomeTax);
+        var discontinued = Sum(Ifrs18PresentationCategories.DiscontinuedOperations);
+        var profitOrLoss = continuing + discontinued;
+        var fingerprintPayload = JsonSerializer.Serialize(new
+        {
+            CompanyId = companyId, From = start, To = to.Date,
+            Segments = segments.Select(x => new { x.PeriodStart, x.PeriodEnd, x.SourceFingerprint })
+        }, JsonOptions);
+        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprintPayload))).ToLowerInvariant();
+        return new Ifrs18ProfitOrLossPresentation(companyId, start, to.Date, segments[0].Currency,
+            categoryTotals.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new Ifrs18PresentationLine(x.Key, x.Value)).ToArray(),
+            accountLines, operating, beforeFinancingAndTax, beforeTax, continuing, discontinued, profitOrLoss,
+            totalAccounts, Math.Max(0, totalAccounts - unmapped.Length), unmapped, complete,
+            complete
+                ? "The reporting period is calculated from posted GL activity using the approved effective-dated classifications applicable to each segment."
+                : "Incomplete; one or more effective-dated segments lack approved classifications covering every income and expense account.",
+            effectiveProfiles.Length == 1 ? effectiveProfiles[0] : null,
+            effectiveProfiles.Length > 1
+                ? "Multiple independently approved main-business-activity profiles apply during this reporting period; each segment uses its effective assessment."
+                : effectiveProfiles.Length == 1
+                    ? "An independently approved main-business-activity profile covers the reporting period; it is contextual evidence and does not automatically classify accounts."
+                    : "No independently approved main-business-activity profile covers the reporting period; entity-specific IFRS 18 classification judgement must be documented.",
+            fingerprint)
+        {
+            Segments = segments,
+            BusinessActivityProfiles = effectiveProfiles
+        };
+    }
 
     public async Task<Ifrs18ProfitOrLossComparativeBridge> GetComparativeBridgeAsync(
         Guid companyId, DateTime comparativeFrom, DateTime comparativeTo,
