@@ -230,3 +230,34 @@ test("read-only reporting users cannot seal snapshots or access export controls"
   await expect(page.getByRole("button", { name: "Comparative Pack PDF" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Comparative Pack Excel" })).toHaveCount(0);
 });
+
+
+test("prepares and approves IFRS 18 activity assessments and profile-linked P&L mappings", async ({ page }) => {
+  const api = await prepareAuthenticatedBrowser(page, [
+    "reports.financial.read", "reports.disclosures.manage",
+  ]);
+  await page.goto("/reports/ifrs18-expenses");
+
+  await expect(page.getByRole("heading", { name: "IFRS 18 Reporting Configuration" })).toBeVisible();
+  await page.getByLabel("Does the entity invest in assets as a main business activity?").selectOption("yes");
+  await page.getByLabel("Does the entity provide financing to customers as a main business activity?").selectOption("no");
+  await page.getByLabel("Investment activity rationale").fill("The entity's approved strategy is to invest in income-generating assets.");
+  await page.getByLabel("Investment activity evidence references").fill("Board strategy minute 2027-01");
+  await page.getByLabel("Financing activity rationale").fill("The entity does not provide financing to customers as a main business activity.");
+  await page.getByRole("button", { name: "Save assessment draft" }).click();
+  await expect(page.getByText("Draft", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const profileId = "a1111111-1111-4111-8111-111111111111";
+  await page.getByLabel("Link these mappings to an approved main-business-activity assessment").selectOption(profileId);
+  await page.getByRole("row").filter({ hasText: "4100" }).getByRole("combobox").selectOption("Investing");
+  await page.getByLabel("Classification rationale").fill("Investment income is classified as investing under the approved entity assessment.");
+  await page.getByRole("button", { name: "Save primary classification drafts" }).click();
+
+  await expect.poll(api.getSavedPrimaryMapping).toMatchObject({
+    businessActivityProfileId: profileId,
+    mappings: { "41000000-0000-4000-8000-000000000001": "Investing" },
+  });
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("row").filter({ hasText: "4100" }).getByText("Approved")).toBeVisible();
+});
