@@ -77,6 +77,7 @@ public sealed record Ifrs18ProfitOrLossComparativeBridge(
     // The comparative statement remains OriginallyReported under IFRS 18 paragraph B41.
     public Ifrs18ProfitOrLossPresentation? CurrentAssessmentComparativeAnalysis { get; init; }
     public Ifrs18BusinessActivityAssessmentChangeDisclosure? BusinessActivityAssessmentChange { get; init; }
+    public bool ComparativeMustRemainAsReported { get; init; }
 }
 public sealed record Ifrs18ProfitOrLossPresentation(
     Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency,
@@ -398,10 +399,13 @@ public sealed class Ifrs18PresentationService
                 (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= currentTo.Date))
             .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
 
-        var previousProfile = original.BusinessActivityProfile;
+        var comparativeHasMultipleAssessments = original.BusinessActivityProfiles.Count > 1;
+        var previousProfile = original.BusinessActivityProfile ??
+            (original.BusinessActivityProfiles.Count == 1 ? original.BusinessActivityProfiles[0] : null);
         var assessmentChanged = previousProfile is not null && currentProfile is not null &&
             (previousProfile.InvestsInAssetsAsMainBusinessActivity != currentProfile.InvestsInAssetsAsMainBusinessActivity ||
              previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity);
+        var preserveComparativeAsReported = assessmentChanged || comparativeHasMultipleAssessments;
         var currentMappingFrom = assessmentChanged ? currentProfile!.EffectiveFrom.Date : currentFrom.Date;
         var currentMappingTo = assessmentChanged ? currentProfile!.EffectiveTo?.Date ?? currentTo.Date : currentTo.Date;
         var currentAssessmentAnalysis = await GetPresentationCoreAsync(companyId,
@@ -428,20 +432,25 @@ public sealed class Ifrs18PresentationService
                 afterStart, currentTo,
                 currentProfile.EffectiveFrom.Date, currentProfile.EffectiveTo?.Date ?? currentTo.Date, ct);
 
-            var originalLines = original.AccountLines.ToDictionary(x => x.AccountId);
-            var analysisLines = currentAssessmentAnalysis.AccountLines.ToDictionary(x => x.AccountId);
+            var originalLines = original.AccountLines.GroupBy(x => x.AccountId)
+                .ToDictionary(g => g.Key, g => g.ToArray());
+            var analysisLines = currentAssessmentAnalysis.AccountLines.GroupBy(x => x.AccountId)
+                .ToDictionary(g => g.Key, g => g.ToArray());
             var affectedItems = originalLines.Keys.Union(analysisLines.Keys)
                 .Select(accountId =>
                 {
-                    var before = originalLines.GetValueOrDefault(accountId);
-                    var after = analysisLines.GetValueOrDefault(accountId);
-                    if (before?.Category == after?.Category) return null;
-                    var beforeAmount = before?.Amount ?? 0m;
-                    var afterAmount = after?.Amount ?? 0m;
+                    var before = originalLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>();
+                    var after = analysisLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>();
+                    var beforeCategories = before.Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                    var afterCategories = after.Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                    if (beforeCategories.SequenceEqual(afterCategories, StringComparer.Ordinal)) return null;
+                    var beforeAmount = before.Sum(x => x.Amount);
+                    var afterAmount = after.Sum(x => x.Amount);
+                    var first = before.FirstOrDefault() ?? after.First();
                     return new Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
-                        accountId, before?.AccountCode ?? after!.AccountCode,
-                        before?.AccountName ?? after!.AccountName,
-                        before?.Category, after?.Category,
+                        accountId, first.AccountCode, first.AccountName,
+                        beforeCategories.Length == 0 ? null : string.Join(" / ", beforeCategories),
+                        afterCategories.Length == 0 ? null : string.Join(" / ", afterCategories),
                         beforeAmount, afterAmount, afterAmount - beforeAmount);
                 })
                 .Where(x => x is not null)
@@ -468,21 +477,28 @@ public sealed class Ifrs18PresentationService
                 originalCategories.GetValueOrDefault(category), analysisCategories.GetValueOrDefault(category),
                 analysisCategories.GetValueOrDefault(category) - originalCategories.GetValueOrDefault(category)))
             .ToArray();
-        var originalAccountLines = original.AccountLines.ToDictionary(x => x.AccountId);
-        var analysisAccountLines = currentAssessmentAnalysis.AccountLines.ToDictionary(x => x.AccountId);
+        var originalAccountLines = original.AccountLines.GroupBy(x => x.AccountId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+        var analysisAccountLines = currentAssessmentAnalysis.AccountLines.GroupBy(x => x.AccountId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
         var accountLineAdjustments = originalAccountLines.Keys.Union(analysisAccountLines.Keys)
-            .OrderBy(x => originalAccountLines.GetValueOrDefault(x)?.AccountCode ??
-                analysisAccountLines.GetValueOrDefault(x)?.AccountCode, StringComparer.Ordinal)
+            .OrderBy(x => originalAccountLines.GetValueOrDefault(x)?.FirstOrDefault()?.AccountCode ??
+                analysisAccountLines.GetValueOrDefault(x)?.FirstOrDefault()?.AccountCode, StringComparer.Ordinal)
             .Select(accountId =>
             {
-                var originalLine = originalAccountLines.GetValueOrDefault(accountId);
-                var analysisLine = analysisAccountLines.GetValueOrDefault(accountId);
-                var originallyReported = originalLine?.Amount ?? 0m;
-                var analysisAmount = analysisLine?.Amount ?? 0m;
+                var originalLines = originalAccountLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>();
+                var analysisLines = analysisAccountLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>();
+                var originalLine = originalLines.FirstOrDefault();
+                var analysisLine = analysisLines.FirstOrDefault();
+                var originallyReported = originalLines.Sum(x => x.Amount);
+                var analysisAmount = analysisLines.Sum(x => x.Amount);
+                var originalCategories = originalLines.Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
+                var analysisCategories = analysisLines.Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
                 return new Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
                     accountId, originalLine?.AccountCode ?? analysisLine!.AccountCode,
                     originalLine?.AccountName ?? analysisLine!.AccountName,
-                    originalLine?.Category, analysisLine?.Category,
+                    originalCategories.Any() ? string.Join(" / ", originalCategories) : null,
+                    analysisCategories.Any() ? string.Join(" / ", analysisCategories) : null,
                     originallyReported, analysisAmount, analysisAmount - originallyReported);
             }).ToArray();
         var payload = JsonSerializer.Serialize(new
@@ -495,19 +511,22 @@ public sealed class Ifrs18PresentationService
         }, JsonOptions);
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
         var completeBridge = original.MappingComplete && currentAssessmentAnalysis.MappingComplete &&
-            (changeDisclosure?.Complete ?? true);
-        var comparativePresentation = assessmentChanged ? original : currentAssessmentAnalysis;
+            !comparativeHasMultipleAssessments && (changeDisclosure?.Complete ?? true);
+        var comparativePresentation = preserveComparativeAsReported ? original : currentAssessmentAnalysis;
         var status = assessmentChanged
             ? changeDisclosure!.Status
-            : completeBridge
-                ? "Comparative profit-or-loss amounts have been recalculated from the same posted GL population using the current period's approved category mappings."
-                : "Comparative reclassification is incomplete: approved category mappings must cover every income and expense account in both reporting-policy periods.";
+            : comparativeHasMultipleAssessments
+                ? "The comparative period contains multiple approved main-business-activity assessments. Its effective-dated, segmented presentation is preserved as originally reported; a single-policy comparative reclassification is not issued."
+                : completeBridge
+                    ? "Comparative profit-or-loss amounts have been recalculated from the same posted GL population using the current period's approved category mappings."
+                    : "Comparative reclassification is incomplete: approved category mappings must cover every income and expense account in both reporting-policy periods.";
         return new Ifrs18ProfitOrLossComparativeBridge(companyId, comparativeFrom.Date, comparativeTo.Date,
             currentFrom.Date, currentTo.Date, original, comparativePresentation, adjustments, accountLineAdjustments,
             fingerprint, DateTime.UtcNow, completeBridge, status)
         {
-            CurrentAssessmentComparativeAnalysis = assessmentChanged ? currentAssessmentAnalysis : null,
-            BusinessActivityAssessmentChange = changeDisclosure
+            CurrentAssessmentComparativeAnalysis = preserveComparativeAsReported ? currentAssessmentAnalysis : null,
+            BusinessActivityAssessmentChange = changeDisclosure,
+            ComparativeMustRemainAsReported = preserveComparativeAsReported
         };
     }
 
