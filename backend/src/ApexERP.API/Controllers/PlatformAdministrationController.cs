@@ -239,7 +239,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         await AuditAsync("subscription.lifecycle.transitioned", "TenantSubscription", sub.Id.ToString(),
             new { tenantId, previousStatus, newStatus = sub.Status, previousPlanId, newPlanId = sub.PlanId,
                 currentPeriodEndsAt = sub.CurrentPeriodEndsAt }, ct, tenantId);
-        if (transaction is not null) if (transaction is not null) await transaction.CommitAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
         return Ok(new { sub.Id, sub.Status, sub.SuspendedAt, sub.CancelledAt, sub.CurrentPeriodEndsAt });
     }
 
@@ -298,7 +298,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         await AuditAsync("subscription.plan-change.scheduled", "TenantSubscription", sub.Id.ToString(),
             new { tenantId, previousPlanId = sub.PlanId, newPlanId = plan.Id,
                 effectiveAt = sub.PendingPlanEffectiveAt, request.SeatOverride, request.CompanyOverride }, ct, tenantId);
-        if (transaction is not null) if (transaction is not null) await transaction.CommitAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
         return Accepted(new { sub.Id, pendingPlanId = sub.PendingPlanId,
             pendingEffectiveAt = sub.PendingPlanEffectiveAt });
     }
@@ -320,7 +320,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         await _db.SaveChangesAsync(ct);
         await AuditAsync("subscription.plan-change.cancelled", "TenantSubscription", sub.Id.ToString(),
             new { tenantId, cancelledPlanId }, ct, tenantId);
-        if (transaction is not null) if (transaction is not null) await transaction.CommitAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
         return Ok(new { sub.Id, planChangeCancelled = true });
     }
 
@@ -888,7 +888,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         job.ResultSummary = request.ResultSummary;
         await _db.SaveChangesAsync(ct);
         await AuditAsync("tenant.lifecycle-job.status-changed", "TenantLifecycleJob", job.Id.ToString(), new { request.Status }, ct, job.TenantId);
-        if (transaction is not null) if (transaction is not null) await transaction.CommitAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
         return Ok(new { job.Id, job.Status, job.StartedAt, job.CompletedAt });
     }
 
