@@ -57,17 +57,22 @@ if [[ "$history_count" == "10" ]]; then
   reconciled_migration_count=9
   reconciled_migration_ids='["20261127170000_AddDepartmentActiveState","20261127220000_AddPayrollRunCurrency","20261127230000_AddTaxCodeEffectiveEndDate","20261127250000_AddVendorEligibilityControls","20261127260000_RequirePayrollRunCurrency","20261128060000_AddIpsas24SettlementSources","20261128120000_PersistArApTaxPostingAccounts","20261128230000_AddIpsas24InvoiceLineCostCentres","20261202190000_AddPurchaseOrderCurrency"]'
   migration_history_mode="legacy-baseline-reconciled"
-elif [[ "$history_count" == "$expected_migration_count" ]]; then
-  # Current production baseline: verify the full ID set and EF product version.
-  # Never re-run the obsolete 10-row reconciliation against a fully migrated DB.
+elif [[ "$history_count" =~ ^[0-9]+$ ]] && (( history_count >= 19 && history_count <= expected_migration_count )); then
+  # The backup may predate the latest migration. Verify that recorded IDs are
+  # a valid prefix of this exact source inventory; never rewrite backup history.
   actual_ids="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId" COLLATE "C"')"
-  [[ "$actual_ids" == "$expected_ids" ]] || fail "the full migration-history ID set differs from the reviewed source inventory"
-  wrong_product_versions="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command "SELECT count(*) FROM public.\"__EFMigrationsHistory\" WHERE \"ProductVersion\" <> '8.0.10'")"
+  expected_prefix="$(printf '%s\n' "$expected_ids" | head -n "$history_count")"
+  [[ "$actual_ids" == "$expected_prefix" ]] || fail "restored migration history is not an exact prefix of the reviewed source inventory"
+  wrong_product_versions="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command "SELECT count(*) FROM public.\\"__EFMigrationsHistory\\" WHERE \\"ProductVersion\\" <> '8.0.10'")"
   [[ "$wrong_product_versions" == "0" ]] || fail "migration history contains unexpected EF product versions"
+  if [[ "$history_count" == "$expected_migration_count" ]]; then
+    migration_history_mode="already-current-$history_count-row"
+  else
+    migration_history_mode="valid-partial-$history_count-of-$expected_migration_count-row"
+  fi
 else
-  fail "migration history has $history_count rows; expected legacy baseline 10 or current inventory $expected_migration_count"
+  fail "migration history has $history_count rows; expected legacy baseline 10 or a valid 19-$expected_migration_count migration prefix"
 fi
-
 # Run the same isolated schema-effect and company-scope preflight in both modes.
 # The reconciliation script now validates a complete history without changing it.
 bash "$ROOT/scripts/reconcile-production-migration-history.sh"
