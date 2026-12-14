@@ -34,6 +34,11 @@ bash "$SCRIPT"
 grep -q 'CREATE ROLE apex_app' "$MOCK_SQL_CAPTURE"
 grep -q 'WHERE NOT EXISTS' "$MOCK_SQL_CAPTURE"
 grep -q 'runtime_password' "$MOCK_SQL_CAPTURE"
+grep -q 'CREATE TABLE IF NOT EXISTS public."ApexRlsContextSigningKeys"' "$MOCK_SQL_CAPTURE"
+grep -q 'REVOKE ALL ON TABLE public."__EFMigrationsHistory" FROM apex_app, PUBLIC' "$MOCK_SQL_CAPTURE"
+key_table_line="$(grep -n 'CREATE TABLE IF NOT EXISTS public."ApexRlsContextSigningKeys"' "$MOCK_SQL_CAPTURE" | cut -d: -f1)"
+key_seed_line="$(grep -n 'INSERT INTO public."ApexRlsContextSigningKeys"' "$MOCK_SQL_CAPTURE" | cut -d: -f1)"
+[ "$key_table_line" -lt "$key_seed_line" ]
 
 # Wrong branch and pooled endpoint are rejected before provisioning SQL executes.
 export MOCK_TARGET="neondb|neondb_owner|crimson-lab-38309546|br-not-production"
