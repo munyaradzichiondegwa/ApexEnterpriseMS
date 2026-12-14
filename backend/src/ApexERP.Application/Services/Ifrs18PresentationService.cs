@@ -327,6 +327,8 @@ public sealed class Ifrs18PresentationService
         var effectiveProfiles = segments.Where(x => x.BusinessActivityProfile is not null)
             .Select(x => x.BusinessActivityProfile!).DistinctBy(x => x.Id)
             .OrderBy(x => x.EffectiveFrom).ToArray();
+        var allSegmentsHaveProfiles = segments.All(x => x.BusinessActivityProfile is not null);
+        var oneProfileCoversAllSegments = effectiveProfiles.Length == 1 && allSegmentsHaveProfiles;
         if (segments.Count == 1)
             return segments[0] with
             {
@@ -375,12 +377,14 @@ public sealed class Ifrs18PresentationService
             complete
                 ? "The reporting period is calculated from posted GL activity using the approved effective-dated classifications applicable to each segment."
                 : "Incomplete; one or more effective-dated segments lack approved classifications covering every income and expense account.",
-            effectiveProfiles.Length == 1 ? effectiveProfiles[0] : null,
-            effectiveProfiles.Length > 1
-                ? "Multiple independently approved main-business-activity profiles apply during this reporting period; each segment uses its effective assessment."
-                : effectiveProfiles.Length == 1
-                    ? "An independently approved main-business-activity profile covers the reporting period; it is contextual evidence and does not automatically classify accounts."
-                    : "No independently approved main-business-activity profile covers the reporting period; entity-specific IFRS 18 classification judgement must be documented.",
+            oneProfileCoversAllSegments ? effectiveProfiles[0] : null,
+            effectiveProfiles.Length == 0
+                ? "No independently approved main-business-activity profile covers the reporting period; entity-specific IFRS 18 classification judgement must be documented."
+                : !allSegmentsHaveProfiles
+                    ? "Approved main-business-activity profile coverage is incomplete across the reporting segments; the missing segments require entity assessment evidence."
+                    : effectiveProfiles.Length > 1
+                        ? "Multiple independently approved main-business-activity profiles apply during this reporting period; each segment uses its effective assessment."
+                        : "An independently approved main-business-activity profile covers the reporting period; it is contextual evidence and does not automatically classify accounts.",
             fingerprint)
         {
             Segments = segments,
