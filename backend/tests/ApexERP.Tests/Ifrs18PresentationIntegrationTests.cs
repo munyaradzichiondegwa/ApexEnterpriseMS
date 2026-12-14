@@ -53,11 +53,21 @@ public sealed class Ifrs18PresentationIntegrationTests
             new Dictionary<Guid, string> { [revenueId] = Ifrs18PresentationCategories.Operating, [Guid.NewGuid()] = Ifrs18PresentationCategories.Investing },
             from, to, "Classify using the approved entity accounting policy."));
 
+        var investmentProfile = await service.CreateBusinessActivityDraftAsync(companyId, preparer,
+            investsInAssetsAsMainBusinessActivity: true,
+            providesFinancingToCustomersAsMainBusinessActivity: false,
+            investmentActivityRationale: "The entity's principal activity during this period is investing in assets.",
+            investmentActivityEvidenceReferences: new[] { "Board strategy minute 2027-01" },
+            financingActivityRationale: "The entity does not provide financing to customers as a main business activity.",
+            financingActivityEvidenceReferences: Array.Empty<string>(), from, new DateTime(2028, 6, 30));
+        await service.ApproveBusinessActivityDraftAsync(companyId, investmentProfile.Id, approver);
+
         var drafts = await service.CreateDraftsAsync(companyId, preparer, new Dictionary<Guid, string>
         {
             [revenueId] = Ifrs18PresentationCategories.Investing,
             [operatingExpenseId] = Ifrs18PresentationCategories.Operating
-        }, from, new DateTime(2028, 6, 30), "Classify using the approved entity accounting policy.");
+        }, from, new DateTime(2028, 6, 30), "Classify using the approved entity accounting policy.",
+            businessActivityProfileId: investmentProfile.Id);
         Assert.Equal(2, drafts.Count);
         Assert.All(drafts, x => Assert.Equal("Draft", x.Status));
 
@@ -87,15 +97,6 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Empty(complete.UnmappedAccounts);
         Assert.Equal(2, complete.MappedProfitAndLossAccounts);
         Assert.Equal("USD", complete.Currency);
-
-        var investmentProfile = await service.CreateBusinessActivityDraftAsync(companyId, preparer,
-            investsInAssetsAsMainBusinessActivity: true,
-            providesFinancingToCustomersAsMainBusinessActivity: false,
-            investmentActivityRationale: "The entity's principal activity during this period is investing in assets.",
-            investmentActivityEvidenceReferences: new[] { "Board strategy minute 2027-01" },
-            financingActivityRationale: "The entity does not provide financing to customers as a main business activity.",
-            financingActivityEvidenceReferences: Array.Empty<string>(), from, new DateTime(2028, 6, 30));
-        await service.ApproveBusinessActivityDraftAsync(companyId, investmentProfile.Id, approver);
 
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         await gl.PostAsync(companyId, new DateTime(2027, 6, 30), JournalSource.Manual, "IFRS 18 presentation test",
@@ -148,7 +149,8 @@ public sealed class Ifrs18PresentationIntegrationTests
             {
                 [revenueId] = Ifrs18PresentationCategories.Operating,
                 [operatingExpenseId] = Ifrs18PresentationCategories.Operating
-            }, changeDate, currentTo, "The entity's revised approved business-activity assessment supports this category presentation.");
+            }, changeDate, currentTo, "The entity's revised approved business-activity assessment supports this category presentation.",
+            businessActivityProfileId: revisedProfile.Id);
         foreach (var draft in revisedMappings)
             await service.ApproveDraftAsync(companyId, draft.Id, approver);
 
