@@ -269,7 +269,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
         var original = await GetPresentationAsync(companyId, comparativeFrom, comparativeTo, ct);
         var currentAssessmentAnalysis = await GetPresentationCoreAsync(companyId, comparativeFrom, comparativeTo,
             currentFrom, currentTo, ct);
-        var assessmentChanged = profitOrLossBridge.BusinessActivityAssessmentChange is not null;
+        var assessmentChanged = profitOrLossBridge.ComparativeMustRemainAsReported;
 
         var originalLines = original.PresentationLines.ToDictionary(x => x.Line, x => x.Amount, StringComparer.Ordinal);
         var analysisLines = currentAssessmentAnalysis.PresentationLines.ToDictionary(x => x.Line, x => x.Amount, StringComparer.Ordinal);
