@@ -49,7 +49,7 @@ expected_ids="$(jq -r '.migrations[].migrationId' "$inventory" | LC_ALL=C sort)"
 history_count="$(psql --no-psqlrc --set=ON_ERROR_STOP=1 --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
 reconciled_migration_count=0
 reconciled_migration_ids='[]'
-migration_history_mode="already-current-65-row"
+migration_history_mode="already-current-${history_count}-row"
 
 if [[ "$history_count" == "10" ]]; then
   # Legacy production baseline: reconcile only the nine independently
