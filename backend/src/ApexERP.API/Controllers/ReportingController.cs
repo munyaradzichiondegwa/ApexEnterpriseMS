@@ -624,7 +624,7 @@ namespace ApexERP.API.Controllers
                     comparativePeriodStart = compareFrom.Date, comparativePeriodEnd = compareTo.Date,
                     expenseBridgeComplete = bridge.Complete, expenseBridgeStatus = bridge.Status,
                     expenseBridgeFingerprint = bridge.SourceFingerprint,
-                    expenseBusinessActivityAssessmentChanged = bridge.ComparativeMustRemainAsReported,
+                    expenseComparativeMustRemainAsReported = bridge.ComparativeMustRemainAsReported,
                     profitOrLossBridgeComplete = profitOrLossBridge.Complete,
                     profitOrLossBridgeStatus = profitOrLossBridge.Status,
                     profitOrLossBridgeFingerprint = profitOrLossBridge.SourceFingerprint,
