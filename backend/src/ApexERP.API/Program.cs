@@ -383,9 +383,14 @@ else
         }));
 }
 
-// An RLS-enabled runtime must use a least-privilege database role, not a schema owner.
-// Validate this before serving requests. Database migrations are a separate deployment operation.
-if (TenantSession.Enabled)
+// Signed tenant context stamping can be enabled before database policies are activated.
+// This staged mode keeps the API ready while the database key/role is provisioned, then allows
+// the policy activation transaction to take effect without an unsigned-request outage.
+// Full runtime-role and forced-RLS verification remains mandatory by default and is enabled
+// after the database policy transaction has completed.
+var validateRlsAtStartup = builder.Configuration.GetValue(
+    "Security:RowLevelSecurity:ValidateRuntimeRoleAtStartup", true);
+if (TenantSession.Enabled && validateRlsAtStartup)
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<ApexErpDbContext>();
