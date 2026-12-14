@@ -440,17 +440,52 @@ public sealed class PlatformAdministrationController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(request.Code) || string.IsNullOrWhiteSpace(request.Name) ||
             string.IsNullOrWhiteSpace(request.Sector)) return BadRequest(new { error = "Code, name and sector are required." });
-        try { using var _ = System.Text.Json.JsonDocument.Parse(request.ConfigurationJson ?? "{}"); }
-        catch { return BadRequest(new { error = "ConfigurationJson must be valid JSON." }); }
+        if (request.ConfigurationSchemaVersion != 1)
+            return BadRequest(new { error = "Only deployment profile configuration schema version 1 is supported." });
+        var configurationError = OrganisationManagementController.ValidateDeploymentProfileConfiguration(request.ConfigurationJson ?? "{}", out _);
+        if (configurationError is not null) return BadRequest(new { error = "Deployment profile configuration is invalid.", detail = configurationError });
         using var scope = _db.SystemAccessScope("platform admin: create deployment template");
         var code = request.Code.Trim().ToUpperInvariant();
         if (await _db.DeploymentProfiles.AnyAsync(x => x.Code == code, ct)) return Conflict();
         var row = new DeploymentProfile { Code = code, Name = request.Name.Trim(), Sector = request.Sector.Trim().ToUpperInvariant(),
-            ConfigurationJson = request.ConfigurationJson ?? "{}", IsActive = true };
+            ConfigurationJson = request.ConfigurationJson ?? "{}", Version = 1, ConfigurationSchemaVersion = request.ConfigurationSchemaVersion, IsActive = true };
         _db.DeploymentProfiles.Add(row);
         await _db.SaveChangesAsync(ct);
         await AuditAsync("deployment-profile.created", "DeploymentProfile", row.Id.ToString(), null, ct);
-        return Created($"/api/platform/deployment-profiles/{row.Id}", new { row.Id, row.Code });
+        return Created($"/api/platform/deployment-profiles/{row.Id}", new { row.Id, row.Code, row.Version, row.ConfigurationSchemaVersion });
+    }
+
+    [HttpPost("deployment-profiles/{profileId:guid}/versions")]
+    public async Task<IActionResult> CreateDeploymentProfileVersion(Guid profileId, [FromBody] DeploymentProfileVersionRequest request, CancellationToken ct)
+    {
+        if (request.ConfigurationSchemaVersion != 1)
+            return BadRequest(new { error = "Only deployment profile configuration schema version 1 is supported." });
+        var configurationError = OrganisationManagementController.ValidateDeploymentProfileConfiguration(request.ConfigurationJson ?? "{}", out _);
+        if (configurationError is not null)
+            return BadRequest(new { error = "Deployment profile configuration is invalid.", detail = configurationError });
+
+        using var scope = _db.SystemAccessScope("platform admin: create deployment profile version");
+        var previous = await _db.DeploymentProfiles.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == profileId && x.IsActive, ct);
+        if (previous is null) return NotFound();
+        var latestVersion = await _db.DeploymentProfiles
+            .Where(x => x.Code == previous.Code)
+            .MaxAsync(x => (int?)x.Version, ct) ?? previous.Version;
+        var row = new DeploymentProfile
+        {
+            Code = previous.Code,
+            Name = string.IsNullOrWhiteSpace(request.Name) ? previous.Name : request.Name.Trim(),
+            Sector = string.IsNullOrWhiteSpace(request.Sector) ? previous.Sector : request.Sector.Trim().ToUpperInvariant(),
+            ConfigurationJson = request.ConfigurationJson ?? "{}",
+            Version = checked(latestVersion + 1),
+            ConfigurationSchemaVersion = request.ConfigurationSchemaVersion,
+            IsActive = true
+        };
+        _db.DeploymentProfiles.Add(row);
+        await _db.SaveChangesAsync(ct);
+        await AuditAsync("deployment-profile.version-created", "DeploymentProfile", row.Id.ToString(),
+            System.Text.Json.JsonSerializer.Serialize(new { previous.Id, previous.Version, previous.ConfigurationSchemaVersion }), ct);
+        return Created($"/api/platform/deployment-profiles/{row.Id}", new { row.Id, row.Code, row.Version, row.ConfigurationSchemaVersion });
     }
 
     [HttpGet("jurisdictions")]
@@ -941,7 +976,8 @@ public sealed record ProvisionTenantRequest(string OrganisationName, string? Leg
     string? Currency = "USD", string? TimeZone = "UTC", string? Sector = null);
 public sealed record SubscriptionLifecycleRequest(string Status, DateTimeOffset? PeriodEndsAt = null, Guid? PlanId = null, int? SeatOverride = null, int? CompanyOverride = null);
 public sealed record SubscriptionPlanChangeRequest(Guid PlanId, DateTimeOffset EffectiveAt, int? SeatOverride = null, int? CompanyOverride = null);
-public sealed record DeploymentProfileRequest(string Code, string Name, string Sector, string? ConfigurationJson = "{}");
+public sealed record DeploymentProfileRequest(string Code, string Name, string Sector, string? ConfigurationJson = "{}", int ConfigurationSchemaVersion = 1);
+public sealed record DeploymentProfileVersionRequest(string? Name, string? Sector, string? ConfigurationJson = "{}", int ConfigurationSchemaVersion = 1);
 public sealed record JurisdictionProfileRequest(string CountryCode, string CountryName, string DefaultCurrency, string? DefaultTimeZone = "UTC", string? DefaultReportingFramework = "IFRS");
 public sealed record SupportGrantRequest(string Reason, int DurationMinutes = 60);
 public sealed record OperationalCheckRequest(string CheckCode, string Status, long? DurationMilliseconds = null, string? DetailsJson = null);

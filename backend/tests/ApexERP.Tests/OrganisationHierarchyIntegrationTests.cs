@@ -327,6 +327,11 @@ public sealed class OrganisationHierarchyIntegrationTests
         var applied = await api.UpdateOnboarding(
             new UpdateOnboardingRequest(new[] { "organisation" }, profile.Id), CancellationToken.None);
         Assert.IsType<OkObjectResult>(applied);
+        var appliedOnboarding = await ctx.TenantOnboardings.SingleAsync(x => x.TenantId == seeded.TenantId);
+        Assert.Equal(1, appliedOnboarding.AppliedDeploymentProfileVersion);
+        var firstConfigurationHash = appliedOnboarding.AppliedDeploymentProfileConfigurationSha256;
+        Assert.Matches("^[A-F0-9]{64}$", firstConfigurationHash!);
+        Assert.NotNull(appliedOnboarding.AppliedDeploymentProfileAt);
         var preservedCompany = await ctx.Companies.IgnoreQueryFilters().SingleAsync(x => x.Id == seeded.Company.Id);
         Assert.Equal("FINANCIAL_SERVICES", preservedCompany.Sector);
         Assert.True(preservedCompany.IsPublicSectorEntity);
@@ -341,7 +346,29 @@ public sealed class OrganisationHierarchyIntegrationTests
         var reapplied = await api.UpdateOnboarding(
             new UpdateOnboardingRequest(new[] { "organisation" }, profile.Id), CancellationToken.None);
         Assert.IsType<OkObjectResult>(reapplied);
+        Assert.Equal(appliedOnboarding.AppliedDeploymentProfileAt,
+            (await ctx.TenantOnboardings.SingleAsync(x => x.TenantId == seeded.TenantId)).AppliedDeploymentProfileAt);
         Assert.Equal(1, await ctx.PlatformAuditEvents.IgnoreQueryFilters()
+            .CountAsync(x => x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied"));
+
+        // A later immutable profile version is opt-in. Existing tenants stay pinned
+        // to v1 until they explicitly select and apply v2.
+        var versionTwo = new DeploymentProfile
+        {
+            Code = profile.Code, Name = profile.Name, Sector = profile.Sector,
+            ConfigurationJson = """{"features":["general-ledger","accounts-payable","accounts-receivable"],"reportingFramework":"IFRS","multiEntity":false,"multiCurrency":true,"approvalWorkflow":"standard"}""",
+            Version = 2, ConfigurationSchemaVersion = 1
+        };
+        ctx.DeploymentProfiles.Add(versionTwo);
+        await ctx.SaveChangesAsync();
+        Assert.Equal(1, (await ctx.TenantOnboardings.SingleAsync(x => x.TenantId == seeded.TenantId)).AppliedDeploymentProfileVersion);
+        var versionTwoApplied = await api.UpdateOnboarding(
+            new UpdateOnboardingRequest(new[] { "organisation" }, versionTwo.Id), CancellationToken.None);
+        Assert.IsType<OkObjectResult>(versionTwoApplied);
+        var afterVersionTwo = await ctx.TenantOnboardings.SingleAsync(x => x.TenantId == seeded.TenantId);
+        Assert.Equal(2, afterVersionTwo.AppliedDeploymentProfileVersion);
+        Assert.NotEqual(firstConfigurationHash, afterVersionTwo.AppliedDeploymentProfileConfigurationSha256);
+        Assert.Equal(2, await ctx.PlatformAuditEvents.IgnoreQueryFilters()
             .CountAsync(x => x.TenantId == seeded.TenantId && x.Action == "Tenant.DeploymentProfileApplied"));
 
         var created = await api.CreateCompany(

@@ -148,8 +148,8 @@ jobs:
           dotnet ef database update 20261211130000_EnforceInvoiceCompanyScopedReferences -p src/ApexERP.Infrastructure -s src/ApexERP.API
           rolled_back="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
           postgis_after_rollback="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_extension WHERE extname='postgis'")"
-          echo "PostGIS and subscription migration rollback check: history=$rolled_back expected=$((expected_migrations - 2)); extension=$postgis_after_rollback expected=0"
-          test "$rolled_back" -eq "$((expected_migrations - 2))"
+          echo "PostGIS and subsequent migration rollback check: history=$rolled_back expected=$((expected_migrations - 3)); extension=$postgis_after_rollback expected=0"
+          test "$rolled_back" -eq "$((expected_migrations - 3))"
           test "$postgis_after_rollback" -eq 0
           dotnet ef database update -p src/ApexERP.Infrastructure -s src/ApexERP.API
           reapplied="$(psql -h localhost -U apexerp -d apexerp_ci -Atc 'SELECT count(*) FROM public."__EFMigrationsHistory"')"

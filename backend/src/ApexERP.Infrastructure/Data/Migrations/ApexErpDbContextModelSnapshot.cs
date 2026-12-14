@@ -867,6 +867,14 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .IsRequired()
                         .HasColumnType("jsonb");
 
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<int>("ConfigurationSchemaVersion")
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -884,7 +892,7 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Code")
+                    b.HasIndex("Code", "Version")
                         .IsUnique();
 
                     b.ToTable("DeploymentProfiles");
@@ -909,6 +917,15 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.Property<Guid?>("DeploymentProfileId")
                         .HasColumnType("uuid");
+
+                    b.Property<int?>("AppliedDeploymentProfileVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("AppliedDeploymentProfileConfigurationSha256")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("AppliedDeploymentProfileAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime?>("CompletedAt")
                         .HasColumnType("timestamp with time zone");

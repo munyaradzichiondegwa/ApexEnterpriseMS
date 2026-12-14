@@ -121,7 +121,7 @@ jq -n --arg now "$now" --arg backup_ago "$backup_ago" --arg restore_started "$re
 jq -n --arg backup_ago "$backup_ago" '{
   migrationRehearsalSucceeded:true,productionDatabaseModified:false,restoredCloneModified:true,
   sourceRestoreSucceeded:true,sourceExtensionsMatched:true,sourceMigrationHistoryCount:10,
-  reconciledMigrationCount:9,expectedMigrationCount:65,migrationCount:65,
+  reconciledMigrationCount:9,expectedMigrationCount:66,migrationCount:66,
   payrollRowsBeforeMigration:0,invoiceCompanyReferenceMismatches:0,
   companyCount:4,distinctTenantCount:4,missingTenantAssignments:0,crossTenantParentLinks:0,
   companyTenantAssignmentsComplete:true,tenantKeyTableCount:139,rlsEnabledTables:163,
@@ -148,7 +148,7 @@ jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg 
     workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
     backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     backupCompletedAtUtc:$backup_ago,measuredRpoSeconds:3600,measuredRtoSeconds:120,
-    migrationCount:65,reconciledMigrationCount:9} |
+    migrationCount:66,reconciledMigrationCount:9} |
   .controls.neonHistoryWindow={status:"accepted",evidenceReference:"ci:neon-history",evidenceFile:"neonHistoryWindow.json",
     evidenceSha256:$history_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",historyWindowHours:6}
@@ -196,7 +196,7 @@ jq '.signedRlsContextValid=false' "$tmp/neonMigrationRehearsal.baseline.json" > 
 refresh_migration_evidence_digest
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: migration rehearsal with invalid signed RLS context was accepted" >&2; exit 1; fi
 cp "$tmp/neonMigrationRehearsal.baseline.json" "$tmp/evidence/neonMigrationRehearsal.json"
-jq '.migrationCount=64' "$tmp/neonMigrationRehearsal.baseline.json" > "$tmp/evidence/neonMigrationRehearsal.json"
+jq '.migrationCount=65' "$tmp/neonMigrationRehearsal.baseline.json" > "$tmp/evidence/neonMigrationRehearsal.json"
 refresh_migration_evidence_digest
 if bash "$GATE" >/dev/null 2>&1; then echo "FAIL: incomplete migration chain was accepted" >&2; exit 1; fi
 cp "$tmp/neonMigrationRehearsal.baseline.json" "$tmp/evidence/neonMigrationRehearsal.json"

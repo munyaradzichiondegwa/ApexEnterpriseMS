@@ -91,6 +91,8 @@ public sealed class DeploymentProfile : BaseEntity
     public string Name { get; set; } = "";
     public string Sector { get; set; } = "";
     public string ConfigurationJson { get; set; } = "{}";
+    public int Version { get; set; } = 1;
+    public int ConfigurationSchemaVersion { get; set; } = 1;
     public bool IsActive { get; set; } = true;
 }
 
@@ -101,6 +103,9 @@ public sealed class TenantOnboarding : BaseEntity
     public string Status { get; set; } = "Provisioned";
     public string CompletedStepsJson { get; set; } = "[]";
     public Guid? DeploymentProfileId { get; set; }
+    public int? AppliedDeploymentProfileVersion { get; set; }
+    public string? AppliedDeploymentProfileConfigurationSha256 { get; set; }
+    public DateTime? AppliedDeploymentProfileAt { get; set; }
     public DateTime? CompletedAt { get; set; }
     public string? BlockedReason { get; set; }
 }
