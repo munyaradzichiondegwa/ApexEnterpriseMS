@@ -415,23 +415,25 @@ public sealed class Ifrs18PresentationService
         Ifrs18BusinessActivityAssessmentChangeDisclosure? changeDisclosure = null;
         if (assessmentChanged)
         {
-            var effectiveFrom = currentProfile!.EffectiveFrom.Date;
+            var currentAssessment = currentProfile!;
+            var priorAssessment = previousProfile!;
+            var effectiveFrom = currentAssessment.EffectiveFrom.Date;
             var previousAssessmentEndsImmediatelyBeforeChange =
-                previousProfile!.EffectiveTo.HasValue &&
-                previousProfile.EffectiveTo.Value.Date == effectiveFrom.AddDays(-1);
+                priorAssessment.EffectiveTo.HasValue &&
+                priorAssessment.EffectiveTo.Value.Date == effectiveFrom.AddDays(-1);
 
             Ifrs18ProfitOrLossPresentation? beforeChange = null;
             if (effectiveFrom > currentFrom.Date && previousAssessmentEndsImmediatelyBeforeChange)
             {
                 beforeChange = await GetPresentationCoreAsync(companyId,
                     currentFrom, effectiveFrom.AddDays(-1),
-                    previousProfile.EffectiveFrom.Date, previousProfile.EffectiveTo!.Value.Date, ct);
+                    priorAssessment.EffectiveFrom.Date, priorAssessment.EffectiveTo!.Value.Date, ct);
             }
 
             var afterStart = effectiveFrom > currentFrom.Date ? effectiveFrom : currentFrom.Date;
             var afterChange = await GetPresentationCoreAsync(companyId,
                 afterStart, currentTo,
-                currentProfile.EffectiveFrom.Date, currentProfile.EffectiveTo?.Date ?? currentTo.Date, ct);
+                currentAssessment.EffectiveFrom.Date, currentAssessment.EffectiveTo?.Date ?? currentTo.Date, ct);
 
             var originalLines = original.AccountLines.GroupBy(x => x.AccountId)
                 .ToDictionary(g => g.Key, g => g.ToArray());
@@ -464,7 +466,7 @@ public sealed class Ifrs18PresentationService
                 afterChange.MappingComplete &&
                 (effectiveFrom <= currentFrom.Date || beforeChange?.MappingComplete == true);
             changeDisclosure = new Ifrs18BusinessActivityAssessmentChangeDisclosure(
-                effectiveFrom, previousProfile, currentProfile, affectedItems,
+                effectiveFrom, priorAssessment, currentAssessment, affectedItems,
                 beforeChange, afterChange, complete,
                 complete
                     ? "The main-business-activity assessment changed. The change is applied prospectively from its effective date; the comparative statement remains as originally reported. This disclosure shows current-period amounts before and after the change and prior-period items whose classifications differ under the new assessment."
