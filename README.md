@@ -89,16 +89,17 @@ The web application is deployed on Vercel: **[apex-enterprise-ms.vercel.app](htt
 
 ### Current production deployment and recovery verification — 14 December 2026
 
-The mainline release is deployed using the existing Free hosting configuration. Latest main commit: `44e02ea18b6995f6c016ce530f391dd7d89d0c82`.
+The current mainline release is `aef4b67592f74a3ddb00832a421dd84a83fd0c5d`. Production remains on the existing Free hosting configuration; no paid plan or upgrade was used.
 
-- **Frontend:** Vercel reports a successful deployment for the 14 December mainline commit. No paid plan or upgrade was used.
-- **API:** the existing Render Free service remains live on backend commit `405b6afd891fe2694e3bac89127865daf2c8ef7c`. The post-migration `/health/ready` check returned HTTP 200; the migration-verification change did not alter backend source.
-- **Database:** the managed-Neon migration workflow completed successfully. A direct production query confirms 66 migration-history rows, latest migration `20261213110000_VersionDeploymentProfileApplications`, EF Core product version 8.0.10 and PostGIS 3.6.4.
-- **Encrypted recovery:** workflow [#49365789534](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49365789534) completed the encrypted backup and isolated restore/migration/RLS rehearsal, and uploaded recovery evidence. The backup strategy remains a daily logical backup; this workflow does not establish Neon PITR.
-- **Mainline verification:** workflow [#49365789635](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49365789635) passed all three jobs: backend/PostgreSQL integration tests, frontend build and browser acceptance, and migration drift/clean-install/hardening/runtime/recovery checks.
-- **Production RLS:** remains intentionally inactive. RLS and runtime-role checks passed on isolated test and restore databases only; no production RLS activation is claimed. Activation remains a separate operation after signing-key and runtime configuration prerequisites are satisfied.
-- **External integrations:** PRAZ/e-GP, statutory identity, qualified signatures, performance-security issuer checks, third-party DMS, notification delivery, payments, authoritative FX and independent retention/erasure acceptance remain separately gated. Their absence does not disable unrelated core ERP workflows.
-
+- **Frontend:** Vercel reports a successful deployment status for the current mainline commit.
+- **API:** Render reports the API deployment for `aef4b67592f74a3ddb00832a421dd84a83fd0c5d` as live. The existing Render Free service is retained.
+- **Database:** the managed-Neon production migration workflow [#49379096155](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49379096155) completed successfully. The production release evidence records 66 migration-history rows, latest migration `20261213110000_VersionDeploymentProfileApplications`, EF Core 8.0.10 and PostGIS 3.6.4.
+- **Mainline verification:** workflow [#49379095830](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49379095830) passed backend/PostgreSQL integration tests, frontend typecheck/tests/build, and migration drift/clean-install/hardening checks.
+- **Encrypted recovery:** workflow [#49365789534](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49365789534) completed the encrypted daily logical backup and isolated restore/migration/RLS rehearsal. Recovery, backup and rehearsal evidence artifacts were uploaded. This does not establish Neon point-in-time recovery (PITR).
+- **Subscription and tenant lifecycle:** PR #101 is merged. Its HTTP-pipeline acceptance covers subscription entitlement/capacity enforcement and request-transaction participation for tenant administration, invitation acceptance and platform lifecycle operations.
+- **IFRS 18:** PR #100 is merged. The prospective main-business-activity assessment workflow includes effective-dated profile/mapping controls, comparative-preservation disclosures and browser acceptance.
+- **Production RLS:** remains intentionally inactive. Isolated RLS tests are not production activation. Production activation remains blocked until the signing-key record/key, runtime grants and Render configuration are provisioned and verified together.
+- **External integrations:** PRAZ/e-GP, statutory identity, qualified signatures, performance-security issuer checks, third-party DMS, notification delivery, payments, authoritative FX and independent retention/erasure acceptance remain provider-specific deferred capabilities. Their absence does not disable unrelated core ERP workflows.
 
 To explore the API, run the stack locally (see [Getting Started](#getting-started)) and open Swagger at `http://localhost:8080/swagger`.
 
