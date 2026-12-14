@@ -99,6 +99,22 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
   GRANT EXECUTE ON FUNCTIONS TO apex_app;
 
+-- Neon Auth/Data API are not part of ApexERP's application authentication path.
+-- Retire their legacy authenticated-role grants, including defaults, so the
+-- disabled integration cannot retain or regain direct access to ERP tables.
+DO $authenticated_role_cleanup$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    EXECUTE 'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM authenticated';
+    EXECUTE 'REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM authenticated';
+    EXECUTE 'REVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM authenticated';
+    EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON TABLES FROM authenticated', current_user);
+    EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON SEQUENCES FROM authenticated', current_user);
+    EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM authenticated', current_user);
+  END IF;
+END
+$authenticated_role_cleanup$;
+
 -- Migration history is control-plane metadata. The runtime API never applies
 -- migrations and must not inspect or mutate the EF history table, even when RLS
 -- is temporarily disabled for a controlled schema operation.
@@ -147,6 +163,33 @@ BEGIN
        OR has_table_privilege('apex_app', 'public.spatial_ref_sys', 'TRUNCATE')
   ) THEN
     RAISE EXCEPTION 'apex_app must have read-only access to the managed PostGIS spatial_ref_sys catalogue';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AND EXISTS (
+    SELECT 1
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+      AND (
+        has_table_privilege('authenticated', c.oid, 'SELECT')
+        OR has_table_privilege('authenticated', c.oid, 'INSERT')
+        OR has_table_privilege('authenticated', c.oid, 'UPDATE')
+        OR has_table_privilege('authenticated', c.oid, 'DELETE')
+      )
+  ) THEN
+    RAISE EXCEPTION 'the retired authenticated role must not retain application-table privileges';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AND EXISTS (
+    SELECT 1
+    FROM pg_default_acl d
+    CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+    WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+      AND d.defaclnamespace = 'public'::regnamespace
+      AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'authenticated')
+  ) THEN
+    RAISE EXCEPTION 'the retired authenticated role must not receive future public-schema default privileges';
   END IF;
 
   IF (SELECT count(*) FROM public."ApexRlsContextSigningKeys" WHERE "IsActive") <> 1 THEN
