@@ -103,6 +103,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
 -- Retire their legacy authenticated-role grants, including defaults, so the
 -- disabled integration cannot retain or regain direct access to ERP tables.
 DO $authenticated_role_cleanup$
+DECLARE
+  object_row record;
+  function_row record;
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
     -- Revoke only explicit grants made by this owner (or on objects it owns).
