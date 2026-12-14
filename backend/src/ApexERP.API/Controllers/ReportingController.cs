@@ -591,6 +591,9 @@ namespace ApexERP.API.Controllers
             var profitOrLossBridge = savedSnapshot?.ProfitOrLossComparativeBridge ??
                 await _ifrs18Presentation.GetComparativeBridgeAsync(
                     CompanyId, compareFrom, compareTo, from, to, ct);
+            var profitOrLossAnalysis = profitOrLossBridge.CurrentAssessmentComparativeAnalysis ??
+                profitOrLossBridge.RestatedUnderCurrentPolicy;
+            var expenseAnalysis = bridge.CurrentAssessmentComparativeAnalysis ?? bridge.RestatedUnderCurrentPolicy;
             var sheets = new List<ReportingExportSheet>
             {
                 ToSheet("Current Position", current.BalanceSheet),
@@ -610,19 +613,22 @@ namespace ApexERP.API.Controllers
                 ToSheet("Comparative IFRS18 P&L", comparative.Ifrs18ProfitOrLossPresentation),
                 ToSheet("Comparative IFRS18 Expenses", comparative.Ifrs18OperatingExpensePresentation),
                 ToSheet("Original IFRS18 P&L", profitOrLossBridge.OriginallyReported),
-                ToSheet("Restated IFRS18 P&L", profitOrLossBridge.RestatedUnderCurrentPolicy),
+                ToSheet(profitOrLossBridge.BusinessActivityAssessmentChange is null ? "Restated IFRS18 P&L" : "IFRS18 Assessment Impact", profitOrLossAnalysis),
                 ToSheet("IFRS18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
                 ToSheet("IFRS18 Account Line Reclassification", profitOrLossBridge.AccountLineAdjustments),
+                ToSheet("IFRS18 Activity Change Disclosure", profitOrLossBridge.BusinessActivityAssessmentChange),
                 ToSheet("Original IFRS18 Expenses", bridge.OriginallyReported),
-                ToSheet("Restated IFRS18 Expenses", bridge.RestatedUnderCurrentPolicy),
+                ToSheet(bridge.BusinessActivityAssessmentChanged ? "IFRS18 Expense Impact" : "Restated IFRS18 Expenses", expenseAnalysis),
                 ToSheet("IFRS18 Reclassification", bridge.LineAdjustments),
                 ToSheet("Report Metadata", new { currentPeriodStart = from.Date, currentPeriodEnd = to.Date,
                     comparativePeriodStart = compareFrom.Date, comparativePeriodEnd = compareTo.Date,
                     expenseBridgeComplete = bridge.Complete, expenseBridgeStatus = bridge.Status,
                     expenseBridgeFingerprint = bridge.SourceFingerprint,
+                    expenseBusinessActivityAssessmentChanged = bridge.BusinessActivityAssessmentChanged,
                     profitOrLossBridgeComplete = profitOrLossBridge.Complete,
                     profitOrLossBridgeStatus = profitOrLossBridge.Status,
                     profitOrLossBridgeFingerprint = profitOrLossBridge.SourceFingerprint,
+                    businessActivityAssessmentChange = profitOrLossBridge.BusinessActivityAssessmentChange,
                     generatedAtUtc = DateTime.UtcNow })
             };
             var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
@@ -656,6 +662,9 @@ namespace ApexERP.API.Controllers
             var profitOrLossBridge = savedSnapshot?.ProfitOrLossComparativeBridge ??
                 await _ifrs18Presentation.GetComparativeBridgeAsync(
                     CompanyId, compareFrom, compareTo, from, to, ct);
+            var profitOrLossAnalysis = profitOrLossBridge.CurrentAssessmentComparativeAnalysis ??
+                profitOrLossBridge.RestatedUnderCurrentPolicy;
+            var expenseAnalysis = bridge.CurrentAssessmentComparativeAnalysis ?? bridge.RestatedUnderCurrentPolicy;
             var sections = new (string Name, object Data)[]
             {
                 ("Current Financial Position", current.BalanceSheet),
@@ -675,12 +684,13 @@ namespace ApexERP.API.Controllers
                 ("Comparative IFRS 18 Profit or Loss", comparative.Ifrs18ProfitOrLossPresentation),
                 ("Comparative IFRS 18 Operating Expenses", comparative.Ifrs18OperatingExpensePresentation),
                 ("Originally Reported IFRS 18 Profit or Loss", profitOrLossBridge.OriginallyReported),
-                ("Restated IFRS 18 Profit or Loss", profitOrLossBridge.RestatedUnderCurrentPolicy),
+                (profitOrLossBridge.BusinessActivityAssessmentChange is null ? "Restated IFRS 18 Profit or Loss" : "IFRS 18 Assessment Impact", profitOrLossAnalysis),
                 ("IFRS 18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
                 ("IFRS 18 Account Line Reclassification", profitOrLossBridge.AccountLineAdjustments),
+                ("IFRS 18 Business Activity Change Disclosure", profitOrLossBridge.BusinessActivityAssessmentChange ?? (object)"No assessment change"),
                 ("IFRS 18 Profit or Loss Bridge Metadata", new { profitOrLossBridge.Complete, profitOrLossBridge.Status, profitOrLossBridge.SourceFingerprint }),
                 ("Originally Reported IFRS 18 Expenses", bridge.OriginallyReported),
-                ("Restated IFRS 18 Expenses", bridge.RestatedUnderCurrentPolicy),
+                (bridge.BusinessActivityAssessmentChanged ? "IFRS 18 Expense Assessment Impact" : "Restated IFRS 18 Expenses", expenseAnalysis),
                 ("IFRS 18 Comparative Reclassification", bridge.LineAdjustments),
                 ("Comparative Reclassification Metadata", new { bridge.Complete, bridge.Status, bridge.SourceFingerprint,
                     currentPeriodStart = from.Date, currentPeriodEnd = to.Date,
