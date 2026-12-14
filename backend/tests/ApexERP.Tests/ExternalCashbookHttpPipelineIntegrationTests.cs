@@ -89,17 +89,17 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
             seed.CompanyMemberships.AddRange(
                 new CompanyMembership
                 {
-                    TenantId = tenantId, CompanyId = companyAId, UserId = userAId,
+                    CompanyId = companyAId, UserId = userAId,
                     MembershipRole = "Member", RoleId = roleAId, IsActive = true, ValidFrom = now.AddDays(-1)
                 },
                 new CompanyMembership
                 {
-                    TenantId = tenantId, CompanyId = companyBId, UserId = userBId,
+                    CompanyId = companyBId, UserId = userBId,
                     MembershipRole = "Member", RoleId = roleBId, IsActive = true, ValidFrom = now.AddDays(-1)
                 },
                 new CompanyMembership
                 {
-                    TenantId = tenantId, CompanyId = companyAId, UserId = noPermissionUserId,
+                    CompanyId = companyAId, UserId = noPermissionUserId,
                     MembershipRole = "Member", RoleId = noPermissionRoleId, IsActive = true, ValidFrom = now.AddDays(-1)
                 });
             seed.SubscriptionPlans.Add(new SubscriptionPlan
