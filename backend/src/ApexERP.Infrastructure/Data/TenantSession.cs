@@ -351,12 +351,12 @@ namespace ApexERP.Infrastructure.Data
                            coverage.policy_gap_count,
                            coverage.context_policy_gap_count,
                            public.apex_rls_context_valid() AS signed_context_valid,
-                           has_table_privilege(current_user, 'public.""ApexRlsContextSigningKeys""', 'SELECT') AS can_read_context_key,
+                           has_table_privilege(current_user, 'public."ApexRlsContextSigningKeys"', 'SELECT') AS can_read_context_key,
                            (
-                               has_table_privilege(current_user, 'public.""__EFMigrationsHistory""', 'SELECT')
-                               OR has_table_privilege(current_user, 'public.""__EFMigrationsHistory""', 'INSERT')
-                               OR has_table_privilege(current_user, 'public.""__EFMigrationsHistory""', 'UPDATE')
-                               OR has_table_privilege(current_user, 'public.""__EFMigrationsHistory""', 'DELETE')
+                               has_table_privilege(current_user, 'public."__EFMigrationsHistory"', 'SELECT')
+                               OR has_table_privilege(current_user, 'public."__EFMigrationsHistory"', 'INSERT')
+                               OR has_table_privilege(current_user, 'public."__EFMigrationsHistory"', 'UPDATE')
+                               OR has_table_privilege(current_user, 'public."__EFMigrationsHistory"', 'DELETE')
                            ) AS has_migration_history_access,
                            CASE
                                WHEN to_regclass('public.spatial_ref_sys') IS NULL THEN false
