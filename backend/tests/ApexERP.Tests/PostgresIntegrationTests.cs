@@ -697,6 +697,7 @@ namespace ApexERP.Tests
                 {
                     functionAcl.CommandText = """
                         SELECT
+                            count(DISTINCT p.oid) AS helper_function_count,
                             count(*) FILTER (WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_execute_grants,
                             bool_and(has_function_privilege(current_user, p.oid, 'EXECUTE')) AS runtime_execute_granted
                         FROM pg_proc p
@@ -707,8 +708,9 @@ namespace ApexERP.Tests
                         """;
                     await using var aclReader = await functionAcl.ExecuteReaderAsync();
                     Assert.True(await aclReader.ReadAsync());
-                    Assert.Equal(0L, aclReader.GetInt64(0));
-                    Assert.True(aclReader.GetBoolean(1));
+                    Assert.Equal(3L, aclReader.GetInt64(0));
+                    Assert.Equal(0L, aclReader.GetInt64(1));
+                    Assert.True(aclReader.GetBoolean(2));
                 }
 
                 await using (var resetRole = connection.CreateCommand())
