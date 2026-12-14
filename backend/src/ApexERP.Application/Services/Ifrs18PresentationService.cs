@@ -598,6 +598,16 @@ public sealed class Ifrs18PresentationService
         var applicable = records.Where(x => x.Status == "Approved" &&
             x.EffectiveFrom.Date <= mappingFrom.Date && (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= mappingTo.Date))
             .GroupBy(x => x.AccountId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.EffectiveFrom).First());
+        var businessActivityProfile = (await ReadBusinessActivityProfiles(companyId, ct))
+            .Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= mappingFrom.Date &&
+                (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= mappingTo.Date))
+            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
+        var profileMismatchedAccountIds = applicable
+            .Where(x => x.Value.BusinessActivityProfileId.HasValue &&
+                x.Value.BusinessActivityProfileId != businessActivityProfile?.Id)
+            .Select(x => x.Key).ToHashSet();
+        var validApplicable = applicable.Where(x => !profileMismatchedAccountIds.Contains(x.Key))
+            .ToDictionary(x => x.Key, x => x.Value);
         var start = ReportingDates.StartInclusive(from);
         var end = ReportingDates.EndExclusive(to);
         var ids = accounts.Select(x => x.Id).ToArray();
@@ -620,13 +630,13 @@ public sealed class Ifrs18PresentationService
                 l.JournalEntry.Reference, l.BaseDebit, l.BaseCredit
             }).ToListAsync(ct);
         var movementByAccount = movements.ToDictionary(x => x.AccountId, x => x);
-        var accountLines = accounts.Where(x => applicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
+        var accountLines = accounts.Where(x => validApplicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
             .Select(account =>
             {
                 movementByAccount.TryGetValue(account.Id, out var movement);
                 var debit = movement?.Debit ?? 0m;
                 var credit = movement?.Credit ?? 0m;
-                var mapping = applicable[account.Id];
+                var mapping = validApplicable[account.Id];
                 return new Ifrs18AccountPresentationLine(account.Id, account.Code, account.Name,
                     mapping.Category, credit - debit, mapping.BusinessActivityProfileId);
             }).ToArray();
@@ -634,7 +644,7 @@ public sealed class Ifrs18PresentationService
         foreach (var line in accountLines)
             categoryTotals[line.Category] += line.Amount;
 
-        var unmapped = accounts.Where(x => !applicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
+        var unmapped = accounts.Where(x => !validApplicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
             .Select(x => ToAccountMapping(x, records.Where(m => m.AccountId == x.Id)
                 .OrderByDescending(m => m.EffectiveFrom).FirstOrDefault())).ToArray();
         decimal Sum(params string[] categories) => categories.Sum(x => categoryTotals[x]);
@@ -645,10 +655,6 @@ public sealed class Ifrs18PresentationService
         var discontinued = Sum(Ifrs18PresentationCategories.DiscontinuedOperations);
         var profitOrLoss = continuing + discontinued;
         var complete = unmapped.Length == 0;
-        var businessActivityProfile = (await ReadBusinessActivityProfiles(companyId, ct))
-            .Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= mappingFrom.Date &&
-                (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= mappingTo.Date))
-            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
         var fingerprintPayload = JsonSerializer.Serialize(new
         {
             CompanyId = companyId, from = from.Date, to = to.Date,
@@ -662,8 +668,11 @@ public sealed class Ifrs18PresentationService
             categoryTotals.OrderBy(x => x.Key).Select(x => new Ifrs18PresentationLine(x.Key, x.Value)).ToArray(),
             accountLines, operating, beforeFinancingAndTax, beforeTax, continuing, discontinued, profitOrLoss,
             accounts.Count, accounts.Count - unmapped.Length, unmapped, complete,
-            complete ? "Approved mappings cover the reporting period; accounting-policy and framework validation still required"
-                : "Incomplete; approved classifications must cover the entire reporting period for every income and expense account",
+            complete
+                ? "Approved mappings cover the reporting period; accounting-policy and framework validation still required."
+                : profileMismatchedAccountIds.Count > 0
+                    ? "Incomplete; one or more approved account mappings reference a business-activity profile that does not cover the effective-dated segment."
+                    : "Incomplete; approved classifications must cover the entire reporting period for every income and expense account.",
             businessActivityProfile,
             businessActivityProfile == null
                 ? "No independently approved main-business-activity profile covers the entire reporting period; entity-specific IFRS 18 classification judgement must be documented."
