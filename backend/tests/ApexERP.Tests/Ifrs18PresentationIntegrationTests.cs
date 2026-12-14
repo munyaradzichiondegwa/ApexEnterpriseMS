@@ -152,6 +152,14 @@ public sealed class Ifrs18PresentationIntegrationTests
         foreach (var draft in revisedMappings)
             await service.ApproveDraftAsync(companyId, draft.Id, approver);
 
+        var currentPresentation = await service.GetPresentationAsync(companyId, currentFrom, currentTo);
+        Assert.True(currentPresentation.MappingComplete);
+        Assert.Equal(15m, currentPresentation.OperatingProfitOrLoss);
+        Assert.Equal(20m, Assert.Single(currentPresentation.Categories,
+            x => x.Category == Ifrs18PresentationCategories.Investing).Amount);
+        Assert.Equal(2, currentPresentation.Segments.Count);
+        Assert.Equal(2, currentPresentation.BusinessActivityProfiles.Count);
+
         var bridge = await service.GetComparativeBridgeAsync(companyId, from, to, currentFrom, currentTo);
         Assert.True(bridge.Complete);
         Assert.NotNull(bridge.BusinessActivityAssessmentChange);
