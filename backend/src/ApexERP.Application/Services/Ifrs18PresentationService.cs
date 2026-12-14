@@ -22,12 +22,13 @@ public static class Ifrs18PresentationCategories
 public sealed record Ifrs18AccountMapping(
     Guid AccountId, string AccountCode, string AccountName, string AccountType,
     Guid? MappingId, string? Category, DateTime? EffectiveFrom, DateTime? EffectiveTo,
-    string? Rationale, string? MappingStatus, Guid? PreparedBy, Guid? ApprovedBy, DateTime? ApprovedAt);
+    string? Rationale, string? MappingStatus, Guid? PreparedBy, Guid? ApprovedBy, DateTime? ApprovedAt,
+    Guid? BusinessActivityProfileId = null);
 
 public sealed record Ifrs18PresentationMappingRecord(
     Guid Id, Guid AccountId, string Category, DateTime EffectiveFrom, DateTime? EffectiveTo,
     string Rationale, string Status, Guid PreparedBy, DateTime PreparedAt,
-    Guid? ApprovedBy, DateTime? ApprovedAt);
+    Guid? ApprovedBy, DateTime? ApprovedAt, Guid? BusinessActivityProfileId = null);
 
 public sealed record Ifrs18BusinessActivityProfileRecord(
     Guid Id,
@@ -47,7 +48,8 @@ public sealed record Ifrs18BusinessActivityProfileRecord(
 
 public sealed record Ifrs18PresentationLine(string Category, decimal Amount);
 public sealed record Ifrs18AccountPresentationLine(
-    Guid AccountId, string AccountCode, string AccountName, string Category, decimal Amount);
+    Guid AccountId, string AccountCode, string AccountName, string Category, decimal Amount,
+    Guid? BusinessActivityProfileId = null);
 public sealed record Ifrs18ProfitOrLossComparativeLineAdjustment(
     string Category, decimal OriginallyReported, decimal Restated, decimal Movement);
 public sealed record Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
@@ -214,7 +216,8 @@ public sealed class Ifrs18PresentationService
 
     public async Task<IReadOnlyList<Ifrs18PresentationMappingRecord>> CreateDraftsAsync(
         Guid companyId, Guid actorId, IReadOnlyDictionary<Guid, string> mappings,
-        DateTime effectiveFrom, DateTime? effectiveTo, string rationale, CancellationToken ct = default)
+        DateTime effectiveFrom, DateTime? effectiveTo, string rationale,
+        CancellationToken ct = default, Guid? businessActivityProfileId = null)
     {
         if (companyId == Guid.Empty || actorId == Guid.Empty || mappings == null ||
             mappings.Count == 0 || mappings.Count > 2000)
@@ -235,6 +238,17 @@ public sealed class Ifrs18PresentationService
                 throw new InvalidOperationException("Mappings may only reference income and expense accounts belonging to the selected company.");
 
             var records = await ReadMappings(companyId, token);
+            if (businessActivityProfileId.HasValue)
+            {
+                var profile = (await ReadBusinessActivityProfiles(companyId, token))
+                    .SingleOrDefault(x => x.Id == businessActivityProfileId.Value && x.Status == "Approved");
+                var profileCoversMapping = profile is not null &&
+                    profile.EffectiveFrom.Date <= effectiveFrom.Date &&
+                    (!profile.EffectiveTo.HasValue ||
+                     (effectiveTo.HasValue && profile.EffectiveTo.Value.Date >= effectiveTo.Value.Date));
+                if (!profileCoversMapping)
+                    throw new InvalidOperationException("A linked main-business-activity profile must be approved and cover the complete mapping effective period.");
+            }
             foreach (var item in mappings)
             {
                 var overlaps = records.Any(existing => existing.AccountId == item.Key &&
@@ -246,10 +260,10 @@ public sealed class Ifrs18PresentationService
 
             var created = mappings.Select(item => new Ifrs18PresentationMappingRecord(
                 Guid.NewGuid(), item.Key, item.Value, effectiveFrom.Date, effectiveTo?.Date,
-                rationale.Trim(), "Draft", actorId, DateTime.UtcNow, null, null)).ToArray();
+                rationale.Trim(), "Draft", actorId, DateTime.UtcNow, null, null, businessActivityProfileId)).ToArray();
             records.AddRange(created);
             await SaveMappings(companyId, actorId, records, "Reporting.IFRS18.PresentationMappings.DraftsCreated",
-                new { CreatedCount = created.Length, EffectiveFrom = effectiveFrom.Date, EffectiveTo = effectiveTo?.Date });
+                new { CreatedCount = created.Length, EffectiveFrom = effectiveFrom.Date, EffectiveTo = effectiveTo?.Date, BusinessActivityProfileId = businessActivityProfileId });
             return created;
         }, ct);
     }
@@ -342,12 +356,12 @@ public sealed class Ifrs18PresentationService
                 categoryTotals[line.Category] += line.Amount;
 
         var accountLines = segments.SelectMany(x => x.AccountLines)
-            .GroupBy(x => (x.AccountId, x.Category))
+            .GroupBy(x => (x.AccountId, x.Category, x.BusinessActivityProfileId))
             .Select(group =>
             {
                 var first = group.First();
                 return new Ifrs18AccountPresentationLine(first.AccountId, first.AccountCode,
-                    first.AccountName, first.Category, group.Sum(x => x.Amount));
+                    first.AccountName, first.Category, group.Sum(x => x.Amount), first.BusinessActivityProfileId);
             })
             .OrderBy(x => x.AccountCode, StringComparer.Ordinal)
             .ThenBy(x => x.Category, StringComparer.Ordinal)
@@ -605,7 +619,7 @@ public sealed class Ifrs18PresentationService
                 var credit = movement?.Credit ?? 0m;
                 var mapping = applicable[account.Id];
                 return new Ifrs18AccountPresentationLine(account.Id, account.Code, account.Name,
-                    mapping.Category, credit - debit);
+                    mapping.Category, credit - debit, mapping.BusinessActivityProfileId);
             }).ToArray();
         var categoryTotals = Ifrs18PresentationCategories.All.ToDictionary(x => x, _ => 0m);
         foreach (var line in accountLines)
@@ -734,7 +748,7 @@ public sealed class Ifrs18PresentationService
             mapping?.EffectiveFrom == DateTime.MinValue ? null : mapping?.EffectiveFrom,
             mapping?.EffectiveTo, mapping?.Rationale, mapping?.Status,
             mapping?.PreparedBy == Guid.Empty ? null : mapping?.PreparedBy,
-            mapping?.ApprovedBy, mapping?.ApprovedAt);
+            mapping?.ApprovedBy, mapping?.ApprovedAt, mapping?.BusinessActivityProfileId);
 
     private static bool DatesOverlap(DateTime aStart, DateTime? aEnd, DateTime bStart, DateTime? bEnd) =>
         (!aEnd.HasValue || bStart.Date <= aEnd.Value.Date) &&
