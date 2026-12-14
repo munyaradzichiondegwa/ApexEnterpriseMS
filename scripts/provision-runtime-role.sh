@@ -183,6 +183,33 @@ BEGIN
 
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AND EXISTS (
     SELECT 1
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relkind = 'S'
+      AND (
+        has_sequence_privilege('authenticated', c.oid, 'USAGE')
+        OR has_sequence_privilege('authenticated', c.oid, 'SELECT')
+        OR has_sequence_privilege('authenticated', c.oid, 'UPDATE')
+      )
+  ) THEN
+    RAISE EXCEPTION 'the retired authenticated role must not retain sequence privileges';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AND EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+    WHERE n.nspname = 'public'
+      AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'authenticated')
+      AND a.privilege_type = 'EXECUTE'
+  ) THEN
+    RAISE EXCEPTION 'the retired authenticated role must not retain explicit function grants';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AND EXISTS (
+    SELECT 1
     FROM pg_default_acl d
     CROSS JOIN LATERAL aclexplode(d.defaclacl) a
     WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = current_user)
