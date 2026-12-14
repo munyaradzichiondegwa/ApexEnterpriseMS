@@ -117,7 +117,7 @@ namespace ApexERP.API.Controllers
             if (passwordProblem != null) return BadRequest(new { error = passwordProblem });
 
             using var scope = _db.SystemAccessScope("onboarding: accept initial tenant administrator invitation");
-            await using var transaction = _db.Database.IsRelational()
+            await using var transaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
                 ? await _db.Database.BeginTransactionAsync(ct) : null;
 
             var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Token)));
@@ -231,7 +231,7 @@ namespace ApexERP.API.Controllers
             var passwordProblem = PasswordPolicy.Validate(request.Password, request.Email);
             if (passwordProblem != null) return BadRequest(new { error = passwordProblem });
             using var scope = _db.SystemAccessScope("onboarding: accept company user invitation");
-            await using var capacityTransaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+            await using var capacityTransaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null ? await _db.Database.BeginTransactionAsync(ct) : null;
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Token)));
             var invitation = await _db.CompanyUserInvitations.SingleOrDefaultAsync(x => x.TokenHash == hash, ct);
             if (invitation is null || invitation.AcceptedAt.HasValue || invitation.ExpiresAt <= DateTime.UtcNow ||

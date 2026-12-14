@@ -83,7 +83,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
             return BadRequest(new { error = "A valid Idempotency-Key header (8-128 letters, digits, or - _ . :) is required." });
 
         using var scope = _db.SystemAccessScope("tenant self-service: request subscription renewal");
-        await using var transaction = _db.Database.IsRelational()
+        await using var transaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
             ? await _db.Database.BeginTransactionAsync(ct) : null;
         await _db.AcquireTenantCapacityLockAsync(TenantId, "subscription-commercial", ct);
         var existingRequest = await _db.TenantLifecycleJobs.AsNoTracking().SingleOrDefaultAsync(
@@ -145,7 +145,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
             return BadRequest(new { error = "A company name and valid fiscal year start month (1-12) are required." });
 
         using var scope = _db.SystemAccessScope("tenant administration: create legal entity");
-        await using var capacityTransaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await using var capacityTransaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null ? await _db.Database.BeginTransactionAsync(ct) : null;
         await _db.AcquireTenantCapacityLockAsync(TenantId, "company-limit", ct);
         var sub = await _db.TenantSubscriptions.Where(x => x.TenantId == TenantId)
             .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
@@ -642,7 +642,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
     {
         if (DenyManagement() is { } denied) return denied;
         using var scope = _db.SystemAccessScope("tenant administration: add company membership");
-        await using var capacityTransaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await using var capacityTransaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null ? await _db.Database.BeginTransactionAsync(ct) : null;
         await _db.AcquireTenantCapacityLockAsync(TenantId, "seat-limit", ct);
         if (!await _db.Companies.IgnoreQueryFilters().AnyAsync(x => x.Id == companyId && x.TenantId == TenantId && x.IsActive, ct)) return NotFound();
         var user = await _db.Users.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == request.UserId && x.IsActive, ct);
@@ -689,7 +689,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
         if (DenyManagement() is { } denied) return denied;
         if (string.IsNullOrWhiteSpace(request.Email)) return BadRequest(new { error = "Email is required." });
         using var scope = _db.SystemAccessScope("tenant administration: invite company user");
-        await using var capacityTransaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await using var capacityTransaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null ? await _db.Database.BeginTransactionAsync(ct) : null;
         await _db.AcquireTenantCapacityLockAsync(TenantId, "seat-limit", ct);
         var company = await _db.Companies.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == companyId && x.TenantId == TenantId && x.IsActive, ct);
         if (company is null) return NotFound();

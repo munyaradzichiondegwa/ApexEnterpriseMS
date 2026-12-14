@@ -77,7 +77,8 @@ public sealed class PlatformAdministrationController : ControllerBase
         var plan = await _db.SubscriptionPlans.SingleOrDefaultAsync(x => x.Id == request.PlanId && x.IsActive, ct);
         if (plan is null) return BadRequest(new { error = "An active subscription plan is required." });
 
-        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+        await using var transaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
+            ? await _db.Database.BeginTransactionAsync(ct) : null;
         var tenant = new CustomerOrganisation
         {
             Name = request.OrganisationName.Trim(), LegalName = request.LegalName?.Trim(), IsActive = true
@@ -114,7 +115,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         await _db.SaveChangesAsync(ct);
         await AuditAsync("tenant.provisioned", "CustomerOrganisation", tenant.Id.ToString(),
             new { companyId = company.Id, planId = plan.Id }, ct);
-        await transaction.CommitAsync(ct);
+        if (transaction is not null) await transaction.CommitAsync(ct);
 
         var emailSent = false;
         var publicAppUrl = _configuration["PUBLIC_APP_URL"];
@@ -178,7 +179,7 @@ public sealed class PlatformAdministrationController : ControllerBase
             return BadRequest(new { error = "The subscription period end must be in the future." });
 
         using var scope = _db.SystemAccessScope("platform admin: change subscription lifecycle");
-        await using var transaction = _db.Database.IsRelational()
+        await using var transaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
             ? await _db.Database.BeginTransactionAsync(ct) : null;
         await _db.AcquireTenantCapacityLockAsync(tenantId, "subscription-commercial", ct);
         var sub = await _db.TenantSubscriptions.SingleOrDefaultAsync(
@@ -275,7 +276,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         if (request.SeatOverride is < 1 || request.CompanyOverride is < 1)
             return BadRequest(new { error = "Seat and company overrides must be positive when supplied." });
         using var scope = _db.SystemAccessScope("platform admin: schedule subscription plan change");
-        await using var transaction = _db.Database.IsRelational()
+        await using var transaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
             ? await _db.Database.BeginTransactionAsync(ct) : null;
         await _db.AcquireTenantCapacityLockAsync(tenantId, "subscription-commercial", ct);
         var sub = await _db.TenantSubscriptions.SingleOrDefaultAsync(
@@ -306,7 +307,7 @@ public sealed class PlatformAdministrationController : ControllerBase
     public async Task<IActionResult> CancelSubscriptionPlanChange(Guid tenantId, Guid subscriptionId, CancellationToken ct)
     {
         using var scope = _db.SystemAccessScope("platform admin: cancel scheduled subscription plan change");
-        await using var transaction = _db.Database.IsRelational()
+        await using var transaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
             ? await _db.Database.BeginTransactionAsync(ct) : null;
         await _db.AcquireTenantCapacityLockAsync(tenantId, "subscription-commercial", ct);
         var sub = await _db.TenantSubscriptions.SingleOrDefaultAsync(
@@ -336,7 +337,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         if (passwordProblem != null) return BadRequest(new { error = passwordProblem });
 
         using var scope = _db.SystemAccessScope("onboarding: accept initial administrator invitation");
-        await using var capacityTransaction = _db.Database.IsRelational() ? await _db.Database.BeginTransactionAsync(ct) : null;
+        await using var capacityTransaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null ? await _db.Database.BeginTransactionAsync(ct) : null;
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Token)));
         var invitation = await _db.TenantAdministratorInvitations.SingleOrDefaultAsync(x => x.TokenHash == hash, ct);
         if (invitation is null || invitation.AcceptedAt != null || invitation.ExpiresAt <= DateTime.UtcNow ||
@@ -804,7 +805,7 @@ public sealed class PlatformAdministrationController : ControllerBase
             using var scope = _db.SystemAccessScope("operations worker: authenticated lifecycle callback");
             var job = await _db.TenantLifecycleJobs.SingleOrDefaultAsync(x => x.Id == jobId, ct);
             if (job is null) return NotFound();
-            await using var callbackTransaction = _db.Database.IsRelational()
+            await using var callbackTransaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
                 ? await _db.Database.BeginTransactionAsync(ct) : null;
             if (job.JobType == "Renewal")
                 await _db.AcquireTenantCapacityLockAsync(job.TenantId, "subscription-commercial", ct);
@@ -873,7 +874,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         using var scope = _db.SystemAccessScope("platform admin: update tenant lifecycle job");
         var job = await _db.TenantLifecycleJobs.SingleOrDefaultAsync(x => x.Id == jobId, ct);
         if (job is null) return NotFound();
-        await using var transaction = _db.Database.IsRelational()
+        await using var transaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
             ? await _db.Database.BeginTransactionAsync(ct) : null;
         if (job.JobType == "Renewal")
             await _db.AcquireTenantCapacityLockAsync(job.TenantId, "subscription-commercial", ct);

@@ -44,7 +44,7 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
         var userBId = Guid.NewGuid();
         var noPermissionUserId = Guid.NewGuid();
         var now = DateTime.UtcNow;
-        var permissionJson = JsonSerializer.Serialize(new[] { Permissions.PublicSectorBudgetOverride });
+        var permissionJson = JsonSerializer.Serialize(new[] { Permissions.PublicSectorBudgetOverride, "organisation.read", "organisation.write" });
         var noPermissionJson = "[]";
         var bytes = Encoding.UTF8.GetBytes("HTTP pipeline fixture");
         var fingerprint = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
@@ -86,6 +86,22 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
                 TestUser(userAId, companyAId, roleAId, "entity-a"),
                 TestUser(userBId, companyBId, roleBId, "entity-b"),
                 TestUser(noPermissionUserId, companyAId, noPermissionRoleId, "no-permission"));
+            seed.CompanyMemberships.AddRange(
+                new CompanyMembership
+                {
+                    CompanyId = companyAId, UserId = userAId,
+                    MembershipRole = "Member", RoleId = roleAId, IsActive = true, ValidFrom = now.AddDays(-1)
+                },
+                new CompanyMembership
+                {
+                    CompanyId = companyBId, UserId = userBId,
+                    MembershipRole = "Member", RoleId = roleBId, IsActive = true, ValidFrom = now.AddDays(-1)
+                },
+                new CompanyMembership
+                {
+                    CompanyId = companyAId, UserId = noPermissionUserId,
+                    MembershipRole = "Member", RoleId = noPermissionRoleId, IsActive = true, ValidFrom = now.AddDays(-1)
+                });
             seed.SubscriptionPlans.Add(new SubscriptionPlan
             {
                 Id = planId, Code = "HTTP-TEST", Name = "HTTP test plan",
@@ -175,6 +191,99 @@ public sealed class ExternalCashbookHttpPipelineIntegrationTests
             CreateToken(noPermissionUserId, companyAId, tenantId, noPermissionRoleId,
                 "Cashbook no permission", noPermissionJson)))
             Assert.Equal(HttpStatusCode.Forbidden, deniedPost.StatusCode);
+
+        // Module entitlement is independent of RBAC: a user with the correct action
+        // permission must still be denied when the tenant plan does not include IPSAS 24.
+        await using (var entitlementDb = db.NewContext(null))
+        {
+            using var system = entitlementDb.SystemAccessScope("test: change module entitlement");
+            var plan = await entitlementDb.SubscriptionPlans.SingleAsync(x => x.Id == planId);
+            plan.ModuleCodesJson = "[]";
+            await entitlementDb.SaveChangesAsync();
+        }
+        using (var noModuleEntitlement = await GetWithTokenAsync(client, path,
+            CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson)))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, noModuleEntitlement.StatusCode);
+            using var payload = JsonDocument.Parse(await noModuleEntitlement.Content.ReadAsStringAsync());
+            Assert.Equal("module_not_entitled", payload.RootElement.GetProperty("code").GetString());
+        }
+
+        // A licensed module remains available until a tenant capacity limit is exceeded.
+        // Organisation administration and subscription recovery remain reachable so an
+        // over-limit customer can remediate usage without access to restricted ERP modules.
+        await using (var capacityDb = db.NewContext(null))
+        {
+            using var system = capacityDb.SystemAccessScope("test: set subscription capacity limits");
+            var plan = await capacityDb.SubscriptionPlans.SingleAsync(x => x.Id == planId);
+            plan.ModuleCodesJson = JsonSerializer.Serialize(new[] { "ipsas24" });
+            var subscription = await capacityDb.TenantSubscriptions.SingleAsync(x => x.TenantId == tenantId);
+            subscription.SeatOverride = 2; // three active memberships are present
+            subscription.CompanyOverride = 5;
+            await capacityDb.SaveChangesAsync();
+        }
+        using (var seatLimitResponse = await GetWithTokenAsync(client, path,
+            CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson)))
+        {
+            Assert.Equal(HttpStatusCode.PaymentRequired, seatLimitResponse.StatusCode);
+            using var payload = JsonDocument.Parse(await seatLimitResponse.Content.ReadAsStringAsync());
+            Assert.Equal("license_limit_exceeded", payload.RootElement.GetProperty("code").GetString());
+        }
+        using (var organisationRecovery = await GetWithTokenAsync(client, "/api/v1/organisation/companies",
+            CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson)))
+            Assert.Equal(HttpStatusCode.OK, organisationRecovery.StatusCode);
+        using (var subscriptionRecovery = await GetWithTokenAsync(client, "/api/v1/organisation/subscription",
+            CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson)))
+            Assert.Equal(HttpStatusCode.OK, subscriptionRecovery.StatusCode);
+
+        // Company over-allocation is enforced separately from seat over-allocation.
+        await using (var companyLimitDb = db.NewContext(null))
+        {
+            using var system = companyLimitDb.SystemAccessScope("test: set company capacity limit");
+            var subscription = await companyLimitDb.TenantSubscriptions.SingleAsync(x => x.TenantId == tenantId);
+            subscription.SeatOverride = 10;
+            subscription.CompanyOverride = 1; // two active companies are present
+            await companyLimitDb.SaveChangesAsync();
+        }
+        using (var companyLimitResponse = await GetWithTokenAsync(client, path,
+            CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson)))
+        {
+            Assert.Equal(HttpStatusCode.PaymentRequired, companyLimitResponse.StatusCode);
+            using var payload = JsonDocument.Parse(await companyLimitResponse.Content.ReadAsStringAsync());
+            Assert.Equal("license_limit_exceeded", payload.RootElement.GetProperty("code").GetString());
+        }
+
+        // A suspended subscription blocks ERP modules but preserves the tenant's
+        // subscription view and idempotent renewal-request path.
+        await using (var suspendedDb = db.NewContext(null))
+        {
+            using var system = suspendedDb.SystemAccessScope("test: suspend subscription");
+            var subscription = await suspendedDb.TenantSubscriptions.SingleAsync(x => x.TenantId == tenantId);
+            subscription.CompanyOverride = 5;
+            subscription.Status = "Suspended";
+            await suspendedDb.SaveChangesAsync();
+        }
+        using (var suspendedModule = await GetWithTokenAsync(client, path,
+            CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson)))
+        {
+            Assert.Equal(HttpStatusCode.PaymentRequired, suspendedModule.StatusCode);
+            using var payload = JsonDocument.Parse(await suspendedModule.Content.ReadAsStringAsync());
+            Assert.Equal("subscription_inactive", payload.RootElement.GetProperty("code").GetString());
+        }
+        using (var suspendedSubscription = await GetWithTokenAsync(client, "/api/v1/organisation/subscription",
+            CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson)))
+            Assert.Equal(HttpStatusCode.OK, suspendedSubscription.StatusCode);
+
+        using (var renewalRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/organisation/subscription/renewal-request"))
+        {
+            renewalRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+                CreateToken(userAId, companyAId, tenantId, roleAId, "Cashbook reader A", permissionJson));
+            renewalRequest.Headers.Add("Idempotency-Key", "http-renewal-20261214-001");
+            using var renewalResponse = await client.SendAsync(renewalRequest);
+            var renewalBody = await renewalResponse.Content.ReadAsStringAsync();
+            Assert.True(renewalResponse.StatusCode == HttpStatusCode.Accepted,
+                $"Expected an accepted renewal request, got {(int)renewalResponse.StatusCode}: {renewalBody}");
+        }
     }
 
     private static User TestUser(Guid id, Guid companyId, Guid roleId, string suffix) => new()
