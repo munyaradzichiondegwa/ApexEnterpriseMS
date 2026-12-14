@@ -620,7 +620,7 @@ export default function ReportsPage() {
               <p className="text-sm mb-2">{comparative.ifrs18ProfitOrLossComparativeBridge.status}</p>
               <p className="text-xs text-slate-500 mb-3">
                 Originally reported operating profit/loss: {fmt(comparative.ifrs18ProfitOrLossComparativeBridge.originallyReported.operatingProfitOrLoss)} ·
-                {comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange ? "Current-assessment analysis (disclosure only): " : "Restated operating profit/loss: "}
+                {comparative.ifrs18ProfitOrLossComparativeBridge.comparativeMustRemainAsReported ? "Current-assessment analysis (disclosure only): " : "Restated operating profit/loss: "}
                 {(comparative.ifrs18ProfitOrLossComparativeBridge.currentAssessmentComparativeAnalysis ?? comparative.ifrs18ProfitOrLossComparativeBridge.restatedUnderCurrentPolicy).operatingProfitOrLoss} ·
                 Source fingerprint: {comparative.ifrs18ProfitOrLossComparativeBridge.sourceFingerprint}
               </p>
@@ -644,7 +644,7 @@ export default function ReportsPage() {
                 </div>
               )}
               <table className="table-base">
-                <thead><tr><th>IFRS 18 category</th><th className="text-right">Originally reported</th><th className="text-right">{comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange ? "Disclosure analysis" : "Restated"}</th><th className="text-right">Movement</th></tr></thead>
+                <thead><tr><th>IFRS 18 category</th><th className="text-right">Originally reported</th><th className="text-right">{comparative.ifrs18ProfitOrLossComparativeBridge.comparativeMustRemainAsReported ? "Disclosure analysis" : "Restated"}</th><th className="text-right">Movement</th></tr></thead>
                 <tbody>{comparative.ifrs18ProfitOrLossComparativeBridge.categoryAdjustments.map((line: any) => (
                   <tr key={line.category}><td>{line.category}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
                 ))}</tbody>
@@ -652,7 +652,7 @@ export default function ReportsPage() {
               <h4 className="font-medium mt-4 mb-2">Account-level classification detail</h4>
               <div className="overflow-x-auto">
                 <table className="table-base">
-                  <thead><tr><th>Account</th><th>Original category</th><th>{comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange ? "Disclosure category" : "Restated category"}</th><th className="text-right">Originally reported</th><th className="text-right">{comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange ? "Disclosure amount" : "Restated"}</th><th className="text-right">Movement</th></tr></thead>
+                  <thead><tr><th>Account</th><th>Original category</th><th>{comparative.ifrs18ProfitOrLossComparativeBridge.comparativeMustRemainAsReported ? "Disclosure category" : "Restated category"}</th><th className="text-right">Originally reported</th><th className="text-right">{comparative.ifrs18ProfitOrLossComparativeBridge.comparativeMustRemainAsReported ? "Disclosure amount" : "Restated"}</th><th className="text-right">Movement</th></tr></thead>
                   <tbody>{comparative.ifrs18ProfitOrLossComparativeBridge.accountLineAdjustments.map((line: any) => (
                     <tr key={line.accountId}><td>{line.accountCode} — {line.accountName}</td><td>{line.originallyReportedCategory ?? "Unmapped"}</td><td>{line.restatedCategory ?? "Unmapped"}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
                   ))}</tbody>
