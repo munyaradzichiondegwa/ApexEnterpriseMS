@@ -147,8 +147,8 @@ test("seals, lists, reopens and exports the same IFRS 18 comparative snapshot", 
   await page.getByRole("button", { name: "Comparative Pack", exact: true }).click();
 
   await expect(page.getByRole("heading", { name: "Comparative financial statement summary" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "IFRS 18 profit-or-loss category comparative reclassification" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative presentation" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 profit-or-loss comparative presentation" })).toBeVisible();
   await expect(page.getByText("Source fingerprint: " + bridge.sourceFingerprint)).toBeVisible();
   await expect(page.getByText("Source fingerprint: " + statementPack.ifrs18ProfitOrLossComparativeBridge.sourceFingerprint)).toBeVisible();
 
@@ -168,7 +168,7 @@ test("seals, lists, reopens and exports the same IFRS 18 comparative snapshot", 
 
   await page.getByRole("button", { name: "Open snapshot" }).click();
   await expect(page.getByText("Snapshot hash: " + snapshotHash)).toBeVisible();
-  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative presentation" })).toBeVisible();
 });
 
 test("read-only reporting users cannot seal snapshots or access export controls", async ({ page }) => {
@@ -176,8 +176,8 @@ test("read-only reporting users cannot seal snapshots or access export controls"
   await page.goto("/reports");
   await page.getByRole("button", { name: "Comparative Pack", exact: true }).click();
 
-  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "IFRS 18 profit-or-loss category comparative reclassification" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative presentation" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 profit-or-loss comparative presentation" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Seal immutable disclosure snapshot" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Export CSV" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Comparative Pack PDF" })).toHaveCount(0);
