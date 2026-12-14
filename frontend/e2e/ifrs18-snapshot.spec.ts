@@ -83,6 +83,12 @@ async function prepareAuthenticatedBrowser(page: Page, permissions: string[]) {
 
   let sealed: any = null;
   let comparativeExportUrl = "";
+  let activityProfiles: any[] = [];
+  let primaryRows: any[] = [
+    { accountId: "41000000-0000-4000-8000-000000000001", accountCode: "4100", accountName: "Investment income", accountType: "Income", mappingId: null, category: null, mappingStatus: null, businessActivityProfileId: null, rationale: null, effectiveFrom: null, effectiveTo: null, approvedBy: null },
+    { accountId: "51000000-0000-4000-8000-000000000001", accountCode: "5100", accountName: "Operating expenses", accountType: "Expense", mappingId: null, category: null, mappingStatus: null, businessActivityProfileId: null, rationale: null, effectiveFrom: null, effectiveTo: null, approvedBy: null },
+  ];
+  let savedPrimaryMapping: any = null;
   await page.route("**/backend/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -108,6 +114,46 @@ async function prepareAuthenticatedBrowser(page: Page, permissions: string[]) {
     }});
     if (path === "/reports/comparative-statement-pack" && request.method() === "GET") {
       return route.fulfill({ json: statementPack });
+    }
+    if (path === "/reports/ifrs18/presentation-mappings" && request.method() === "GET") {
+      return route.fulfill({ json: primaryRows });
+    }
+    if (path === "/reports/ifrs18/presentation-mappings" && request.method() === "PUT") {
+      savedPrimaryMapping = request.postDataJSON();
+      primaryRows = primaryRows.map(account => savedPrimaryMapping.mappings[account.accountId] ? {
+        ...account, mappingId: "a2222222-2222-4222-8222-222222222222",
+        category: savedPrimaryMapping.mappings[account.accountId],
+        mappingStatus: "Draft", businessActivityProfileId: savedPrimaryMapping.businessActivityProfileId,
+        rationale: savedPrimaryMapping.rationale, effectiveFrom: savedPrimaryMapping.effectiveFrom,
+        effectiveTo: savedPrimaryMapping.effectiveTo
+      } : account);
+      return route.fulfill({ json: primaryRows });
+    }
+    if (path === "/reports/ifrs18/presentation-mappings/approve" && request.method() === "POST") {
+      primaryRows = primaryRows.map(account => account.mappingId === request.postDataJSON().mappingId
+        ? { ...account, mappingStatus: "Approved", approvedBy: "independent-approver" } : account);
+      return route.fulfill({ json: primaryRows.find(x => x.mappingId === request.postDataJSON().mappingId) });
+    }
+    if (path === "/reports/ifrs18/business-activities" && request.method() === "GET") {
+      return route.fulfill({ json: activityProfiles });
+    }
+    if (path === "/reports/ifrs18/business-activities" && request.method() === "PUT") {
+      activityProfiles = [{
+        id: "a1111111-1111-4111-8111-111111111111", ...request.postDataJSON(),
+        status: "Draft", preparedBy: "preparer", approvedBy: null, approvedAt: null
+      }];
+      return route.fulfill({ json: activityProfiles[0] });
+    }
+    if (path === "/reports/ifrs18/business-activities/approve" && request.method() === "POST") {
+      activityProfiles = activityProfiles.map(profile => profile.id === request.postDataJSON().profileId
+        ? { ...profile, status: "Approved", approvedBy: "independent-approver", approvedAt: "2026-12-14T12:00:00Z" } : profile);
+      return route.fulfill({ json: activityProfiles[0] });
+    }
+    if (path === "/reports/ifrs18/operating-expense-mappings" && request.method() === "GET") {
+      return route.fulfill({ json: [] });
+    }
+    if (path === "/reports/ifrs18/operating-expense-policies" && request.method() === "GET") {
+      return route.fulfill({ json: [] });
     }
     if (path === "/reports/ifrs18/operating-expense-disclosure-snapshots" && request.method() === "GET") {
       return route.fulfill({ json: sealed ? [sealed] : [] });
@@ -136,6 +182,7 @@ async function prepareAuthenticatedBrowser(page: Page, permissions: string[]) {
   });
   return {
     getExportUrl: () => comparativeExportUrl,
+    getSavedPrimaryMapping: () => savedPrimaryMapping,
   };
 }
 
