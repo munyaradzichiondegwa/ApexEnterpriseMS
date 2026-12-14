@@ -193,7 +193,10 @@ history_after_success="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHO
 # complete history below.
 while IFS= read -r migration_id; do
   psql --no-psqlrc --set=ON_ERROR_STOP=1 --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" \
-    --command "INSERT INTO public.\\"__EFMigrationsHistory\\" (\\"MigrationId\\",\\"ProductVersion\\") VALUES ('$migration_id','8.0.10') ON CONFLICT (\\"MigrationId\\") DO NOTHING" >/dev/null
+    --file /dev/stdin <<SQL
+INSERT INTO public."__EFMigrationsHistory" ("MigrationId","ProductVersion")
+VALUES ('$migration_id','8.0.10') ON CONFLICT ("MigrationId") DO NOTHING;
+SQL
 done < <(jq -r '.migrations[:-1][].migrationId' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")
 expected_partial_count="$(($(jq -r '.migrationIdCount' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json") - 1))"
 history_before_partial_validation="$(psql --no-psqlrc --tuples-only --no-align --host "$PGHOST" --port "$PGPORT" --username "$PGUSER" --dbname "$PGDATABASE" --command 'SELECT count(*) FROM public."__EFMigrationsHistory"')"
