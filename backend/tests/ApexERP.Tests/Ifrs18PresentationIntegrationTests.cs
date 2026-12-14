@@ -57,7 +57,7 @@ public sealed class Ifrs18PresentationIntegrationTests
         {
             [revenueId] = Ifrs18PresentationCategories.Investing,
             [operatingExpenseId] = Ifrs18PresentationCategories.Operating
-        }, from, to, "Classify using the approved entity accounting policy.");
+        }, from, new DateTime(2028, 6, 30), "Classify using the approved entity accounting policy.");
         Assert.Equal(2, drafts.Count);
         Assert.All(drafts, x => Assert.Equal("Draft", x.Status));
 
@@ -94,7 +94,7 @@ public sealed class Ifrs18PresentationIntegrationTests
             investmentActivityRationale: "The entity's principal activity during this period is investing in assets.",
             investmentActivityEvidenceReferences: new[] { "Board strategy minute 2027-01" },
             financingActivityRationale: "The entity does not provide financing to customers as a main business activity.",
-            financingActivityEvidenceReferences: Array.Empty<string>(), from, to);
+            financingActivityEvidenceReferences: Array.Empty<string>(), from, new DateTime(2028, 6, 30));
         await service.ApproveBusinessActivityDraftAsync(companyId, investmentProfile.Id, approver);
 
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
@@ -112,32 +112,54 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Equal(70m, posted.ProfitOrLoss);
         Assert.True(posted.BusinessActivityProfile?.InvestsInAssetsAsMainBusinessActivity);
 
+        await gl.PostAsync(companyId, new DateTime(2028, 3, 31), JournalSource.Manual,
+            "IFRS 18 pre-assessment-change activity", "IFRS18-PRESENTATION-BEFORE-CHANGE",
+            new[]
+            {
+                new GlLineRequest(cashId, 14m, 0m, "USD", 1m),
+                new GlLineRequest(operatingExpenseId, 6m, 0m, "USD", 1m),
+                new GlLineRequest(revenueId, 0m, 20m, "USD", 1m)
+            });
+        await gl.PostAsync(companyId, new DateTime(2028, 9, 30), JournalSource.Manual,
+            "IFRS 18 post-assessment-change activity", "IFRS18-PRESENTATION-AFTER-CHANGE",
+            new[]
+            {
+                new GlLineRequest(cashId, 21m, 0m, "USD", 1m),
+                new GlLineRequest(operatingExpenseId, 9m, 0m, "USD", 1m),
+                new GlLineRequest(revenueId, 0m, 30m, "USD", 1m)
+            });
+
         var outsideEffectivePeriod = await service.GetPresentationAsync(companyId, new DateTime(2026, 1, 1), new DateTime(2026, 12, 31));
         Assert.False(outsideEffectivePeriod.MappingComplete);
 
         var currentFrom = new DateTime(2028, 1, 1);
         var currentTo = new DateTime(2028, 12, 31);
+        var changeDate = new DateTime(2028, 7, 1);
         var revisedProfile = await service.CreateBusinessActivityDraftAsync(companyId, preparer,
             investsInAssetsAsMainBusinessActivity: false,
             providesFinancingToCustomersAsMainBusinessActivity: false,
             investmentActivityRationale: "The entity no longer invests in assets as a main business activity.",
             investmentActivityEvidenceReferences: Array.Empty<string>(),
             financingActivityRationale: "The entity does not provide financing to customers as a main business activity.",
-            financingActivityEvidenceReferences: Array.Empty<string>(), currentFrom, currentTo);
+            financingActivityEvidenceReferences: Array.Empty<string>(), changeDate, currentTo);
         await service.ApproveBusinessActivityDraftAsync(companyId, revisedProfile.Id, approver);
         var revisedMappings = await service.CreateDraftsAsync(companyId, preparer,
             new Dictionary<Guid, string>
             {
                 [revenueId] = Ifrs18PresentationCategories.Operating,
                 [operatingExpenseId] = Ifrs18PresentationCategories.Operating
-            }, currentFrom, currentTo, "The entity's revised approved business-activity assessment supports this category presentation.");
+            }, changeDate, currentTo, "The entity's revised approved business-activity assessment supports this category presentation.");
         foreach (var draft in revisedMappings)
             await service.ApproveDraftAsync(companyId, draft.Id, approver);
 
         var bridge = await service.GetComparativeBridgeAsync(companyId, from, to, currentFrom, currentTo);
         Assert.True(bridge.Complete);
+        Assert.NotNull(bridge.BusinessActivityAssessmentChange);
+        Assert.Equal(changeDate, bridge.BusinessActivityAssessmentChange!.EffectiveFrom);
         Assert.Equal(-30m, bridge.OriginallyReported.OperatingProfitOrLoss);
-        Assert.Equal(70m, bridge.RestatedUnderCurrentPolicy.OperatingProfitOrLoss);
+        // IFRS 18 B41 is prospective: do not restate the comparative statement.
+        Assert.Equal(-30m, bridge.RestatedUnderCurrentPolicy.OperatingProfitOrLoss);
+        Assert.Equal(70m, bridge.CurrentAssessmentComparativeAnalysis!.OperatingProfitOrLoss);
         Assert.Equal(100m, Assert.Single(bridge.CategoryAdjustments, x =>
             x.Category == Ifrs18PresentationCategories.Investing).OriginallyReported);
         Assert.Contains(bridge.CategoryAdjustments, x =>
@@ -145,7 +167,13 @@ public sealed class Ifrs18PresentationIntegrationTests
         Assert.Contains(bridge.CategoryAdjustments, x =>
             x.Category == Ifrs18PresentationCategories.Operating && x.Movement == 100m);
         Assert.Equal(64, bridge.SourceFingerprint.Length);
-        Assert.False(bridge.RestatedUnderCurrentPolicy.BusinessActivityProfile!.InvestsInAssetsAsMainBusinessActivity);
+        Assert.True(bridge.RestatedUnderCurrentPolicy.BusinessActivityProfile!.InvestsInAssetsAsMainBusinessActivity);
+        Assert.False(bridge.CurrentAssessmentComparativeAnalysis.BusinessActivityProfile!.InvestsInAssetsAsMainBusinessActivity);
+        Assert.Contains(bridge.BusinessActivityAssessmentChange.PriorPeriodAffectedItems,
+            x => x.AccountId == revenueId && x.OriginallyReportedCategory == Ifrs18PresentationCategories.Investing &&
+                x.RestatedCategory == Ifrs18PresentationCategories.Operating && x.OriginallyReported == 100m);
+        Assert.Equal(-6m, bridge.BusinessActivityAssessmentChange.CurrentPeriodBeforeChange!.OperatingProfitOrLoss);
+        Assert.Equal(21m, bridge.BusinessActivityAssessmentChange.CurrentPeriodAfterChange.OperatingProfitOrLoss);
 
         await using var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId);
         var otherService = new Ifrs18PresentationService(otherContext, new AuditService(otherContext));
