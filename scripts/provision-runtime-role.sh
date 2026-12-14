@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Idempotently provisions ApexERP's non-owner, non-superuser API database role.
 # Creates apex_app only when absent; never resets an existing database password.
-# Run after migrations and the RLS hardening script as the database owner.
+# Run after migrations and before RLS policy activation as the database owner. This prepares the
+# signing-key table/key and least-privilege role so the later RLS transaction can activate safely.
 set -eu
 : "${APEX_RLS_CONTEXT_HMAC_KEY:?APEX_RLS_CONTEXT_HMAC_KEY is required}"
 [ "${#APEX_RLS_CONTEXT_HMAC_KEY}" -ge 32 ] || { echo "[runtime-role] FAIL: APEX_RLS_CONTEXT_HMAC_KEY must contain at least 32 characters" >&2; exit 1; }
@@ -44,6 +45,18 @@ SELECT format(
   :'runtime_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'apex_app')
 \gexec
+
+-- Prepare the signing-key store before enabling any RLS policy. This makes the key
+-- available when the later hardening transaction atomically enables FORCE RLS.
+CREATE TABLE IF NOT EXISTS public."ApexRlsContextSigningKeys" (
+  "KeyId" text PRIMARY KEY,
+  "Secret" bytea NOT NULL CHECK (octet_length("Secret") >= 32),
+  "IsActive" boolean NOT NULL DEFAULT false,
+  "CreatedAt" timestamp with time zone NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "UX_ApexRlsContextSigningKeys_Active"
+  ON public."ApexRlsContextSigningKeys" ("IsActive") WHERE "IsActive";
+REVOKE ALL ON TABLE public."ApexRlsContextSigningKeys" FROM PUBLIC;
 
 GRANT CONNECT ON DATABASE :"db_name" TO apex_app;
 GRANT USAGE ON SCHEMA public TO apex_app;
