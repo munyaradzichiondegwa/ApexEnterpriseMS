@@ -201,28 +201,47 @@ export default function ReportsPage() {
       const prior = comparative.comparative;
       const bridge = comparative.ifrs18OperatingExpenseComparativeBridge;
       if (bridge) {
-        rows.push({ section: "IFRS 18 Comparative Reclassification", name: "Bridge status", details: bridge.status });
-        rows.push({ section: "IFRS 18 Comparative Reclassification", name: "Source fingerprint", details: bridge.sourceFingerprint });
+        const expenseSection = bridge.businessActivityAssessmentChanged
+          ? "IFRS 18 Expense Assessment Impact (Disclosure only)"
+          : "IFRS 18 Comparative Reclassification";
+        rows.push({ section: expenseSection, name: "Bridge status", details: bridge.status });
+        rows.push({ section: expenseSection, name: "Source fingerprint", details: bridge.sourceFingerprint });
         bridge.lineAdjustments.forEach((line: any) => rows.push({
-          section: "IFRS 18 Comparative Reclassification", name: line.line,
+          section: expenseSection, name: line.line,
           amount: line.movement,
-          details: `Originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+          details: `Originally reported ${line.originallyReported}; analysis ${line.restated}; movement ${line.movement}`
         }));
       }
       const categoryBridge = comparative.ifrs18ProfitOrLossComparativeBridge;
       if (categoryBridge) {
-        rows.push({ section: "IFRS 18 Profit-or-loss Category Reclassification", name: "Bridge status", details: categoryBridge.status });
-        rows.push({ section: "IFRS 18 Profit-or-loss Category Reclassification", name: "Source fingerprint", details: categoryBridge.sourceFingerprint });
+        const categorySection = categoryBridge.comparativeMustRemainAsReported
+          ? "IFRS 18 Assessment Impact (Disclosure only)"
+          : "IFRS 18 Profit-or-loss Category Reclassification";
+        rows.push({ section: categorySection, name: "Bridge status", details: categoryBridge.status });
+        rows.push({ section: categorySection, name: "Source fingerprint", details: categoryBridge.sourceFingerprint });
         categoryBridge.categoryAdjustments.forEach((line: any) => rows.push({
-          section: "IFRS 18 Profit-or-loss Category Reclassification", name: line.category,
+          section: categorySection, name: line.category,
           amount: line.movement,
-          details: `Originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+          details: `Originally reported ${line.originallyReported}; analysis ${line.restated}; movement ${line.movement}`
         }));
         categoryBridge.accountLineAdjustments.forEach((line: any) => rows.push({
-          section: "IFRS 18 Account-line Reclassification", name: line.accountCode + " — " + line.accountName,
+          section: categorySection, name: line.accountCode + " — " + line.accountName,
           amount: line.movement,
-          details: `Original category ${line.originallyReportedCategory ?? "unmapped"}; restated category ${line.restatedCategory ?? "unmapped"}; originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+          details: `Original category ${line.originallyReportedCategory ?? "unmapped"}; analysis category ${line.restatedCategory ?? "unmapped"}; originally reported ${line.originallyReported}; analysis ${line.restated}; movement ${line.movement}`
         }));
+        const activityChange = categoryBridge.businessActivityAssessmentChange;
+        if (activityChange) {
+          rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Effective date", details: activityChange.effectiveFrom });
+          rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Disclosure status", details: activityChange.status });
+          rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Current period before change", amount: activityChange.currentPeriodBeforeChange?.profitOrLoss ?? 0 });
+          rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Current period after change", amount: activityChange.currentPeriodAfterChange.profitOrLoss });
+          activityChange.priorPeriodAffectedItems.forEach((line: any) => rows.push({
+            section: "IFRS 18 B41 Prior-period affected items",
+            name: line.accountCode + " — " + line.accountName,
+            amount: line.originallyReported,
+            details: `Previously ${line.originallyReportedCategory ?? "unmapped"}; under new assessment ${line.restatedCategory ?? "unmapped"}`
+          }));
+        }
       }
       const metrics = [
         ["Revenue", current.incomeStatement.totalIncome, prior.incomeStatement.totalIncome],
