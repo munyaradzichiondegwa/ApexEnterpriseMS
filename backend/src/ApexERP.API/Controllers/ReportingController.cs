@@ -616,7 +616,7 @@ namespace ApexERP.API.Controllers
                 ToSheet(profitOrLossBridge.ComparativeMustRemainAsReported ? "IFRS18 Assessment Impact" : "Restated IFRS18 P&L", profitOrLossAnalysis),
                 ToSheet("IFRS18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
                 ToSheet("IFRS18 Account Line Reclassification", profitOrLossBridge.AccountLineAdjustments),
-                ToSheet("IFRS18 B41 Disclosure", profitOrLossBridge.BusinessActivityAssessmentChange),
+                ToSheet("IFRS18 B41 Disclosure", (object?)profitOrLossBridge.BusinessActivityAssessmentChange ?? new { status = "No assessment change" }),
                 ToSheet("Original IFRS18 Expenses", bridge.OriginallyReported),
                 ToSheet(bridge.BusinessActivityAssessmentChanged ? "IFRS18 Expense Impact" : "Restated IFRS18 Expenses", expenseAnalysis),
                 ToSheet("IFRS18 Reclassification", bridge.LineAdjustments),
