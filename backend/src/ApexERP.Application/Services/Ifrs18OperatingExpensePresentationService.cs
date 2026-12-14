@@ -51,7 +51,11 @@ public sealed record Ifrs18ExpenseComparativeBridge(
     Ifrs18OperatingExpensePresentation OriginallyReported,
     Ifrs18OperatingExpensePresentation RestatedUnderCurrentPolicy,
     IReadOnlyList<Ifrs18ExpenseComparativeLineAdjustment> LineAdjustments,
-    string SourceFingerprint, DateTime GeneratedAtUtc, bool Complete, string Status);
+    string SourceFingerprint, DateTime GeneratedAtUtc, bool Complete, string Status)
+{
+    public bool BusinessActivityAssessmentChanged { get; init; }
+    public Ifrs18OperatingExpensePresentation? CurrentAssessmentComparativeAnalysis { get; init; }
+}
 public sealed record Ifrs18OperatingExpensePresentation(
     Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency, string Basis,
     decimal OperatingExpenseTotal, IReadOnlyList<Ifrs18ExpensePresentationLine> PresentationLines,
@@ -260,33 +264,49 @@ public sealed class Ifrs18OperatingExpensePresentationService
         Guid companyId, DateTime comparativeFrom, DateTime comparativeTo,
         DateTime currentFrom, DateTime currentTo, CancellationToken ct = default)
     {
+        var profitOrLossBridge = await _classification.GetComparativeBridgeAsync(
+            companyId, comparativeFrom, comparativeTo, currentFrom, currentTo, ct);
         var original = await GetPresentationAsync(companyId, comparativeFrom, comparativeTo, ct);
-        var restated = await GetPresentationCoreAsync(companyId, comparativeFrom, comparativeTo,
+        var currentAssessmentAnalysis = await GetPresentationCoreAsync(companyId, comparativeFrom, comparativeTo,
             currentFrom, currentTo, ct);
+        var assessmentChanged = profitOrLossBridge.BusinessActivityAssessmentChange is not null;
+
         var originalLines = original.PresentationLines.ToDictionary(x => x.Line, x => x.Amount, StringComparer.Ordinal);
-        var restatedLines = restated.PresentationLines.ToDictionary(x => x.Line, x => x.Amount, StringComparer.Ordinal);
-        var adjustments = originalLines.Keys.Union(restatedLines.Keys, StringComparer.Ordinal)
+        var analysisLines = currentAssessmentAnalysis.PresentationLines.ToDictionary(x => x.Line, x => x.Amount, StringComparer.Ordinal);
+        var adjustments = originalLines.Keys.Union(analysisLines.Keys, StringComparer.Ordinal)
             .OrderBy(x => x, StringComparer.Ordinal)
             .Select(line => new Ifrs18ExpenseComparativeLineAdjustment(line,
-                originalLines.GetValueOrDefault(line), restatedLines.GetValueOrDefault(line),
-                restatedLines.GetValueOrDefault(line) - originalLines.GetValueOrDefault(line)))
+                originalLines.GetValueOrDefault(line), analysisLines.GetValueOrDefault(line),
+                analysisLines.GetValueOrDefault(line) - originalLines.GetValueOrDefault(line)))
             .ToArray();
         var fingerprintPayload = JsonSerializer.Serialize(new
         {
             CompanyId = companyId, comparativeFrom = comparativeFrom.Date, comparativeTo = comparativeTo.Date,
             currentFrom = currentFrom.Date, currentTo = currentTo.Date,
             OriginalSourceFingerprint = original.SourceFingerprint,
-            RestatedSourceFingerprint = restated.SourceFingerprint
+            CurrentAssessmentAnalysisFingerprint = currentAssessmentAnalysis.SourceFingerprint,
+            BusinessActivityAssessmentChanged = assessmentChanged,
+            ProfitOrLossBridgeFingerprint = profitOrLossBridge.SourceFingerprint
         }, JsonOptions);
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprintPayload))).ToLowerInvariant();
         var complete = original.MappingComplete && original.Reconciled &&
-            restated.MappingComplete && restated.Reconciled;
-        return new Ifrs18ExpenseComparativeBridge(companyId, comparativeFrom.Date, comparativeTo.Date,
-            currentFrom.Date, currentTo.Date, original, restated, adjustments, fingerprint,
-            DateTime.UtcNow, complete,
-            complete
+            currentAssessmentAnalysis.MappingComplete && currentAssessmentAnalysis.Reconciled &&
+            profitOrLossBridge.Complete;
+        var comparativePresentation = assessmentChanged ? original : currentAssessmentAnalysis;
+        var status = assessmentChanged
+            ? complete
+                ? "The main-business-activity assessment changed. The comparative operating-expense presentation remains as originally reported under IFRS 18 paragraph B41. The current-assessment comparison is disclosure analysis only, not a retrospective restatement."
+                : "The main-business-activity assessment changed, but the comparative operating-expense disclosure analysis is incomplete. The original comparative presentation is preserved and must not be restated."
+            : complete
                 ? "Comparative amounts have been recalculated from the same posted GL population using the independently approved policy and allocations effective in the current period. The original presentation is retained alongside the restated comparative."
-                : "Comparative reclassification is incomplete: both the originally reported period and the current-period policy/allocation set must be complete and reconciled.");
+                : "Comparative reclassification is incomplete: both the originally reported period and the current-period policy/allocation set must be complete and reconciled.";
+        return new Ifrs18ExpenseComparativeBridge(companyId, comparativeFrom.Date, comparativeTo.Date,
+            currentFrom.Date, currentTo.Date, original, comparativePresentation, adjustments, fingerprint,
+            DateTime.UtcNow, complete, status)
+        {
+            BusinessActivityAssessmentChanged = assessmentChanged,
+            CurrentAssessmentComparativeAnalysis = assessmentChanged ? currentAssessmentAnalysis : null
+        };
     }
 
     public async Task<Ifrs18ExpenseDisclosureSnapshot> CreateComparativeDisclosureSnapshotAsync(
