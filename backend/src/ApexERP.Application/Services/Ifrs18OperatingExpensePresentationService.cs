@@ -53,7 +53,7 @@ public sealed record Ifrs18ExpenseComparativeBridge(
     IReadOnlyList<Ifrs18ExpenseComparativeLineAdjustment> LineAdjustments,
     string SourceFingerprint, DateTime GeneratedAtUtc, bool Complete, string Status)
 {
-    public bool BusinessActivityAssessmentChanged { get; init; }
+    public bool ComparativeMustRemainAsReported { get; init; }
     public Ifrs18OperatingExpensePresentation? CurrentAssessmentComparativeAnalysis { get; init; }
 }
 public sealed record Ifrs18OperatingExpensePresentation(
@@ -285,7 +285,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
             currentFrom = currentFrom.Date, currentTo = currentTo.Date,
             OriginalSourceFingerprint = original.SourceFingerprint,
             CurrentAssessmentAnalysisFingerprint = currentAssessmentAnalysis.SourceFingerprint,
-            BusinessActivityAssessmentChanged = assessmentChanged,
+            ComparativeMustRemainAsReported = assessmentChanged,
             ProfitOrLossBridgeFingerprint = profitOrLossBridge.SourceFingerprint
         }, JsonOptions);
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprintPayload))).ToLowerInvariant();
@@ -319,7 +319,7 @@ public sealed class Ifrs18OperatingExpensePresentationService
             currentFrom, currentTo, ct);
         var profitOrLossBridge = await _classification.GetComparativeBridgeAsync(
             companyId, comparativeFrom, comparativeTo, currentFrom, currentTo, ct);
-        var expenseAssessmentAnalysisReconciled = !bridge.BusinessActivityAssessmentChanged ||
+        var expenseAssessmentAnalysisReconciled = !bridge.ComparativeMustRemainAsReported ||
             (bridge.CurrentAssessmentComparativeAnalysis is { } expenseAnalysis && expenseAnalysis.Reconciled);
         var businessActivityChange = profitOrLossBridge.BusinessActivityAssessmentChange;
         var businessActivityChangeReconciled = businessActivityChange is null ||
