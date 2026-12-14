@@ -413,17 +413,28 @@ export default function Ifrs18OperatingExpensesPage() {
         <h2 className="font-semibold mb-2">Main-business-activity approval register</h2>
         <div className="overflow-x-auto">
           <table className="table-base">
-            <thead><tr><th>Effective period</th><th>Invests in assets</th><th>Provides financing</th><th>Status</th><th>Action</th></tr></thead>
+            <thead><tr><th>Effective period</th><th>Invests in assets</th><th>Provides financing</th><th>Rationale and evidence</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>{activityProfiles.map(profile => (
               <tr key={profile.id}>
                 <td>{profile.effectiveFrom.slice(0, 10)} to {profile.effectiveTo?.slice(0, 10) ?? "open"}</td>
                 <td>{profile.investsInAssetsAsMainBusinessActivity ? "Yes" : "No"}</td>
                 <td>{profile.providesFinancingToCustomersAsMainBusinessActivity ? "Yes" : "No"}</td>
+                <td>
+                  <details>
+                    <summary className="cursor-pointer text-blue-700">Review assessment basis</summary>
+                    <div className="mt-2 space-y-2 text-xs whitespace-normal min-w-64">
+                      <div><strong>Investment rationale:</strong> {profile.investmentActivityRationale}</div>
+                      <div><strong>Investment evidence:</strong> {profile.investmentActivityEvidenceReferences.join("; ") || "None supplied"}</div>
+                      <div><strong>Financing rationale:</strong> {profile.financingActivityRationale}</div>
+                      <div><strong>Financing evidence:</strong> {profile.financingActivityEvidenceReferences.join("; ") || "None supplied"}</div>
+                    </div>
+                  </details>
+                </td>
                 <td>{profile.status}</td>
                 <td>{profile.status === "Draft" ? <button className="btn-secondary" type="button" onClick={() => void approveActivityProfile(profile.id)} disabled={saving}>Approve</button> : profile.approvedBy ? "Approved" : "—"}</td>
               </tr>
             ))}
-            {activityProfiles.length === 0 && <tr><td colSpan={5} className="text-slate-500">No main-business-activity assessment has been prepared for this company.</td></tr>}</tbody>
+            {activityProfiles.length === 0 && <tr><td colSpan={6} className="text-slate-500">No main-business-activity assessment has been prepared for this company.</td></tr>}</tbody>
           </table>
         </div>
         <p className="text-xs text-slate-500 mt-3">The assessment is contextual evidence. It does not automatically classify income or expense accounts.</p>
@@ -480,12 +491,13 @@ export default function Ifrs18OperatingExpensesPage() {
         <h2 className="font-semibold mb-2">Primary classification approval register</h2>
         <div className="overflow-x-auto">
           <table className="table-base">
-            <thead><tr><th>Account</th><th>Category</th><th>Business-activity profile</th><th>Effective period</th><th>Status</th><th>Action</th></tr></thead>
+            <thead><tr><th>Account</th><th>Category</th><th>Business-activity profile</th><th>Rationale</th><th>Effective period</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>{primary.filter(x => !!x.mappingStatus).map(mapping => (
               <tr key={mapping.mappingId ?? mapping.accountId}>
                 <td>{mapping.accountCode} — {mapping.accountName}</td>
                 <td>{PRIMARY_CATEGORIES.find(x => x.value === mapping.category)?.label ?? mapping.category}</td>
                 <td>{mapping.businessActivityProfileId ? activityProfiles.find(x => x.id === mapping.businessActivityProfileId)?.effectiveFrom.slice(0, 10) ?? mapping.businessActivityProfileId : "Not linked"}</td>
+                <td className="max-w-sm whitespace-normal">{mapping.rationale ?? "—"}</td>
                 <td>{mapping.effectiveFrom?.slice(0, 10) ?? "—"} to {mapping.effectiveTo?.slice(0, 10) ?? "open"}</td>
                 <td>{mapping.mappingStatus}</td>
                 <td>{mapping.mappingStatus === "Draft" && mapping.mappingId
@@ -493,7 +505,7 @@ export default function Ifrs18OperatingExpensesPage() {
                   : mapping.approvedBy ? "Approved" : "—"}</td>
               </tr>
             ))}
-            {!primary.some(x => !!x.mappingStatus) && <tr><td colSpan={6} className="text-slate-500">No primary account classifications have been prepared for this effective date.</td></tr>}</tbody>
+            {!primary.some(x => !!x.mappingStatus) && <tr><td colSpan={7} className="text-slate-500">No primary account classifications have been prepared for this effective date.</td></tr>}</tbody>
           </table>
         </div>
         <p className="text-xs text-slate-500 mt-3">For IFRS 18 B41 disclosure, changed account mappings must reference the previous and current approved activity-profile IDs. Unlinked category changes are not attributed automatically.</p>
