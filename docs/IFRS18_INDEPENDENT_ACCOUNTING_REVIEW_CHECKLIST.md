@@ -164,3 +164,5 @@ This review record does not provide external assurance and does not certify the 
 - Reconcile prior-period affected items, showing the previously reported and current-assessment classifications and amounts as disclosure analysis only.
 - Confirm that all effective-dated mapping/profile segments are continuous and complete; incomplete segments must block disclosure snapshot sealing.
 - Confirm that any multiple assessment transitions or multiple assessments within the comparative period are not collapsed into a single-policy restatement.
+
+- Verify each affected account's previous mapping references the previous approved activity-profile ID and its new mapping references the current approved profile ID; confirm that the profile covers the mapping's full effective period.
