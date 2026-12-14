@@ -54,6 +54,16 @@ public sealed record Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
     Guid AccountId, string AccountCode, string AccountName,
     string? OriginallyReportedCategory, string? RestatedCategory,
     decimal OriginallyReported, decimal Restated, decimal Movement);
+public sealed record Ifrs18BusinessActivityAssessmentChangeDisclosure(
+    DateTime EffectiveFrom,
+    Ifrs18BusinessActivityProfileRecord PreviousAssessment,
+    Ifrs18BusinessActivityProfileRecord CurrentAssessment,
+    IReadOnlyList<Ifrs18ProfitOrLossComparativeAccountLineAdjustment> PriorPeriodAffectedItems,
+    Ifrs18ProfitOrLossPresentation? CurrentPeriodBeforeChange,
+    Ifrs18ProfitOrLossPresentation CurrentPeriodAfterChange,
+    bool Complete,
+    string Status);
+
 public sealed record Ifrs18ProfitOrLossComparativeBridge(
     Guid CompanyId, DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
     DateTime CurrentPeriodStart, DateTime CurrentPeriodEnd,
@@ -61,7 +71,13 @@ public sealed record Ifrs18ProfitOrLossComparativeBridge(
     Ifrs18ProfitOrLossPresentation RestatedUnderCurrentPolicy,
     IReadOnlyList<Ifrs18ProfitOrLossComparativeLineAdjustment> CategoryAdjustments,
     IReadOnlyList<Ifrs18ProfitOrLossComparativeAccountLineAdjustment> AccountLineAdjustments,
-    string SourceFingerprint, DateTime GeneratedAtUtc, bool Complete, string Status);
+    string SourceFingerprint, DateTime GeneratedAtUtc, bool Complete, string Status)
+{
+    // When the main-business-activity assessment changes, this is a disclosure analysis only.
+    // The comparative statement remains OriginallyReported under IFRS 18 paragraph B41.
+    public Ifrs18ProfitOrLossPresentation? CurrentAssessmentComparativeAnalysis { get; init; }
+    public Ifrs18BusinessActivityAssessmentChangeDisclosure? BusinessActivityAssessmentChange { get; init; }
+}
 public sealed record Ifrs18ProfitOrLossPresentation(
     Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency,
     IReadOnlyList<Ifrs18PresentationLine> Categories,
@@ -270,48 +286,124 @@ public sealed class Ifrs18PresentationService
         DateTime currentFrom, DateTime currentTo, CancellationToken ct = default)
     {
         var original = await GetPresentationAsync(companyId, comparativeFrom, comparativeTo, ct);
-        var restated = await GetPresentationCoreAsync(companyId, comparativeFrom, comparativeTo,
-            currentFrom, currentTo, ct);
+        var profiles = await ReadBusinessActivityProfiles(companyId, ct);
+        var currentProfile = profiles.Where(x => x.Status == "Approved" &&
+                x.EffectiveFrom.Date <= currentTo.Date &&
+                (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= currentTo.Date))
+            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
+
+        var currentMappingFrom = currentProfile?.EffectiveFrom.Date ?? currentFrom.Date;
+        var currentMappingTo = currentProfile?.EffectiveTo?.Date ?? currentTo.Date;
+        var currentAssessmentAnalysis = await GetPresentationCoreAsync(companyId,
+            comparativeFrom, comparativeTo, currentMappingFrom, currentMappingTo, ct);
+
+        var previousProfile = original.BusinessActivityProfile;
+        var assessmentChanged = previousProfile is not null && currentProfile is not null &&
+            (previousProfile.InvestsInAssetsAsMainBusinessActivity != currentProfile.InvestsInAssetsAsMainBusinessActivity ||
+             previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity);
+
+        Ifrs18BusinessActivityAssessmentChangeDisclosure? changeDisclosure = null;
+        if (assessmentChanged)
+        {
+            var effectiveFrom = currentProfile!.EffectiveFrom.Date;
+            var previousAssessmentEndsImmediatelyBeforeChange =
+                previousProfile!.EffectiveTo.HasValue &&
+                previousProfile.EffectiveTo.Value.Date == effectiveFrom.AddDays(-1);
+
+            Ifrs18ProfitOrLossPresentation? beforeChange = null;
+            if (effectiveFrom > currentFrom.Date && previousAssessmentEndsImmediatelyBeforeChange)
+            {
+                beforeChange = await GetPresentationCoreAsync(companyId,
+                    currentFrom, effectiveFrom.AddDays(-1),
+                    previousProfile.EffectiveFrom.Date, previousProfile.EffectiveTo!.Value.Date, ct);
+            }
+
+            var afterStart = effectiveFrom > currentFrom.Date ? effectiveFrom : currentFrom.Date;
+            var afterChange = await GetPresentationCoreAsync(companyId,
+                afterStart, currentTo,
+                currentProfile.EffectiveFrom.Date, currentProfile.EffectiveTo?.Date ?? currentTo.Date, ct);
+
+            var originalLines = original.AccountLines.ToDictionary(x => x.AccountId);
+            var analysisLines = currentAssessmentAnalysis.AccountLines.ToDictionary(x => x.AccountId);
+            var affectedItems = originalLines.Keys.Union(analysisLines.Keys)
+                .Select(accountId =>
+                {
+                    var before = originalLines.GetValueOrDefault(accountId);
+                    var after = analysisLines.GetValueOrDefault(accountId);
+                    if (before?.Category == after?.Category) return null;
+                    var beforeAmount = before?.Amount ?? 0m;
+                    var afterAmount = after?.Amount ?? 0m;
+                    return new Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
+                        accountId, before?.AccountCode ?? after!.AccountCode,
+                        before?.AccountName ?? after!.AccountName,
+                        before?.Category, after?.Category,
+                        beforeAmount, afterAmount, afterAmount - beforeAmount);
+                })
+                .Where(x => x is not null)
+                .Cast<Ifrs18ProfitOrLossComparativeAccountLineAdjustment>()
+                .OrderBy(x => x.AccountCode, StringComparer.Ordinal)
+                .ToArray();
+
+            var complete = previousAssessmentEndsImmediatelyBeforeChange &&
+                original.MappingComplete && currentAssessmentAnalysis.MappingComplete &&
+                afterChange.MappingComplete &&
+                (effectiveFrom <= currentFrom.Date || beforeChange?.MappingComplete == true);
+            changeDisclosure = new Ifrs18BusinessActivityAssessmentChangeDisclosure(
+                effectiveFrom, previousProfile, currentProfile, affectedItems,
+                beforeChange, afterChange, complete,
+                complete
+                    ? "The main-business-activity assessment changed. The change is applied prospectively from its effective date; the comparative statement remains as originally reported. This disclosure shows current-period amounts before and after the change and prior-period items whose classifications differ under the new assessment."
+                    : "The main-business-activity assessment changed, but the paragraph B41 disclosure is incomplete. The previous assessment must run through the day before the change, and approved mappings must cover the comparative period and each current-period segment.");
+        }
+
         var originalCategories = original.Categories.ToDictionary(x => x.Category, x => x.Amount, StringComparer.Ordinal);
-        var restatedCategories = restated.Categories.ToDictionary(x => x.Category, x => x.Amount, StringComparer.Ordinal);
+        var analysisCategories = currentAssessmentAnalysis.Categories.ToDictionary(x => x.Category, x => x.Amount, StringComparer.Ordinal);
         var adjustments = Ifrs18PresentationCategories.All.OrderBy(x => x, StringComparer.Ordinal)
             .Select(category => new Ifrs18ProfitOrLossComparativeLineAdjustment(category,
-                originalCategories.GetValueOrDefault(category), restatedCategories.GetValueOrDefault(category),
-                restatedCategories.GetValueOrDefault(category) - originalCategories.GetValueOrDefault(category)))
+                originalCategories.GetValueOrDefault(category), analysisCategories.GetValueOrDefault(category),
+                analysisCategories.GetValueOrDefault(category) - originalCategories.GetValueOrDefault(category)))
             .ToArray();
         var originalAccountLines = original.AccountLines.ToDictionary(x => x.AccountId);
-        var restatedAccountLines = restated.AccountLines.ToDictionary(x => x.AccountId);
-        var accountLineAdjustments = originalAccountLines.Keys.Union(restatedAccountLines.Keys)
+        var analysisAccountLines = currentAssessmentAnalysis.AccountLines.ToDictionary(x => x.AccountId);
+        var accountLineAdjustments = originalAccountLines.Keys.Union(analysisAccountLines.Keys)
             .OrderBy(x => originalAccountLines.GetValueOrDefault(x)?.AccountCode ??
-                restatedAccountLines.GetValueOrDefault(x)?.AccountCode, StringComparer.Ordinal)
+                analysisAccountLines.GetValueOrDefault(x)?.AccountCode, StringComparer.Ordinal)
             .Select(accountId =>
             {
                 var originalLine = originalAccountLines.GetValueOrDefault(accountId);
-                var restatedLine = restatedAccountLines.GetValueOrDefault(accountId);
+                var analysisLine = analysisAccountLines.GetValueOrDefault(accountId);
                 var originallyReported = originalLine?.Amount ?? 0m;
-                var restatedAmount = restatedLine?.Amount ?? 0m;
+                var analysisAmount = analysisLine?.Amount ?? 0m;
                 return new Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
-                    accountId, originalLine?.AccountCode ?? restatedLine!.AccountCode,
-                    originalLine?.AccountName ?? restatedLine!.AccountName,
-                    originalLine?.Category, restatedLine?.Category,
-                    originallyReported, restatedAmount, restatedAmount - originallyReported);
+                    accountId, originalLine?.AccountCode ?? analysisLine!.AccountCode,
+                    originalLine?.AccountName ?? analysisLine!.AccountName,
+                    originalLine?.Category, analysisLine?.Category,
+                    originallyReported, analysisAmount, analysisAmount - originallyReported);
             }).ToArray();
         var payload = JsonSerializer.Serialize(new
         {
             CompanyId = companyId, comparativeFrom = comparativeFrom.Date, comparativeTo = comparativeTo.Date,
             currentFrom = currentFrom.Date, currentTo = currentTo.Date,
             OriginalSourceFingerprint = original.SourceFingerprint,
-            RestatedSourceFingerprint = restated.SourceFingerprint
+            CurrentAssessmentAnalysisFingerprint = currentAssessmentAnalysis.SourceFingerprint,
+            ChangeDisclosure = changeDisclosure
         }, JsonOptions);
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
-        var complete = original.MappingComplete && restated.MappingComplete;
+        var completeBridge = original.MappingComplete && currentAssessmentAnalysis.MappingComplete &&
+            (changeDisclosure?.Complete ?? true);
+        var comparativePresentation = assessmentChanged ? original : currentAssessmentAnalysis;
+        var status = assessmentChanged
+            ? changeDisclosure!.Status
+            : completeBridge
+                ? "Comparative profit-or-loss amounts have been recalculated from the same posted GL population using the current period's approved category mappings."
+                : "Comparative reclassification is incomplete: approved category mappings must cover every income and expense account in both reporting-policy periods.";
         return new Ifrs18ProfitOrLossComparativeBridge(companyId, comparativeFrom.Date, comparativeTo.Date,
-            currentFrom.Date, currentTo.Date, original, restated, adjustments, accountLineAdjustments,
-            fingerprint, DateTime.UtcNow,
-            complete,
-            complete
-                ? "Comparative profit-or-loss amounts have been recalculated from the same posted GL population using the current period's approved category mappings and business-activity assessment."
-                : "Comparative reclassification is incomplete: approved category mappings must cover every income and expense account in both the original and current policy periods.");
+            currentFrom.Date, currentTo.Date, original, comparativePresentation, adjustments, accountLineAdjustments,
+            fingerprint, DateTime.UtcNow, completeBridge, status)
+        {
+            CurrentAssessmentComparativeAnalysis = assessmentChanged ? currentAssessmentAnalysis : null,
+            BusinessActivityAssessmentChange = changeDisclosure
+        };
     }
 
     private async Task<Ifrs18ProfitOrLossPresentation> GetPresentationCoreAsync(
