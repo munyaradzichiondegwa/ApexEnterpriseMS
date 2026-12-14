@@ -1,3 +1,13 @@
+## Neon authentication surface containment — 14 December 2026
+
+- Disabled the unused Neon Data API on the production Neon branch; post-change `get_data_api` verification returned `enabled=false`.
+- Disabled the Neon Auth integration without deleting its schema or stored user data; post-change lookup confirmed Neon Auth is no longer enabled.
+- ApexERP's existing .NET JWT authentication and Vercel → Render → Neon request path were not changed. Render service and Neon Free plan were retained.
+- This containment did not revoke PostgreSQL grants or enable RLS. Production still has 162 application tables without RLS, 648 table grants to the `authenticated` role, and `apex_app` retains access to `__EFMigrationsHistory`. The `ApexRlsContextSigningKeys` table is absent, and Render lacks `APEX_RLS_CONTEXT_HMAC_KEY` and `Security__RowLevelSecurity__Enabled`.
+- RLS activation remains blocked until the existing hardening script and runtime-role provisioner are safely rehearsed and applied with a matching secret in the database and Render, then verified through tenant-isolation and API readiness tests. No production DB grants, secrets, RLS policies, app credentials or hosting-plan settings were changed in this containment step.
+
+---
+
 ## Current mainline production deployment and recovery — 14 December 2026
 
 **This section is authoritative for the current release. The 13 December entries below are retained as historical evidence and must not be used to describe the current migration count or deployed commit.**
