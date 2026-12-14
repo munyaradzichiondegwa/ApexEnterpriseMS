@@ -415,10 +415,10 @@ public sealed class Ifrs18PresentationService
                 before.InvestsInAssetsAsMainBusinessActivity != after.InvestsInAssetsAsMainBusinessActivity ||
                 before.ProvidesFinancingToCustomersAsMainBusinessActivity != after.ProvidesFinancingToCustomersAsMainBusinessActivity)
             .Any(x => x);
-        var assessmentChanged = currentProfile is not null && (currentPeriodAssessmentOutcomeChanged ||
-            (previousProfile is not null &&
-             (previousProfile.InvestsInAssetsAsMainBusinessActivity != currentProfile.InvestsInAssetsAsMainBusinessActivity ||
-              previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity)));
+        var assessmentChanged = previousProfile is not null && currentProfile is not null &&
+            (currentPeriodAssessmentOutcomeChanged ||
+             previousProfile.InvestsInAssetsAsMainBusinessActivity != currentProfile.InvestsInAssetsAsMainBusinessActivity ||
+             previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity);
         var incompleteCurrentProfileCoverage = currentProfile is null && profilesInCurrentPeriod.Length > 0;
         var missingPriorAssessment = previousProfile is null && original.BusinessActivityProfiles.Count == 0 && currentProfile is not null;
         var preserveComparativeAsReported = assessmentChanged || comparativeHasMultipleAssessments ||
