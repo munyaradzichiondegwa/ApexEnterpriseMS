@@ -203,7 +203,7 @@ jobs:
           bash scripts/provision-runtime-role.sh
           after="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT rolpassword FROM pg_authid WHERE rolname = 'apex_app'")"
           test "$before" = "$after"
-          remaining="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f') AND (has_table_privilege('authenticated', c.oid, 'SELECT') OR has_table_privilege('authenticated', c.oid, 'INSERT') OR has_table_privilege('authenticated', c.oid, 'UPDATE') OR has_table_privilege('authenticated', c.oid, 'DELETE'))")"
+          remaining="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) a WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','f') AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'authenticated') AND a.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER')")"
           test "$remaining" = "0"
           defaults="$(psql -h localhost -U apexerp -d apexerp_ci -Atc "SELECT count(*) FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a WHERE d.defaclrole = (SELECT oid FROM pg_roles WHERE rolname = 'apexerp') AND d.defaclnamespace = 'public'::regnamespace AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'authenticated')")"
           test "$defaults" = "0"
