@@ -213,7 +213,7 @@ namespace ApexERP.API.Controllers
                 CompanyId, compareFrom, compareTo, currentFrom, currentTo, ct));
         }
 
-        /// <summary>Re-presents comparative profit-or-loss category amounts using the current period's approved IFRS 18 classifications and business-activity assessment.</summary>
+        /// <summary>Returns the IFRS 18 comparative bridge; main-business-activity assessment changes are applied prospectively with paragraph B41 disclosure and no prior-period restatement.</summary>
         [HttpGet("ifrs18/profit-or-loss-comparative-bridge")]
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetIfrs18ProfitOrLossComparativeBridge(
@@ -616,7 +616,7 @@ namespace ApexERP.API.Controllers
                 ToSheet(profitOrLossBridge.ComparativeMustRemainAsReported ? "IFRS18 Assessment Impact" : "Restated IFRS18 P&L", profitOrLossAnalysis),
                 ToSheet("IFRS18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
                 ToSheet("IFRS18 Account Line Reclassification", profitOrLossBridge.AccountLineAdjustments),
-                ToSheet("IFRS18 Activity Change Disclosure", profitOrLossBridge.BusinessActivityAssessmentChange),
+                ToSheet("IFRS18 B41 Disclosure", profitOrLossBridge.BusinessActivityAssessmentChange),
                 ToSheet("Original IFRS18 Expenses", bridge.OriginallyReported),
                 ToSheet(bridge.BusinessActivityAssessmentChanged ? "IFRS18 Expense Impact" : "Restated IFRS18 Expenses", expenseAnalysis),
                 ToSheet("IFRS18 Reclassification", bridge.LineAdjustments),
