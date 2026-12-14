@@ -17,6 +17,7 @@ type PrimaryMapping = {
   mappingStatus: string | null;
   businessActivityProfileId: string | null;
   rationale: string | null;
+  approvedBy: string | null;
   effectiveFrom: string | null;
   effectiveTo: string | null;
 };
@@ -179,7 +180,7 @@ export default function Ifrs18OperatingExpensesPage() {
       await api.put("/reports/ifrs18/business-activities", {
         investsInAssetsAsMainBusinessActivity: investsInAssets === "yes",
         providesFinancingToCustomersAsMainBusinessActivity: providesFinancing === "yes",
-        investmentActivityRationale, investmentActivityEvidenceReferences,
+        investmentActivityRationale, investmentActivityEvidenceReferences: investmentEvidenceReferences,
         financingActivityRationale, financingActivityEvidenceReferences,
         effectiveFrom, effectiveTo: effectiveTo || null
       });
