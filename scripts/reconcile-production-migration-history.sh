@@ -143,12 +143,26 @@ BEGIN
 
     SELECT count(*) INTO history_count FROM public."__EFMigrationsHistory";
     SELECT count(*) INTO expected_count FROM pg_temp.expected_migration_ids;
-    IF history_count NOT IN (10, expected_count) THEN
-        RAISE EXCEPTION 'Expected either the reviewed 10-row legacy baseline or the complete % migration history; found % rows.',
+    IF history_count < 10 OR history_count > expected_count OR (history_count > 10 AND history_count < 19) THEN
+        RAISE EXCEPTION 'Expected the reviewed 10-row baseline or a migration history between 19 and % rows; found % rows.',
             expected_count, history_count;
     END IF;
 
-    IF history_count = expected_count THEN
+    IF history_count > 10 THEN
+        IF EXISTS (
+            SELECT 1 FROM public."__EFMigrationsHistory" h
+            WHERE NOT EXISTS (SELECT 1 FROM pg_temp.expected_migration_ids e WHERE e."MigrationId" = h."MigrationId")
+               OR h."ProductVersion" <> '8.0.10'
+        ) THEN
+            RAISE EXCEPTION 'Recorded migration history contains an unknown ID or unexpected EF product version.';
+        END IF;
+        IF history_count = expected_count AND (
+            EXISTS (SELECT "MigrationId" FROM pg_temp.expected_migration_ids EXCEPT SELECT "MigrationId" FROM public."__EFMigrationsHistory")
+            OR EXISTS (SELECT "MigrationId" FROM public."__EFMigrationsHistory" EXCEPT SELECT "MigrationId" FROM pg_temp.expected_migration_ids)
+        ) THEN
+            RAISE EXCEPTION 'The complete migration history differs from the exact reviewed source inventory.';
+        END IF;
+    ELSIF history_count = 10 THEN
         IF EXISTS (
             SELECT "MigrationId" FROM pg_temp.expected_migration_ids
             EXCEPT
@@ -326,8 +340,8 @@ DECLARE actual_count integer; expected_count integer;
 BEGIN
     SELECT count(*) INTO actual_count FROM public."__EFMigrationsHistory";
     SELECT count(*) INTO expected_count FROM pg_temp.expected_migration_ids;
-    IF actual_count <> 19 AND actual_count <> expected_count THEN
-        RAISE EXCEPTION 'Migration reconciliation produced an unexpected history count: % (expected legacy intermediate 19 or complete %).',
+    IF actual_count < 19 OR actual_count > expected_count THEN
+        RAISE EXCEPTION 'Migration reconciliation produced an unexpected history count: % (expected 19 through %).',
             actual_count, expected_count;
     END IF;
 END
