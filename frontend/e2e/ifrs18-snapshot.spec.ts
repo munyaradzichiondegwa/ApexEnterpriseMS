@@ -83,6 +83,12 @@ async function prepareAuthenticatedBrowser(page: Page, permissions: string[]) {
 
   let sealed: any = null;
   let comparativeExportUrl = "";
+  let activityProfiles: any[] = [];
+  let primaryRows: any[] = [
+    { accountId: "41000000-0000-4000-8000-000000000001", accountCode: "4100", accountName: "Investment income", accountType: "Income", mappingId: null, category: null, mappingStatus: null, businessActivityProfileId: null, rationale: null, effectiveFrom: null, effectiveTo: null, approvedBy: null },
+    { accountId: "51000000-0000-4000-8000-000000000001", accountCode: "5100", accountName: "Operating expenses", accountType: "Expense", mappingId: null, category: null, mappingStatus: null, businessActivityProfileId: null, rationale: null, effectiveFrom: null, effectiveTo: null, approvedBy: null },
+  ];
+  let savedPrimaryMapping: any = null;
   await page.route("**/backend/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -108,6 +114,46 @@ async function prepareAuthenticatedBrowser(page: Page, permissions: string[]) {
     }});
     if (path === "/reports/comparative-statement-pack" && request.method() === "GET") {
       return route.fulfill({ json: statementPack });
+    }
+    if (path === "/reports/ifrs18/presentation-mappings" && request.method() === "GET") {
+      return route.fulfill({ json: primaryRows });
+    }
+    if (path === "/reports/ifrs18/presentation-mappings" && request.method() === "PUT") {
+      savedPrimaryMapping = request.postDataJSON();
+      primaryRows = primaryRows.map(account => savedPrimaryMapping.mappings[account.accountId] ? {
+        ...account, mappingId: "a2222222-2222-4222-8222-222222222222",
+        category: savedPrimaryMapping.mappings[account.accountId],
+        mappingStatus: "Draft", businessActivityProfileId: savedPrimaryMapping.businessActivityProfileId,
+        rationale: savedPrimaryMapping.rationale, effectiveFrom: savedPrimaryMapping.effectiveFrom,
+        effectiveTo: savedPrimaryMapping.effectiveTo
+      } : account);
+      return route.fulfill({ json: primaryRows });
+    }
+    if (path === "/reports/ifrs18/presentation-mappings/approve" && request.method() === "POST") {
+      primaryRows = primaryRows.map(account => account.mappingId === request.postDataJSON().mappingId
+        ? { ...account, mappingStatus: "Approved", approvedBy: "independent-approver" } : account);
+      return route.fulfill({ json: primaryRows.find(x => x.mappingId === request.postDataJSON().mappingId) });
+    }
+    if (path === "/reports/ifrs18/business-activities" && request.method() === "GET") {
+      return route.fulfill({ json: activityProfiles });
+    }
+    if (path === "/reports/ifrs18/business-activities" && request.method() === "PUT") {
+      activityProfiles = [{
+        id: "a1111111-1111-4111-8111-111111111111", ...request.postDataJSON(),
+        status: "Draft", preparedBy: "preparer", approvedBy: null, approvedAt: null
+      }];
+      return route.fulfill({ json: activityProfiles[0] });
+    }
+    if (path === "/reports/ifrs18/business-activities/approve" && request.method() === "POST") {
+      activityProfiles = activityProfiles.map(profile => profile.id === request.postDataJSON().profileId
+        ? { ...profile, status: "Approved", approvedBy: "independent-approver", approvedAt: "2026-12-14T12:00:00Z" } : profile);
+      return route.fulfill({ json: activityProfiles[0] });
+    }
+    if (path === "/reports/ifrs18/operating-expense-mappings" && request.method() === "GET") {
+      return route.fulfill({ json: [] });
+    }
+    if (path === "/reports/ifrs18/operating-expense-policies" && request.method() === "GET") {
+      return route.fulfill({ json: [] });
     }
     if (path === "/reports/ifrs18/operating-expense-disclosure-snapshots" && request.method() === "GET") {
       return route.fulfill({ json: sealed ? [sealed] : [] });
@@ -136,6 +182,7 @@ async function prepareAuthenticatedBrowser(page: Page, permissions: string[]) {
   });
   return {
     getExportUrl: () => comparativeExportUrl,
+    getSavedPrimaryMapping: () => savedPrimaryMapping,
   };
 }
 
@@ -147,8 +194,8 @@ test("seals, lists, reopens and exports the same IFRS 18 comparative snapshot", 
   await page.getByRole("button", { name: "Comparative Pack", exact: true }).click();
 
   await expect(page.getByRole("heading", { name: "Comparative financial statement summary" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "IFRS 18 profit-or-loss category comparative reclassification" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative presentation" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 profit-or-loss comparative presentation" })).toBeVisible();
   await expect(page.getByText("Source fingerprint: " + bridge.sourceFingerprint)).toBeVisible();
   await expect(page.getByText("Source fingerprint: " + statementPack.ifrs18ProfitOrLossComparativeBridge.sourceFingerprint)).toBeVisible();
 
@@ -168,7 +215,7 @@ test("seals, lists, reopens and exports the same IFRS 18 comparative snapshot", 
 
   await page.getByRole("button", { name: "Open snapshot" }).click();
   await expect(page.getByText("Snapshot hash: " + snapshotHash)).toBeVisible();
-  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative presentation" })).toBeVisible();
 });
 
 test("read-only reporting users cannot seal snapshots or access export controls", async ({ page }) => {
@@ -176,10 +223,41 @@ test("read-only reporting users cannot seal snapshots or access export controls"
   await page.goto("/reports");
   await page.getByRole("button", { name: "Comparative Pack", exact: true }).click();
 
-  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative reclassification" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "IFRS 18 profit-or-loss category comparative reclassification" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 operating-expense comparative presentation" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IFRS 18 profit-or-loss comparative presentation" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Seal immutable disclosure snapshot" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Export CSV" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Comparative Pack PDF" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Comparative Pack Excel" })).toHaveCount(0);
+});
+
+
+test("prepares and approves IFRS 18 activity assessments and profile-linked P&L mappings", async ({ page }) => {
+  const api = await prepareAuthenticatedBrowser(page, [
+    "reports.financial.read", "reports.disclosures.manage",
+  ]);
+  await page.goto("/reports/ifrs18-expenses");
+
+  await expect(page.getByRole("heading", { name: "IFRS 18 Reporting Configuration" })).toBeVisible();
+  await page.getByLabel("Does the entity invest in assets as a main business activity?").selectOption("yes");
+  await page.getByLabel("Does the entity provide financing to customers as a main business activity?").selectOption("no");
+  await page.getByLabel("Investment activity rationale").fill("The entity's approved strategy is to invest in income-generating assets.");
+  await page.getByLabel("Investment activity evidence references").fill("Board strategy minute 2027-01");
+  await page.getByLabel("Financing activity rationale").fill("The entity does not provide financing to customers as a main business activity.");
+  await page.getByRole("button", { name: "Save assessment draft" }).click();
+  await expect(page.getByText("Draft", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const profileId = "a1111111-1111-4111-8111-111111111111";
+  await page.getByLabel("Link these mappings to an approved main-business-activity assessment").selectOption(profileId);
+  await page.getByRole("row").filter({ hasText: "4100" }).getByRole("combobox").selectOption("Investing");
+  await page.getByLabel("Classification rationale").fill("Investment income is classified as investing under the approved entity assessment.");
+  await page.getByRole("button", { name: "Save primary classification drafts" }).click();
+
+  await expect.poll(api.getSavedPrimaryMapping).toMatchObject({
+    businessActivityProfileId: profileId,
+    mappings: { "41000000-0000-4000-8000-000000000001": "Investing" },
+  });
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("row").filter({ hasText: "4100" }).getByText("Approved")).toBeVisible();
 });

@@ -201,28 +201,57 @@ export default function ReportsPage() {
       const prior = comparative.comparative;
       const bridge = comparative.ifrs18OperatingExpenseComparativeBridge;
       if (bridge) {
-        rows.push({ section: "IFRS 18 Comparative Reclassification", name: "Bridge status", details: bridge.status });
-        rows.push({ section: "IFRS 18 Comparative Reclassification", name: "Source fingerprint", details: bridge.sourceFingerprint });
+        const expenseSection = bridge.comparativeMustRemainAsReported
+          ? "IFRS 18 Expense Assessment Impact (Disclosure only)"
+          : "IFRS 18 Comparative Reclassification";
+        rows.push({ section: expenseSection, name: "Bridge status", details: bridge.status });
+        rows.push({ section: expenseSection, name: "Source fingerprint", details: bridge.sourceFingerprint });
         bridge.lineAdjustments.forEach((line: any) => rows.push({
-          section: "IFRS 18 Comparative Reclassification", name: line.line,
+          section: expenseSection, name: line.line,
           amount: line.movement,
-          details: `Originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+          details: `Originally reported ${line.originallyReported}; analysis ${line.restated}; movement ${line.movement}`
         }));
       }
       const categoryBridge = comparative.ifrs18ProfitOrLossComparativeBridge;
       if (categoryBridge) {
-        rows.push({ section: "IFRS 18 Profit-or-loss Category Reclassification", name: "Bridge status", details: categoryBridge.status });
-        rows.push({ section: "IFRS 18 Profit-or-loss Category Reclassification", name: "Source fingerprint", details: categoryBridge.sourceFingerprint });
+        const categorySection = categoryBridge.comparativeMustRemainAsReported
+          ? "IFRS 18 Assessment Impact (Disclosure only)"
+          : "IFRS 18 Profit-or-loss Category Reclassification";
+        rows.push({ section: categorySection, name: "Bridge status", details: categoryBridge.status });
+        rows.push({ section: categorySection, name: "Source fingerprint", details: categoryBridge.sourceFingerprint });
         categoryBridge.categoryAdjustments.forEach((line: any) => rows.push({
-          section: "IFRS 18 Profit-or-loss Category Reclassification", name: line.category,
+          section: categorySection, name: line.category,
           amount: line.movement,
-          details: `Originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+          details: `Originally reported ${line.originallyReported}; analysis ${line.restated}; movement ${line.movement}`
         }));
         categoryBridge.accountLineAdjustments.forEach((line: any) => rows.push({
-          section: "IFRS 18 Account-line Reclassification", name: line.accountCode + " — " + line.accountName,
+          section: categorySection, name: line.accountCode + " — " + line.accountName,
           amount: line.movement,
-          details: `Original category ${line.originallyReportedCategory ?? "unmapped"}; restated category ${line.restatedCategory ?? "unmapped"}; originally reported ${line.originallyReported}; restated ${line.restated}; movement ${line.movement}`
+          details: `Original category ${line.originallyReportedCategory ?? "unmapped"}; analysis category ${line.restatedCategory ?? "unmapped"}; originally reported ${line.originallyReported}; analysis ${line.restated}; movement ${line.movement}`
         }));
+        const activityChange = categoryBridge.businessActivityAssessmentChange;
+        if (activityChange) {
+          rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Effective date", details: activityChange.effectiveFrom });
+          rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Disclosure status", details: activityChange.status });
+          rows.push({
+            section: "IFRS 18 B41 Assessment Change", name: "Current period before change",
+            amount: activityChange.currentPeriodBeforeChange?.profitOrLoss ?? 0,
+            details: activityChange.currentPeriodBeforeChange ? "Segment totals before the effective date" : "No pre-change segment in the current reporting period"
+          });
+          rows.push({ section: "IFRS 18 B41 Assessment Change", name: "Current period after change", amount: activityChange.currentPeriodAfterChange.profitOrLoss });
+          (activityChange.currentPeriodBeforeChange?.categories ?? []).forEach((line: any) => rows.push({
+            section: "IFRS 18 B41 Current-period pre-change categories", name: line.category, amount: line.amount
+          }));
+          activityChange.currentPeriodAfterChange.categories.forEach((line: any) => rows.push({
+            section: "IFRS 18 B41 Current-period post-change categories", name: line.category, amount: line.amount
+          }));
+          activityChange.priorPeriodAffectedItems.forEach((line: any) => rows.push({
+            section: "IFRS 18 B41 Prior-period affected items",
+            name: line.accountCode + " — " + line.accountName,
+            amount: line.originallyReported,
+            details: `Previously ${line.originallyReportedCategory ?? "unmapped"}; under new assessment ${line.restatedCategory ?? "unmapped"}`
+          }));
+        }
       }
       const metrics = [
         ["Revenue", current.incomeStatement.totalIncome, prior.incomeStatement.totalIncome],
@@ -401,7 +430,7 @@ export default function ReportsPage() {
           <p className="text-slate-500">Financial statements, management analysis and comparative reporting from posted ledger data and connected ERP modules.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href="/reports/ifrs18-expenses" className="btn-secondary">IFRS 18 Operating Expenses</Link>
+          <Link href="/reports/ifrs18-expenses" className="btn-secondary">IFRS 18 Reporting Configuration</Link>
           <Link href="/reports/frameworks" className="btn-secondary">Manage Accounting Frameworks</Link>
         </div>
       </div>
@@ -587,20 +616,21 @@ export default function ReportsPage() {
           </table>
           {comparative.ifrs18OperatingExpenseComparativeBridge && (
             <section className="mt-6 border-t pt-4">
-              <h3 className="font-semibold mb-1">IFRS 18 operating-expense comparative reclassification</h3>
+              <h3 className="font-semibold mb-1">IFRS 18 operating-expense comparative presentation</h3>
               <p className="text-sm mb-2">{comparative.ifrs18OperatingExpenseComparativeBridge.status}</p>
               <p className="text-xs text-slate-500 mb-3">
                 Original basis: {comparative.ifrs18OperatingExpenseComparativeBridge.originallyReported.basis} ·
-                Restated basis: {comparative.ifrs18OperatingExpenseComparativeBridge.restatedUnderCurrentPolicy.basis} ·
+                {comparative.ifrs18OperatingExpenseComparativeBridge.comparativeMustRemainAsReported ? "Disclosure-analysis basis: " : "Restated basis: "}
+                {(comparative.ifrs18OperatingExpenseComparativeBridge.currentAssessmentComparativeAnalysis ?? comparative.ifrs18OperatingExpenseComparativeBridge.restatedUnderCurrentPolicy).basis} ·
                 Source fingerprint: {comparative.ifrs18OperatingExpenseComparativeBridge.sourceFingerprint}
               </p>
               <table className="table-base">
-                <thead><tr><th>Presentation line</th><th className="text-right">Originally reported</th><th className="text-right">Restated</th><th className="text-right">Movement</th></tr></thead>
+                <thead><tr><th>Presentation line</th><th className="text-right">Originally reported</th><th className="text-right">{comparative.ifrs18OperatingExpenseComparativeBridge.comparativeMustRemainAsReported ? "Disclosure analysis" : "Restated"}</th><th className="text-right">Movement</th></tr></thead>
                 <tbody>{comparative.ifrs18OperatingExpenseComparativeBridge.lineAdjustments.map((line: any) => (
                   <tr key={line.line}><td>{line.line}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
                 ))}</tbody>
               </table>
-              {!comparative.ifrs18OperatingExpenseComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">This reclassification is incomplete and must not be treated as a final comparative disclosure.</p>}
+              {!comparative.ifrs18OperatingExpenseComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">This comparative analysis is incomplete and must not be treated as a final disclosure.</p>}
               {comparative.ifrs18OperatingExpenseComparativeBridge.complete &&
                 comparative.ifrs18ProfitOrLossComparativeBridge?.complete &&
                 can("reports.disclosures.manage") && (
@@ -615,29 +645,49 @@ export default function ReportsPage() {
           )}
           {comparative.ifrs18ProfitOrLossComparativeBridge && (
             <section className="mt-6 border-t pt-4">
-              <h3 className="font-semibold mb-1">IFRS 18 profit-or-loss category comparative reclassification</h3>
+              <h3 className="font-semibold mb-1">IFRS 18 profit-or-loss comparative presentation</h3>
               <p className="text-sm mb-2">{comparative.ifrs18ProfitOrLossComparativeBridge.status}</p>
               <p className="text-xs text-slate-500 mb-3">
-                Original operating profit/loss: {fmt(comparative.ifrs18ProfitOrLossComparativeBridge.originallyReported.operatingProfitOrLoss)} ·
-                Restated operating profit/loss: {fmt(comparative.ifrs18ProfitOrLossComparativeBridge.restatedUnderCurrentPolicy.operatingProfitOrLoss)} ·
+                Originally reported operating profit/loss: {fmt(comparative.ifrs18ProfitOrLossComparativeBridge.originallyReported.operatingProfitOrLoss)} ·
+                {comparative.ifrs18ProfitOrLossComparativeBridge.comparativeMustRemainAsReported ? "Current-assessment analysis (disclosure only): " : "Restated operating profit/loss: "}
+                {fmt((comparative.ifrs18ProfitOrLossComparativeBridge.currentAssessmentComparativeAnalysis ?? comparative.ifrs18ProfitOrLossComparativeBridge.restatedUnderCurrentPolicy).operatingProfitOrLoss)} ·
                 Source fingerprint: {comparative.ifrs18ProfitOrLossComparativeBridge.sourceFingerprint}
               </p>
+              {comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange && (
+                <div className="rounded border p-3 mb-4">
+                  <h4 className="font-medium mb-1">Main-business-activity assessment change — IFRS 18 B41</h4>
+                  <p className="text-sm">Effective from {new Date(comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange.effectiveFrom).toLocaleDateString()}. The comparative statement remains as originally reported; the assessment change is applied prospectively.</p>
+                  <p className="text-sm mt-2">
+                    Current-period operating profit/loss before change: {comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange.currentPeriodBeforeChange ? fmt(comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange.currentPeriodBeforeChange.operatingProfitOrLoss) : "No pre-change segment in the current period"} ·
+                    After change: {fmt(comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange.currentPeriodAfterChange.operatingProfitOrLoss)}
+                  </p>
+                  <h5 className="font-medium mt-3 mb-1">Prior-period affected items (disclosure only)</h5>
+                  <div className="overflow-x-auto">
+                    <table className="table-base">
+                      <thead><tr><th>Account</th><th>Previously reported</th><th>Under new assessment</th><th className="text-right">Prior-period amount</th></tr></thead>
+                      <tbody>{comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange.priorPeriodAffectedItems.map((line: any) => (
+                        <tr key={line.accountId}><td>{line.accountCode} — {line.accountName}</td><td>{line.originallyReportedCategory ?? "Unmapped"}</td><td>{line.restatedCategory ?? "Unmapped"}</td><td className="text-right">{fmt(line.originallyReported)}</td></tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
               <table className="table-base">
-                <thead><tr><th>IFRS 18 category</th><th className="text-right">Originally reported</th><th className="text-right">Restated</th><th className="text-right">Movement</th></tr></thead>
+                <thead><tr><th>IFRS 18 category</th><th className="text-right">Originally reported</th><th className="text-right">{comparative.ifrs18ProfitOrLossComparativeBridge.comparativeMustRemainAsReported ? "Disclosure analysis" : "Restated"}</th><th className="text-right">Movement</th></tr></thead>
                 <tbody>{comparative.ifrs18ProfitOrLossComparativeBridge.categoryAdjustments.map((line: any) => (
                   <tr key={line.category}><td>{line.category}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
                 ))}</tbody>
               </table>
-              <h4 className="font-medium mt-4 mb-2">Account-level reclassification detail</h4>
+              <h4 className="font-medium mt-4 mb-2">Account-level classification detail</h4>
               <div className="overflow-x-auto">
                 <table className="table-base">
-                  <thead><tr><th>Account</th><th>Original category</th><th>Restated category</th><th className="text-right">Originally reported</th><th className="text-right">Restated</th><th className="text-right">Movement</th></tr></thead>
+                  <thead><tr><th>Account</th><th>Original category</th><th>{comparative.ifrs18ProfitOrLossComparativeBridge.comparativeMustRemainAsReported ? "Disclosure category" : "Restated category"}</th><th className="text-right">Originally reported</th><th className="text-right">{comparative.ifrs18ProfitOrLossComparativeBridge.comparativeMustRemainAsReported ? "Disclosure amount" : "Restated"}</th><th className="text-right">Movement</th></tr></thead>
                   <tbody>{comparative.ifrs18ProfitOrLossComparativeBridge.accountLineAdjustments.map((line: any) => (
                     <tr key={line.accountId}><td>{line.accountCode} — {line.accountName}</td><td>{line.originallyReportedCategory ?? "Unmapped"}</td><td>{line.restatedCategory ?? "Unmapped"}</td><td className="text-right">{fmt(line.originallyReported)}</td><td className="text-right">{fmt(line.restated)}</td><td className="text-right">{fmt(line.movement)}</td></tr>
                   ))}</tbody>
                 </table>
               </div>
-              {!comparative.ifrs18ProfitOrLossComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">Category reclassification is incomplete because the required approved classifications do not cover both policy periods.</p>}
+              {!comparative.ifrs18ProfitOrLossComparativeBridge.complete && <p className="text-xs text-amber-700 mt-2">The required classifications or prospective assessment-change disclosures are incomplete; do not seal or issue this comparative disclosure.</p>}
             </section>
           )}
           {savedIfrs18Snapshots.length > 0 && (

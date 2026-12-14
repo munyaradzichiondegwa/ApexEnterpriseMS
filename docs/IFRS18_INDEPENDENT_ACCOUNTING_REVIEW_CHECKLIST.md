@@ -154,3 +154,15 @@ The IFRS 18 workstream may be described as technically implemented and approved 
 6. Section 7 contains the reviewer's affirmative in-principle conclusion and independence self-declaration. Entity-specific acceptance still requires the target entity's policy, main-business-activity assessment, effective-dated allocations, comparative bridges, sealed snapshot and report outputs to be evidenced and reviewed.
 
 This review record does not provide external assurance and does not certify the entity's complete financial statements or full IFRS 18 compliance.
+
+
+## Main-business-activity assessment changes — IFRS 18 B41
+
+- Verify the previous and current independently approved assessment profiles and the effective date of the change.
+- Confirm that the comparative statement remains as originally reported and that no prior-period reclassification has been posted solely because of the changed assessment.
+- Reconcile current-period P&L amounts and classifications before and after the effective date to the posted GL population.
+- Reconcile prior-period affected items, showing the previously reported and current-assessment classifications and amounts as disclosure analysis only.
+- Confirm that all effective-dated mapping/profile segments are continuous and complete; incomplete segments must block disclosure snapshot sealing.
+- Confirm that any multiple assessment transitions or multiple assessments within the comparative period are not collapsed into a single-policy restatement.
+
+- Verify each affected account's previous mapping references the previous approved activity-profile ID and its new mapping references the current approved profile ID; confirm that the profile covers the mapping's full effective period.

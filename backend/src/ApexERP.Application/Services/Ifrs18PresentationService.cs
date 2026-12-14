@@ -22,12 +22,13 @@ public static class Ifrs18PresentationCategories
 public sealed record Ifrs18AccountMapping(
     Guid AccountId, string AccountCode, string AccountName, string AccountType,
     Guid? MappingId, string? Category, DateTime? EffectiveFrom, DateTime? EffectiveTo,
-    string? Rationale, string? MappingStatus, Guid? PreparedBy, Guid? ApprovedBy, DateTime? ApprovedAt);
+    string? Rationale, string? MappingStatus, Guid? PreparedBy, Guid? ApprovedBy, DateTime? ApprovedAt,
+    Guid? BusinessActivityProfileId = null);
 
 public sealed record Ifrs18PresentationMappingRecord(
     Guid Id, Guid AccountId, string Category, DateTime EffectiveFrom, DateTime? EffectiveTo,
     string Rationale, string Status, Guid PreparedBy, DateTime PreparedAt,
-    Guid? ApprovedBy, DateTime? ApprovedAt);
+    Guid? ApprovedBy, DateTime? ApprovedAt, Guid? BusinessActivityProfileId = null);
 
 public sealed record Ifrs18BusinessActivityProfileRecord(
     Guid Id,
@@ -47,13 +48,24 @@ public sealed record Ifrs18BusinessActivityProfileRecord(
 
 public sealed record Ifrs18PresentationLine(string Category, decimal Amount);
 public sealed record Ifrs18AccountPresentationLine(
-    Guid AccountId, string AccountCode, string AccountName, string Category, decimal Amount);
+    Guid AccountId, string AccountCode, string AccountName, string Category, decimal Amount,
+    Guid? BusinessActivityProfileId = null);
 public sealed record Ifrs18ProfitOrLossComparativeLineAdjustment(
     string Category, decimal OriginallyReported, decimal Restated, decimal Movement);
 public sealed record Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
     Guid AccountId, string AccountCode, string AccountName,
     string? OriginallyReportedCategory, string? RestatedCategory,
     decimal OriginallyReported, decimal Restated, decimal Movement);
+public sealed record Ifrs18BusinessActivityAssessmentChangeDisclosure(
+    DateTime EffectiveFrom,
+    Ifrs18BusinessActivityProfileRecord PreviousAssessment,
+    Ifrs18BusinessActivityProfileRecord CurrentAssessment,
+    IReadOnlyList<Ifrs18ProfitOrLossComparativeAccountLineAdjustment> PriorPeriodAffectedItems,
+    Ifrs18ProfitOrLossPresentation? CurrentPeriodBeforeChange,
+    Ifrs18ProfitOrLossPresentation CurrentPeriodAfterChange,
+    bool Complete,
+    string Status);
+
 public sealed record Ifrs18ProfitOrLossComparativeBridge(
     Guid CompanyId, DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
     DateTime CurrentPeriodStart, DateTime CurrentPeriodEnd,
@@ -61,7 +73,14 @@ public sealed record Ifrs18ProfitOrLossComparativeBridge(
     Ifrs18ProfitOrLossPresentation RestatedUnderCurrentPolicy,
     IReadOnlyList<Ifrs18ProfitOrLossComparativeLineAdjustment> CategoryAdjustments,
     IReadOnlyList<Ifrs18ProfitOrLossComparativeAccountLineAdjustment> AccountLineAdjustments,
-    string SourceFingerprint, DateTime GeneratedAtUtc, bool Complete, string Status);
+    string SourceFingerprint, DateTime GeneratedAtUtc, bool Complete, string Status)
+{
+    // When the main-business-activity assessment changes, this is a disclosure analysis only.
+    // The comparative statement remains OriginallyReported under IFRS 18 paragraph B41.
+    public Ifrs18ProfitOrLossPresentation? CurrentAssessmentComparativeAnalysis { get; init; }
+    public Ifrs18BusinessActivityAssessmentChangeDisclosure? BusinessActivityAssessmentChange { get; init; }
+    public bool ComparativeMustRemainAsReported { get; init; }
+}
 public sealed record Ifrs18ProfitOrLossPresentation(
     Guid CompanyId, DateTime PeriodStart, DateTime PeriodEnd, string Currency,
     IReadOnlyList<Ifrs18PresentationLine> Categories,
@@ -77,7 +96,11 @@ public sealed record Ifrs18ProfitOrLossPresentation(
     bool MappingComplete, string Status,
     Ifrs18BusinessActivityProfileRecord? BusinessActivityProfile,
     string BusinessActivityProfileStatus,
-    string SourceFingerprint);
+    string SourceFingerprint)
+{
+    public IReadOnlyList<Ifrs18ProfitOrLossPresentation> Segments { get; init; } = Array.Empty<Ifrs18ProfitOrLossPresentation>();
+    public IReadOnlyList<Ifrs18BusinessActivityProfileRecord> BusinessActivityProfiles { get; init; } = Array.Empty<Ifrs18BusinessActivityProfileRecord>();
+}
 
 /// <summary>
 /// Company-scoped, effective-dated IFRS 18 account classification register. Classification
@@ -193,7 +216,8 @@ public sealed class Ifrs18PresentationService
 
     public async Task<IReadOnlyList<Ifrs18PresentationMappingRecord>> CreateDraftsAsync(
         Guid companyId, Guid actorId, IReadOnlyDictionary<Guid, string> mappings,
-        DateTime effectiveFrom, DateTime? effectiveTo, string rationale, CancellationToken ct = default)
+        DateTime effectiveFrom, DateTime? effectiveTo, string rationale,
+        CancellationToken ct = default, Guid? businessActivityProfileId = null)
     {
         if (companyId == Guid.Empty || actorId == Guid.Empty || mappings == null ||
             mappings.Count == 0 || mappings.Count > 2000)
@@ -214,6 +238,17 @@ public sealed class Ifrs18PresentationService
                 throw new InvalidOperationException("Mappings may only reference income and expense accounts belonging to the selected company.");
 
             var records = await ReadMappings(companyId, token);
+            if (businessActivityProfileId.HasValue)
+            {
+                var profile = (await ReadBusinessActivityProfiles(companyId, token))
+                    .SingleOrDefault(x => x.Id == businessActivityProfileId.Value && x.Status == "Approved");
+                var profileCoversMapping = profile is not null &&
+                    profile.EffectiveFrom.Date <= effectiveFrom.Date &&
+                    (!profile.EffectiveTo.HasValue ||
+                     (effectiveTo.HasValue && profile.EffectiveTo.Value.Date >= effectiveTo.Value.Date));
+                if (!profileCoversMapping)
+                    throw new InvalidOperationException("A linked main-business-activity profile must be approved and cover the complete mapping effective period.");
+            }
             foreach (var item in mappings)
             {
                 var overlaps = records.Any(existing => existing.AccountId == item.Key &&
@@ -225,10 +260,10 @@ public sealed class Ifrs18PresentationService
 
             var created = mappings.Select(item => new Ifrs18PresentationMappingRecord(
                 Guid.NewGuid(), item.Key, item.Value, effectiveFrom.Date, effectiveTo?.Date,
-                rationale.Trim(), "Draft", actorId, DateTime.UtcNow, null, null)).ToArray();
+                rationale.Trim(), "Draft", actorId, DateTime.UtcNow, null, null, businessActivityProfileId)).ToArray();
             records.AddRange(created);
             await SaveMappings(companyId, actorId, records, "Reporting.IFRS18.PresentationMappings.DraftsCreated",
-                new { CreatedCount = created.Length, EffectiveFrom = effectiveFrom.Date, EffectiveTo = effectiveTo?.Date });
+                new { CreatedCount = created.Length, EffectiveFrom = effectiveFrom.Date, EffectiveTo = effectiveTo?.Date, BusinessActivityProfileId = businessActivityProfileId });
             return created;
         }, ct);
     }
@@ -261,57 +296,291 @@ public sealed class Ifrs18PresentationService
         }, ct);
     }
 
-    public Task<Ifrs18ProfitOrLossPresentation> GetPresentationAsync(
-        Guid companyId, DateTime from, DateTime to, CancellationToken ct = default) =>
-        GetPresentationCoreAsync(companyId, from, to, from, to, ct);
+    public async Task<Ifrs18ProfitOrLossPresentation> GetPresentationAsync(
+        Guid companyId, DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || from == default || to == default || to.Date < from.Date ||
+            (to.Date - from.Date).TotalDays > 3660)
+            throw new InvalidOperationException("A valid reporting period of no more than ten years is required.");
+
+        var mappings = await ReadMappings(companyId, ct);
+        var profiles = await ReadBusinessActivityProfiles(companyId, ct);
+        var start = from.Date;
+        var endExclusive = to.Date.AddDays(1);
+        var boundaries = new SortedSet<DateTime> { start, endExclusive };
+        foreach (var mapping in mappings.Where(x => x.Status == "Approved"))
+        {
+            if (mapping.EffectiveFrom.Date > start && mapping.EffectiveFrom.Date < endExclusive)
+                boundaries.Add(mapping.EffectiveFrom.Date);
+            if (mapping.EffectiveTo.HasValue && mapping.EffectiveTo.Value.Date >= start &&
+                mapping.EffectiveTo.Value.Date < to.Date)
+                boundaries.Add(mapping.EffectiveTo.Value.Date.AddDays(1));
+        }
+        foreach (var profile in profiles.Where(x => x.Status == "Approved"))
+        {
+            if (profile.EffectiveFrom.Date > start && profile.EffectiveFrom.Date < endExclusive)
+                boundaries.Add(profile.EffectiveFrom.Date);
+            if (profile.EffectiveTo.HasValue && profile.EffectiveTo.Value.Date >= start &&
+                profile.EffectiveTo.Value.Date < to.Date)
+                boundaries.Add(profile.EffectiveTo.Value.Date.AddDays(1));
+        }
+
+        var points = boundaries.ToArray();
+        var segments = new List<Ifrs18ProfitOrLossPresentation>(Math.Max(1, points.Length - 1));
+        for (var index = 0; index < points.Length - 1; index++)
+        {
+            var segmentFrom = points[index];
+            var segmentTo = points[index + 1].AddDays(-1);
+            if (segmentFrom > segmentTo) continue;
+            segments.Add(await GetPresentationCoreAsync(companyId, segmentFrom, segmentTo,
+                segmentFrom, segmentTo, ct));
+        }
+        if (segments.Count == 0)
+            throw new InvalidOperationException("The selected reporting period could not be divided into effective-dated presentation segments.");
+
+        var effectiveProfiles = segments.Where(x => x.BusinessActivityProfile is not null)
+            .Select(x => x.BusinessActivityProfile!).DistinctBy(x => x.Id)
+            .OrderBy(x => x.EffectiveFrom).ToArray();
+        var allSegmentsHaveProfiles = segments.All(x => x.BusinessActivityProfile is not null);
+        var oneProfileCoversAllSegments = effectiveProfiles.Length == 1 && allSegmentsHaveProfiles;
+        if (segments.Count == 1)
+            return segments[0] with
+            {
+                Segments = segments,
+                BusinessActivityProfiles = effectiveProfiles
+            };
+
+        var categoryTotals = Ifrs18PresentationCategories.All.ToDictionary(x => x, _ => 0m, StringComparer.Ordinal);
+        foreach (var segment in segments)
+            foreach (var line in segment.Categories)
+                categoryTotals[line.Category] += line.Amount;
+
+        var accountLines = segments.SelectMany(x => x.AccountLines)
+            .GroupBy(x => (x.AccountId, x.Category, x.BusinessActivityProfileId))
+            .Select(group =>
+            {
+                var first = group.First();
+                return new Ifrs18AccountPresentationLine(first.AccountId, first.AccountCode,
+                    first.AccountName, first.Category, group.Sum(x => x.Amount), first.BusinessActivityProfileId);
+            })
+            .OrderBy(x => x.AccountCode, StringComparer.Ordinal)
+            .ThenBy(x => x.Category, StringComparer.Ordinal)
+            .ToArray();
+        var unmapped = segments.SelectMany(x => x.UnmappedAccounts)
+            .GroupBy(x => x.AccountId).Select(x => x.OrderBy(y => y.EffectiveFrom).First())
+            .OrderBy(x => x.AccountCode, StringComparer.Ordinal).ToArray();
+        var totalAccounts = segments.Max(x => x.TotalProfitAndLossAccounts);
+        var complete = segments.All(x => x.MappingComplete);
+        decimal Sum(params string[] categories) => categories.Sum(x => categoryTotals[x]);
+        var operating = Sum(Ifrs18PresentationCategories.Operating);
+        var beforeFinancingAndTax = Sum(Ifrs18PresentationCategories.Operating, Ifrs18PresentationCategories.Investing);
+        var beforeTax = Sum(Ifrs18PresentationCategories.Operating, Ifrs18PresentationCategories.Investing, Ifrs18PresentationCategories.Financing);
+        var continuing = beforeTax + Sum(Ifrs18PresentationCategories.IncomeTax);
+        var discontinued = Sum(Ifrs18PresentationCategories.DiscontinuedOperations);
+        var profitOrLoss = continuing + discontinued;
+        var fingerprintPayload = JsonSerializer.Serialize(new
+        {
+            CompanyId = companyId, From = start, To = to.Date,
+            Segments = segments.Select(x => new { x.PeriodStart, x.PeriodEnd, x.SourceFingerprint })
+        }, JsonOptions);
+        var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprintPayload))).ToLowerInvariant();
+        return new Ifrs18ProfitOrLossPresentation(companyId, start, to.Date, segments[0].Currency,
+            categoryTotals.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new Ifrs18PresentationLine(x.Key, x.Value)).ToArray(),
+            accountLines, operating, beforeFinancingAndTax, beforeTax, continuing, discontinued, profitOrLoss,
+            totalAccounts, Math.Max(0, totalAccounts - unmapped.Length), unmapped, complete,
+            complete
+                ? "The reporting period is calculated from posted GL activity using the approved effective-dated classifications applicable to each segment."
+                : "Incomplete; one or more effective-dated segments lack approved classifications covering every income and expense account.",
+            oneProfileCoversAllSegments ? effectiveProfiles[0] : null,
+            effectiveProfiles.Length == 0
+                ? "No independently approved main-business-activity profile covers the reporting period; entity-specific IFRS 18 classification judgement must be documented."
+                : !allSegmentsHaveProfiles
+                    ? "Approved main-business-activity profile coverage is incomplete across the reporting segments; the missing segments require entity assessment evidence."
+                    : effectiveProfiles.Length > 1
+                        ? "Multiple independently approved main-business-activity profiles apply during this reporting period; each segment uses its effective assessment."
+                        : "An independently approved main-business-activity profile covers the reporting period; it is contextual evidence and does not automatically classify accounts.",
+            fingerprint)
+        {
+            Segments = segments,
+            BusinessActivityProfiles = effectiveProfiles
+        };
+    }
 
     public async Task<Ifrs18ProfitOrLossComparativeBridge> GetComparativeBridgeAsync(
         Guid companyId, DateTime comparativeFrom, DateTime comparativeTo,
         DateTime currentFrom, DateTime currentTo, CancellationToken ct = default)
     {
         var original = await GetPresentationAsync(companyId, comparativeFrom, comparativeTo, ct);
-        var restated = await GetPresentationCoreAsync(companyId, comparativeFrom, comparativeTo,
-            currentFrom, currentTo, ct);
+        var profiles = await ReadBusinessActivityProfiles(companyId, ct);
+        var currentProfile = profiles.Where(x => x.Status == "Approved" &&
+                x.EffectiveFrom.Date <= currentTo.Date &&
+                (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= currentTo.Date))
+            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
+
+        var comparativeHasMultipleAssessments = original.BusinessActivityProfiles.Count > 1;
+        var incompletePriorProfileCoverage = original.BusinessActivityProfiles.Count > 0 && original.BusinessActivityProfile is null;
+        var previousProfile = original.BusinessActivityProfile;
+        var profilesInCurrentPeriod = profiles.Where(x => x.Status == "Approved" &&
+                x.EffectiveFrom.Date <= currentTo.Date &&
+                (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= currentFrom.Date))
+            .OrderBy(x => x.EffectiveFrom).ToArray();
+        var currentPeriodAssessmentOutcomeChanged = profilesInCurrentPeriod
+            .Zip(profilesInCurrentPeriod.Skip(1), (before, after) =>
+                before.InvestsInAssetsAsMainBusinessActivity != after.InvestsInAssetsAsMainBusinessActivity ||
+                before.ProvidesFinancingToCustomersAsMainBusinessActivity != after.ProvidesFinancingToCustomersAsMainBusinessActivity)
+            .Any(x => x);
+        var assessmentChanged = previousProfile is not null && currentProfile is not null &&
+            (currentPeriodAssessmentOutcomeChanged ||
+             previousProfile.InvestsInAssetsAsMainBusinessActivity != currentProfile.InvestsInAssetsAsMainBusinessActivity ||
+             previousProfile.ProvidesFinancingToCustomersAsMainBusinessActivity != currentProfile.ProvidesFinancingToCustomersAsMainBusinessActivity);
+        var incompleteCurrentProfileCoverage = currentProfile is null && profilesInCurrentPeriod.Length > 0;
+        var missingPriorAssessment = previousProfile is null && original.BusinessActivityProfiles.Count == 0 && currentProfile is not null;
+        var preserveComparativeAsReported = assessmentChanged || comparativeHasMultipleAssessments ||
+            incompletePriorProfileCoverage || incompleteCurrentProfileCoverage || missingPriorAssessment;
+        var currentMappingFrom = assessmentChanged ? currentProfile!.EffectiveFrom.Date : currentFrom.Date;
+        var currentMappingTo = assessmentChanged ? currentProfile!.EffectiveTo?.Date ?? currentTo.Date : currentTo.Date;
+        var currentAssessmentAnalysis = await GetPresentationCoreAsync(companyId,
+            comparativeFrom, comparativeTo, currentMappingFrom, currentMappingTo, ct);
+
+        Ifrs18BusinessActivityAssessmentChangeDisclosure? changeDisclosure = null;
+        if (assessmentChanged)
+        {
+            var currentAssessment = currentProfile!;
+            var priorAssessment = previousProfile!;
+            var effectiveFrom = currentAssessment.EffectiveFrom.Date;
+            var previousAssessmentEndsImmediatelyBeforeChange =
+                priorAssessment.EffectiveTo.HasValue &&
+                priorAssessment.EffectiveTo.Value.Date == effectiveFrom.AddDays(-1);
+            var previousAssessmentCoversCurrentPeriodStart =
+                priorAssessment.EffectiveFrom.Date <= currentFrom.Date;
+
+            Ifrs18ProfitOrLossPresentation? beforeChange = null;
+            if (effectiveFrom > currentFrom.Date && previousAssessmentEndsImmediatelyBeforeChange &&
+                previousAssessmentCoversCurrentPeriodStart)
+            {
+                beforeChange = await GetPresentationCoreAsync(companyId,
+                    currentFrom, effectiveFrom.AddDays(-1),
+                    priorAssessment.EffectiveFrom.Date, priorAssessment.EffectiveTo!.Value.Date, ct);
+            }
+
+            var afterStart = effectiveFrom > currentFrom.Date ? effectiveFrom : currentFrom.Date;
+            var afterChange = await GetPresentationCoreAsync(companyId,
+                afterStart, currentTo,
+                currentAssessment.EffectiveFrom.Date, currentAssessment.EffectiveTo?.Date ?? currentTo.Date, ct);
+
+            var originalLines = original.AccountLines.GroupBy(x => x.AccountId)
+                .ToDictionary(g => g.Key, g => g.ToArray());
+            var analysisLines = currentAssessmentAnalysis.AccountLines.GroupBy(x => x.AccountId)
+                .ToDictionary(g => g.Key, g => g.ToArray());
+            var changedAccountIds = originalLines.Keys.Union(analysisLines.Keys)
+                .Where(accountId =>
+                {
+                    var beforeCategories = (originalLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>())
+                        .Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
+                    var afterCategories = (analysisLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>())
+                        .Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
+                    return !beforeCategories.SequenceEqual(afterCategories, StringComparer.Ordinal);
+                }).ToArray();
+            var attributedAccountIds = changedAccountIds.Where(accountId =>
+                originalLines.GetValueOrDefault(accountId)?.Any(x => x.BusinessActivityProfileId == priorAssessment.Id) == true &&
+                analysisLines.GetValueOrDefault(accountId)?.Any(x => x.BusinessActivityProfileId == currentAssessment.Id) == true)
+                .ToArray();
+            var attributionComplete = changedAccountIds.Length == attributedAccountIds.Length;
+            var affectedItems = attributedAccountIds.Select(accountId =>
+                {
+                    var before = originalLines[accountId].Where(x => x.BusinessActivityProfileId == priorAssessment.Id).ToArray();
+                    var after = analysisLines[accountId].Where(x => x.BusinessActivityProfileId == currentAssessment.Id).ToArray();
+                    var beforeCategories = before.Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                    var afterCategories = after.Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                    var beforeAmount = before.Sum(x => x.Amount);
+                    var afterAmount = after.Sum(x => x.Amount);
+                    var first = before.First();
+                    return new Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
+                        accountId, first.AccountCode, first.AccountName,
+                        string.Join(" / ", beforeCategories), string.Join(" / ", afterCategories),
+                        beforeAmount, afterAmount, afterAmount - beforeAmount);
+                })
+                .OrderBy(x => x.AccountCode, StringComparer.Ordinal)
+                .ToArray();
+
+            var complete = previousAssessmentEndsImmediatelyBeforeChange &&
+                (effectiveFrom <= currentFrom.Date || previousAssessmentCoversCurrentPeriodStart) &&
+                attributionComplete && original.MappingComplete && currentAssessmentAnalysis.MappingComplete &&
+                afterChange.MappingComplete &&
+                (effectiveFrom <= currentFrom.Date || beforeChange?.MappingComplete == true);
+            changeDisclosure = new Ifrs18BusinessActivityAssessmentChangeDisclosure(
+                effectiveFrom, priorAssessment, currentAssessment, affectedItems,
+                beforeChange, afterChange, complete,
+                complete
+                    ? "The main-business-activity assessment changed. The change is applied prospectively from its effective date; the comparative statement remains as originally reported. This disclosure shows current-period amounts before and after the change and prior-period items whose classifications differ under the new assessment."
+                    : "The main-business-activity assessment changed, but the paragraph B41 disclosure is incomplete. The previous assessment must run through the day before the change, approved mappings must cover the comparative period and each current-period segment, and every affected account reclassification must be explicitly linked to the previous and current approved activity profiles.");
+        }
+
         var originalCategories = original.Categories.ToDictionary(x => x.Category, x => x.Amount, StringComparer.Ordinal);
-        var restatedCategories = restated.Categories.ToDictionary(x => x.Category, x => x.Amount, StringComparer.Ordinal);
+        var analysisCategories = currentAssessmentAnalysis.Categories.ToDictionary(x => x.Category, x => x.Amount, StringComparer.Ordinal);
         var adjustments = Ifrs18PresentationCategories.All.OrderBy(x => x, StringComparer.Ordinal)
             .Select(category => new Ifrs18ProfitOrLossComparativeLineAdjustment(category,
-                originalCategories.GetValueOrDefault(category), restatedCategories.GetValueOrDefault(category),
-                restatedCategories.GetValueOrDefault(category) - originalCategories.GetValueOrDefault(category)))
+                originalCategories.GetValueOrDefault(category), analysisCategories.GetValueOrDefault(category),
+                analysisCategories.GetValueOrDefault(category) - originalCategories.GetValueOrDefault(category)))
             .ToArray();
-        var originalAccountLines = original.AccountLines.ToDictionary(x => x.AccountId);
-        var restatedAccountLines = restated.AccountLines.ToDictionary(x => x.AccountId);
-        var accountLineAdjustments = originalAccountLines.Keys.Union(restatedAccountLines.Keys)
-            .OrderBy(x => originalAccountLines.GetValueOrDefault(x)?.AccountCode ??
-                restatedAccountLines.GetValueOrDefault(x)?.AccountCode, StringComparer.Ordinal)
+        var originalAccountLines = original.AccountLines.GroupBy(x => x.AccountId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+        var analysisAccountLines = currentAssessmentAnalysis.AccountLines.GroupBy(x => x.AccountId)
+            .ToDictionary(g => g.Key, g => g.ToArray());
+        var accountLineAdjustments = originalAccountLines.Keys.Union(analysisAccountLines.Keys)
+            .OrderBy(x => originalAccountLines.GetValueOrDefault(x)?.FirstOrDefault()?.AccountCode ??
+                analysisAccountLines.GetValueOrDefault(x)?.FirstOrDefault()?.AccountCode, StringComparer.Ordinal)
             .Select(accountId =>
             {
-                var originalLine = originalAccountLines.GetValueOrDefault(accountId);
-                var restatedLine = restatedAccountLines.GetValueOrDefault(accountId);
-                var originallyReported = originalLine?.Amount ?? 0m;
-                var restatedAmount = restatedLine?.Amount ?? 0m;
+                var originalLines = originalAccountLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>();
+                var analysisLines = analysisAccountLines.GetValueOrDefault(accountId) ?? Array.Empty<Ifrs18AccountPresentationLine>();
+                var originalLine = originalLines.FirstOrDefault();
+                var analysisLine = analysisLines.FirstOrDefault();
+                var originallyReported = originalLines.Sum(x => x.Amount);
+                var analysisAmount = analysisLines.Sum(x => x.Amount);
+                var originalCategories = originalLines.Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
+                var analysisCategories = analysisLines.Select(x => x.Category).Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal);
                 return new Ifrs18ProfitOrLossComparativeAccountLineAdjustment(
-                    accountId, originalLine?.AccountCode ?? restatedLine!.AccountCode,
-                    originalLine?.AccountName ?? restatedLine!.AccountName,
-                    originalLine?.Category, restatedLine?.Category,
-                    originallyReported, restatedAmount, restatedAmount - originallyReported);
+                    accountId, originalLine?.AccountCode ?? analysisLine!.AccountCode,
+                    originalLine?.AccountName ?? analysisLine!.AccountName,
+                    originalCategories.Any() ? string.Join(" / ", originalCategories) : null,
+                    analysisCategories.Any() ? string.Join(" / ", analysisCategories) : null,
+                    originallyReported, analysisAmount, analysisAmount - originallyReported);
             }).ToArray();
         var payload = JsonSerializer.Serialize(new
         {
             CompanyId = companyId, comparativeFrom = comparativeFrom.Date, comparativeTo = comparativeTo.Date,
             currentFrom = currentFrom.Date, currentTo = currentTo.Date,
             OriginalSourceFingerprint = original.SourceFingerprint,
-            RestatedSourceFingerprint = restated.SourceFingerprint
+            CurrentAssessmentAnalysisFingerprint = currentAssessmentAnalysis.SourceFingerprint,
+            ChangeDisclosure = changeDisclosure
         }, JsonOptions);
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
-        var complete = original.MappingComplete && restated.MappingComplete;
+        var completeBridge = original.MappingComplete && currentAssessmentAnalysis.MappingComplete &&
+            !comparativeHasMultipleAssessments && !incompletePriorProfileCoverage &&
+            !incompleteCurrentProfileCoverage && !missingPriorAssessment && (changeDisclosure?.Complete ?? true);
+        var comparativePresentation = preserveComparativeAsReported ? original : currentAssessmentAnalysis;
+        var status = assessmentChanged
+            ? changeDisclosure!.Status
+            : missingPriorAssessment
+                ? "The current period has an approved main-business-activity assessment but the comparative period has no approved assessment. The comparative is preserved as originally reported; do not issue a single-policy reclassification until the prior-period assessment is evidenced."
+                : incompleteCurrentProfileCoverage
+                    ? "The current reporting period has no approved main-business-activity profile covering its end date. The comparative is preserved as originally reported and the assessment-change disclosure remains incomplete."
+                    : comparativeHasMultipleAssessments
+                        ? "The comparative period contains multiple approved main-business-activity assessments. Its effective-dated, segmented presentation is preserved as originally reported; a single-policy comparative reclassification is not issued."
+                        : incompletePriorProfileCoverage
+                        ? "The comparative period has incomplete main-business-activity profile coverage. Its original presentation is preserved; a single-policy comparative reclassification is not issued."
+                        : completeBridge
+                    ? "Comparative profit-or-loss amounts have been recalculated from the same posted GL population using the current period's approved category mappings."
+                    : "Comparative reclassification is incomplete: approved category mappings must cover every income and expense account in both reporting-policy periods.";
         return new Ifrs18ProfitOrLossComparativeBridge(companyId, comparativeFrom.Date, comparativeTo.Date,
-            currentFrom.Date, currentTo.Date, original, restated, adjustments, accountLineAdjustments,
-            fingerprint, DateTime.UtcNow,
-            complete,
-            complete
-                ? "Comparative profit-or-loss amounts have been recalculated from the same posted GL population using the current period's approved category mappings and business-activity assessment."
-                : "Comparative reclassification is incomplete: approved category mappings must cover every income and expense account in both the original and current policy periods.");
+            currentFrom.Date, currentTo.Date, original, comparativePresentation, adjustments, accountLineAdjustments,
+            fingerprint, DateTime.UtcNow, completeBridge, status)
+        {
+            CurrentAssessmentComparativeAnalysis = preserveComparativeAsReported ? currentAssessmentAnalysis : null,
+            BusinessActivityAssessmentChange = changeDisclosure,
+            ComparativeMustRemainAsReported = preserveComparativeAsReported
+        };
     }
 
     private async Task<Ifrs18ProfitOrLossPresentation> GetPresentationCoreAsync(
@@ -329,6 +598,16 @@ public sealed class Ifrs18PresentationService
         var applicable = records.Where(x => x.Status == "Approved" &&
             x.EffectiveFrom.Date <= mappingFrom.Date && (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= mappingTo.Date))
             .GroupBy(x => x.AccountId).ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.EffectiveFrom).First());
+        var businessActivityProfile = (await ReadBusinessActivityProfiles(companyId, ct))
+            .Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= mappingFrom.Date &&
+                (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= mappingTo.Date))
+            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
+        var profileMismatchedAccountIds = applicable
+            .Where(x => x.Value.BusinessActivityProfileId.HasValue &&
+                x.Value.BusinessActivityProfileId != businessActivityProfile?.Id)
+            .Select(x => x.Key).ToHashSet();
+        var validApplicable = applicable.Where(x => !profileMismatchedAccountIds.Contains(x.Key))
+            .ToDictionary(x => x.Key, x => x.Value);
         var start = ReportingDates.StartInclusive(from);
         var end = ReportingDates.EndExclusive(to);
         var ids = accounts.Select(x => x.Id).ToArray();
@@ -351,21 +630,21 @@ public sealed class Ifrs18PresentationService
                 l.JournalEntry.Reference, l.BaseDebit, l.BaseCredit
             }).ToListAsync(ct);
         var movementByAccount = movements.ToDictionary(x => x.AccountId, x => x);
-        var accountLines = accounts.Where(x => applicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
+        var accountLines = accounts.Where(x => validApplicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
             .Select(account =>
             {
                 movementByAccount.TryGetValue(account.Id, out var movement);
                 var debit = movement?.Debit ?? 0m;
                 var credit = movement?.Credit ?? 0m;
-                var mapping = applicable[account.Id];
+                var mapping = validApplicable[account.Id];
                 return new Ifrs18AccountPresentationLine(account.Id, account.Code, account.Name,
-                    mapping.Category, credit - debit);
+                    mapping.Category, credit - debit, mapping.BusinessActivityProfileId);
             }).ToArray();
         var categoryTotals = Ifrs18PresentationCategories.All.ToDictionary(x => x, _ => 0m);
         foreach (var line in accountLines)
             categoryTotals[line.Category] += line.Amount;
 
-        var unmapped = accounts.Where(x => !applicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
+        var unmapped = accounts.Where(x => !validApplicable.ContainsKey(x.Id)).OrderBy(x => x.Code)
             .Select(x => ToAccountMapping(x, records.Where(m => m.AccountId == x.Id)
                 .OrderByDescending(m => m.EffectiveFrom).FirstOrDefault())).ToArray();
         decimal Sum(params string[] categories) => categories.Sum(x => categoryTotals[x]);
@@ -376,10 +655,6 @@ public sealed class Ifrs18PresentationService
         var discontinued = Sum(Ifrs18PresentationCategories.DiscontinuedOperations);
         var profitOrLoss = continuing + discontinued;
         var complete = unmapped.Length == 0;
-        var businessActivityProfile = (await ReadBusinessActivityProfiles(companyId, ct))
-            .Where(x => x.Status == "Approved" && x.EffectiveFrom.Date <= mappingFrom.Date &&
-                (x.EffectiveTo == null || x.EffectiveTo.Value.Date >= mappingTo.Date))
-            .OrderByDescending(x => x.EffectiveFrom).FirstOrDefault();
         var fingerprintPayload = JsonSerializer.Serialize(new
         {
             CompanyId = companyId, from = from.Date, to = to.Date,
@@ -393,8 +668,11 @@ public sealed class Ifrs18PresentationService
             categoryTotals.OrderBy(x => x.Key).Select(x => new Ifrs18PresentationLine(x.Key, x.Value)).ToArray(),
             accountLines, operating, beforeFinancingAndTax, beforeTax, continuing, discontinued, profitOrLoss,
             accounts.Count, accounts.Count - unmapped.Length, unmapped, complete,
-            complete ? "Approved mappings cover the reporting period; accounting-policy and framework validation still required"
-                : "Incomplete; approved classifications must cover the entire reporting period for every income and expense account",
+            complete
+                ? "Approved mappings cover the reporting period; accounting-policy and framework validation still required."
+                : profileMismatchedAccountIds.Count > 0
+                    ? "Incomplete; one or more approved account mappings reference a business-activity profile that does not cover the effective-dated segment."
+                    : "Incomplete; approved classifications must cover the entire reporting period for every income and expense account.",
             businessActivityProfile,
             businessActivityProfile == null
                 ? "No independently approved main-business-activity profile covers the entire reporting period; entity-specific IFRS 18 classification judgement must be documented."
@@ -488,7 +766,7 @@ public sealed class Ifrs18PresentationService
             mapping?.EffectiveFrom == DateTime.MinValue ? null : mapping?.EffectiveFrom,
             mapping?.EffectiveTo, mapping?.Rationale, mapping?.Status,
             mapping?.PreparedBy == Guid.Empty ? null : mapping?.PreparedBy,
-            mapping?.ApprovedBy, mapping?.ApprovedAt);
+            mapping?.ApprovedBy, mapping?.ApprovedAt, mapping?.BusinessActivityProfileId);
 
     private static bool DatesOverlap(DateTime aStart, DateTime? aEnd, DateTime bStart, DateTime? bEnd) =>
         (!aEnd.HasValue || bStart.Date <= aEnd.Value.Date) &&

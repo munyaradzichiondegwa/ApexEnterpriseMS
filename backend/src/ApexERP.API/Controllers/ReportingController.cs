@@ -15,7 +15,9 @@ namespace ApexERP.API.Controllers
         DateTime PeriodStart, DateTime PeriodEnd,
         IReadOnlyList<ManagementPerformanceMeasureAdjustment> Reconciliation, decimal MeasureAmount);
 
-    public sealed record SaveIfrs18PresentationMappingsRequest(IReadOnlyDictionary<Guid, string> Mappings, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
+    public sealed record SaveIfrs18PresentationMappingsRequest(
+        IReadOnlyDictionary<Guid, string> Mappings, DateTime EffectiveFrom, DateTime? EffectiveTo,
+        string Rationale, Guid? BusinessActivityProfileId = null);
     public sealed record ApproveIfrs18PresentationMappingRequest(Guid MappingId);
     public sealed record SaveIfrs18BusinessActivityProfileRequest(
         bool? InvestsInAssetsAsMainBusinessActivity,
@@ -82,14 +84,14 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetIfrs18PresentationMappings([FromQuery] DateTime? asOf, CancellationToken ct) =>
             Ok(await _ifrs18Presentation.GetMappingsAsync(CompanyId, asOf, ct));
 
-        /// <summary>Updates explicit IFRS 18 account classifications; no account category is inferred.</summary>
+        /// <summary>Updates explicit IFRS 18 account classifications and optionally links the mapping set to an approved main-business-activity assessment; no account category is inferred.</summary>
         [HttpPut("ifrs18/presentation-mappings")]
         [HasPermission(Permissions.ReportsDisclosuresManage)]
         public async Task<IActionResult> SaveIfrs18PresentationMappings(
             [FromBody] SaveIfrs18PresentationMappingsRequest request, CancellationToken ct)
         {
             var result = await _ifrs18Presentation.CreateDraftsAsync(CompanyId, UserId, request.Mappings,
-                request.EffectiveFrom, request.EffectiveTo, request.Rationale, ct);
+                request.EffectiveFrom, request.EffectiveTo, request.Rationale, ct, request.BusinessActivityProfileId);
             return Ok(result);
         }
 
@@ -213,7 +215,7 @@ namespace ApexERP.API.Controllers
                 CompanyId, compareFrom, compareTo, currentFrom, currentTo, ct));
         }
 
-        /// <summary>Re-presents comparative profit-or-loss category amounts using the current period's approved IFRS 18 classifications and business-activity assessment.</summary>
+        /// <summary>Returns the IFRS 18 comparative bridge; main-business-activity assessment changes are applied prospectively with paragraph B41 disclosure and no prior-period restatement.</summary>
         [HttpGet("ifrs18/profit-or-loss-comparative-bridge")]
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetIfrs18ProfitOrLossComparativeBridge(
@@ -591,6 +593,9 @@ namespace ApexERP.API.Controllers
             var profitOrLossBridge = savedSnapshot?.ProfitOrLossComparativeBridge ??
                 await _ifrs18Presentation.GetComparativeBridgeAsync(
                     CompanyId, compareFrom, compareTo, from, to, ct);
+            var profitOrLossAnalysis = profitOrLossBridge.CurrentAssessmentComparativeAnalysis ??
+                profitOrLossBridge.RestatedUnderCurrentPolicy;
+            var expenseAnalysis = bridge.CurrentAssessmentComparativeAnalysis ?? bridge.RestatedUnderCurrentPolicy;
             var sheets = new List<ReportingExportSheet>
             {
                 ToSheet("Current Position", current.BalanceSheet),
@@ -610,19 +615,22 @@ namespace ApexERP.API.Controllers
                 ToSheet("Comparative IFRS18 P&L", comparative.Ifrs18ProfitOrLossPresentation),
                 ToSheet("Comparative IFRS18 Expenses", comparative.Ifrs18OperatingExpensePresentation),
                 ToSheet("Original IFRS18 P&L", profitOrLossBridge.OriginallyReported),
-                ToSheet("Restated IFRS18 P&L", profitOrLossBridge.RestatedUnderCurrentPolicy),
+                ToSheet(profitOrLossBridge.ComparativeMustRemainAsReported ? "IFRS18 Assessment Impact" : "Restated IFRS18 P&L", profitOrLossAnalysis),
                 ToSheet("IFRS18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
                 ToSheet("IFRS18 Account Line Reclassification", profitOrLossBridge.AccountLineAdjustments),
+                ToSheet("IFRS18 B41 Disclosure", (object?)profitOrLossBridge.BusinessActivityAssessmentChange ?? new { status = "No assessment change" }),
                 ToSheet("Original IFRS18 Expenses", bridge.OriginallyReported),
-                ToSheet("Restated IFRS18 Expenses", bridge.RestatedUnderCurrentPolicy),
+                ToSheet(bridge.ComparativeMustRemainAsReported ? "IFRS18 Expense Impact" : "Restated IFRS18 Expenses", expenseAnalysis),
                 ToSheet("IFRS18 Reclassification", bridge.LineAdjustments),
                 ToSheet("Report Metadata", new { currentPeriodStart = from.Date, currentPeriodEnd = to.Date,
                     comparativePeriodStart = compareFrom.Date, comparativePeriodEnd = compareTo.Date,
                     expenseBridgeComplete = bridge.Complete, expenseBridgeStatus = bridge.Status,
                     expenseBridgeFingerprint = bridge.SourceFingerprint,
+                    expenseComparativeMustRemainAsReported = bridge.ComparativeMustRemainAsReported,
                     profitOrLossBridgeComplete = profitOrLossBridge.Complete,
                     profitOrLossBridgeStatus = profitOrLossBridge.Status,
                     profitOrLossBridgeFingerprint = profitOrLossBridge.SourceFingerprint,
+                    businessActivityAssessmentChange = profitOrLossBridge.BusinessActivityAssessmentChange,
                     generatedAtUtc = DateTime.UtcNow })
             };
             var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
@@ -656,6 +664,9 @@ namespace ApexERP.API.Controllers
             var profitOrLossBridge = savedSnapshot?.ProfitOrLossComparativeBridge ??
                 await _ifrs18Presentation.GetComparativeBridgeAsync(
                     CompanyId, compareFrom, compareTo, from, to, ct);
+            var profitOrLossAnalysis = profitOrLossBridge.CurrentAssessmentComparativeAnalysis ??
+                profitOrLossBridge.RestatedUnderCurrentPolicy;
+            var expenseAnalysis = bridge.CurrentAssessmentComparativeAnalysis ?? bridge.RestatedUnderCurrentPolicy;
             var sections = new (string Name, object Data)[]
             {
                 ("Current Financial Position", current.BalanceSheet),
@@ -675,12 +686,13 @@ namespace ApexERP.API.Controllers
                 ("Comparative IFRS 18 Profit or Loss", comparative.Ifrs18ProfitOrLossPresentation),
                 ("Comparative IFRS 18 Operating Expenses", comparative.Ifrs18OperatingExpensePresentation),
                 ("Originally Reported IFRS 18 Profit or Loss", profitOrLossBridge.OriginallyReported),
-                ("Restated IFRS 18 Profit or Loss", profitOrLossBridge.RestatedUnderCurrentPolicy),
+                (profitOrLossBridge.ComparativeMustRemainAsReported ? "IFRS 18 Assessment Impact" : "Restated IFRS 18 Profit or Loss", profitOrLossAnalysis),
                 ("IFRS 18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
                 ("IFRS 18 Account Line Reclassification", profitOrLossBridge.AccountLineAdjustments),
+                ("IFRS 18 Business Activity Change Disclosure", profitOrLossBridge.BusinessActivityAssessmentChange ?? (object)"No assessment change"),
                 ("IFRS 18 Profit or Loss Bridge Metadata", new { profitOrLossBridge.Complete, profitOrLossBridge.Status, profitOrLossBridge.SourceFingerprint }),
                 ("Originally Reported IFRS 18 Expenses", bridge.OriginallyReported),
-                ("Restated IFRS 18 Expenses", bridge.RestatedUnderCurrentPolicy),
+                (bridge.ComparativeMustRemainAsReported ? "IFRS 18 Expense Assessment Impact" : "Restated IFRS 18 Expenses", expenseAnalysis),
                 ("IFRS 18 Comparative Reclassification", bridge.LineAdjustments),
                 ("Comparative Reclassification Metadata", new { bridge.Complete, bridge.Status, bridge.SourceFingerprint,
                     currentPeriodStart = from.Date, currentPeriodEnd = to.Date,
