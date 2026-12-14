@@ -430,7 +430,7 @@ export default function ReportsPage() {
           <p className="text-slate-500">Financial statements, management analysis and comparative reporting from posted ledger data and connected ERP modules.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link href="/reports/ifrs18-expenses" className="btn-secondary">IFRS 18 Operating Expenses</Link>
+          <Link href="/reports/ifrs18-expenses" className="btn-secondary">IFRS 18 Reporting Configuration</Link>
           <Link href="/reports/frameworks" className="btn-secondary">Manage Accounting Frameworks</Link>
         </div>
       </div>
