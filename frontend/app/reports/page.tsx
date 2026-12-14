@@ -640,7 +640,7 @@ export default function ReportsPage() {
               <p className="text-xs text-slate-500 mb-3">
                 Originally reported operating profit/loss: {fmt(comparative.ifrs18ProfitOrLossComparativeBridge.originallyReported.operatingProfitOrLoss)} ·
                 {comparative.ifrs18ProfitOrLossComparativeBridge.comparativeMustRemainAsReported ? "Current-assessment analysis (disclosure only): " : "Restated operating profit/loss: "}
-                {(comparative.ifrs18ProfitOrLossComparativeBridge.currentAssessmentComparativeAnalysis ?? comparative.ifrs18ProfitOrLossComparativeBridge.restatedUnderCurrentPolicy).operatingProfitOrLoss} ·
+                {fmt((comparative.ifrs18ProfitOrLossComparativeBridge.currentAssessmentComparativeAnalysis ?? comparative.ifrs18ProfitOrLossComparativeBridge.restatedUnderCurrentPolicy).operatingProfitOrLoss)} ·
                 Source fingerprint: {comparative.ifrs18ProfitOrLossComparativeBridge.sourceFingerprint}
               </p>
               {comparative.ifrs18ProfitOrLossComparativeBridge.businessActivityAssessmentChange && (
