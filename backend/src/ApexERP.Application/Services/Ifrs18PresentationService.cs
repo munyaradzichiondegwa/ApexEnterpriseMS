@@ -426,9 +426,12 @@ public sealed class Ifrs18PresentationService
             var previousAssessmentEndsImmediatelyBeforeChange =
                 priorAssessment.EffectiveTo.HasValue &&
                 priorAssessment.EffectiveTo.Value.Date == effectiveFrom.AddDays(-1);
+            var previousAssessmentCoversCurrentPeriodStart =
+                priorAssessment.EffectiveFrom.Date <= currentFrom.Date;
 
             Ifrs18ProfitOrLossPresentation? beforeChange = null;
-            if (effectiveFrom > currentFrom.Date && previousAssessmentEndsImmediatelyBeforeChange)
+            if (effectiveFrom > currentFrom.Date && previousAssessmentEndsImmediatelyBeforeChange &&
+                previousAssessmentCoversCurrentPeriodStart)
             {
                 beforeChange = await GetPresentationCoreAsync(companyId,
                     currentFrom, effectiveFrom.AddDays(-1),
@@ -467,6 +470,7 @@ public sealed class Ifrs18PresentationService
                 .ToArray();
 
             var complete = previousAssessmentEndsImmediatelyBeforeChange &&
+                (effectiveFrom <= currentFrom.Date || previousAssessmentCoversCurrentPeriodStart) &&
                 original.MappingComplete && currentAssessmentAnalysis.MappingComplete &&
                 afterChange.MappingComplete &&
                 (effectiveFrom <= currentFrom.Date || beforeChange?.MappingComplete == true);
