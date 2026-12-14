@@ -105,9 +105,49 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_name" IN SCHEMA public
 DO $authenticated_role_cleanup$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-    EXECUTE 'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM authenticated';
-    EXECUTE 'REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM authenticated';
-    EXECUTE 'REVOKE ALL PRIVILEGES ON ALL FUNCTIONS IN SCHEMA public FROM authenticated';
+    -- Revoke only explicit grants made by this owner (or on objects it owns).
+    -- Neon-managed relations such as spatial_ref_sys can have a different owner.
+    FOR object_row IN
+      SELECT DISTINCT n.nspname, c.relname, c.relkind
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      CROSS JOIN LATERAL aclexplode(COALESCE(
+        c.relacl,
+        acldefault(CASE WHEN c.relkind = 'S' THEN 'S'::"char" ELSE 'r'::"char" END, c.relowner)
+      )) a
+      WHERE n.nspname = 'public'
+        AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+        AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'authenticated')
+        AND (
+          a.grantor = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+          OR c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        )
+    LOOP
+      IF object_row.relkind = 'S' THEN
+        EXECUTE format('REVOKE ALL PRIVILEGES ON SEQUENCE %I.%I FROM authenticated', object_row.nspname, object_row.relname);
+      ELSE
+        EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE %I.%I FROM authenticated', object_row.nspname, object_row.relname);
+      END IF;
+    END LOOP;
+
+    FOR function_row IN
+      SELECT DISTINCT n.nspname, p.proname, pg_get_function_identity_arguments(p.oid) AS identity_arguments
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+      WHERE n.nspname = 'public'
+        AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = 'authenticated')
+        AND (
+          a.grantor = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+          OR p.proowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        )
+    LOOP
+      EXECUTE format(
+        'REVOKE ALL PRIVILEGES ON FUNCTION %I.%I(%s) FROM authenticated',
+        function_row.nspname, function_row.proname, function_row.identity_arguments
+      );
+    END LOOP;
+
     EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON TABLES FROM authenticated', current_user);
     EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON SEQUENCES FROM authenticated', current_user);
     EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM authenticated', current_user);
