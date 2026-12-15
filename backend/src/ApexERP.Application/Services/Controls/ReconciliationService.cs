@@ -58,6 +58,7 @@ namespace ApexERP.Application.Services
         {
             asOf = asOf.Date;
             decimal sub, gl; string basis;
+            var hasBlockingExceptions = false;
             switch (area)
             {
                 case "AP":
@@ -107,6 +108,7 @@ namespace ApexERP.Application.Services
                         (item.ValuationMethod == ValuationMethod.FIFO
                             ? Math.Abs(fifoLayerQuantities.GetValueOrDefault(item.Id) - item.QuantityOnHand) > 0.0001m
                             : item.QuantityOnHand > 0m && item.AverageCost <= 0m));
+                    hasBlockingExceptions = valuationExceptionCount > 0;
                     if (valuationExceptionCount > 0)
                         basis = $"FIFO remaining cost layers plus AVCO moving-average valuation; {valuationExceptionCount} item(s) have quantity/cost-layer valuation exceptions.";
                     else
@@ -151,7 +153,7 @@ namespace ApexERP.Application.Services
             var run = new ReconciliationRun
             {
                 CompanyId = companyId, Area = area, AsOfDate = asOf, SubledgerTotal = Math.Round(sub, 2), GlTotal = Math.Round(gl, 2), Difference = diff,
-                Status = Math.Abs(diff) <= Tolerance && !basis.Contains("valuation exceptions", StringComparison.OrdinalIgnoreCase) ? "Reconciled" : "Unreconciled", Explanation = basis, RunBy = userId, CreatedBy = userId
+                Status = Math.Abs(diff) <= Tolerance && !hasBlockingExceptions ? "Reconciled" : "Unreconciled", Explanation = basis, RunBy = userId, CreatedBy = userId
             };
             _db.ReconciliationRuns.Add(run);
             _audit.Record(companyId, userId, "Reconciliation.Run", "Reconciliation", nameof(ReconciliationRun), run.Id, null, new { area, asOf, diff });
