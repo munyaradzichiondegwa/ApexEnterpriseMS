@@ -69,7 +69,9 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
         var runtimeConnectionString = new NpgsqlConnectionStringBuilder(db.ConnectionString)
         {
             Username = "apex_app",
-            Password = runtimePassword
+            Password = runtimePassword,
+            MinPoolSize = 1,
+            MaxPoolSize = 1
         }.ConnectionString;
 
         var originalEnabled = TenantSession.Enabled;
@@ -83,6 +85,7 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
                 .AddInterceptors(new TenantSessionInterceptor())
                 .Options;
 
+            var tenantBackendPid = -1;
             await using (var tenant = new ApexErpDbContext(options)
             {
                 CurrentCompanyId = companyA1,
@@ -100,6 +103,12 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
 
                 await TenantSession.ValidateRuntimeRoleAsync(tenant);
 
+                await using (var backend = connection.CreateCommand())
+                {
+                    backend.CommandText = "SELECT pg_backend_pid()";
+                    tenantBackendPid = Convert.ToInt32(await backend.ExecuteScalarAsync());
+                }
+
                 var visibleCompanies = await tenant.Companies
                     .OrderBy(x => x.Name)
                     .Select(x => x.Id)
@@ -108,16 +117,44 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
                     visibleCompanies.OrderBy(x => x).ToArray());
                 Assert.DoesNotContain(companyB, visibleCompanies);
 
+                using (tenant.SystemAccessScope("integration test: verify signed system scope and restoration"))
+                {
+                    Assert.Equal(3, await tenant.Companies.IgnoreQueryFilters().CountAsync());
+                }
+
+                var restoredCompanies = await tenant.Companies.Select(x => x.Id).ToListAsync();
+                Assert.Equal(new[] { companyA1, companyA2 }.OrderBy(x => x).ToArray(),
+                    restoredCompanies.OrderBy(x => x).ToArray());
+
                 await tenant.Database.CloseConnectionAsync();
             }
 
-            // A direct apex_app login remains apex_app when a pooled connection is reused.
+            // A direct apex_app login reuses the same physical pooled connection only after
+            // the previous signed tenant/system context has been cleared.
             await using (var runtimeConnection = new NpgsqlConnection(runtimeConnectionString))
             {
                 await runtimeConnection.OpenAsync();
-                await using var runtimeIdentity = runtimeConnection.CreateCommand();
-                runtimeIdentity.CommandText = "SELECT session_user || '|' || current_user";
-                Assert.Equal("apex_app|apex_app", (string?)await runtimeIdentity.ExecuteScalarAsync());
+                await using var resetCheck = runtimeConnection.CreateCommand();
+                resetCheck.CommandText = """
+                    SELECT pg_backend_pid(),
+                           session_user || '|' || current_user,
+                           current_setting('app.tenant_id', true),
+                           current_setting('app.company_id', true),
+                           current_setting('app.rls_bypass', true),
+                           public.apex_rls_context_valid(),
+                           public.apex_rls_bypass_allowed(),
+                           (SELECT count(*) FROM public."Companies")
+                    """;
+                await using var reader = await resetCheck.ExecuteReaderAsync();
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal(tenantBackendPid, reader.GetInt32(0));
+                Assert.Equal("apex_app|apex_app", reader.GetString(1));
+                Assert.True(reader.IsDBNull(2) || string.IsNullOrEmpty(reader.GetString(2)));
+                Assert.True(reader.IsDBNull(3) || string.IsNullOrEmpty(reader.GetString(3)));
+                Assert.True(reader.IsDBNull(4) || !string.Equals("on", reader.GetString(4), StringComparison.OrdinalIgnoreCase));
+                Assert.False(reader.GetBoolean(5));
+                Assert.False(reader.GetBoolean(6));
+                Assert.Equal(0L, reader.GetInt64(7));
             }
 
             // An owner login that merely SET ROLE apex_app is rejected: RESET ROLE

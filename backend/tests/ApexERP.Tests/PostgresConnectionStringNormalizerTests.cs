@@ -25,6 +25,66 @@ public sealed class PostgresConnectionStringNormalizerTests
     }
 
     [Fact]
+    public void Rls_rewrites_pooled_neon_uri_to_direct_endpoint_without_changing_credentials()
+    {
+        const string uri = "postgresql://apex_app:p%40ss%3Bword@ep-example-pooler.c-2.us-east-1.aws.neon.tech:5432/neondb?sslmode=require";
+
+        var normalized = PostgresConnectionStringNormalizer.Normalize(uri, requireSsl: true, requireDirectConnection: true);
+        var builder = new NpgsqlConnectionStringBuilder(normalized);
+
+        Assert.Equal("ep-example.c-2.us-east-1.aws.neon.tech", builder.Host);
+        Assert.Equal("apex_app", builder.Username);
+        Assert.Equal("p@ss;word", builder.Password);
+        Assert.Equal("Require", builder.SslMode.ToString());
+    }
+
+    [Fact]
+    public void Rls_disabled_preserves_neon_pooled_endpoint()
+    {
+        const string uri = "postgresql://apex_app:secret@ep-example-pooler.c-2.us-east-1.aws.neon.tech:5432/neondb?sslmode=require";
+
+        var normalized = PostgresConnectionStringNormalizer.Normalize(uri, requireSsl: true);
+        var builder = new NpgsqlConnectionStringBuilder(normalized);
+
+        Assert.Equal("ep-example-pooler.c-2.us-east-1.aws.neon.tech", builder.Host);
+    }
+
+    [Fact]
+    public void Rls_rewrites_pooled_neon_keyword_connection_string_to_direct_endpoint()
+    {
+        const string connection = "Host=ep-example-pooler.c-2.us-east-1.aws.neon.tech;Database=ledger;Username=apex_app;Password=secret;SSL Mode=Require";
+
+        var normalized = PostgresConnectionStringNormalizer.Normalize(connection, requireSsl: true, requireDirectConnection: true);
+        var builder = new NpgsqlConnectionStringBuilder(normalized);
+
+        Assert.Equal("ep-example.c-2.us-east-1.aws.neon.tech", builder.Host);
+        Assert.Equal("secret", builder.Password);
+    }
+
+    [Fact]
+    public void Rls_keeps_an_already_direct_neon_endpoint_unchanged()
+    {
+        const string connection = "Host=ep-example.c-2.us-east-1.aws.neon.tech;Database=ledger;Username=apex_app;Password=secret;SSL Mode=Require";
+
+        var normalized = PostgresConnectionStringNormalizer.Normalize(connection, requireSsl: true, requireDirectConnection: true);
+        var builder = new NpgsqlConnectionStringBuilder(normalized);
+
+        Assert.Equal("ep-example.c-2.us-east-1.aws.neon.tech", builder.Host);
+    }
+
+    [Fact]
+    public void Rls_rejects_unknown_pooled_host_instead_of_silently_using_it()
+    {
+        const string connection = "Host=db-pooler.example.test;Database=ledger;Username=apex_app;Password=secret;SSL Mode=Require";
+
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => PostgresConnectionStringNormalizer.Normalize(connection, requireSsl: true, requireDirectConnection: true));
+
+        Assert.DoesNotContain("secret", exception.Message);
+        Assert.DoesNotContain(connection, exception.Message);
+    }
+
+    [Fact]
     public void Production_uri_without_sslmode_defaults_to_required_tls()
     {
         var normalized = PostgresConnectionStringNormalizer.Normalize(
