@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -34,10 +35,22 @@ def merge_evidence(recovery: dict[str, Any], migration: dict[str, Any]) -> dict[
         "backupCompletedAtUtc",
         "measuredRpoSeconds",
         "measuredRestoreDurationSeconds",
+        "rpoMeasurementScope",
         "workflowRunUrl",
     ):
         _require(recovery.get(field) == migration.get(field),
                  f"backup and migration evidence do not match on {field}")
+
+    _require(isinstance(recovery.get("backupArtifactDigest"), str)
+             and re.fullmatch(r"[a-f0-9]{64}", recovery["backupArtifactDigest"]) is not None,
+             "backupArtifactDigest must be a SHA-256 hex digest")
+    _require(isinstance(recovery.get("backupCompletedAtUtc"), str)
+             and bool(recovery["backupCompletedAtUtc"]), "backupCompletedAtUtc is missing")
+    _require(isinstance(recovery.get("workflowRunUrl"), str)
+             and re.fullmatch(r"https://github\\.com/.+/actions/runs/[0-9]+", recovery["workflowRunUrl"]) is not None,
+             "workflowRunUrl must identify the real GitHub Actions run")
+    _require(isinstance(recovery.get("rpoMeasurementScope"), str)
+             and bool(recovery["rpoMeasurementScope"]), "rpoMeasurementScope is missing")
 
     rpo = _nonnegative_int(recovery.get("measuredRpoSeconds"), "measuredRpoSeconds")
     restore_duration = _nonnegative_int(
