@@ -62,6 +62,8 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
 
         await db.SeedRlsContextSigningKeyAsync();
         await db.CreateReadOnlyRlsRoleAsync("apex_app");
+        // Preserve the owner-side SET ROLE path so the negative test proves it is rejected.
+        await db.ExecuteDatabaseAsync("GRANT apex_app TO CURRENT_USER");
         const string runtimePassword = "runtime-role-only-test-password-2026-12";
         await db.ExecuteDatabaseAsync($"ALTER ROLE apex_app LOGIN PASSWORD '{runtimePassword}'");
         var runtimeConnectionString = new NpgsqlConnectionStringBuilder(db.ConnectionString)
