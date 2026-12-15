@@ -9,7 +9,7 @@ namespace ApexERP.Tests;
 public sealed class InventoryReconciliationIntegrationTests
 {
     [PostgresFact]
-    public async Task Inventory_reconciliation_uses_fifo_layers_and_blocks_signoff_when_layer_quantity_does_not_reconcile()
+    public async Task Inventory_reconciliation_uses_fifo_layers_and_stays_unreconciled_when_layer_quantity_does_not_reconcile()
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
