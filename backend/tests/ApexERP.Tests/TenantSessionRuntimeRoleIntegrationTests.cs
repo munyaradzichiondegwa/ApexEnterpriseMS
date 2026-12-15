@@ -32,6 +32,34 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
 
         var rlsSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql");
         await db.ExecuteDatabaseAsync(rlsSql);
+
+        // System bypass permits cross-tenant inspection, but child writes must still
+        // preserve the parent/company relationship. The signed bypass is evaluated
+        // by apex_rls_allowed; the parent EXISTS predicate remains mandatory in WITH CHECK.
+        var childTables = new[]
+        {
+            "ApInvoiceLines", "ApPaymentAllocations", "ApPaymentRunItems", "ApprovalChainTiers",
+            "ArInvoiceLines", "ArReceiptAllocations", "AssetVerificationScans", "BomLines",
+            "GoodsReceiptLines", "GrantBudgetLines", "JournalLines", "PayrollLines",
+            "PerformanceObligations", "PrepaymentScheduleLines", "PurchaseOrderLines",
+            "RevenueScheduleLines", "SalesOrderLines", "SubAwardDisbursements", "WorkflowApprovals"
+        };
+        await using (var policyConnection = new NpgsqlConnection(db.ConnectionString))
+        {
+            await policyConnection.OpenAsync();
+            await using var policyCommand = policyConnection.CreateCommand();
+            policyCommand.CommandText = """
+                SELECT count(*)
+                FROM pg_policies
+                WHERE schemaname = 'public'
+                  AND policyname = 'apex_tenant_isolation'
+                  AND tablename = ANY(@tables)
+                  AND COALESCE(with_check, '') ILIKE '%EXISTS%'
+                """;
+            policyCommand.Parameters.AddWithValue("@tables", childTables);
+            Assert.Equal(childTables.Length, Convert.ToInt32(await policyCommand.ExecuteScalarAsync()));
+        }
+
         await db.SeedRlsContextSigningKeyAsync();
         await db.CreateReadOnlyRlsRoleAsync("apex_app");
         await db.ExecuteDatabaseAsync("GRANT apex_app TO CURRENT_USER");
