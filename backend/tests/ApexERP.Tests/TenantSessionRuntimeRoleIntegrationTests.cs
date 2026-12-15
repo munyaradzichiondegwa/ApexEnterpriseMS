@@ -85,6 +85,7 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
                 .AddInterceptors(new TenantSessionInterceptor())
                 .Options;
 
+            var tenantBackendPid = -1;
             await using (var tenant = new ApexErpDbContext(options)
             {
                 CurrentCompanyId = companyA1,
@@ -102,7 +103,6 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
 
                 await TenantSession.ValidateRuntimeRoleAsync(tenant);
 
-                int tenantBackendPid;
                 await using (var backend = connection.CreateCommand())
                 {
                     backend.CommandText = "SELECT pg_backend_pid()";
@@ -149,8 +149,8 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
                 Assert.True(await reader.ReadAsync());
                 Assert.Equal(tenantBackendPid, reader.GetInt32(0));
                 Assert.Equal("apex_app|apex_app", reader.GetString(1));
-                Assert.True(string.IsNullOrEmpty(reader.GetString(2)));
-                Assert.True(string.IsNullOrEmpty(reader.GetString(3)));
+                Assert.True(reader.IsDBNull(2) || string.IsNullOrEmpty(reader.GetString(2)));
+                Assert.True(reader.IsDBNull(3) || string.IsNullOrEmpty(reader.GetString(3)));
                 Assert.NotEqual("on", reader.GetString(4));
                 Assert.False(reader.GetBoolean(5));
                 Assert.False(reader.GetBoolean(6));
