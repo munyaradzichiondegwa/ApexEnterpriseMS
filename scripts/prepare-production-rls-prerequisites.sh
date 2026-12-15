@@ -32,10 +32,13 @@ actual_target="$("${PSQL[@]}" --tuples-only --no-align --command \
 expected_target="neondb|neondb_owner|crimson-lab-38309546|br-broad-butterfly-adcwvczy"
 [[ "$actual_target" == "$expected_target" ]] || fail "direct Neon target does not match the approved ApexERP production branch"
 
-# Read the key from the process environment inside psql; never place it in SQL
-# arguments, command-line arguments, logs or generated artifacts.
-"${PSQL[@]}" <<'SQL'
-\getenv rls_context_key APEX_RLS_CONTEXT_HMAC_KEY
+# Convert the secret to hex in memory and stream it as COPY data over the TLS
+# connection. PostgreSQL statement logs receive the COPY command, not the row data.
+key_hex="$(printf '%s' "$APEX_RLS_CONTEXT_HMAC_KEY" | od -An -tx1 | tr -d ' \n')"
+[[ "${#key_hex}" -ge 64 && $((${#key_hex} % 2)) -eq 0 ]] || fail "signing key encoding is invalid"
+
+{
+  cat <<'SQL'
 BEGIN;
 
 DO $preflight$
@@ -90,15 +93,28 @@ $constraint$;
 CREATE UNIQUE INDEX IF NOT EXISTS "UX_ApexRlsContextSigningKeys_Active"
   ON public."ApexRlsContextSigningKeys" ("IsActive") WHERE "IsActive";
 
+CREATE TEMP TABLE apex_rls_key_stage (
+  "KeyId" text PRIMARY KEY,
+  "Secret" bytea NOT NULL,
+  "IsActive" boolean NOT NULL
+) ON COMMIT DROP;
+
+COPY apex_rls_key_stage ("KeyId", "Secret", "IsActive")
+FROM STDIN WITH (FORMAT csv);
+SQL
+  printf '"active-v1","\\\\x%s",true\n' "$key_hex"
+  printf '\\.\n'
+  cat <<'SQL'
 UPDATE public."ApexRlsContextSigningKeys"
 SET "IsActive" = false
 WHERE "KeyId" <> 'active-v1';
 
 INSERT INTO public."ApexRlsContextSigningKeys" ("KeyId", "Secret", "IsActive", "CreatedAt")
-VALUES ('active-v1', convert_to(:'rls_context_key', 'UTF8'), true, now())
+SELECT "KeyId", "Secret", "IsActive", now()
+FROM apex_rls_key_stage
 ON CONFLICT ("KeyId") DO UPDATE
 SET "Secret" = EXCLUDED."Secret",
-    "IsActive" = true,
+    "IsActive" = EXCLUDED."IsActive",
     "CreatedAt" = now();
 
 REVOKE ALL ON TABLE public."ApexRlsContextSigningKeys" FROM apex_app, PUBLIC;
@@ -134,5 +150,6 @@ END
 $postflight$;
 
 COMMIT;
-\echo '[rls-prerequisites] PASS: signing key staged; runtime control-plane access revoked; production RLS remains disabled.'
+\\echo '[rls-prerequisites] PASS: signing key staged; runtime control-plane access revoked; production RLS remains disabled.'
 SQL
+} | "${PSQL[@]}"
