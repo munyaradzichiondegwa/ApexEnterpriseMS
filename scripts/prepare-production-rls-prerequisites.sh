@@ -102,7 +102,7 @@ CREATE TEMP TABLE apex_rls_key_stage (
 COPY apex_rls_key_stage ("KeyId", "Secret", "IsActive")
 FROM STDIN WITH (FORMAT csv);
 SQL
-  printf '"active-v1","\\\\x%s",true\n' "$key_hex"
+  printf '"active-v1","\\x%s",true\n' "$key_hex"
   printf '\\.\n'
   cat <<'SQL'
 UPDATE public."ApexRlsContextSigningKeys"
