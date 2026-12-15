@@ -54,7 +54,9 @@ if (configProblems.Count > 0)
 }
 
 // Convert standard PostgreSQL URI values before Npgsql sees them. This keeps
-// credential-bearing URI strings out of Npgsql parser exceptions and logs.
+// credential-bearing URI strings out of Npgsql parser exceptions and logs. When RLS is
+// enabled, the normalizer also removes Neon’s -pooler host suffix: TenantSession uses
+// session-scoped signed GUCs, so it requires a session-affine direct endpoint.
 connectionString = PostgresConnectionStringNormalizer.Normalize(
     connectionString, requireSsl: !isDevelopment, requireDirectConnection: rowLevelSecurityEnabled);
 
