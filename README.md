@@ -87,17 +87,18 @@ ApexERP runs real, working business logic across all 16 core ERP modules, not UI
 
 The web application is deployed on Vercel: **[apex-enterprise-ms.vercel.app](https://apex-enterprise-ms.vercel.app)**
 
-### Current production deployment and recovery verification — 15 December 2026
+### Current production deployment and security/recovery status — 15 December 2026
 
-The current mainline release is `ac58da692a82dd260e8b226a1c952e1f75642371` (PR #115). Production remains on the existing Free hosting configuration; no paid plan, disk or service upgrade was used.
+Mainline is at `dd418d2` (PR #118). The current application release is PR #117 commit `561fa7ba9c3b880031b4ef13c621b60ce5948f26`; PR #118 changed operational scripts and documentation, not application code. Production remains on the existing Render and Neon Free plans; no paid plan, disk or service upgrade was used.
 
-- **Frontend:** Vercel reports a successful commit status for the current mainline commit.
-- **API:** Render Free deployment `dep-dcgej7dbedkc73fcmatg` is live on commit `ac58da6`; post-deployment `/health/ready` requests returned HTTP 200.
-- **Database:** managed Neon production migration workflow [#49486702373](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49486702373) completed successfully. Production migration history remains at 66 rows, latest migration `20261213110000_VersionDeploymentProfileApplications`; PR #115 required no schema migration.
-- **Mainline verification:** workflow [#49486702341](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49486702341) passed backend, frontend and migration jobs. Backend/PostgreSQL tests: **667 passed, 0 failed, 0 skipped**.
-- **Runtime database identity:** API startup now rejects privileged owner sessions that only switch to `apex_app`; direct least-privilege authentication is required (`session_user = current_user`). This is enforced by PR #115 and covered by PostgreSQL integration tests.
-- **Production RLS:** remains intentionally inactive. The latest read-only audit found 162 application tables without RLS, no policies or signing-key table, and no RLS HMAC/enablement variables in Render. Legacy-role grants and `__EFMigrationsHistory` privileges remain to be remediated before a separately approved activation sequence.
-- **Recovery:** encrypted logical-backup and isolated restore/rehearsal evidence does not establish continuous Neon PITR/WAL recovery or accepted production RPO/RTO.
+- **Frontend:** Vercel reports success for mainline commit `dd418d2`.
+- **API:** Render Free deployment `dep-dcgn10142hec73988m6g` is live on application commit `561fa7b`; `/health/ready` returned HTTP 200 after the post-merge deployment.
+- **Database:** managed Neon production migration workflow [#49600860433](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49600860433) completed successfully. Production migration history remains at 66 rows, latest migration `20261213110000_VersionDeploymentProfileApplications`.
+- **Mainline verification:** workflow [#49600860526](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49600860526) passed all three jobs. Backend/PostgreSQL tests: **668 passed, 0 failed, 0 skipped**.
+- **Runtime database identity:** API startup requires direct least-privilege authentication as `apex_app` (`session_user = current_user)); owner login followed by `SET ROLE` is rejected.
+- **Production RLS prerequisites:** staged on 15 December. The signing-key table has one active key; `apex_app` cannot access signing material or EF migration history; legacy `authenticated` grants and public default ACL entries were removed. Render stores `APEX_RLS_CONTEXT_HMAC_KEY` and `Security__RowLevelSecurity__Enabled=false`.
+- **Production RLS activation:** still pending. The live database has zero RLS-enabled/forced application tables and zero policies; RLS helper functions are not installed. The API flag remains false. The production-derived rehearsal passed 163/163 RLS-enabled and forced tables, 161 policies, signed-context validation, forged-bypass rejection and API readiness on an isolated restored copy—not on the live database.
+- **Recovery:** the Neon Free project has a six-hour history window (1 GiB change-history limit). Daily encrypted logical backups and 30-day GitHub artifact retention are configured. The 14 December isolated production-derived rehearsal measured 44 seconds backup-age RPO and 58 seconds end-to-end RTO; these are controlled rehearsal measurements, not approved production SLOs. Neon PITR was available but was not used or independently verified in that drill. No paid snapshot or backup service was added.
 - **External integrations:** PRAZ/e-GP, statutory identity, qualified signatures, performance-security issuer checks, third-party DMS, notification delivery, payments, authoritative FX and independent retention/erasure acceptance remain provider-specific deferred capabilities. Their absence does not disable unrelated core ERP workflows.
 To explore the API, run the stack locally (see [Getting Started](#getting-started)) and open Swagger at `http://localhost:8080/swagger`.
 
@@ -513,7 +514,7 @@ Not yet done (details and rationale in [docs/AUDIT_REMEDIATION.md](docs/AUDIT_RE
 - Login rate limiting and lockout; production SMS OTP provider integration
 - Month-end close checklist, bank-reconciliation exception workflow with approvals, and three-way-match controls in procurement
 - Production deployment and monitoring of the external tenant lifecycle worker
-- Complete request DTO coverage for remaining endpoints; production RLS and least-privilege runtime-role provisioning are implemented and CI-verified, with target-environment activation/acceptance still required
+- Complete request DTO coverage for remaining endpoints; production RLS prerequisites are staged and verified, while policy activation and live tenant-isolation acceptance remain outstanding
 - React Native mobile apps, predictive analytics and AI-assisted insights, provider-certified supplier/e-GP integrations, and an API marketplace
 
 ---
@@ -641,23 +642,23 @@ The scheduler persists its last attempted UTC backup day on the backup volume to
 Production backup operations support critical alert delivery through a configured HTTPS webhook. Configure `OPS_ALERT_WEBHOOK_URL` and, where required, `OPS_ALERT_WEBHOOK_TOKEN` in the production secret store. CI verifies the request contract with a mock receiver; a live delivery receipt remains a production acceptance requirement.
 
 
-### Managed Neon Free database recovery — 8 December 2026
+### Managed Neon Free recovery profile — 15 December 2026
 
-ApexERP's current hosted topology uses Vercel for the frontend, Render for the API and Neon for PostgreSQL. The self-hosted Docker Compose WAL-archiving profile is not the database backup mechanism for this managed Neon deployment.
+ApexERP's hosted topology uses Vercel for the frontend, Render Free for the API and Neon Free for PostgreSQL. The self-hosted Docker Compose WAL-archiving profile is not the backup mechanism for this managed-Neon production database.
 
-A no-paid-plan backup path is implemented in `.github/workflows/neon-free-backup.yml`:
+The no-paid-plan workflow in `.github/workflows/neon-free-backup.yml` runs a daily encrypted logical backup, verifies its keyed HMAC and SHA-256 integrity, restores it into an isolated PostgreSQL/PostGIS instance, and rehearses the current migration chain, RLS policies, runtime role and API readiness on that restored copy. GitHub Actions recovery artifacts are retained for 30 days. The latest confirmed full run is [#49345847859](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49345847859).
 
-- Runs daily at 02:15 UTC and can also be started manually.
-- Uses a direct, unpooled Neon connection for `pg_dump`; pooled endpoints are rejected.
-- Encrypts the custom-format PostgreSQL archive with AES-256-CBC/PBKDF2 and uploads the encrypted archive plus SHA-256 sidecar as a GitHub Actions artifact for 30 days.
-- Downloads, checksum-verifies, decrypts and restores the archive into an isolated PostGIS/PostgreSQL service before the workflow passes.
-- CI tests direct-host validation, encryption/decryption, SHA-256 checksum validation and keyed HMAC tamper detection.
+**Current Neon Free recovery limits:**
 
-Required GitHub Actions secrets are `NEON_DIRECT_DATABASE_URL` and `APEXERP_BACKUP_PASSPHRASE`. The existing database credential may be reused as authorised; no password change or rotation is part of this implementation. Keep the connection URI and passphrase only in GitHub Actions secrets or the deployment secret store, never in repository files, commits, logs or documentation. Set the Neon project history window to the Free-plan maximum available (6 hours); the currently reported 0-hour setting disables Neon instant restore/Time Travel.
+- The production project history window is configured to **6 hours** (21,600 seconds), with a **1 GiB change-history limit**. Neon-managed instant restore/Time Travel is available within that window, subject to the plan limit.
+- Automated snapshot schedules are not available on the Free plan. One manual snapshot is available, but storage is billed at **US$0.09 per GB-month**; no manual snapshot was created.
+- The daily encrypted logical backup remains the independent recovery path. Its nominal backup-age exposure can approach 24 hours immediately before the next successful scheduled run.
+- The 14 December production-derived isolated rehearsal measured **44 seconds RPO** (backup age at restore start), **1 second logical restore duration**, and **58 seconds end-to-end RTO** through successful RLS-enabled API readiness. These are measurements from an isolated copy, not approved production recovery objectives or a production incident drill.
+- The rehearsal used the encrypted logical backup, **not** Neon PITR. Provider PITR availability is recorded separately from whether a PITR restore has actually been exercised and verified.
 
-This is a Free-plan logical-backup and isolated-restore strategy, **not** self-managed WAL archiving or true PITR. The daily backup interval means the independent-backup recovery point can be up to approximately 24 hours old if the scheduled run succeeds; actual RPO must be measured from a real run. GitHub artifact retention is 30 days and subject to the repository's available artifact-storage quota. Do not represent CI fixtures as production recovery evidence.
+The evidence-merging correction in PR #119 aligns the backup and migration-rehearsal artifacts so the backup evidence carries the same end-to-end `measuredRtoSeconds` required by the managed-Neon deployment gate. Until a post-merge backup/restore/rehearsal run produces that aligned artifact, the current backup evidence is not sufficient for signed recovery acceptance.
 
-The backup job creates a keyed HMAC sidecar and the restore job verifies it before decryption. The recovery workflow emits a machine-readable artifact with the real run URL, artifact digest, backup timestamp, restore timestamps, measured backup-age RPO, restore RTO and restored table count. The managed-Neon gate verifies those measurements and checks backup freshness at deployment; it does not impose self-hosted WAL/PITR settings. PR #53 is now merged. The first live backup attempt [#48093499291](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48093499291) initially failed because the repository secrets were not configured. After configuration, the encrypted backup and artifact upload passed. The isolated restore then exposed a PostgreSQL major-version mismatch: the dump includes the PostgreSQL 17 `transaction_timeout` setting, while the restore service was PostgreSQL 16. A corrective change is being prepared to align the isolated PostGIS restore service to PostgreSQL 17; recovery readiness remains open until a subsequent full backup-and-restore run passes. The separate managed-host workflow still requires a signed independent acceptance bundle, approved RPO/RTO, Neon Free history-window evidence, production Environment reviewer protection, Render/Vercel deploy hooks and health checks. Vercel's current deployment status is rate-limited for 24 hours; do not upgrade to a paid plan. No paid Neon plan or paid backup service is required by this design.
+No production RPO/RTO defaults are assumed. The service owner must approve positive integer targets that reflect business impact and the daily backup cadence. Do not create paid snapshots or upgrade Neon/Render to close this gate.
 
 
 ## Neon restore extension compatibility correction — 8 December 2026
