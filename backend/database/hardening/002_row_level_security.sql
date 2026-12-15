@@ -107,7 +107,7 @@ LANGUAGE sql STABLE AS $$
                 )
             )
         )
-$;
+$$;
 
 -- These helpers participate in RLS policy evaluation. They are explicitly granted
 -- to the dedicated runtime role below; PUBLIC must not receive an execution path
