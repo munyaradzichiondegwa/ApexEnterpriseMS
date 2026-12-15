@@ -334,7 +334,8 @@ namespace ApexERP.Infrastructure.Data
                         FROM expected e
                         JOIN pg_class c ON c.oid = e.oid
                     )
-                    SELECT r.rolsuper,
+                    SELECT (session_user = current_user) AS authenticated_as_runtime_role,
+                           r.rolsuper,
                            r.rolbypassrls,
                            EXISTS (
                                SELECT 1
@@ -378,21 +379,25 @@ namespace ApexERP.Infrastructure.Data
                 if (!await reader.ReadAsync(ct))
                     throw new InvalidOperationException("Unable to identify the PostgreSQL runtime role.");
 
-                if (reader.GetBoolean(0) || reader.GetBoolean(1) || reader.GetBoolean(2))
+                if (!reader.GetBoolean(0))
+                    throw new InvalidOperationException(
+                        "RLS requires the API to authenticate directly as apex_app; SET ROLE from a database-owner login is not sufficient.");
+
+                if (reader.GetBoolean(1) || reader.GetBoolean(2) || reader.GetBoolean(3))
                     throw new InvalidOperationException(
                         "Row-level security requires a non-superuser runtime role that has no BYPASSRLS privilege and does not own protected tables.");
 
-                var totalTableCount = reader.GetInt64(3);
-                var expectedTableCount = reader.GetInt64(4);
-                var protectedTableCount = reader.GetInt64(5);
-                var unprotectedTableCount = reader.GetInt64(6);
-                var policyGapCount = reader.GetInt64(7);
-                var contextPolicyGapCount = reader.GetInt64(8);
-                var signedContextValid = reader.GetBoolean(9);
-                var canReadContextKey = reader.GetBoolean(10);
-                var hasMigrationHistoryAccess = reader.GetBoolean(11);
-                var missingSpatialRefSysSelect = reader.GetBoolean(12);
-                var canWriteSpatialRefSys = reader.GetBoolean(13);
+                var totalTableCount = reader.GetInt64(4);
+                var expectedTableCount = reader.GetInt64(5);
+                var protectedTableCount = reader.GetInt64(6);
+                var unprotectedTableCount = reader.GetInt64(7);
+                var policyGapCount = reader.GetInt64(8);
+                var contextPolicyGapCount = reader.GetInt64(9);
+                var signedContextValid = reader.GetBoolean(10);
+                var canReadContextKey = reader.GetBoolean(11);
+                var hasMigrationHistoryAccess = reader.GetBoolean(12);
+                var missingSpatialRefSysSelect = reader.GetBoolean(13);
+                var canWriteSpatialRefSys = reader.GetBoolean(14);
 
                 if (missingSpatialRefSysSelect || canWriteSpatialRefSys)
                     throw new InvalidOperationException(
