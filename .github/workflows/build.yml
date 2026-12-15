@@ -302,6 +302,8 @@ jobs:
           bash scripts/test-procurement-deployment-gate.sh
       - name: Verify RLS rollback script
         run: psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/002_row_level_security_disable.sql
+      - name: Verify Neon recovery evidence merge contract
+        run: python3 scripts/test-merge-neon-recovery-evidence.py
 
   frontend:
     name: Frontend (typecheck, tests, build)
