@@ -49,7 +49,8 @@ GRANT CONNECT ON DATABASE :"db_name" TO apex_app;
 -- The API connects as the managed database owner, then explicitly SET ROLE apex_app
 -- on every opened connection. PostgreSQL 16 requires the SET membership option;
 -- inheritance remains disabled so the application role is never implicitly active.
-GRANT apex_app TO :"owner_name" WITH ADMIN TRUE, INHERIT FALSE, SET TRUE;
+-- ADMIN is deliberately false: SET ROLE needs SET, not delegated role administration.
+GRANT apex_app TO :"owner_name" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 GRANT USAGE ON SCHEMA public TO apex_app;
 -- Grant application CRUD only on application-owned tables. PostGIS spatial_ref_sys
 -- is a Neon-managed global catalogue and must remain read-only to the API role.

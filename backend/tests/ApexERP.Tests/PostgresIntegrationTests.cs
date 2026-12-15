@@ -101,7 +101,7 @@ namespace ApexERP.Tests
             await Execute(_serverConnection, $"CREATE ROLE \"{role}\" NOLOGIN NOBYPASSRLS");
             await Execute(_serverConnection, $"GRANT CONNECT ON DATABASE \"{_name}\" TO \"{role}\"");
             var login = new NpgsqlConnectionStringBuilder(_serverConnection).Username;
-            await Execute(_serverConnection, $"GRANT \"{role}\" TO \"{login}\" WITH ADMIN TRUE, INHERIT FALSE, SET TRUE");
+            await Execute(_serverConnection, $"GRANT \"{role}\" TO \"{login}\" WITH ADMIN FALSE, INHERIT FALSE, SET TRUE");
             await Execute(ConnectionString, $"GRANT USAGE ON SCHEMA public TO \"{role}\"");
             // Simulate the current production runtime grants. The hardening script
             // must revoke access to migration history and signing material.
@@ -116,7 +116,7 @@ namespace ApexERP.Tests
             await using var command = connection.CreateCommand();
             command.CommandText = @"
                 SELECT COALESCE((
-                    SELECT m.set_option
+                    SELECT m.set_option AND NOT m.inherit_option AND NOT m.admin_option
                     FROM pg_auth_members m
                     JOIN pg_roles granted ON granted.oid = m.roleid
                     JOIN pg_roles member ON member.oid = m.member
