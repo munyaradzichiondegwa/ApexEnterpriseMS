@@ -10,6 +10,8 @@ on:
       - 'scripts/test-neon-free-backup.sh'
       - 'scripts/reconcile-production-migration-history.sh'
       - 'scripts/rehearse-production-upgrade.sh'
+      - 'scripts/merge-neon-recovery-evidence.py'
+      - 'scripts/test-merge-neon-recovery-evidence.py'
       - 'backend/src/ApexERP.Infrastructure/Data/Migrations/**'
       - 'backend/database/hardening/**'
       - 'docs/release-evidence/migration-operation-inventory-2026-12-13.json'
@@ -281,7 +283,15 @@ jobs:
               "measuredRestoreDurationSeconds": restore_duration,
               "rpoMeasurementScope": "age of the consistent logical backup at restore start in this controlled test; not the maximum loss window under daily scheduling",
               "backupCadence": "daily encrypted logical backup",
-              "pointInTimeRecoveryAvailable": False,
+              "pointInTimeRecoveryAvailable": True,
+              "pointInTimeRecoveryUsedInThisDrill": False,
+              "pointInTimeRecoveryVerified": False,
+              "pointInTimeRecoveryHistoryWindowSeconds": 21600,
+              "pointInTimeRecoveryChangeHistoryLimitBytes": 1073741824,
+              "automaticSnapshotScheduleAvailable": False,
+              "manualSnapshotLimit": 1,
+              "manualSnapshotCreated": False,
+              "manualSnapshotStorageCostUsdPerGbMonth": 0.09,
               "restoredTableCount": comparisons["allTableCount"],
               "publicTableCount": comparisons["publicTableCount"],
               "migrationCount": comparisons["migrationCount"],
@@ -321,6 +331,12 @@ jobs:
           BACKUP_COMPLETED_AT_UTC: ${{ needs.backup.outputs.backup_completed_at_utc }}
           WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash scripts/rehearse-production-upgrade.sh
+      - name: Merge end-to-end RLS/API recovery measurements
+        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        run: |
+          python3 scripts/merge-neon-recovery-evidence.py \
+            neon-backups/neon-production-recovery-evidence.json \
+            neon-backups/neon-production-migration-rehearsal.json
       - name: Upload production-derived migration rehearsal evidence
         if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         uses: actions/upload-artifact@v4
