@@ -1,0 +1,114 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class InventoryReconciliationIntegrationTests
+{
+    [PostgresFact]
+    public async Task Inventory_reconciliation_uses_fifo_layers_and_blocks_signoff_when_layer_quantity_does_not_reconcile()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var offsetAccountId = Guid.NewGuid();
+        var fifoItemId = Guid.NewGuid();
+        var avcoItemId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId,
+                Name = "Inventory Reconciliation Test Tenant"
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId,
+                TenantId = tenantId,
+                Name = "Inventory Reconciliation Test Entity",
+                BaseCurrency = "USD",
+                FunctionalCurrency = "USD"
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId,
+                CompanyId = companyId,
+                Year = 2026,
+                PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1),
+                EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset },
+                new GlAccount { Id = offsetAccountId, CompanyId = companyId, Code = "3000", Name = "Opening Equity", Type = GlAccountType.Equity });
+            seed.InventoryItems.AddRange(
+                new InventoryItem
+                {
+                    Id = fifoItemId, CompanyId = companyId, Sku = "FIFO-001", Name = "FIFO stock",
+                    AssetAccountId = assetAccountId, CogsAccountId = offsetAccountId,
+                    ValuationMethod = ValuationMethod.FIFO, QuantityOnHand = 10m, AverageCost = 2m, IsActive = true
+                },
+                new InventoryItem
+                {
+                    Id = avcoItemId, CompanyId = companyId, Sku = "AVCO-001", Name = "AVCO stock",
+                    AssetAccountId = assetAccountId, CogsAccountId = offsetAccountId,
+                    ValuationMethod = ValuationMethod.AVCO, QuantityOnHand = 4m, AverageCost = 3m, IsActive = true
+                });
+            seed.InventoryCostLayers.Add(new InventoryCostLayer
+            {
+                CompanyId = companyId,
+                InventoryItemId = fifoItemId,
+                ReceiptDate = new DateTime(2026, 12, 1),
+                OriginalQuantity = 10m,
+                RemainingQuantity = 8m,
+                UnitCost = 5m,
+                SourceMovementId = Guid.NewGuid()
+            });
+            var journal = new JournalEntry
+            {
+                CompanyId = companyId,
+                PeriodId = periodId,
+                EntryNo = "INV-RECON-001",
+                EntryDate = new DateTime(2026, 12, 15),
+                Source = JournalSource.Manual,
+                Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = journal.Id, GlAccountId = assetAccountId,
+                    Debit = 52m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 52m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = journal.Id, GlAccountId = offsetAccountId,
+                    Credit = 52m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 52m
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var settings = new SettingsService(ctx);
+        var governance = new GovernanceService(ctx, audit, settings);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var service = new ReconciliationService(ctx, gl, governance, settings, audit);
+
+        var result = await service.RunAsync(companyId, "Inventory", new DateTime(2026, 12, 15), Guid.NewGuid());
+
+        // FIFO is valued at 8 x 5 = 40; AVCO is 4 x 3 = 12. The old all-AVCO
+        // calculation returned 32 and incorrectly ignored FIFO cost layers.
+        Assert.Equal(52m, result.SubledgerTotal);
+        Assert.Equal(52m, result.GlTotal);
+        Assert.Equal(0m, result.Difference);
+        Assert.Equal("Unreconciled", result.Status);
+        Assert.Contains("valuation exceptions", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+}
