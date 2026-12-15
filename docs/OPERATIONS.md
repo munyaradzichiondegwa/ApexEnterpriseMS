@@ -161,7 +161,7 @@ ApexERP's database RLS policies use an HMAC-SHA256 signed context binding tenant
 
 **Runtime role:** `apex_app` is LOGIN, non-owner, non-superuser, `NOBYPASSRLS`, `NOCREATEDB` and `NOCREATEROLE`. It cannot read the signing-key table or EF migration history.
 
-**Live database policy probes:** a read-only transaction using `SET LOCAL ROLE apex_app` confirms zero Companies are visible without signed context. A forged tenant/company/user context with `app.rls_bypass=true` fails HMAC validation, the bypass helper returns false, and zero Companies are visible. The runtime role also has no SELECT privilege on migration history or signing-key storage. These probes verify database fail-closed behaviour; they do not substitute for authenticated end-user API tests.
+**Live direct-login database probes:** a Neon transaction authenticated directly as `apex_app` returned `session_user = current_user = apex_app`, `rolsuper=false` and `rolbypassrls=false`. The role sees zero Companies without signed context. A forged tenant/company/user context with `app.rls_bypass=true` fails HMAC validation, the bypass helper returns false, and zero Companies remain visible. The runtime role has no SELECT privilege on migration history or signing-key storage. These probes verify database fail-closed behaviour; they do not substitute for authenticated end-user API tests.
 
 **Child-table write policy audit:** 19 child-table policies allow a valid signed system bypass in their `USING` predicate but retain a parent-existence predicate in `WITH CHECK`; the write predicate does not include the bypass function. This is catalog-level evidence. Populated production child-row write acceptance remains outstanding.
 
