@@ -62,7 +62,15 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
 
         await db.SeedRlsContextSigningKeyAsync();
         await db.CreateReadOnlyRlsRoleAsync("apex_app");
+        // Preserve the owner-side SET ROLE path so the negative test proves it is rejected.
         await db.ExecuteDatabaseAsync("GRANT apex_app TO CURRENT_USER");
+        const string runtimePassword = "runtime-role-only-test-password-2026-12";
+        await db.ExecuteDatabaseAsync($"ALTER ROLE apex_app LOGIN PASSWORD '{runtimePassword}'");
+        var runtimeConnectionString = new NpgsqlConnectionStringBuilder(db.ConnectionString)
+        {
+            Username = "apex_app",
+            Password = runtimePassword
+        }.ConnectionString;
 
         var originalEnabled = TenantSession.Enabled;
         try
@@ -71,7 +79,7 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
             TenantSession.ConfigureContextSigningKey(TestDb.RlsContextSigningKey);
 
             var options = new DbContextOptionsBuilder<ApexErpDbContext>()
-                .UseNpgsql(db.ConnectionString)
+                .UseNpgsql(runtimeConnectionString)
                 .AddInterceptors(new TenantSessionInterceptor())
                 .Options;
 
@@ -86,9 +94,11 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
 
                 await using (var role = connection.CreateCommand())
                 {
-                    role.CommandText = "SELECT current_user";
-                    Assert.Equal("apex_app", (string?)await role.ExecuteScalarAsync());
+                    role.CommandText = "SELECT session_user || '|' || current_user";
+                    Assert.Equal("apex_app|apex_app", (string?)await role.ExecuteScalarAsync());
                 }
+
+                await TenantSession.ValidateRuntimeRoleAsync(tenant);
 
                 var visibleCompanies = await tenant.Companies
                     .OrderBy(x => x.Name)
@@ -101,8 +111,33 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
                 await tenant.Database.CloseConnectionAsync();
             }
 
-            // The pooled physical connection must not retain the assumed role after
-            // the context closes; subsequent owner/migration work must retain its identity.
+            // A direct apex_app login remains apex_app when a pooled connection is reused.
+            await using (var runtimeConnection = new NpgsqlConnection(runtimeConnectionString))
+            {
+                await runtimeConnection.OpenAsync();
+                await using var runtimeIdentity = runtimeConnection.CreateCommand();
+                runtimeIdentity.CommandText = "SELECT session_user || '|' || current_user";
+                Assert.Equal("apex_app|apex_app", (string?)await runtimeIdentity.ExecuteScalarAsync());
+            }
+
+            // An owner login that merely SET ROLE apex_app is rejected: RESET ROLE
+            // could otherwise restore its privileged session identity and bypass RLS.
+            var ownerOptions = new DbContextOptionsBuilder<ApexErpDbContext>()
+                .UseNpgsql(db.ConnectionString)
+                .AddInterceptors(new TenantSessionInterceptor())
+                .Options;
+            await using (var ownerContext = new ApexErpDbContext(ownerOptions)
+            {
+                CurrentCompanyId = companyA1,
+                CurrentTenantId = tenantA
+            })
+            {
+                var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+                    () => TenantSession.ValidateRuntimeRoleAsync(ownerContext));
+                Assert.Contains("authenticate directly as apex_app", exception.Message);
+            }
+
+            // Closing the owner-authenticated connection must restore its original identity.
             await using var ownerConnection = new NpgsqlConnection(db.ConnectionString);
             await ownerConnection.OpenAsync();
             await using var ownerRole = ownerConnection.CreateCommand();

@@ -714,7 +714,9 @@ namespace ApexERP.Tests
                     await setRole.ExecuteNonQueryAsync();
                 }
 
-                await TenantSession.ValidateRuntimeRoleAsync(runtimeContext);
+                var ownerLoginRejected = await Assert.ThrowsAsync<InvalidOperationException>(
+                    () => TenantSession.ValidateRuntimeRoleAsync(runtimeContext));
+                Assert.Contains("authenticate directly as apex_app", ownerLoginRejected.Message);
 
                 await using (var functionAcl = connection.CreateCommand())
                 {
