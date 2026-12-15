@@ -32,6 +32,34 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
 
         var rlsSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql");
         await db.ExecuteDatabaseAsync(rlsSql);
+
+        // Every child-table policy must permit explicitly signed system writes in both
+        // USING and WITH CHECK. A missing WITH CHECK bypass makes system maintenance
+        // reads succeed while rejecting corresponding writes.
+        var childTables = new[]
+        {
+            "ApInvoiceLines", "ApPaymentAllocations", "ApPaymentRunItems", "ApprovalChainTiers",
+            "ArInvoiceLines", "ArReceiptAllocations", "AssetVerificationScans", "BomLines",
+            "GoodsReceiptLines", "GrantBudgetLines", "JournalLines", "PayrollLines",
+            "PerformanceObligations", "PrepaymentScheduleLines", "PurchaseOrderLines",
+            "RevenueScheduleLines", "SalesOrderLines", "SubAwardDisbursements", "WorkflowApprovals"
+        };
+        await using (var policyConnection = new NpgsqlConnection(db.ConnectionString))
+        {
+            await policyConnection.OpenAsync();
+            await using var policyCommand = policyConnection.CreateCommand();
+            policyCommand.CommandText = """
+                SELECT count(*)
+                FROM pg_policies
+                WHERE schemaname = 'public'
+                  AND policyname = 'apex_tenant_isolation'
+                  AND tablename = ANY(@tables)
+                  AND COALESCE(with_check, '') ILIKE '%apex_rls_bypass_allowed()%'
+                """;
+            policyCommand.Parameters.AddWithValue("@tables", childTables);
+            Assert.Equal(childTables.Length, Convert.ToInt32(await policyCommand.ExecuteScalarAsync()));
+        }
+
         await db.SeedRlsContextSigningKeyAsync();
         await db.CreateReadOnlyRlsRoleAsync("apex_app");
         await db.ExecuteDatabaseAsync("GRANT apex_app TO CURRENT_USER");
