@@ -39,6 +39,17 @@ public sealed class PostgresConnectionStringNormalizerTests
     }
 
     [Fact]
+    public void Rls_disabled_preserves_neon_pooled_endpoint()
+    {
+        const string uri = "postgresql://apex_app:secret@ep-example-pooler.c-2.us-east-1.aws.neon.tech:5432/neondb?sslmode=require";
+
+        var normalized = PostgresConnectionStringNormalizer.Normalize(uri, requireSsl: true);
+        var builder = new NpgsqlConnectionStringBuilder(normalized);
+
+        Assert.Equal("ep-example-pooler.c-2.us-east-1.aws.neon.tech", builder.Host);
+    }
+
+    [Fact]
     public void Rls_rewrites_pooled_neon_keyword_connection_string_to_direct_endpoint()
     {
         const string connection = "Host=ep-example-pooler.c-2.us-east-1.aws.neon.tech;Database=ledger;Username=apex_app;Password=secret;SSL Mode=Require";
