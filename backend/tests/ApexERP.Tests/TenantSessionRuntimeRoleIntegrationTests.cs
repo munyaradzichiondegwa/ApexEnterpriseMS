@@ -69,6 +69,11 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
 
         await db.SeedRlsContextSigningKeyAsync();
         await db.CreateReadOnlyRlsRoleAsync("apex_app");
+        // The role helper intentionally starts SELECT-only. Grant the minimum
+        // write permissions needed to exercise the scheduler's execution ledger.
+        await db.ExecuteDatabaseAsync("""
+            GRANT INSERT, UPDATE ON TABLE public."JobExecutions" TO apex_app
+            """);
         // Preserve the owner-side SET ROLE path so the negative test proves it is rejected.
         await db.ExecuteDatabaseAsync("GRANT apex_app TO CURRENT_USER");
         const string runtimePassword = "runtime-role-only-test-password-2026-12";
