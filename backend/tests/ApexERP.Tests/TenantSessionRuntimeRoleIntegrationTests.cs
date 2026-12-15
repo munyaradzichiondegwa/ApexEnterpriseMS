@@ -151,7 +151,7 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
                 Assert.Equal("apex_app|apex_app", reader.GetString(1));
                 Assert.True(reader.IsDBNull(2) || string.IsNullOrEmpty(reader.GetString(2)));
                 Assert.True(reader.IsDBNull(3) || string.IsNullOrEmpty(reader.GetString(3)));
-                Assert.NotEqual("on", reader.GetString(4));
+                Assert.True(reader.IsDBNull(4) || !string.Equals("on", reader.GetString(4), StringComparison.OrdinalIgnoreCase));
                 Assert.False(reader.GetBoolean(5));
                 Assert.False(reader.GetBoolean(6));
                 Assert.Equal(0L, reader.GetInt64(7));
