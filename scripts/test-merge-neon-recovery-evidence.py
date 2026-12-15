@@ -53,6 +53,7 @@ def fixtures():
         "pointInTimeRecoveryAvailable": True,
         "pointInTimeRecoveryUsedInThisDrill": False,
         "pointInTimeRecoveryVerified": False,
+        "rpoMeasurementScope": "age of backup at restore start; not maximum loss window",
         "rlsEnabledTables": 163,
         "rlsForcedTables": 163,
         "rtoMeasurementScope": "restore start through RLS-enabled API readiness",
