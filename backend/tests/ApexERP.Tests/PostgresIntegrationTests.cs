@@ -693,6 +693,26 @@ namespace ApexERP.Tests
 
                 await TenantSession.ValidateRuntimeRoleAsync(runtimeContext);
 
+                await using (var functionAcl = connection.CreateCommand())
+                {
+                    functionAcl.CommandText = """
+                        SELECT
+                            count(DISTINCT p.oid) AS helper_function_count,
+                            count(*) FILTER (WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public_execute_grants,
+                            bool_and(has_function_privilege(current_user, p.oid, 'EXECUTE')) AS runtime_execute_granted
+                        FROM pg_proc p
+                        JOIN pg_namespace n ON n.oid = p.pronamespace
+                        CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
+                        WHERE n.nspname = 'public'
+                          AND p.proname IN ('apex_rls_context_valid', 'apex_rls_bypass_allowed', 'apex_rls_allowed')
+                        """;
+                    await using var aclReader = await functionAcl.ExecuteReaderAsync();
+                    Assert.True(await aclReader.ReadAsync());
+                    Assert.Equal(3L, aclReader.GetInt64(0));
+                    Assert.Equal(0L, aclReader.GetInt64(1));
+                    Assert.True(aclReader.GetBoolean(2));
+                }
+
                 await using (var resetRole = connection.CreateCommand())
                 {
                     resetRole.CommandText = "RESET ROLE";
