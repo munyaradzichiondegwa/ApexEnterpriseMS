@@ -33,9 +33,9 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
         var rlsSql = ReadRepositoryFile("backend/database/hardening/002_row_level_security.sql");
         await db.ExecuteDatabaseAsync(rlsSql);
 
-        // Every child-table policy must permit explicitly signed system writes in both
-        // USING and WITH CHECK. A missing WITH CHECK bypass makes system maintenance
-        // reads succeed while rejecting corresponding writes.
+        // System bypass permits cross-tenant inspection, but child writes must still
+        // preserve the parent/company relationship. The signed bypass is evaluated
+        // by apex_rls_allowed; the parent EXISTS predicate remains mandatory in WITH CHECK.
         var childTables = new[]
         {
             "ApInvoiceLines", "ApPaymentAllocations", "ApPaymentRunItems", "ApprovalChainTiers",
@@ -54,7 +54,7 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
                 WHERE schemaname = 'public'
                   AND policyname = 'apex_tenant_isolation'
                   AND tablename = ANY(@tables)
-                  AND COALESCE(with_check, '') ILIKE '%apex_rls_bypass_allowed()%'
+                  AND COALESCE(with_check, '') ILIKE '%EXISTS%'
                 """;
             policyCommand.Parameters.AddWithValue("@tables", childTables);
             Assert.Equal(childTables.Length, Convert.ToInt32(await policyCommand.ExecuteScalarAsync()));
