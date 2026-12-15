@@ -914,15 +914,15 @@ The corrective workflow change uses the Debian-based PostgreSQL 17/PostGIS 3.5 i
 Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48111585978). Encrypted backup, checksum/HMAC sidecars and artifact upload passed. Restore failed at CREATE EXTENSION pg_session_jwt; no recovery-evidence artifact was emitted. Production recovery acceptance remains open.
 
 
-### Retired Neon Auth grant cleanup — 14 December 2026
+### Historical pre-staging Neon Auth grant audit — 14 December 2026 (remediation completed 15 December)
 
 - **Production finding:** the unused Neon `authenticated` role retained 648 direct CRUD privilege entries across 162 public tables, explicit EXECUTE grants on 33 functions, and six default-ACL privilege entries (four table, one sequence and one function) for future objects. Neon Auth and the Data API are disabled, but these grants remain until the existing runtime-role provisioner is executed.
 - **Engineering correction:** `scripts/provision-runtime-role.sh` now revokes the legacy role's direct public-schema table, sequence and function grants and the corresponding defaults for the current schema owner. It asserts that table/sequence privileges, explicit function grants and future default ACLs are absent.
 - **Verification:** CI now recreates the legacy grant/default-ACL state, executes the same provisioner twice, checks the existing `apex_app` password is unchanged, and probes future table/sequence creation. Production grants remain unchanged pending the full RLS activation preconditions and a fresh production backup.
-- **Status:** engineering submitted for CI; production remediation outstanding.
+- **Status at the time of this audit:** production remediation was outstanding. The 15 December production ACL remediation is complete; see the authoritative current status at the top of this tracker.
 
 
-## Latest full engineering and production recheck — 14 December 2026
+## Historical full engineering and production recheck — 14 December 2026 (superseded by the 15 December status above)
 
 - PR #107's runtime-role provisioner hardening is merged to main. Mainline commit `2ca742c80f65922a7d158bd3c74c4368bbd53907` passed all three CI jobs in [run #49394814402](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49394814402), including backend PostgreSQL integration tests and migration/hardening/recovery fixtures.
 - Managed Neon workflow [#49394814494](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49394814494) completed the encrypted pre-migration backup, guarded schema migration and API readiness check. Backup artifact ID `16810592525`, SHA-256 `ebbb3aad45ad23a4bb971605e92c7efb82dee2c5c8f0ba52b6ce9c0058eaf5`. Production migration history: 66 rows; latest `20261213110000_VersionDeploymentProfileApplications`.
@@ -933,7 +933,7 @@ Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichi
 - Remaining critical work: controlled production grant remediation and RLS activation; independent tenant-isolation/API acceptance; verify frontend deployment; operational worker and retention controls; measured backup recovery acceptance and RPO/RTO; external integrations and statutory provider acceptance; final signed production acceptance.
 
 
-## Latest mainline engineering and production recheck — 15 December 2026
+## Pre-staging read-only production recheck — 15 December 2026 (superseded by the current status above)
 
 ### Mainline verification and deployment
 
@@ -954,7 +954,7 @@ Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichi
 
 ### Disposition and next gate
 
-Production RLS activation remains NO-GO. Before activation, the production schema/hardening operation, least-privilege ACL remediation, database signing-key provisioning, matching Render secret and enablement flag, and end-to-end tenant/system-scope acceptance must be rehearsed and independently verified as one controlled sequence. Do not run `scripts/provision-runtime-role.sh` blindly: it also changes default privileges and legacy `authenticated` grants, so review its complete effects and postconditions first. Do not enable RLS as part of ordinary deployment.
+Production RLS activation remains a separate controlled gate, but prerequisite staging is now complete as recorded at the top of this tracker. The remaining production operations are to install the reviewed helper functions/policies, set the Render RLS flag to true and deploy, then complete live tenant/system-scope acceptance. The rollback sequence is to set the API flag false and redeploy before running `002_row_level_security_disable.sql`. Do not enable RLS as part of an ordinary deployment.
 
 ### Stale pull-request audit
 
