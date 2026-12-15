@@ -40,13 +40,13 @@ result="$("$REAL_PSQL" -h localhost -U apexerp -d apexerp_ci -At -F '|' -v ON_ER
 SELECT
   (SELECT count(*) FROM public.\"ApexRlsContextSigningKeys\"
    WHERE \"KeyId\"='active-v1' AND \"IsActive\" AND octet_length(\"Secret\")=length('ci-only-apexerp-rls-context-key-2026-12-15'))::text,
-  has_table_privilege('apex_app','public.\"ApexRlsContextSigningKeys\"','SELECT')::text,
-  has_table_privilege('apex_app','public.\"__EFMigrationsHistory\"','SELECT')::text,
+  CASE WHEN has_table_privilege('apex_app','public.\"ApexRlsContextSigningKeys\"','SELECT') THEN 1 ELSE 0 END,
+  CASE WHEN has_table_privilege('apex_app','public.\"__EFMigrationsHistory\"','SELECT') THEN 1 ELSE 0 END,
   (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
    WHERE n.nspname='public' AND c.relkind IN ('r','p')
      AND c.relname<>'spatial_ref_sys' AND (c.relrowsecurity OR c.relforcerowsecurity))::text
 ")"
-[[ "$result" == "1|f|f|0" ]] || {
+[[ "$result" == "1|0|0|0" ]] || {
   echo "Unexpected staged RLS prerequisite state: $result" >&2
   exit 1
 }
