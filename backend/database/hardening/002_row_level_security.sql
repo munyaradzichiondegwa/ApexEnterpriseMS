@@ -290,12 +290,12 @@ BEGIN
               AND data_type = 'uuid'
         ) THEN
             EXECUTE format(
-                'CREATE POLICY apex_tenant_isolation ON %I USING (public.apex_rls_bypass_allowed() OR (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId"))) WITH CHECK (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId")) ',
+                'CREATE POLICY apex_tenant_isolation ON %I USING (public.apex_rls_bypass_allowed() OR (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId"))) WITH CHECK (public.apex_rls_bypass_allowed() OR (apex_rls_allowed("CompanyId") AND EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I.%I AND p."CompanyId" = %I."CompanyId"))) ',
                 r.child_table, r.parent_table, r.child_table, r.parent_key, r.child_table,
                 r.parent_table, r.child_table, r.parent_key, r.child_table);
         ELSE
             EXECUTE format(
-                'CREATE POLICY apex_tenant_isolation ON %I USING (public.apex_rls_bypass_allowed() OR EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I)) WITH CHECK (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I))',
+                'CREATE POLICY apex_tenant_isolation ON %I USING (public.apex_rls_bypass_allowed() OR EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I)) WITH CHECK (public.apex_rls_bypass_allowed() OR (EXISTS (SELECT 1 FROM %I p WHERE p."Id" = %I)))',
                 r.child_table, r.parent_table, r.parent_key,
                 r.parent_table, r.parent_key);
         END IF;
