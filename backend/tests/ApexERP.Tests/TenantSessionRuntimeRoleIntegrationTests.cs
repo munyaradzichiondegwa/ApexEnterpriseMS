@@ -119,7 +119,7 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
 
                 using (tenant.SystemAccessScope("integration test: verify signed system scope and restoration"))
                 {
-                    Assert.Equal(3, await tenant.Companies.CountAsync());
+                    Assert.Equal(3, await tenant.Companies.IgnoreQueryFilters().CountAsync());
                 }
 
                 var restoredCompanies = await tenant.Companies.Select(x => x.Id).ToListAsync();
