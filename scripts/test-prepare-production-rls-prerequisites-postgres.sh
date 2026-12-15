@@ -30,13 +30,13 @@ export APEX_RLS_CONTEXT_HMAC_KEY="ci-only-apexerp-rls-context-key-2026-12-15"
 export PRODUCTION_RLS_PREPARATION_CONFIRMATION="PREPARE_APEXERP_PRODUCTION_RLS_PREREQUISITES"
 
 # Match the direct-login credential used by the subsequent API boot test.
-psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 \
+"$REAL_PSQL" -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 \
   -c "CREATE ROLE apex_app LOGIN PASSWORD 'ci_app_only_password_0123456789_abcdef'"
 
 bash "$ROOT/scripts/prepare-production-rls-prerequisites.sh"
 bash "$ROOT/scripts/prepare-production-rls-prerequisites.sh"
 
-result="$(psql -h localhost -U apexerp -d apexerp_ci -At -F '|' -v ON_ERROR_STOP=1 -c "
+result="$("$REAL_PSQL" -h localhost -U apexerp -d apexerp_ci -At -F '|' -v ON_ERROR_STOP=1 -c "
 SELECT
   (SELECT count(*) FROM public.\"ApexRlsContextSigningKeys\"
    WHERE \"KeyId\"='active-v1' AND \"IsActive\" AND octet_length(\"Secret\")=length('ci-only-apexerp-rls-context-key-2026-12-15'))::text,
