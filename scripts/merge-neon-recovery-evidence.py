@@ -47,7 +47,7 @@ def merge_evidence(recovery: dict[str, Any], migration: dict[str, Any]) -> dict[
     _require(isinstance(recovery.get("backupCompletedAtUtc"), str)
              and bool(recovery["backupCompletedAtUtc"]), "backupCompletedAtUtc is missing")
     _require(isinstance(recovery.get("workflowRunUrl"), str)
-             and re.fullmatch(r"https://github\\.com/.+/actions/runs/[0-9]+", recovery["workflowRunUrl"]) is not None,
+             and re.fullmatch(r"https://github\.com/.+/actions/runs/[0-9]+", recovery["workflowRunUrl"]) is not None,
              "workflowRunUrl must identify the real GitHub Actions run")
     _require(isinstance(recovery.get("rpoMeasurementScope"), str)
              and bool(recovery["rpoMeasurementScope"]), "rpoMeasurementScope is missing")
