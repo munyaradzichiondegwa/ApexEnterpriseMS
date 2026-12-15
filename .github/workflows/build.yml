@@ -166,8 +166,8 @@ jobs:
           bash -n scripts/reconcile-production-migration-history.sh scripts/test-reconcile-production-migration-history.sh scripts/rehearse-production-upgrade.sh
           bash -n scripts/reconcile-managed-neon-production-migration-history.sh scripts/test-reconcile-managed-neon-production-migration-history.sh
           bash -n scripts/apply-managed-neon-production-migrations.sh
-          bash -n scripts/provision-runtime-role.sh scripts/test-provision-runtime-role-managed-neon.sh
-      - name: Verify production migration-history reconciliation fails closed
+          bash -n scripts/provision-runtime-role.sh scripts/test-provision-runtime-role-managed-neon.sh scripts/prepare-production-rls-prerequisites.sh scripts/test-prepare-production-rls-prerequisites.sh
+      - name: Verify staged production RLS prerequisite guards\n        run: bash scripts/test-prepare-production-rls-prerequisites.sh\n      - name: Verify production migration-history reconciliation fails closed
         env:
           PGHOST: localhost
           PGPORT: 5432
