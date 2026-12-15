@@ -46,6 +46,10 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'apex_app')
 \gexec
 
 GRANT CONNECT ON DATABASE :"db_name" TO apex_app;
+-- The API connects as the managed database owner, then explicitly SET ROLE apex_app
+-- on every opened connection. PostgreSQL 16 requires the SET membership option;
+-- inheritance remains disabled so the application role is never implicitly active.
+GRANT apex_app TO :"owner_name" WITH ADMIN TRUE, INHERIT FALSE, SET TRUE;
 GRANT USAGE ON SCHEMA public TO apex_app;
 -- Grant application CRUD only on application-owned tables. PostGIS spatial_ref_sys
 -- is a Neon-managed global catalogue and must remain read-only to the API role.
@@ -180,6 +184,10 @@ REVOKE ALL ON TABLE public."ApexRlsContextSigningKeys" FROM apex_app, PUBLIC;
 
 DO $runtime_guard$
 BEGIN
+  IF NOT pg_has_role(current_user, 'apex_app', 'SET') THEN
+    RAISE EXCEPTION 'The database connection role must be able to SET ROLE apex_app';
+  END IF;
+
   IF EXISTS (
     SELECT 1 FROM pg_roles
     WHERE rolname = 'apex_app'
