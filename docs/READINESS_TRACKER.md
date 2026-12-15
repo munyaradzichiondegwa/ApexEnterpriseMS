@@ -1,27 +1,25 @@
-## Neon authentication surface containment — 14 December 2026
+## Production authentication containment and RLS gate — 15 December 2026
 
-- Disabled the unused Neon Data API on the production Neon branch; post-change `get_data_api` verification returned `enabled=false`.
-- Disabled the Neon Auth integration without deleting its schema or stored user data; post-change lookup confirmed Neon Auth is no longer enabled.
-- ApexERP's existing .NET JWT authentication and Vercel → Render → Neon request path were not changed. Render service and Neon Free plan were retained.
-- This containment did not revoke PostgreSQL grants or enable RLS. Production still has 162 application tables without RLS, 648 table grants to the `authenticated` role, and `apex_app` retains access to `__EFMigrationsHistory`. The `ApexRlsContextSigningKeys` table is absent, and Render lacks `APEX_RLS_CONTEXT_HMAC_KEY` and `Security__RowLevelSecurity__Enabled`.
-- RLS activation remains blocked until the existing hardening script and runtime-role provisioner are safely rehearsed and applied with a matching secret in the database and Render, then verified through tenant-isolation and API readiness tests. The API must authenticate directly as `apex_app`; `SET ROLE apex_app` from a privileged owner login is insufficient because `RESET ROLE` can restore the original session identity. Startup validation is being strengthened to enforce `session_user = current_user`, with PostgreSQL integration coverage for both direct runtime login and rejection of owner-login role switching. No production DB grants, secrets, RLS policies, app credentials or hosting-plan settings were changed in this containment step.
+- The unused Neon Data API remains disabled and Neon Auth remains disabled; ApexERP continues to use its existing .NET JWT authentication and Vercel → Render → Neon request path. The Neon and Render Free plans are retained.
+- PR #115 is merged as `ac58da692a82dd260e8b226a1c952e1f75642371`. API startup now requires direct authentication as the least-privilege `apex_app` role and rejects owner-login sessions that merely execute `SET ROLE apex_app`; the invariant is `session_user = current_user`. PostgreSQL integration tests cover both direct runtime login and rejection of owner-side role switching.
+- The merged change was verified by mainline workflow #49486702341 (backend 667 passed, 0 failed, 0 skipped; frontend and migration jobs passed), managed Neon workflow #49486702373, successful Vercel status, and live Render deployment `dep-dcgej7dbedkc73fcmatg` on the Free plan. Render readiness returned HTTP 200.
+- Production RLS remains disabled: the latest read-only catalog audit found 162 application tables with RLS disabled, no RLS policies, no `ApexRlsContextSigningKeys` table, and no Render `APEX_RLS_CONTEXT_HMAC_KEY` or `Security__RowLevelSecurity__Enabled` configuration. The legacy `authenticated` role still has broad table grants, and `apex_app` still has access to `__EFMigrationsHistory`.
+- RLS activation remains a separate NO-GO gate. The production signing-key table/key, runtime and legacy-role ACL remediation, migration-history privilege revocation, matching Render configuration, and end-to-end tenant-isolation verification must be rehearsed and approved as one controlled sequence. No RLS activation, production ACL remediation, secret rotation, or hosting-plan change was performed in this engineering cycle.
 
 ---
 
-## Current mainline production deployment and recovery — 14 December 2026
+## Current mainline production deployment and recovery — 15 December 2026
 
-**This section is authoritative for the current release. The 13 December entries below are retained as historical evidence and must not be used to describe the current migration count or deployed commit.**
+**This section is authoritative for the current release. Earlier dated entries are historical evidence and must not be used to describe the current deployed commit.**
 
-- Current main commit: `aef4b67592f74a3ddb00832a421dd84a83fd0c5d`.
-- Main CI [#49379095830](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49379095830) passed all three jobs: backend/PostgreSQL integration, frontend typecheck/tests/build, and migration drift/clean-install/hardening.
-- Managed Neon production migration [#49379096155](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49379096155) completed successfully.
-- Vercel reports a successful deployment status for the current mainline commit. Render reports the API deployment for the same commit as live. Existing Free hosting plans retained; no paid upgrades.
-- Current production migration evidence records 66 migration-history rows; latest migration `20261213110000_VersionDeploymentProfileApplications`; EF Core 8.0.10; PostGIS 3.6.4.
-- Encrypted daily backup and isolated restore/migration/RLS rehearsal [#49365789534](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49365789534) completed successfully. Evidence artifacts: recovery `16796796979`, encrypted backup `16797061535`, migration rehearsal `16797531730`. This is a daily encrypted logical-backup strategy; Neon PITR is not established by this workflow.
-- PR #98 versioned deployment-profile application and tenant reapplication controls are merged. PR #99 corrected migration verification for the 66-ID inventory. PR #100 delivered prospective IFRS 18 business-activity assessment changes. PR #101 added HTTP-pipeline acceptance and request-transaction handling for subscription entitlements and tenant lifecycle operations.
-- Production RLS remains intentionally inactive. No production RLS activation is claimed. Before activation, provision and verify the signing-key table/key, runtime-role permissions and Render configuration together; isolated RLS rehearsal is not production activation.
+- Current main commit: `ac58da692a82dd260e8b226a1c952e1f75642371` (PR #115).
+- Mainline CI [#49486702341](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49486702341) passed all three jobs. Backend/PostgreSQL integration tests: **667 passed, 0 failed, 0 skipped**; frontend typecheck/tests/build and migration checks passed.
+- Managed Neon production migration workflow [#49486702373](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49486702373) completed successfully. The production migration history remains at 66 rows; latest migration `20261213110000_VersionDeploymentProfileApplications`. PR #115 required no schema migration.
+- Vercel reports a successful commit status. Render Free deployment `dep-dcgej7dbedkc73fcmatg` is live on commit `ac58da6`; post-deployment `/health/ready` requests returned HTTP 200. No paid plan, disk or service upgrade was made.
+- PR #110 aligned the ApexERP wordmark/tagline with the supplied icon artwork; PRs #111/#112 corrected PostgreSQL 16 runtime-role membership; PR #113 hardened signed system-bypass child-table write checks; PR #114 refreshed release evidence; PR #115 enforces direct least-privilege database authentication.
+- Production RLS remains intentionally inactive. The latest read-only audit found 162 application tables with RLS disabled and no policies, no signing-key table, and no RLS HMAC/enablement variables in Render. The legacy `authenticated` role retains broad grants and `apex_app` still has migration-history privileges. These are explicit blockers, not silently accepted risks.
+- Encrypted logical-backup and isolated recovery rehearsal evidence is not proof of continuous WAL/PITR. RPO/RTO targets, retention and restore acceptance remain open until measured against the production recovery objectives.
 - Provider-dependent boundaries remain: PRAZ/e-GP, statutory identity, qualified signatures, performance-security issuer checks, third-party DMS, notification delivery, payments, authoritative FX, and independent retention/erasure acceptance.
-- Recovery evidence does not establish continuous WAL/PITR. RPO/RTO targets must not be marked accepted without the corresponding measured evidence and approved recovery criteria.
 
 ---
 
