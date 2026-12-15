@@ -24,7 +24,7 @@ public static class PostgresConnectionStringNormalizer
             ["sslpassword"] = "SSL Password"
         };
 
-    public static string Normalize(string? value, bool requireSsl)
+    public static string Normalize(string? value, bool requireSsl, bool requireDirectConnection = false)
     {
         if (string.IsNullOrWhiteSpace(value))
             throw new InvalidOperationException("ConnectionStrings:Default is not configured.");
@@ -35,7 +35,10 @@ public static class PostgresConnectionStringNormalizer
         {
             try
             {
-                return new NpgsqlConnectionStringBuilder(input).ConnectionString;
+                var keywordBuilder = new NpgsqlConnectionStringBuilder(input);
+                if (requireDirectConnection)
+                    keywordBuilder.Host = RequireDirectNeonHost(keywordBuilder.Host);
+                return keywordBuilder.ConnectionString;
             }
             catch
             {
@@ -68,7 +71,7 @@ public static class PostgresConnectionStringNormalizer
 
             var builder = new NpgsqlConnectionStringBuilder
             {
-                Host = uri.Host,
+                Host = requireDirectConnection ? RequireDirectNeonHost(uri.Host) : uri.Host,
                 Port = uri.IsDefaultPort || uri.Port <= 0 ? 5432 : uri.Port,
                 Database = database,
                 Username = username,
@@ -114,6 +117,30 @@ public static class PostgresConnectionStringNormalizer
             throw new InvalidOperationException(
                 "ConnectionStrings:Default could not be safely converted from PostgreSQL URI format. The supplied value was omitted.");
         }
+    }
+
+
+    private static string RequireDirectNeonHost(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+            throw new InvalidOperationException("A direct PostgreSQL host is required when RLS is enabled.");
+
+        var hosts = host.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (hosts.Length != 1)
+            throw new InvalidOperationException("RLS requires one direct PostgreSQL endpoint, not a multi-host or pooled endpoint.");
+
+        var value = hosts[0];
+        if (value.Contains("-pooler.", StringComparison.OrdinalIgnoreCase) &&
+            value.EndsWith(".neon.tech", StringComparison.OrdinalIgnoreCase))
+        {
+            value = value.Replace("-pooler.", ".", StringComparison.OrdinalIgnoreCase);
+        }
+        else if (value.Contains("-pooler", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("RLS requires a direct PostgreSQL endpoint; pooled endpoints are not supported.");
+        }
+
+        return value;
     }
 
     private static string Decode(string value) =>
