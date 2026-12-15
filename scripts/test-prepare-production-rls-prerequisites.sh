@@ -28,7 +28,7 @@ export PRODUCTION_RLS_PREPARATION_CONFIRMATION="PREPARE_APEXERP_PRODUCTION_RLS_P
 bash "$ROOT/scripts/prepare-production-rls-prerequisites.sh"
 grep -q 'COPY apex_rls_key_stage ("KeyId", "Secret", "IsActive")' "$PSQL_CAPTURE"
 grep -q 'FROM STDIN WITH (FORMAT csv)' "$PSQL_CAPTURE"
-grep -q 'active-v1.*\\\\x' "$PSQL_CAPTURE"
+grep -Fq 'active-v1","\\x' "$PSQL_CAPTURE"
 if grep -Fq "$APEX_RLS_CONTEXT_HMAC_KEY" "$PSQL_CAPTURE" "$PSQL_CAPTURE.args"; then
   echo "Signing key must not appear in SQL text or process arguments." >&2
   exit 1
