@@ -483,7 +483,7 @@ Each integration is isolated behind a service boundary, so a production credenti
 
 ## Development Status
 
-The core is functionally complete across all 16 modules, and the financial core has been hardened against a source-level audit. See [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md) for details.
+Core implementations exist across the 16 ERP modules, but implementation breadth is not the same as complete customer acceptance or production readiness. The current production status and remaining release gates are recorded above; see [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md) for the engineering remediation history.
 
 The GitHub Actions workflow (`.github/workflows/build.yml`) builds and tests the backend and frontend for pull requests, pushes to `main`, and the procurement governance branch. `scripts/smoke-test.sh` exercises the posting lifecycle and access control end to end.
 
@@ -497,7 +497,7 @@ The procurement work was consolidated and **merged into `main` through PR #53** 
 
 The production deployment gate is fail-closed. CI self-tests prove that a complete signed fixture is accepted and that missing provider credentials, disabled RLS and manifest tampering are rejected. This proves gate behaviour only; it is not external acceptance or a production deployment test.
 
-**Latest verification:** GitHub Actions mainline workflow [#49365789635](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49365789635) completed successfully on `44e02ea18b6995f6c016ce530f391dd7d89d0c82`. All three jobs passed: backend build and PostgreSQL integration tests; frontend typecheck, tests, production build and browser acceptance; and migration drift, clean install, hardening idempotency, runtime-role/RLS checks and recovery verification. The encrypted backup and isolated restore rehearsal are recorded separately in workflow [#49365789534](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49365789534). Production RLS remains inactive; isolated RLS verification is not production activation.
+**Historical verification note:** workflow [#49365789635](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49365789635) belongs to the earlier 8 December code head and is not the current release check. The 15 December production RLS activation and direct-endpoint evidence above supersede the older statement that production RLS was inactive. Current mainline verification is tracked by [#49657672418](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49657672418).
 
 **Frontend dependency remediation: completed and verified.** The generated `frontend/package-lock.json` was committed in `d662354b9b26024ea37b70bb0de4fe1b921ce89b`. CI now uses the committed lockfile directly with `npm ci`, verifies that installation leaves it unchanged, and does not mutate dependencies or regenerate the lockfile during verification. The final production and full-tree npm audits both report **zero vulnerabilities**; the resolved dependency tree has no reported problems.
 
@@ -516,7 +516,7 @@ Not yet done (details and rationale in [docs/AUDIT_REMEDIATION.md](docs/AUDIT_RE
 - Login rate limiting and lockout; production SMS OTP provider integration
 - Month-end close checklist, bank-reconciliation exception workflow with approvals, and three-way-match controls in procurement
 - Production deployment and monitoring of the external tenant lifecycle worker
-- Complete request DTO coverage for remaining endpoints; production RLS prerequisites are staged and verified, while policy activation and live tenant-isolation acceptance remain outstanding
+- Complete request DTO coverage for remaining endpoints; production RLS is active, while authenticated tenant A/B API reads/writes, cross-tenant identifier denial, company switching without tenant switching and populated child-table parent-integrity acceptance remain outstanding
 - React Native mobile apps, predictive analytics and AI-assisted insights, provider-certified supplier/e-GP integrations, and an API marketplace
 
 ---
@@ -617,7 +617,7 @@ The first-party statement importer now accepts only explicit ISO-8601 timestamps
 - The daily backup scheduler persists its UTC completion marker only after both logical and physical backups succeed; failed attempts are retried, and regression tests verify restart-safe once-per-day behaviour.
 - CI on code head `834b731b46ed79638aee7f3e640759411046cc51`: push run [#48069548377](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48069548377) and PR run [#48069561844](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/48069561844) passed all three jobs. Backend/PostgreSQL: **533 passed, 0 failed, 0 skipped**; backend build succeeded with no C# compiler warnings. Frontend typecheck, tests and production build passed; dependency audits found **0 vulnerabilities**. Migration drift, clean install, RLS, hardening, backup/restore and signed deployment-gate checks passed.
 - The isolated CI PITR fixture passed its recovery-boundary data assertion with measured RPO **4 seconds** and RTO **3 seconds**. These are CI fixture measurements only, not production SLO evidence. The latest code head also passes the backup scheduler retry/restart regression, WAL archiver health monitoring and alert-delivery checks.
-- **Production remains gated correctly:** the actual managed-Neon environment must complete a real backup and isolated restore, provide evidence of its 1–6 hour Free history setting, produce measured RPO/RTO evidence and obtain independent sign-off in the signed production bundle. The managed-host deployment workflow uses Render and Vercel deployment hooks and post-deployment health checks. CI evidence is never substituted for live recovery evidence.
+- **Historical production gate — superseded 15 December 2026:** the managed-Neon workflow has since completed an encrypted pre-migration backup, guarded schema reconciliation and post-deployment API readiness check. The separate recovery rehearsal measured backup-age RPO and end-to-end RTO, but owner-approved RPO/RTO targets and an actual Neon PITR exercise remain outstanding. See the current production status above.
 - Optional PRAZ/e-GP, statutory identity, qualified-signature, DMS, notification, payment, FX, object-store retention and secure-erasure integrations remain independently disabled by default. They do not block unrelated core ERP workflows; actions that require an unavailable capability remain fail-closed.
 
 ### WAL archive monitoring — 8 December 2026
