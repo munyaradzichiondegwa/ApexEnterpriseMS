@@ -141,9 +141,9 @@ namespace ApexERP.Infrastructure.Data
 
         internal static void Apply(DbConnection connection, ApexErpDbContext db)
         {
-            // The configured connection may authenticate as the Neon owner. That role
-            // has BYPASSRLS, so every application connection must explicitly assume the
-            // pre-provisioned least-privilege role before any tenant query is executed.
+            // The API must authenticate directly as the non-owner apex_app login.
+            // SET ROLE establishes the effective request role; startup validation also
+            // rejects a privileged session_user that could regain owner access via RESET ROLE.
             using (var runtimeRole = connection.CreateCommand())
             {
                 runtimeRole.CommandText = "SET ROLE apex_app";
