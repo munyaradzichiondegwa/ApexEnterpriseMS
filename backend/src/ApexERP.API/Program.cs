@@ -24,6 +24,7 @@ var applyMigrationsOnStartup = builder.Configuration.GetValue<bool>("Database:Ap
 var jwtSecret = builder.Configuration["Jwt:Secret"];
 var jwtIssuer = builder.Configuration["Jwt:Issuer"];
 var connectionString = builder.Configuration.GetConnectionString("Default");
+var rowLevelSecurityEnabled = builder.Configuration.GetValue<bool>("Security:RowLevelSecurity:Enabled");
 var frontendOrigins = builder.Configuration["Frontend:Origin"];
 var platformIssuer = builder.Configuration["PlatformJwt:Issuer"] ?? "ApexERP.Platform";
 var platformAudience = builder.Configuration["PlatformJwt:Audience"] ?? "ApexERP.Platform.Api";
@@ -55,11 +56,11 @@ if (configProblems.Count > 0)
 // Convert standard PostgreSQL URI values before Npgsql sees them. This keeps
 // credential-bearing URI strings out of Npgsql parser exceptions and logs.
 connectionString = PostgresConnectionStringNormalizer.Normalize(
-    connectionString, requireSsl: !isDevelopment);
+    connectionString, requireSsl: !isDevelopment, requireDirectConnection: rowLevelSecurityEnabled);
 
 // ---- Database ----
 // Optional PostgreSQL row-level security: see backend/database/hardening/002_row_level_security.sql and docs/OPERATIONS.md.
-TenantSession.Enabled = builder.Configuration.GetValue<bool>("Security:RowLevelSecurity:Enabled");
+TenantSession.Enabled = rowLevelSecurityEnabled;
 if (TenantSession.Enabled)
 {
     // The database validates this HMAC independently; it is not a password and does
