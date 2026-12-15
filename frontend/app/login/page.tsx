@@ -81,7 +81,7 @@ export default function LoginPage() {
             className="block w-full h-auto"
           />
         </div>
-        <p className="mt-4 text-center text-sm text-brand-200">Integrate. Optimize. Scale.</p>
+        <p className="mt-4 text-center text-sm font-semibold text-[#ef8b2c]">Integrate. Optimize. Scale.</p>
       </div>
     </div>
   );
