@@ -34,7 +34,7 @@ expected_target="neondb|neondb_owner|crimson-lab-38309546|br-broad-butterfly-adc
 
 # Convert the secret to hex in memory and stream it as COPY data over the TLS
 # connection. PostgreSQL statement logs receive the COPY command, not the row data.
-key_hex="$(printf '%s' "$APEX_RLS_CONTEXT_HMAC_KEY" | od -An -tx1 | tr -d ' \n')"
+key_hex="$(printf '%s' "$APEX_RLS_CONTEXT_HMAC_KEY" | od -An -v -tx1 | tr -d ' \n')"
 [[ "${#key_hex}" -ge 64 && $((${#key_hex} % 2)) -eq 0 ]] || fail "signing key encoding is invalid"
 
 {
