@@ -72,6 +72,16 @@ def merge_evidence(recovery: dict[str, Any], migration: dict[str, Any]) -> dict[
              "migration rehearsal must not claim to have used Neon PITR")
     _require(migration.get("pointInTimeRecoveryVerified") is False,
              "migration rehearsal must not claim to have verified a Neon PITR restore")
+    for field in (
+        "pointInTimeRecoveryHistoryWindowSeconds",
+        "pointInTimeRecoveryChangeHistoryLimitBytes",
+        "automaticSnapshotScheduleAvailable",
+        "manualSnapshotLimit",
+        "manualSnapshotCreated",
+        "manualSnapshotStorageCostUsdPerGbMonth",
+    ):
+        _require(migration.get(field) == recovery.get(field),
+                 f"provider recovery metadata differs between evidence files on {field}")
     _require(recovery.get("pointInTimeRecoveryHistoryWindowSeconds") == 21600,
              "evidence must match the currently configured six-hour Neon Free history window")
     _require(recovery.get("pointInTimeRecoveryChangeHistoryLimitBytes") == 1073741824,
