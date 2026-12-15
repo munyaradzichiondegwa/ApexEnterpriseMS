@@ -155,27 +155,25 @@ The production Compose profile provisions the dedicated `apex_app` non-owner, no
 
 ApexERP's database RLS policies use an HMAC-SHA256 signed context binding tenant, company, user, bypass state and expiry. The private signing key is stored in `ApexRlsContextSigningKeys`; the `apex_app` runtime role cannot read it. Raw session-variable changes and forged bypass flags fail closed.
 
-**Production database policy state — 15 December 2026:** Neon has RLS enabled and forced on 163/164 public base tables, with 161 policies across 161 tables. Neon-managed PostGIS `spatial_ref_sys` is the sole table without RLS. `__EFMigrationsHistory` and `ApexRlsContextSigningKeys` are force-RLS with no policies, deliberately denying runtime access. The three helper functions are installed, executable by `apex_app` and not executable by `PUBLIC`. The runtime role is direct-login, non-owner, non-superuser, NOBYPASSRLS, NOCREATEDB and NOCREATEROLE; it has no access to signing material or migration history.
+**Production database policy state — 15 December 2026:** Neon has RLS enabled and forced on 163/164 public base tables, with 161 policies across 161 tables. Neon-managed PostGIS `spatial_ref_sys` is the sole table without RLS. `__EFMigrationsHistory` and `ApexRlsContextSigningKeys` are force-RLS with no policies, deliberately denying runtime access. The helper functions are installed; only the runtime role has the required EXECUTE grants.
 
-**API activation is currently paused:** Render has `Security__RowLevelSecurity__Enabled=false` after deployment `dep-dcgqf4egekts73fr0dm0`; the new instance starts and `/health/ready` returns HTTP 200. Do not interpret readiness as proof of tenant data access. With the API flag off, RLS-protected business queries without signed context fail closed.
+**API activation is live:** Render deployment `dep-dcgqt329lscs73dn42o0` runs commit `218dd537fcb66396e6008a9014618d5f07fe77e7` on the existing Free plan. `Security__RowLevelSecurity__Enabled=true`. The API normalises Neon pooled connection strings to the direct endpoint when RLS is enabled. Production activity shows current `apex_app` sessions from direct private client addresses; one old idle PgBouncer session from before deployment remains, with no new post-deployment pooled runtime session observed. Readiness requests return HTTP 200 and the post-deployment application log window contains no warning/error events.
 
-### Transaction-pooler compatibility hold
+**Runtime role:** `apex_app` is LOGIN, non-owner, non-superuser, `NOBYPASSRLS`, `NOCREATEDB` and `NOCREATEROLE`. It cannot read the signing-key table or EF migration history.
 
-The current `TenantSession` implementation stamps session-scoped GUCs using `set_config(..., false)` and clears them when the logical connection closes. The active Neon endpoint is configured for transaction pooling. Read-only probes on a reused backend PID observed changing signed contexts, including a valid system-bypass context. No unauthorised cross-tenant read has been established, but the existing session-scoped design cannot be certified safe over transaction pooling because a backend connection may be reassigned between transactions.
+**Live database policy probes:** a read-only transaction using `SET LOCAL ROLE apex_app` confirms zero Companies are visible without signed context. A forged tenant/company/user context with `app.rls_bypass=true` fails HMAC validation, the bypass helper returns false, and zero Companies are visible. The runtime role also has no SELECT privilege on migration history or signing-key storage. These probes verify database fail-closed behaviour; they do not substitute for authenticated end-user API tests.
 
-**Do not set the API flag to true until one of these corrections is complete:**
+**Child-table write policy audit:** 19 child-table policies allow a valid signed system bypass in their `USING` predicate but retain a parent-existence predicate in `WITH CHECK`; the write predicate does not include the bypass function. This is catalog-level evidence. Populated production child-row write acceptance remains outstanding.
 
-1. **Preferred:** change Render's existing `ConnectionStrings__Default` host from the pooled endpoint (host ending `-pooler`) to the direct endpoint `ep-solitary-hall-adb7smlr.c-2.us-east-1.aws.neon.tech`, preserving the current `apex_app` username/password and `sslmode=require`. This is a connection-route change, not a password rotation. The Render secret UI must be used because the connection-string password cannot be read or copied by the deployment connector.
-2. Alternatively, redesign context stamping to use transaction-local settings and guarantee that context is established inside the same transaction as every protected query/command, including reads, writes, retries and background jobs. Add PostgreSQL tests proving that two tenants and a system-bypass scope cannot inherit each other's context on a reused backend.
+### Remaining live acceptance
 
-### Re-enable acceptance sequence
+1. Exercise authenticated tenant A and tenant B reads/writes through the deployed API, including cross-tenant identifier denial.
+2. Verify company switching changes only the legal entity inside the same Customer Organisation and cannot switch tenant scope.
+3. Exercise populated child-table inserts/updates with valid and invalid parent relationships; confirm invalid relationships are rejected even for signed system-scope operations.
+4. Verify valid authorised system-scope operations and all background workers use the direct `apex_app` runtime identity and do not retain context across connection reuse.
+5. Recheck the old idle PgBouncer backend has not received new application work; do not terminate it merely because it is an old idle session.
 
-1. Confirm the Render runtime connects through the direct endpoint, with `session_user = current_user = apex_app`.
-2. Add a pool-reuse regression that alternates tenant A, tenant B, no-context and signed system-bypass operations on the same backend and proves the correct context is applied/cleared every time.
-3. Verify signed tenant/company reads and writes, cross-tenant ID denial, company switching, child-table parent integrity with populated fixtures, forged-bypass denial, authorised system operations and worker execution.
-4. Only after those checks pass, set `Security__RowLevelSecurity__Enabled=true`, deploy and verify authenticated business workflows as well as `/health/ready`.
-
-**Current rollback/hold state:** database policies remain installed; API flag is false. Do not run `002_row_level_security_disable.sql` unless an approved decision is made to remove the database policies. Never enable the API flag while the runtime still uses transaction pooling with session-scoped context.
+Do not claim end-user tenant-isolation acceptance complete until these checks pass. Keep database RLS policies installed. If the API must be placed on safety hold, set the API flag false and redeploy; do not run `002_row_level_security_disable.sql` unless a separately approved decision is made to remove database policies.
 
 ## 6. Monitoring and alerts
 
