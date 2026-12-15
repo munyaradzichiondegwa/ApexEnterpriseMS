@@ -939,3 +939,42 @@ Live evidence: [Neon workflow run #48111585978](https://github.com/munyaradzichi
 - Render remains on the Free plan and still lacks the RLS HMAC key and enablement flag. No production grant revocations, signing-key writes, RLS policy changes, or Render secret changes were made. The next controlled operation must use a fresh backup, run the existing RLS SQL and runtime-role provisioner, provision one matching strong HMAC secret in Neon and Render, and verify runtime permissions and tenant boundaries before enabling production RLS.
 - Vercel provider status remains `build-rate-limit`; frontend CI passed. The API's currently live deployment remains the existing application commit `aef4b67592f74a3ddb00832a421dd84a83fd0c5d`; newer mainline commits in this cycle were documentation-only. Do not claim the frontend has deployed the latest docs commit or treat a provider rate limit as a code-test failure.
 - Remaining critical work: controlled production grant remediation and RLS activation; independent tenant-isolation/API acceptance; verify frontend deployment; operational worker and retention controls; measured backup recovery acceptance and RPO/RTO; external integrations and statutory provider acceptance; final signed production acceptance.
+
+
+## Latest mainline engineering and production recheck — 15 December 2026
+
+### Mainline verification and deployment
+
+- Mainline commit: `ffa44faf24f753f3d77d24926b8c93853b3529f7` (PR #113 merge).
+- GitHub Actions mainline workflow [#49473795127](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49473795127) passed all three jobs: frontend typecheck/tests/build and browser acceptance; backend build plus unit/PostgreSQL integration tests; and migration drift, clean-install, rollback/reapply, hardening idempotence, signed-context/non-owner runtime boot checks.
+- Managed Neon production migration workflow [#49473795097](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49473795097) completed successfully.
+- Render Free web service `ApexEnterpriseMS` is live on `ffa44faf24f753f3d77d24926b8c93853b3529f7`; the service is unsuspended and readiness endpoint is `/health/ready`. Vercel status check for the same commit is successful.
+
+### Current read-only Neon production findings
+
+- Production migration history contains 66 rows; latest recorded migration is `20261213110000_VersionDeploymentProfileApplications`.
+- The public schema contains 163 base tables, including managed PostGIS `spatial_ref_sys`.
+- All four existing companies have non-null, distinct tenant assignments (four distinct tenants).
+- PostgreSQL RLS remains deliberately inactive: zero RLS-enabled tables, zero FORCE-RLS tables and zero policies. The private `ApexRlsContextSigningKeys` table and the `apex_rls_context_valid`, `apex_rls_bypass_allowed` and `apex_rls_allowed` helper functions are absent.
+- `apex_app` exists and is non-superuser, NOBYPASSRLS, NOCREATEDB and NOCREATEROLE. The owner membership has a verified SET path. However, `apex_app` still has SELECT, INSERT, UPDATE and DELETE privileges on `__EFMigrationsHistory`; this is not acceptable for the final RLS posture.
+- The Render service's directly configured environment-variable names do not include `APEX_RLS_CONTEXT_HMAC_KEY` or `Security__RowLevelSecurity__Enabled`.
+- No production SQL writes, ACL changes, signing-key writes, RLS activation, Render secret changes or plan changes were made during this recheck.
+
+### Disposition and next gate
+
+Production RLS activation remains NO-GO. Before activation, the production schema/hardening operation, least-privilege ACL remediation, database signing-key provisioning, matching Render secret and enablement flag, and end-to-end tenant/system-scope acceptance must be rehearsed and independently verified as one controlled sequence. Do not run `scripts/provision-runtime-role.sh` blindly: it also changes default privileges and legacy `authenticated` grants, so review its complete effects and postconditions first. Do not enable RLS as part of ordinary deployment.
+
+### Stale pull-request audit
+
+- PR #105 is superseded by merged PRs #111/#112; do not merge its earlier runtime-role grant variant.
+- PR #59 is stale: its branch is 456 commits behind main, and current main already accepts PostgreSQL URI input for safe normalization with updated tests. Do not merge the old draft.
+- PR #58 is 456 commits behind and diverged; its child-table RLS, JournalLine filtering and related safeguards have since evolved on main. Do not merge the old cumulative draft.
+- Procurement PR #29 is 334 commits ahead and 465 behind main, is not mergeable, and its stacked follow-ups #34–#51 depend on that old branch chain. Main already contains later versions of the lifecycle service, UI helper and integration tests. Do not merge the stale chain; any genuinely missing changes must be isolated against current main and independently tested.
+
+### Remaining production acceptance work
+
+1. Complete the controlled production least-privilege and RLS prerequisite sequence, only under its separate approval gate.
+2. Verify signed tenant/company context, populated child-table reads/writes, forged-context denial, company switching, system access and background jobs through the actual Render runtime identity.
+3. Complete a target-specific isolated backup restore and independently measured RPO/RTO evidence within the Neon Free plan's actual recovery limits.
+4. Verify worker/scheduled-job execution, monitoring and retention behaviour on the existing Free hosting/database configuration.
+5. Complete statutory/external provider acceptance and final business/security/change-authority sign-off. Keep unsupported external integrations explicitly gated rather than simulating success.
