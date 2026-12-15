@@ -27,6 +27,13 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
                 new Company { Id = companyA1, TenantId = tenantA, Name = "Runtime role company A1", BaseCurrency = "USD", FunctionalCurrency = "USD" },
                 new Company { Id = companyA2, TenantId = tenantA, Name = "Runtime role company A2", BaseCurrency = "USD", FunctionalCurrency = "USD" },
                 new Company { Id = companyB, TenantId = tenantB, Name = "Runtime role company B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.JobExecutions.Add(new JobExecution
+            {
+                CompanyId = companyB,
+                JobCode = "tests.runtime-role-rls",
+                RunKey = "2026-12-15",
+                Status = "Succeeded"
+            });
             await seed.SaveChangesAsync();
         }
 
@@ -117,9 +124,32 @@ public sealed class TenantSessionRuntimeRoleIntegrationTests
                     visibleCompanies.OrderBy(x => x).ToArray());
                 Assert.DoesNotContain(companyB, visibleCompanies);
 
+                // ScheduledJobRunner persists its claim/result in JobExecutions. Prove
+                // the direct runtime login can write that row under tenant context and
+                // cannot read another tenant's execution, even when EF filters are bypassed.
+                tenant.JobExecutions.Add(new JobExecution
+                {
+                    CompanyId = companyA1,
+                    JobCode = "tests.runtime-role-rls",
+                    RunKey = "2026-12-15",
+                    Status = "Succeeded",
+                    FinishedAt = DateTime.UtcNow,
+                    Message = "tenant A execution"
+                });
+                await tenant.SaveChangesAsync();
+
+                var tenantExecutions = await tenant.JobExecutions
+                    .IgnoreQueryFilters()
+                    .Where(x => x.JobCode == "tests.runtime-role-rls")
+                    .Select(x => x.CompanyId)
+                    .ToListAsync();
+                Assert.Equal(new[] { companyA1 }, tenantExecutions);
+
                 using (tenant.SystemAccessScope("integration test: verify signed system scope and restoration"))
                 {
                     Assert.Equal(3, await tenant.Companies.IgnoreQueryFilters().CountAsync());
+                    Assert.Equal(2, await tenant.JobExecutions.IgnoreQueryFilters()
+                        .CountAsync(x => x.JobCode == "tests.runtime-role-rls"));
                 }
 
                 var restoredCompanies = await tenant.Companies.Select(x => x.Id).ToListAsync();
