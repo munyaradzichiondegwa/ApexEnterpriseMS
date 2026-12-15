@@ -165,12 +165,18 @@ ApexERP's database RLS policies use an HMAC-SHA256 signed context binding tenant
 
 **Child-table write policy audit:** 19 child-table policies allow a valid signed system bypass in their `USING` predicate but retain a parent-existence predicate in `WITH CHECK`; the write predicate does not include the bypass function. This is catalog-level evidence. Populated production child-row write acceptance remains outstanding.
 
+### Built-in scheduler production evidence
+
+The API-hosted `ScheduledJobRunner` is executing against production under the direct `apex_app` connection. The latest record for each of the eight scheduled job codes is `Succeeded`: accrual reversal, prepayment amortisation, revenue recognition, control detection, control self-tests, procurement award-publication deadlines, nightly subledger reconciliation and integration retries. The latest control self-test run reports 8/8 passed; the latest nightly reconciliation reports 6/6 reconciled; the integration retry job completed successfully at 21:30 UTC on 15 December. Historical failed records through 13 December reference schema objects/columns that were absent at that time; the latest run for each affected job code is successful.
+
+This verifies the built-in scheduled-job path, not the separate external tenant-lifecycle worker. Render has no background-worker service and the API environment does not contain `OPERATIONS_WORKER_URL` or `OPERATIONS_WORKER_SECRET`; lifecycle dispatch to that external worker remains unavailable and must not be represented as complete.
+
 ### Remaining live acceptance
 
 1. Exercise authenticated tenant A and tenant B reads/writes through the deployed API, including cross-tenant identifier denial.
 2. Verify company switching changes only the legal entity inside the same Customer Organisation and cannot switch tenant scope.
 3. Exercise populated child-table inserts/updates with valid and invalid parent relationships; confirm invalid relationships are rejected even for signed system-scope operations.
-4. Verify valid authorised system-scope operations and all background workers use the direct `apex_app` runtime identity and do not retain context across connection reuse.
+4. Verify external tenant-lifecycle dispatch only after its worker service and authenticated endpoint are configured and independently accepted.
 5. Recheck the old idle PgBouncer backend has not received new application work; do not terminate it merely because it is an old idle session.
 
 Do not claim end-user tenant-isolation acceptance complete until these checks pass. Keep database RLS policies installed. If the API must be placed on safety hold, set the API flag false and redeploy; do not run `002_row_level_security_disable.sql` unless a separately approved decision is made to remove database policies.
