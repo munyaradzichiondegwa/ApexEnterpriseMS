@@ -89,9 +89,32 @@ namespace ApexERP.Application.Services
                 case "Inventory":
                 {
                     var items = await _db.InventoryItems.Where(i => i.CompanyId == companyId).ToListAsync(ct);
-                    sub = items.Sum(i => i.QuantityOnHand * i.AverageCost);
+                    var fifoItemIds = items.Where(i => i.ValuationMethod == ValuationMethod.FIFO).Select(i => i.Id).ToList();
+                    var fifoLayers = fifoItemIds.Count == 0
+                        ? new List<InventoryCostLayer>()
+                        : await _db.InventoryCostLayers
+                            .Where(l => l.CompanyId == companyId && fifoItemIds.Contains(l.InventoryItemId))
+                            .ToListAsync(ct);
+                    var fifoValue = fifoLayers.Sum(l => l.RemainingQuantity * l.UnitCost);
+                    var avcoValue = items.Where(i => i.ValuationMethod == ValuationMethod.AVCO)
+                        .Sum(i => i.QuantityOnHand * i.AverageCost);
+                    sub = fifoValue + avcoValue;
+
+                    var fifoLayerQuantities = fifoLayers.GroupBy(l => l.InventoryItemId)
+                        .ToDictionary(g => g.Key, g => g.Sum(x => x.RemainingQuantity));
+                    var valuationExceptionCount = items.Count(item =>
+                        item.QuantityOnHand < 0m ||
+                        (item.ValuationMethod == ValuationMethod.FIFO
+                            ? Math.Abs(fifoLayerQuantities.GetValueOrDefault(item.Id) - item.QuantityOnHand) > 0.0001m
+                            : item.QuantityOnHand > 0m && item.AverageCost <= 0m));
+                    if (valuationExceptionCount > 0)
+                        basis = $"FIFO remaining cost layers plus AVCO moving-average valuation; {valuationExceptionCount} item(s) have quantity/cost-layer valuation exceptions.";
+                    else
+                        basis = "FIFO remaining cost layers plus AVCO moving-average valuation (current position).";
+
                     gl = await GlDebitBalanceAsync(companyId, items.Select(i => i.AssetAccountId).Distinct().ToList(), asOf, ct);
-                    basis = "Stock quantity x average cost (current position) against the inventory asset accounts";
+                    if (valuationExceptionCount > 0)
+                        basis += " The reconciliation is blocked until these valuation exceptions are resolved.";
                     break;
                 }
                 case "FixedAssets":
@@ -128,7 +151,7 @@ namespace ApexERP.Application.Services
             var run = new ReconciliationRun
             {
                 CompanyId = companyId, Area = area, AsOfDate = asOf, SubledgerTotal = Math.Round(sub, 2), GlTotal = Math.Round(gl, 2), Difference = diff,
-                Status = Math.Abs(diff) <= Tolerance ? "Reconciled" : "Unreconciled", Explanation = basis, RunBy = userId, CreatedBy = userId
+                Status = Math.Abs(diff) <= Tolerance && !basis.Contains("valuation exceptions", StringComparison.OrdinalIgnoreCase) ? "Reconciled" : "Unreconciled", Explanation = basis, RunBy = userId, CreatedBy = userId
             };
             _db.ReconciliationRuns.Add(run);
             _audit.Record(companyId, userId, "Reconciliation.Run", "Reconciliation", nameof(ReconciliationRun), run.Id, null, new { area, asOf, diff });
