@@ -157,16 +157,28 @@ jobs:
           echo "PostGIS reapply check: history=$reapplied expected=$expected_migrations; extension=$postgis_after_reapply expected=1"
           test "$reapplied" -eq "$expected_migrations"
           test "$postgis_after_reapply" -eq 1
-      - name: Hardening scripts are idempotent (run twice)
+      - name: Append-only hardening script is idempotent (run twice)
         run: |
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/001_append_only_guards.sql; done
+      - name: Stage RLS prerequisites against isolated PostgreSQL before policy activation
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: apexerp
+          PGPASSWORD: ci_only_password
+          PGDATABASE: apexerp_ci
+        run: bash scripts/test-prepare-production-rls-prerequisites-postgres.sh
+      - name: RLS policy hardening script is idempotent (run twice)
+        run: |
           for i in 1 2; do psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/002_row_level_security.sql; done
       - name: Validate production migration and release scripts syntax
         run: |
           bash -n scripts/reconcile-production-migration-history.sh scripts/test-reconcile-production-migration-history.sh scripts/rehearse-production-upgrade.sh
           bash -n scripts/reconcile-managed-neon-production-migration-history.sh scripts/test-reconcile-managed-neon-production-migration-history.sh
           bash -n scripts/apply-managed-neon-production-migrations.sh
-          bash -n scripts/provision-runtime-role.sh scripts/test-provision-runtime-role-managed-neon.sh
+          bash -n scripts/provision-runtime-role.sh scripts/test-provision-runtime-role-managed-neon.sh scripts/prepare-production-rls-prerequisites.sh scripts/test-prepare-production-rls-prerequisites.sh scripts/test-prepare-production-rls-prerequisites-postgres.sh
+      - name: Verify staged production RLS prerequisite guards
+        run: bash scripts/test-prepare-production-rls-prerequisites.sh
       - name: Verify production migration-history reconciliation fails closed
         env:
           PGHOST: localhost
@@ -285,8 +297,8 @@ jobs:
         run: bash scripts/test-restore-test.sh
       - name: Procurement production acceptance gate (signed manifest and fail-closed tests)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq jq
+          command -v jq
+          jq --version
           bash scripts/test-procurement-deployment-gate.sh
       - name: Verify RLS rollback script
         run: psql -h localhost -U apexerp -d apexerp_ci -v ON_ERROR_STOP=1 -q -f backend/database/hardening/002_row_level_security_disable.sql
