@@ -20,7 +20,7 @@ export default function FixedAssetsPage() {
   const [costCentres,setCostCentres]=useState<CostCentre[]>([]);
   const [selectedAssetId,setSelectedAssetId]=useState("");
   const [schedule,setSchedule]=useState<Depreciation[]>([]);
-  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal">("assets");
+  const [tab,setTab]=useState<"assets"|"categories"|"depreciation"|"disposal"|"revaluation">("assets");
   const [error,setError]=useState<string|null>(null);
   const [message,setMessage]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
