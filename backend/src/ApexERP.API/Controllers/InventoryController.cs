@@ -26,11 +26,20 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetWarehouses() => Ok(await _db.Warehouses.Where(w => w.CompanyId == CompanyId).ToListAsync());
 
         [HttpPost("warehouses")]
-        public async Task<IActionResult> CreateWarehouse([FromBody] Warehouse w)
+        public async Task<IActionResult> CreateWarehouse([FromBody] Warehouse w, CancellationToken ct)
         {
+            if (string.IsNullOrWhiteSpace(w.Code) || string.IsNullOrWhiteSpace(w.Name))
+                return BadRequest(new { error = "A warehouse code and name are required." });
+            var code = w.Code.Trim();
+            if (await _db.Warehouses.AnyAsync(x => x.CompanyId == CompanyId && x.Code == code, ct))
+                return Conflict(new { error = "The warehouse code already exists in this company." });
+            w.Id = Guid.NewGuid();
             w.CompanyId = CompanyId;
+            w.Code = code;
+            w.Name = w.Name.Trim();
+            w.IsActive = true;
             _db.Warehouses.Add(w);
-            await _db.SaveChangesAsync();
+            await _db.SaveChangesAsync(ct);
             return Ok(w);
         }
 
@@ -42,11 +51,36 @@ namespace ApexERP.API.Controllers
             Ok(await _db.InventoryItems.Where(i => i.CompanyId == CompanyId && i.IsActive && i.QuantityOnHand <= i.ReorderLevel).ToListAsync());
 
         [HttpPost("items")]
-        public async Task<IActionResult> CreateItem([FromBody] InventoryItem item)
+        public async Task<IActionResult> CreateItem([FromBody] InventoryItem item, CancellationToken ct)
         {
+            if (string.IsNullOrWhiteSpace(item.Sku) || string.IsNullOrWhiteSpace(item.Name) ||
+                string.IsNullOrWhiteSpace(item.UnitOfMeasure) || item.ReorderLevel < 0m || item.ReorderQuantity < 0m)
+                return BadRequest(new { error = "SKU, item name, unit of measure and non-negative reorder settings are required." });
+            if (!Enum.IsDefined(item.ValuationMethod))
+                return BadRequest(new { error = "Select a supported inventory valuation method." });
+            var assetAccount = await _db.GlAccounts.FirstOrDefaultAsync(
+                a => a.Id == item.AssetAccountId && a.CompanyId == CompanyId && a.IsActive && a.Type == GlAccountType.Asset, ct);
+            var cogsAccount = await _db.GlAccounts.FirstOrDefaultAsync(
+                a => a.Id == item.CogsAccountId && a.CompanyId == CompanyId && a.IsActive && a.Type == GlAccountType.Expense, ct);
+            if (assetAccount == null || cogsAccount == null)
+                return BadRequest(new { error = "Select an active same-company Asset account and Expense account for inventory posting." });
+            if (item.SalesAccountId.HasValue && !await _db.GlAccounts.AnyAsync(
+                a => a.Id == item.SalesAccountId.Value && a.CompanyId == CompanyId && a.IsActive && a.Type == GlAccountType.Income, ct))
+                return BadRequest(new { error = "The sales account must be an active Income account in this company." });
+            var sku = item.Sku.Trim();
+            if (await _db.InventoryItems.AnyAsync(i => i.CompanyId == CompanyId && i.Sku == sku, ct))
+                return Conflict(new { error = "The inventory SKU already exists in this company." });
+
+            item.Id = Guid.NewGuid();
             item.CompanyId = CompanyId;
+            item.Sku = sku;
+            item.Name = item.Name.Trim();
+            item.UnitOfMeasure = item.UnitOfMeasure.Trim();
+            item.QuantityOnHand = 0m;
+            item.AverageCost = 0m;
+            item.IsActive = true;
             _db.InventoryItems.Add(item);
-            await _db.SaveChangesAsync();
+            await _db.SaveChangesAsync(ct);
             return Ok(item);
         }
 
