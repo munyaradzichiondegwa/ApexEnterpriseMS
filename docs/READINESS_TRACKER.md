@@ -1,4 +1,4 @@
-## Integrated inventory, manufacturing and procurement workflow increment — 16 December 2026
+## Integrated inventory, manufacturing, procurement, fixed-assets and projects increment — 16 December 2026
 
 **Status: implementation on this feature branch; acceptance is pending CI and deployment. This is not a module-completion declaration.**
 
@@ -9,7 +9,9 @@
 - Manufacturing API validates active same-company finished goods/components, BOM state and quantities, work-order schedule and cost-centre scope. Standard costing fails closed when BOM components are missing/inactive.
 - Work-order release and completion now run inside the existing nested-safe transaction helper and serialize on a work-order advisory lock. A failure while issuing a later component rolls back earlier stock movements and GL postings; the completion receipt and status transition commit together.
 - Supply Chain UI now exposes pending vendor registration, independent eligibility review, PO creation, approval/cancellation and partial goods receipt into an optional warehouse. Goods receipt uses the existing transactional PO/GRN/inventory/GL service.
-- Three PostgreSQL integration tests were added for manufacturing release rollback, invalid completion inputs and actual-cost finished-goods receipt.
+- Fixed Assets UI now exposes category/account setup, asset registration, depreciation schedules, monthly depreciation and controlled disposal. Category account types and same-company scope are validated. Monthly depreciation is atomic, guarded by a company/month advisory lock, and rejects duplicate period runs; disposal and its journal commit together.
+- Projects UI now exposes project setup, task assignment/completion, timesheet submission and approval, and budget-to-actual review. The API validates active same-company employees, same-project tasks, manager/assignee ownership, and maker-checker timesheet approval. Submitted hourly cost rates now feed approved-timesheet actuals.
+- Six PostgreSQL integration tests cover manufacturing rollback/completion, project timesheet scope/approval/costing, and fixed-asset depreciation idempotency.
 
 ### Explicitly outstanding after this batch
 
@@ -18,9 +20,9 @@
 | Inventory | Warehouse is currently recorded on movements and FIFO layers, but the item balance is still company-wide; warehouse-specific on-hand valuation/availability and transfers are not a complete operational stock ledger. Stock counts, controlled adjustments/returns, reservations, lot/serial/expiry tracking and inventory movement reversal need acceptance. |
 | Manufacturing | Work centres/routings, capacity and production scheduling, WIP accounting, labour/overhead absorption policy, scrap/rework, quality inspection and production variance analysis are not delivered by this batch. |
 | Supply Chain | Supplier performance/qualification evidence, sourcing and tender-to-PO linkage, contract lifecycle, controlled PO change orders, supplier returns, GRN register/reversal, AP discrepancy resolution and complete three-way-match exception handling remain separate workflow gates. |
-| Fixed Assets | Current frontend is a short asset-register workflow. Category setup, depreciation schedule review, depreciation posting, disposal, revaluation, component accounting and physical verification need a complete UI-to-API acceptance cycle. |
+| Fixed Assets | Category, register, schedule, monthly depreciation and disposal workflows are now exposed on this branch. Revaluation UI/approval, component accounting, impairment integration, physical verification and full acquisition-to-disposal subledger reconciliation still need acceptance. |
 | Payroll & HR | Current frontend is primarily employee creation and payroll-run initiation. Department/employee lifecycle, payroll review, payslip retrieval, leave, approvals, statutory reporting and filing evidence require a full workflow cycle. |
-| Projects | Current frontend is primarily project creation. Task management, timesheet submission/approval, project budget-to-actual and grant/cost-centre integration require end-to-end coverage. |
+| Projects | Project, task, timesheet and budget-to-actual workflows are now exposed on this branch. Resource planning, milestone billing, project cost journals, task dependencies, project closeout and full grant/cost-centre acceptance remain. |
 | CRM & Sales | Lead progression and sales-order conversion exist in the API, but customer pipeline management, quotation/order fulfilment, delivery and returns need complete operational acceptance. |
 | Other modules | GL, AP, AR, Cash & Bank, Group, Grants, Public Sector, Tax, Reporting, Period Close, Audit, Governance, Exceptions, Organisation and Admin still require a capability-by-capability UI/API/permission/test audit. Existing entities, services or routes alone are not sufficient evidence of completion. |
 
