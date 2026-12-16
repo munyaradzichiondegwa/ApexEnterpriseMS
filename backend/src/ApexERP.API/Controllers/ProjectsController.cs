@@ -14,11 +14,13 @@ namespace ApexERP.API.Controllers
     {
         private readonly ApexErpDbContext _db;
         private readonly ProjectService _projects;
+        private readonly AuditService _audit;
 
-        public ProjectsController(ApexErpDbContext db, ProjectService projects)
+        public ProjectsController(ApexErpDbContext db, ProjectService projects, AuditService audit)
         {
             _db = db;
             _projects = projects;
+            _audit = audit;
         }
 
         [HttpGet]
@@ -42,6 +44,9 @@ namespace ApexERP.API.Controllers
             p.Name = p.Name.Trim();
             p.Status = ProjectStatus.Planning;
             _db.Projects.Add(p);
+            await _db.SaveChangesAsync(ct);
+            _audit.Record(CompanyId, UserId, "Project.Created", "Projects", nameof(Project), p.Id,
+                before: null, after: new { p.ProjectNo, p.Name, p.ManagerId, p.StartDate, p.EndDate, p.Budget });
             await _db.SaveChangesAsync(ct);
             return Ok(p);
         }
@@ -68,6 +73,9 @@ namespace ApexERP.API.Controllers
             task.IsComplete = false;
             _db.ProjectTasks.Add(task);
             await _db.SaveChangesAsync(ct);
+            _audit.Record(CompanyId, UserId, "Project.TaskCreated", "Projects", nameof(ProjectTask), task.Id,
+                before: null, after: new { task.ProjectId, task.Name, task.AssignedTo, task.DueDate, task.BudgetedHours });
+            await _db.SaveChangesAsync(ct);
             return Ok(task);
         }
 
@@ -77,7 +85,10 @@ namespace ApexERP.API.Controllers
             var task = await _db.ProjectTasks.FirstOrDefaultAsync(
                 t => t.Id == taskId && t.ProjectId == id && t.CompanyId == CompanyId, ct);
             if (task == null) return NotFound();
+            var before = new { task.IsComplete };
             task.IsComplete = isComplete;
+            _audit.Record(CompanyId, UserId, "Project.TaskCompletionChanged", "Projects", nameof(ProjectTask), task.Id,
+                before, new { task.IsComplete });
             await _db.SaveChangesAsync(ct);
             return Ok(task);
         }
@@ -99,6 +110,9 @@ namespace ApexERP.API.Controllers
             try
             {
                 var ts = await _projects.SubmitTimesheetAsync(CompanyId, req.EmployeeId, req.ProjectId, req.TaskId, req.Date, req.Hours, req.Description, req.BillRate);
+                _audit.Record(CompanyId, UserId, "Project.TimesheetSubmitted", "Projects", nameof(Timesheet), ts.Id,
+                    before: null, after: new { ts.EmployeeId, ts.ProjectId, ts.TaskId, ts.Date, ts.Hours, ts.BillRate });
+                await _db.SaveChangesAsync();
                 return Ok(ts);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
@@ -119,6 +133,9 @@ namespace ApexERP.API.Controllers
             try
             {
                 var ts = await _projects.ApproveTimesheetAsync(CompanyId, id, UserId);
+                _audit.Record(CompanyId, UserId, "Project.TimesheetApproved", "Projects", nameof(Timesheet), ts.Id,
+                    before: new { IsApproved = false }, after: new { ts.IsApproved, ts.ApprovedBy });
+                await _db.SaveChangesAsync();
                 return Ok(ts);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
