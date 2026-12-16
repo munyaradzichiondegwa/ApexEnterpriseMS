@@ -30,7 +30,10 @@ export default function ManufacturingPage() {
       const [itemResponse, bomResponse, orderResponse] = await Promise.all([api.get("/inventory/items"), api.get("/manufacturing/boms"), api.get("/manufacturing/work-orders")]);
       const activeItems = (itemResponse.data as Item[]).filter(i => i.isActive);
       setItems(activeItems); setBoms(bomResponse.data); setOrders(orderResponse.data);
-      setBomForm(v => ({ ...v, finishedItemId: v.finishedItemId || activeItems.find(i => i.isManufactured)?.id || activeItems[0]?.id || "", lines: v.lines.map((l, index) => ({ ...l, componentItemId: l.componentItemId || activeItems.find(i => i.id !== (v.finishedItemId || activeItems[0]?.id))?.id || "" })) }));
+      setBomForm(v => {
+        const finishedId = v.finishedItemId || activeItems.find(i => i.isManufactured)?.id || activeItems[0]?.id || "";
+        return { ...v, finishedItemId: finishedId, lines: v.lines.map(l => ({ ...l, componentItemId: l.componentItemId || activeItems.find(i => i.id !== finishedId)?.id || "" })) };
+      });
       setOrderForm(v => ({ ...v, bomHeaderId: v.bomHeaderId || (bomResponse.data as Bom[]).find(b => b.status === "Active")?.id || "" }));
     } catch (e) { setError(extractErrorMessage(e)); }
   }
