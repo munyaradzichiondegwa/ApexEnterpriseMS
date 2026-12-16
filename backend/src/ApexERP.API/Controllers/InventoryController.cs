@@ -34,8 +34,9 @@ namespace ApexERP.API.Controllers
         [HttpGet("accounting-settings")]
         public async Task<IActionResult> GetAccountingSettings(CancellationToken ct)
         {
+            var keys = AccountingMappings.Select(m => m.Key).ToArray();
             var values = await _db.CompanySettings.Where(s => s.CompanyId == CompanyId &&
-                AccountingMappings.Select(m => m.Key).Contains(s.Key)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+                keys.Contains(s.Key)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
             Guid? Read(string key) => values.TryGetValue(key, out var value) && Guid.TryParse(value, out var id) ? id : null;
             return Ok(new
             {
