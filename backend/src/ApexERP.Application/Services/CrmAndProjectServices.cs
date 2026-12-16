@@ -99,7 +99,7 @@ namespace ApexERP.Application.Services
         public async Task<Timesheet> SubmitTimesheetAsync(Guid companyId, Guid employeeId, Guid projectId, Guid? taskId,
             DateTime date, decimal hours, string? description, decimal? billRate = null, CancellationToken ct = default)
         {
-            if (date == default || hours <= 0m || hours > 24m || billRate < 0m)
+            if (date == default || hours <= 0m || hours > 24m || (billRate.HasValue && billRate.Value < 0m))
                 throw new InvalidOperationException("A valid date, hours between 0 and 24, and a non-negative hourly cost rate are required.");
 
             if (!await _db.Employees.AnyAsync(e => e.Id == employeeId && e.CompanyId == companyId && e.IsActive, ct))
