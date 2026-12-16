@@ -100,7 +100,7 @@ namespace ApexERP.Application.Services
             DateTime date, decimal hours, string? description, decimal? billRate = null, CancellationToken ct = default)
         {
             if (date == default || hours <= 0m || hours > 24m || billRate < 0m)
-                throw new InvalidOperationException("A valid date and hours between 0 and 24 are required.");
+                throw new InvalidOperationException("A valid date, hours between 0 and 24, and a non-negative hourly cost rate are required.");
 
             if (!await _db.Employees.AnyAsync(e => e.Id == employeeId && e.CompanyId == companyId && e.IsActive, ct))
                 throw new InvalidOperationException("The employee must be active and belong to this company.");
