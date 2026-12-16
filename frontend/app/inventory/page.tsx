@@ -44,7 +44,7 @@ export default function InventoryPage() {
         const s = await api.get("/inventory/accounting-settings");
         setAccounting({grniAccountId:s.data.grniAccountId||"",wipAccountId:s.data.wipAccountId||"",adjustmentGainAccountId:s.data.adjustmentGainAccountId||"",adjustmentLossAccountId:s.data.adjustmentLossAccountId||"",purchasePriceVarianceAccountId:s.data.purchasePriceVarianceAccountId||""});
       } catch {
-        setAccounting({grniAccountId:"",wipAccountId:"",adjustmentGainAccountId:"",adjustmentLossAccountId:""});
+        setAccounting({grniAccountId:"",wipAccountId:"",adjustmentGainAccountId:"",adjustmentLossAccountId:"",purchasePriceVarianceAccountId:""});
       }
       setSelected(v => v || i.data[0]?.id || "");
       setMoveForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "" }));
@@ -149,12 +149,13 @@ export default function InventoryPage() {
     </div>}
 
     {tab === "accounting" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-      <section className="xl:col-span-2 card"><h2 className="font-semibold mb-2">Posting policy</h2><p className="text-sm text-slate-600 mb-4">These company-level mappings prevent receipts and production movements from being posted to the wrong expense account. Four distinct active accounts of the required types are mandatory.</p>
+      <section className="xl:col-span-2 card"><h2 className="font-semibold mb-2">Posting policy</h2><p className="text-sm text-slate-600 mb-4">These company-level mappings prevent receipts and production movements from being posted to the wrong expense account. Five distinct active accounts of the required types are mandatory.</p>
         <div className="space-y-3 text-sm">
           <div><strong>Purchase receipt (GRN)</strong><p className="text-slate-500">Debit inventory asset; credit Goods Received Not Invoiced liability.</p></div>
           <div><strong>Production issue and receipt</strong><p className="text-slate-500">Transfer component cost to WIP, then clear WIP into finished goods.</p></div>
           <div><strong>Manual stock adjustment</strong><p className="text-slate-500">Positive adjustments credit adjustment gain; negative adjustments debit adjustment loss.</p></div>
           <div><strong>Sales issue</strong><p className="text-slate-500">Uses each item's configured COGS expense account.</p></div>
+          <div><strong>Matched AP invoice</strong><p className="text-slate-500">Clears GRNI; any difference between receipt cost and invoice price posts to purchase price variance.</p></div>
         </div>
       </section>
       <form onSubmit={saveAccounting} className="card space-y-3 h-fit"><h2 className="font-semibold">Configure inventory accounts</h2>
