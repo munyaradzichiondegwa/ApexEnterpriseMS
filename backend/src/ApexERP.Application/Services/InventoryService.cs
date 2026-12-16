@@ -69,12 +69,13 @@ namespace ApexERP.Application.Services
 
                 item.QuantityOnHand += quantity;
                 var totalValue = Math.Round(quantity * unitCost, 6);
+                var offsetAccountId = await ResolveReceiptOffsetAccountAsync(companyId, item, type, token);
                 var journal = await _gl.PostAsync(companyId, date, MapSource(type),
                     $"Stock receipt: {item.Sku} x{quantity}", reference,
                     new[]
                     {
                         new GlLineRequest(item.AssetAccountId, totalValue, 0m, "USD", 1m, costCentreId, "Inventory asset increase"),
-                        new GlLineRequest(GetOffsetAccount(item, type), 0m, totalValue, "USD", 1m, costCentreId, "Offset (GRN accrual / production issue reversal)")
+                        new GlLineRequest(offsetAccountId, 0m, totalValue, "USD", 1m, costCentreId, "GRNI / WIP / inventory adjustment offset")
                     }, token);
 
                 movement.JournalEntryId = journal.Id;
@@ -120,11 +121,12 @@ namespace ApexERP.Application.Services
                 };
                 _db.InventoryMovements.Add(movement);
 
+                var debitAccountId = await ResolveIssueDebitAccountAsync(companyId, item, type, token);
                 var journal = await _gl.PostAsync(companyId, date, MapSource(type),
                     $"Stock issue: {item.Sku} x{quantity}", reference,
                     new[]
                     {
-                        new GlLineRequest(item.CogsAccountId, costOfIssue, 0m, "USD", 1m, costCentreId, "Cost of goods sold"),
+                        new GlLineRequest(debitAccountId, costOfIssue, 0m, "USD", 1m, costCentreId, "COGS / WIP / inventory adjustment loss"),
                         new GlLineRequest(item.AssetAccountId, 0m, costOfIssue, "USD", 1m, costCentreId, "Inventory asset decrease")
                     }, token);
 
@@ -174,8 +176,39 @@ namespace ApexERP.Application.Services
             _ => JournalSource.Inventory
         };
 
-        /// <summary>For a GRN, the offset is AP accrual; for a positive adjustment/production receipt it is
-        /// an inventory adjustment/WIP account. Defaults to the item's COGS account as a configurable clearing account.</summary>
-        private static Guid GetOffsetAccount(InventoryItem item, MovementType type) => item.CogsAccountId;
+        private static Task<Guid> ResolveReceiptOffsetAccountAsync(Guid companyId, InventoryItem item, MovementType type, CancellationToken ct)
+        {
+            return type switch
+            {
+                MovementType.GRN => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.grniAccountId", GlAccountType.Liability, "GRNI liability", ct),
+                MovementType.ProductionReceipt => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId", GlAccountType.Asset, "work-in-progress asset", ct),
+                MovementType.Adjustment => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.adjustmentGainAccountId", GlAccountType.Income, "inventory adjustment gain", ct),
+                MovementType.Transfer => throw new InvalidOperationException("Use the controlled stock-transfer workflow; transfer postings cannot be inferred from a single receipt."),
+                _ => Task.FromResult(item.CogsAccountId)
+            };
+        }
+
+        private static Task<Guid> ResolveIssueDebitAccountAsync(Guid companyId, InventoryItem item, MovementType type, CancellationToken ct)
+        {
+            return type switch
+            {
+                MovementType.ProductionIssue => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId", GlAccountType.Asset, "work-in-progress asset", ct),
+                MovementType.Adjustment => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.adjustmentLossAccountId", GlAccountType.Expense, "inventory adjustment loss", ct),
+                MovementType.Transfer => throw new InvalidOperationException("Use the controlled stock-transfer workflow; transfer postings cannot be inferred from a single issue."),
+                _ => Task.FromResult(item.CogsAccountId)
+            };
+        }
+
+        private async Task<Guid> ResolveConfiguredAccountAsync(Guid companyId, string key, GlAccountType expectedType,
+            string description, CancellationToken ct)
+        {
+            var setting = await _db.CompanySettings.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.Key == key, ct);
+            if (setting == null || !Guid.TryParse(setting.Value, out var accountId))
+                throw new InvalidOperationException($"Configure the {description} GL account in Inventory > Accounting Setup before posting this movement.");
+            if (!await _db.GlAccounts.AnyAsync(a => a.Id == accountId && a.CompanyId == companyId &&
+                a.IsActive && a.Type == expectedType, ct))
+                throw new InvalidOperationException($"The configured {description} account is missing, inactive, or has the wrong account type.");
+            return accountId;
+        }
     }
 }
