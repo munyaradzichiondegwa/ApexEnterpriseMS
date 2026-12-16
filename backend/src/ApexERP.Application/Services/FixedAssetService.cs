@@ -96,7 +96,7 @@ namespace ApexERP.Application.Services
                     d.PeriodDate.Year == periodDate.Year && d.PeriodDate.Month == periodDate.Month, token))
                     throw new InvalidOperationException($"Depreciation has already been posted for {periodDate:yyyy-MM}. Use a controlled correction or reversal.");
 
-                var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
                     .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
