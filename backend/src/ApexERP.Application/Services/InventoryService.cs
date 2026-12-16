@@ -215,7 +215,7 @@ namespace ApexERP.Application.Services
             if (setting == null || !Guid.TryParse(setting.Value, out var accountId))
                 throw new InvalidOperationException($"Configure the {description} GL account in Inventory > Accounting Setup before posting this movement.");
             if (!await _db.GlAccounts.AnyAsync(a => a.Id == accountId && a.CompanyId == companyId &&
-                a.IsActive && a.Type == expectedType, ct))
+                a.IsActive && a.IsPostable && a.Type == expectedType, ct))
                 throw new InvalidOperationException($"The configured {description} account is missing, inactive, or has the wrong account type.");
             return accountId;
         }
