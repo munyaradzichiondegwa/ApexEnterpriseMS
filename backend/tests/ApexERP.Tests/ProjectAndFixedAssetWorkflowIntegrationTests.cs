@@ -1,0 +1,180 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
+{
+    [PostgresFact]
+    public async Task Timesheet_requires_employee_and_task_to_belong_to_the_same_company_and_project()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyA = Guid.NewGuid();
+        var companyB = Guid.NewGuid();
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var employeeB = Guid.NewGuid();
+        var projectA = Guid.NewGuid();
+        var taskB = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantA, Name = "Project tenant A" },
+                new CustomerOrganisation { Id = tenantB, Name = "Project tenant B" });
+            seed.Companies.AddRange(
+                new Company { Id = companyA, TenantId = tenantA, Name = "Project company A", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = companyB, TenantId = tenantB, Name = "Project company B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeB, CompanyId = companyB, EmployeeNo = "EMP-B",
+                FirstName = "Other", LastName = "Company", StartDate = new DateTime(2026, 1, 1), BasicSalary = 100m
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectA, CompanyId = companyA, ProjectNo = "PRJ-A", Name = "Project A",
+                ManagerId = Guid.NewGuid(), StartDate = new DateTime(2026, 1, 1), Budget = 1000m
+            });
+            seed.ProjectTasks.Add(new ProjectTask
+            {
+                Id = taskB, CompanyId = companyB, ProjectId = Guid.NewGuid(), Name = "Foreign task"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyA, tenantId: tenantA);
+        var service = new ProjectService(ctx);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SubmitTimesheetAsync(companyA, employeeB, projectA, null,
+                new DateTime(2026, 12, 15), 2m, "Cross-company employee", 20m));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SubmitTimesheetAsync(companyA, Guid.NewGuid(), projectA, taskB,
+                new DateTime(2026, 12, 15), 2m, "Foreign task", 20m));
+        Assert.Empty(await ctx.Timesheets.ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Project_timesheets_require_independent_approval_and_feed_budget_to_actual_cost()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var preparerId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project cost tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Project cost company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeId, CompanyId = companyId, EmployeeNo = "EMP-001",
+                FirstName = "Project", LastName = "Worker", StartDate = new DateTime(2026, 1, 1), BasicSalary = 1000m
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-001", Name = "Costed project",
+                ManagerId = Guid.NewGuid(), StartDate = new DateTime(2026, 1, 1), Budget = 500m
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid timesheetId;
+        await using (var submit = db.NewContext(companyId, tenantId: tenantId))
+        {
+            submit.CurrentUserId = preparerId;
+            var service = new ProjectService(submit);
+            var timesheet = await service.SubmitTimesheetAsync(companyId, employeeId, projectId, null,
+                new DateTime(2026, 12, 15), 3m, "Project implementation", 25m);
+            timesheetId = timesheet.Id;
+            Assert.False(timesheet.IsApproved);
+            Assert.Equal(25m, timesheet.BillRate);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ApproveTimesheetAsync(companyId, timesheetId, preparerId));
+        }
+
+        await using (var approve = db.NewContext(companyId, tenantId: tenantId))
+        {
+            approve.CurrentUserId = approverId;
+            var service = new ProjectService(approve);
+            await service.ApproveTimesheetAsync(companyId, timesheetId, approverId);
+            var result = await service.GetBudgetVsActualAsync(companyId, projectId);
+            Assert.Equal(500m, result.BudgetedCost);
+            Assert.Equal(75m, result.ActualCost);
+            Assert.Equal(-85m, result.VariancePct);
+        }
+    }
+
+    [PostgresFact]
+    public async Task Monthly_depreciation_posts_once_and_updates_asset_and_ledger_atomically()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var accumulatedDepreciationAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var categoryId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Fixed asset tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Fixed asset company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1500", Name = "Property and equipment", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = accumulatedDepreciationAccountId, CompanyId = companyId, Code = "1590", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "6100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "USD" });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = categoryId, CompanyId = companyId, Name = "Office equipment",
+                DefaultMethod = DepreciationMethod.StraightLine, DefaultUsefulLifeMonths = 12,
+                AssetAccountId = assetAccountId, DepreciationExpenseAccountId = expenseAccountId,
+                AccumulatedDepreciationAccountId = accumulatedDepreciationAccountId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = assetId, CompanyId = companyId, AssetNo = "FA-001", Name = "Test equipment",
+                CategoryId = categoryId, AcquisitionDate = new DateTime(2026, 1, 1),
+                AcquisitionCost = 1200m, DepreciationMethod = DepreciationMethod.StraightLine,
+                UsefulLifeMonths = 12, ResidualValue = 0m, AccumulatedDepreciation = 0m,
+                CurrentNbv = 1200m, Status = AssetStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var ctx = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var audit = new AuditService(ctx);
+            var service = new FixedAssetService(ctx, new GlPostingService(ctx, audit, new JournalControlOptions()));
+            var entries = await service.RunMonthlyDepreciationAsync(companyId, new DateTime(2026, 12, 1));
+            Assert.Single(entries);
+            Assert.Equal(100m, entries[0].Amount);
+            Assert.Equal(1100m, entries[0].NbvAfter);
+        }
+
+        await using (var retry = db.NewContext(companyId, tenantId: tenantId))
+        {
+            var audit = new AuditService(retry);
+            var service = new FixedAssetService(retry, new GlPostingService(retry, audit, new JournalControlOptions()));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.RunMonthlyDepreciationAsync(companyId, new DateTime(2026, 12, 31)));
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
+        Assert.Equal(1100m, (await verify.FixedAssets.SingleAsync(a => a.Id == assetId)).CurrentNbv);
+        Assert.Single(await verify.DepreciationEntries.ToListAsync());
+        Assert.Single(await verify.JournalEntries.ToListAsync());
+    }
+}
