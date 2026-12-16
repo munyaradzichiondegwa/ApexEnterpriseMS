@@ -9,7 +9,7 @@ type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quan
 type Warehouse = { id: string; code: string; name: string; location?: string | null; isActive: boolean };
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
 type Movement = { id: string; movementDate: string; movementType: string; quantity: number; unitCost: number; reference?: string | null; journalEntryId?: string | null };
-type AccountingSettings = { grniAccountId: string; wipAccountId: string; adjustmentGainAccountId: string; adjustmentLossAccountId: string };
+type AccountingSettings = { grniAccountId: string; wipAccountId: string; adjustmentGainAccountId: string; adjustmentLossAccountId: string; purchasePriceVarianceAccountId: string };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 
@@ -17,7 +17,7 @@ export default function InventoryPage() {
   const [items, setItems] = useState<Item[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
-  const [accounting, setAccounting] = useState<AccountingSettings>({grniAccountId:"",wipAccountId:"",adjustmentGainAccountId:"",adjustmentLossAccountId:""});
+  const [accounting, setAccounting] = useState<AccountingSettings>({grniAccountId:"",wipAccountId:"",adjustmentGainAccountId:"",adjustmentLossAccountId:"",purchasePriceVarianceAccountId:""});
   const [lowStock, setLowStock] = useState<Item[]>([]);
   const [selected, setSelected] = useState("");
   const [movements, setMovements] = useState<Movement[]>([]);
@@ -42,7 +42,7 @@ export default function InventoryPage() {
       }
       try {
         const s = await api.get("/inventory/accounting-settings");
-        setAccounting({grniAccountId:s.data.grniAccountId||"",wipAccountId:s.data.wipAccountId||"",adjustmentGainAccountId:s.data.adjustmentGainAccountId||"",adjustmentLossAccountId:s.data.adjustmentLossAccountId||""});
+        setAccounting({grniAccountId:s.data.grniAccountId||"",wipAccountId:s.data.wipAccountId||"",adjustmentGainAccountId:s.data.adjustmentGainAccountId||"",adjustmentLossAccountId:s.data.adjustmentLossAccountId||"",purchasePriceVarianceAccountId:s.data.purchasePriceVarianceAccountId||""});
       } catch {
         setAccounting({grniAccountId:"",wipAccountId:"",adjustmentGainAccountId:"",adjustmentLossAccountId:""});
       }
@@ -162,8 +162,9 @@ export default function InventoryPage() {
         <div><label className="label">Work-in-progress account</label><select className="input" required value={accounting.wipAccountId} onChange={e=>setAccounting({...accounting,wipAccountId:e.target.value})}><option value="">Select Asset account</option>{accounts.filter(a=>a.type==="Asset").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
         <div><label className="label">Inventory adjustment gain</label><select className="input" required value={accounting.adjustmentGainAccountId} onChange={e=>setAccounting({...accounting,adjustmentGainAccountId:e.target.value})}><option value="">Select Income account</option>{accounts.filter(a=>a.type==="Income").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
         <div><label className="label">Inventory adjustment loss</label><select className="input" required value={accounting.adjustmentLossAccountId} onChange={e=>setAccounting({...accounting,adjustmentLossAccountId:e.target.value})}><option value="">Select Expense account</option>{accounts.filter(a=>a.type==="Expense").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+        <div><label className="label">Purchase price variance (Expense)</label><select className="input" required value={accounting.purchasePriceVarianceAccountId} onChange={e=>setAccounting({...accounting,purchasePriceVarianceAccountId:e.target.value})}><option value="">Select Expense account</option>{accounts.filter(a=>a.type==="Expense").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
         <button className="btn-primary w-full" disabled={busy||!accounts.length}>Save accounting mappings</button>
-        <p className="text-xs text-slate-500">All four mappings must be distinct and belong to this company. Configure them before posting GRNs, production or manual adjustments.</p>
+        <p className="text-xs text-slate-500">All five mappings must be distinct and belong to this company. Configure them before posting GRNs, production, adjustments or AP invoice price variances.</p>
       </form>
     </div>}
 
