@@ -33,8 +33,11 @@ namespace ApexERP.API.Controllers
         [HttpPost("categories")]
         public async Task<IActionResult> CreateCategory([FromBody] AssetCategory c, CancellationToken ct)
         {
-            if (string.IsNullOrWhiteSpace(c.Name) || c.DefaultUsefulLifeMonths <= 0)
-                return BadRequest(new { error = "A category name and positive default useful life are required." });
+            if (string.IsNullOrWhiteSpace(c.Name) || c.DefaultUsefulLifeMonths <= 0 ||
+                !Enum.IsDefined(typeof(DepreciationMethod), c.DefaultMethod))
+                return BadRequest(new { error = "A category name, supported depreciation method and positive default useful life are required." });
+            if (await _db.AssetCategories.AnyAsync(x => x.CompanyId == CompanyId && x.Name == c.Name.Trim(), ct))
+                return Conflict(new { error = "The asset category name already exists in this company." });
             var accounts = await _db.GlAccounts.Where(a => a.CompanyId == CompanyId && a.IsActive &&
                 new[] { c.AssetAccountId, c.DepreciationExpenseAccountId, c.AccumulatedDepreciationAccountId }.Contains(a.Id))
                 .ToListAsync(ct);
