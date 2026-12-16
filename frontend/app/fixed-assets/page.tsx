@@ -28,6 +28,7 @@ export default function FixedAssetsPage() {
   const [categoryForm,setCategoryForm]=useState({name:"",defaultMethod:"StraightLine",defaultUsefulLifeMonths:60,assetAccountId:"",depreciationExpenseAccountId:"",accumulatedDepreciationAccountId:"",revaluationSurplusEquityAccountId:""});
   const [depreciationMonth,setDepreciationMonth]=useState(today().slice(0,7));
   const [disposal,setDisposal]=useState({assetId:"",date:today(),proceeds:0,bankAccountId:"",gainLossAccountId:""});
+  const [revaluation,setRevaluation]=useState({assetId:"",date:today(),fairValue:0,valuerName:""});
 
   async function load(){
     setError(null);
@@ -37,6 +38,7 @@ export default function FixedAssetsPage() {
       setSelectedAssetId(v=>v||a.data[0]?.id||"");
       setAssetForm(v=>({...v,categoryId:v.categoryId||c.data[0]?.id||""}));
       setDisposal(v=>({...v,assetId:v.assetId||a.data.find((x:Asset)=>x.status==="Active")?.id||""}));
+      setRevaluation(v=>({...v,assetId:v.assetId||a.data.find((x:Asset)=>x.status==="Active")?.id||""}));
     }catch(e){setError(extractErrorMessage(e));}
     try{const response=await api.get("/gl/accounts");setAccounts(response.data.filter((x:Account)=>x.isActive));}catch{setAccounts([]);}
     try{const response=await api.get("/gl/cost-centres");setCostCentres(response.data);}catch{setCostCentres([]);}
@@ -69,6 +71,10 @@ export default function FixedAssetsPage() {
   async function disposeAsset(e:React.FormEvent){
     e.preventDefault();
     await run(async()=>{await api.post("/fixed-assets/assets/"+disposal.assetId+"/dispose",{disposalDate:disposal.date,proceeds:Number(disposal.proceeds),bankOrReceivableAccountId:disposal.bankAccountId,gainLossAccountId:disposal.gainLossAccountId});setDisposal(v=>({...v,proceeds:0}));},"Asset disposal and gain/loss journal posted.");
+  }
+  async function revalueAsset(e:React.FormEvent){
+    e.preventDefault();
+    await run(async()=>{await api.post("/equity/assets/"+revaluation.assetId+"/revalue",{revaluationDate:revaluation.date,fairValue:Number(revaluation.fairValue),valuerName:revaluation.valuerName||null});},"Asset revaluation and OCI journal posted.");
   }
   const activeAssets=assets.filter(a=>a.status==="Active");
   const selectedAsset=assets.find(a=>a.id===selectedAssetId);
@@ -121,6 +127,12 @@ export default function FixedAssetsPage() {
         {selectedAsset&&<p className="text-sm text-slate-600 mb-3">{selectedAsset.assetNo} · cost {fmt(selectedAsset.acquisitionCost)} · accumulated {fmt(selectedAsset.accumulatedDepreciation)} · NBV {fmt(selectedAsset.currentNbv)}</p>}
         <table className="table-base"><thead><tr><th>Period</th><th>Charge</th><th>NBV after</th><th>Journal</th></tr></thead><tbody>{schedule.map(s=><tr key={s.id}><td>{new Date(s.periodDate).toLocaleDateString()}</td><td className="text-right">{fmt(s.amount)}</td><td className="text-right">{fmt(s.nbvAfter)}</td><td className="font-mono text-xs">{s.journalEntryId?.slice(0,8)||"—"}</td></tr>)}</tbody></table>{!schedule.length&&<p className="text-sm text-slate-500 py-4">No depreciation entries recorded for this asset.</p>}
       </section>
+    </div>}
+
+
+    {tab==="revaluation"&&<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <section className="card overflow-x-auto"><h2 className="font-semibold mb-3">Assets eligible for revaluation</h2><table className="table-base"><thead><tr><th>Asset</th><th>Category</th><th>Current NBV</th><th>Revaluation reserve</th></tr></thead><tbody>{activeAssets.map(a=>{const category=categories.find(c=>c.id===a.categoryId);return <tr key={a.id} className={revaluation.assetId===a.id?"bg-brand-50":""}><td><button className="text-left" onClick={()=>setRevaluation(v=>({...v,assetId:a.id}))}><div className="font-mono text-xs">{a.assetNo}</div><div>{a.name}</div></button></td><td>{category?.name||"—"}</td><td className="text-right">{fmt(a.currentNbv)}</td><td>{category?.revaluationSurplusEquityAccountId?"Configured":"Not configured"}</td></tr>})}</tbody></table></section>
+      <form onSubmit={revalueAsset} className="card space-y-3 h-fit"><h2 className="font-semibold">Record IAS 16 revaluation</h2><div><label className="label">Asset</label><select className="input" required value={revaluation.assetId} onChange={e=>setRevaluation({...revaluation,assetId:e.target.value})}><option value="">Select active asset</option>{activeAssets.map(a=><option key={a.id} value={a.id}>{a.assetNo} — {a.name} (NBV {fmt(a.currentNbv)})</option>)}</select></div><div><label className="label">Revaluation date</label><input className="input" type="date" required value={revaluation.date} onChange={e=>setRevaluation({...revaluation,date:e.target.value})}/></div><div><label className="label">Fair value</label><input className="input" type="number" min="0" step="0.01" required value={revaluation.fairValue} onChange={e=>setRevaluation({...revaluation,fairValue:Number(e.target.value)})}/></div><div><label className="label">Independent valuer / evidence reference</label><input className="input" value={revaluation.valuerName} onChange={e=>setRevaluation({...revaluation,valuerName:e.target.value})}/></div><button className="btn-primary w-full" disabled={busy||!revaluation.assetId}>Post revaluation</button><p className="text-xs text-amber-700">The configured revaluation-surplus equity account is required. Downward revaluation reversal through profit or loss where prior surplus is exhausted remains an accounting-policy acceptance gate.</p></form>
     </div>}
 
     {tab==="disposal"&&<div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
