@@ -9,6 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record ReceiveStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, decimal UnitCost, DateTime Date, string? Reference, Guid? CostCentreId);
     public record IssueStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, DateTime Date, string? Reference, Guid? CostCentreId);
+    public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId, Guid PurchasePriceVarianceAccountId);
 
     [Route("api/v1/inventory")]
     public class InventoryController : ApiControllerBase
@@ -22,15 +23,89 @@ namespace ApexERP.API.Controllers
             _inventory = inventory;
         }
 
+        private static readonly (string Key, string Description, GlAccountType Type)[] AccountingMappings =
+        {
+            ("inventory.accounting.grniAccountId", "GRNI liability", GlAccountType.Liability),
+            ("inventory.accounting.wipAccountId", "Work-in-progress asset", GlAccountType.Asset),
+            ("inventory.accounting.adjustmentGainAccountId", "Inventory adjustment gain", GlAccountType.Income),
+            ("inventory.accounting.adjustmentLossAccountId", "Inventory adjustment loss", GlAccountType.Expense),
+            ("inventory.accounting.purchasePriceVarianceAccountId", "Purchase price variance", GlAccountType.Expense)
+        };
+
+        [HttpGet("accounting-settings")]
+        public async Task<IActionResult> GetAccountingSettings(CancellationToken ct)
+        {
+            var keys = AccountingMappings.Select(m => m.Key).ToArray();
+            var values = await _db.CompanySettings.Where(s => s.CompanyId == CompanyId &&
+                keys.Contains(s.Key)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+            Guid? Read(string key) => values.TryGetValue(key, out var value) && Guid.TryParse(value, out var id) ? id : null;
+            return Ok(new
+            {
+                grniAccountId = Read(AccountingMappings[0].Key),
+                wipAccountId = Read(AccountingMappings[1].Key),
+                adjustmentGainAccountId = Read(AccountingMappings[2].Key),
+                adjustmentLossAccountId = Read(AccountingMappings[3].Key),
+                purchasePriceVarianceAccountId = Read(AccountingMappings[4].Key)
+            });
+        }
+
+        [HttpPut("accounting-settings")]
+        public async Task<IActionResult> UpdateAccountingSettings(InventoryAccountingSettingsRequest req, CancellationToken ct)
+        {
+            var requested = new[]
+            {
+                (AccountingMappings[0].Key, req.GrniAccountId, AccountingMappings[0].Type, AccountingMappings[0].Description),
+                (AccountingMappings[1].Key, req.WipAccountId, AccountingMappings[1].Type, AccountingMappings[1].Description),
+                (AccountingMappings[2].Key, req.AdjustmentGainAccountId, AccountingMappings[2].Type, AccountingMappings[2].Description),
+                (AccountingMappings[3].Key, req.AdjustmentLossAccountId, AccountingMappings[3].Type, AccountingMappings[3].Description),
+                (AccountingMappings[4].Key, req.PurchasePriceVarianceAccountId, AccountingMappings[4].Type, AccountingMappings[4].Description)
+            };
+            if (requested.Any(x => x.Item2 == Guid.Empty) || requested.Select(x => x.Item2).Distinct().Count() != requested.Length)
+                return BadRequest(new { error = "Configure five distinct GL accounts for GRNI, WIP, adjustment gain, adjustment loss and purchase price variance." });
+
+            var ids = requested.Select(x => x.Item2).ToList();
+            var accounts = await _db.GlAccounts.Where(a => a.CompanyId == CompanyId && a.IsActive && a.IsPostable && ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
+            foreach (var mapping in requested)
+            {
+                if (!accounts.TryGetValue(mapping.Item2, out var account) || account.Type != mapping.Item3)
+                    return BadRequest(new { error = $"The {mapping.Item4} mapping must reference an active same-company {mapping.Item3} GL account." });
+            }
+
+            await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:accounting-settings:{CompanyId:N}", token);
+                foreach (var mapping in requested)
+                {
+                    var setting = await _db.CompanySettings.FirstOrDefaultAsync(s =>
+                        s.CompanyId == CompanyId && s.Key == mapping.Item1, token);
+                    if (setting == null)
+                        _db.CompanySettings.Add(new CompanySetting { CompanyId = CompanyId, Key = mapping.Item1, Value = mapping.Item2.ToString() });
+                    else
+                        setting.Value = mapping.Item2.ToString();
+                }
+                await _db.SaveChangesAsync(token);
+            }, ct);
+            return Ok(new { message = "Inventory accounting mappings saved." });
+        }
+
         [HttpGet("warehouses")]
         public async Task<IActionResult> GetWarehouses() => Ok(await _db.Warehouses.Where(w => w.CompanyId == CompanyId).ToListAsync());
 
         [HttpPost("warehouses")]
-        public async Task<IActionResult> CreateWarehouse([FromBody] Warehouse w)
+        public async Task<IActionResult> CreateWarehouse([FromBody] Warehouse w, CancellationToken ct)
         {
+            if (string.IsNullOrWhiteSpace(w.Code) || string.IsNullOrWhiteSpace(w.Name))
+                return BadRequest(new { error = "A warehouse code and name are required." });
+            var code = w.Code.Trim();
+            if (await _db.Warehouses.AnyAsync(x => x.CompanyId == CompanyId && x.Code == code, ct))
+                return Conflict(new { error = "The warehouse code already exists in this company." });
+            w.Id = Guid.NewGuid();
             w.CompanyId = CompanyId;
+            w.Code = code;
+            w.Name = w.Name.Trim();
+            w.IsActive = true;
             _db.Warehouses.Add(w);
-            await _db.SaveChangesAsync();
+            await _db.SaveChangesAsync(ct);
             return Ok(w);
         }
 
@@ -42,11 +117,36 @@ namespace ApexERP.API.Controllers
             Ok(await _db.InventoryItems.Where(i => i.CompanyId == CompanyId && i.IsActive && i.QuantityOnHand <= i.ReorderLevel).ToListAsync());
 
         [HttpPost("items")]
-        public async Task<IActionResult> CreateItem([FromBody] InventoryItem item)
+        public async Task<IActionResult> CreateItem([FromBody] InventoryItem item, CancellationToken ct)
         {
+            if (string.IsNullOrWhiteSpace(item.Sku) || string.IsNullOrWhiteSpace(item.Name) ||
+                string.IsNullOrWhiteSpace(item.UnitOfMeasure) || item.ReorderLevel < 0m || item.ReorderQuantity < 0m)
+                return BadRequest(new { error = "SKU, item name, unit of measure and non-negative reorder settings are required." });
+            if (!Enum.IsDefined(typeof(ValuationMethod), item.ValuationMethod))
+                return BadRequest(new { error = "Select a supported inventory valuation method." });
+            var assetAccount = await _db.GlAccounts.FirstOrDefaultAsync(
+                a => a.Id == item.AssetAccountId && a.CompanyId == CompanyId && a.IsActive && a.Type == GlAccountType.Asset, ct);
+            var cogsAccount = await _db.GlAccounts.FirstOrDefaultAsync(
+                a => a.Id == item.CogsAccountId && a.CompanyId == CompanyId && a.IsActive && a.Type == GlAccountType.Expense, ct);
+            if (assetAccount == null || cogsAccount == null)
+                return BadRequest(new { error = "Select an active same-company Asset account and Expense account for inventory posting." });
+            if (item.SalesAccountId.HasValue && !await _db.GlAccounts.AnyAsync(
+                a => a.Id == item.SalesAccountId.Value && a.CompanyId == CompanyId && a.IsActive && a.Type == GlAccountType.Income, ct))
+                return BadRequest(new { error = "The sales account must be an active Income account in this company." });
+            var sku = item.Sku.Trim();
+            if (await _db.InventoryItems.AnyAsync(i => i.CompanyId == CompanyId && i.Sku == sku, ct))
+                return Conflict(new { error = "The inventory SKU already exists in this company." });
+
+            item.Id = Guid.NewGuid();
             item.CompanyId = CompanyId;
+            item.Sku = sku;
+            item.Name = item.Name.Trim();
+            item.UnitOfMeasure = item.UnitOfMeasure.Trim();
+            item.QuantityOnHand = 0m;
+            item.AverageCost = 0m;
+            item.IsActive = true;
             _db.InventoryItems.Add(item);
-            await _db.SaveChangesAsync();
+            await _db.SaveChangesAsync(ct);
             return Ok(item);
         }
 

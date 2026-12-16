@@ -22,117 +22,131 @@ namespace ApexERP.Application.Services
         }
 
         /// <summary>Receive stock in (GRN, production receipt, positive adjustment).</summary>
-        public async Task<InventoryMovement> ReceiveAsync(Guid companyId, Guid itemId, Guid? warehouseId,
+        public Task<InventoryMovement> ReceiveAsync(Guid companyId, Guid itemId, Guid? warehouseId,
             decimal quantity, decimal unitCost, DateTime date, MovementType type, string? reference,
             Guid? costCentreId = null, CancellationToken ct = default)
         {
-            if (quantity <= 0) throw new InvalidOperationException("Receipt quantity must be positive.");
+            if (quantity <= 0m || unitCost < 0m || date == default)
+                throw new InvalidOperationException("A valid receipt date, positive quantity and non-negative unit cost are required.");
 
-            var item = await _db.InventoryItems.FirstOrDefaultAsync(i => i.Id == itemId && i.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Inventory item not found.");
-
-            var movement = new InventoryMovement
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyId,
-                InventoryItemId = itemId,
-                WarehouseId = warehouseId,
-                MovementDate = date,
-                MovementType = type,
-                Quantity = quantity,
-                UnitCost = unitCost,
-                Reference = reference
-            };
-            _db.InventoryMovements.Add(movement);
+                await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
+                var item = await _db.InventoryItems.FirstOrDefaultAsync(
+                    i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
+                    ?? throw new InvalidOperationException("Active inventory item not found in this company.");
+                if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(
+                    w => w.Id == warehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
+                    throw new InvalidOperationException("The selected warehouse is not active in this company.");
+                if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(
+                    c => c.Id == costCentreId.Value && c.CompanyId == companyId, token))
+                    throw new InvalidOperationException("The selected cost centre does not belong to this company.");
 
-            if (item.ValuationMethod == ValuationMethod.FIFO)
-            {
-                _db.InventoryCostLayers.Add(new InventoryCostLayer
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the inventory movement company.");
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
+
+                var movement = new InventoryMovement
                 {
-                    CompanyId = companyId,
-                    InventoryItemId = itemId,
-                    WarehouseId = warehouseId,
-                    ReceiptDate = date,
-                    OriginalQuantity = quantity,
-                    RemainingQuantity = quantity,
-                    UnitCost = unitCost,
-                    SourceMovementId = movement.Id
-                });
-                item.AverageCost = await WeightedAverageAfterReceiptAsync(item, quantity, unitCost, ct); // informational only for FIFO items
-            }
-            else // AVCO: new weighted average = (existing value + incoming value) / new total qty
-            {
-                var existingValue = item.QuantityOnHand * item.AverageCost;
-                var incomingValue = quantity * unitCost;
-                var newQty = item.QuantityOnHand + quantity;
-                item.AverageCost = newQty == 0 ? 0 : Math.Round((existingValue + incomingValue) / newQty, 6);
-            }
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                    MovementDate = date, MovementType = type, Quantity = quantity, UnitCost = unitCost, Reference = reference
+                };
+                _db.InventoryMovements.Add(movement);
 
-            item.QuantityOnHand += quantity;
-
-            var totalValue = Math.Round(quantity * unitCost, 6);
-            var je = await _gl.PostAsync(companyId, date, MapSource(type), $"Stock receipt: {item.Sku} x{quantity}",
-                reference,
-                new[]
+                if (item.ValuationMethod == ValuationMethod.FIFO)
                 {
-                    new GlLineRequest(item.AssetAccountId, totalValue, 0, "USD", 1m, costCentreId, "Inventory asset increase"),
-                    new GlLineRequest(GetOffsetAccount(item, type), 0, totalValue, "USD", 1m, costCentreId, "Offset (GRN accrual / production issue reversal)")
-                }, ct);
+                    _db.InventoryCostLayers.Add(new InventoryCostLayer
+                    {
+                        CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                        ReceiptDate = date, OriginalQuantity = quantity, RemainingQuantity = quantity,
+                        UnitCost = unitCost, SourceMovementId = movement.Id
+                    });
+                    item.AverageCost = await WeightedAverageAfterReceiptAsync(item, quantity, unitCost, token);
+                }
+                else
+                {
+                    var existingValue = item.QuantityOnHand * item.AverageCost;
+                    var incomingValue = quantity * unitCost;
+                    var newQty = item.QuantityOnHand + quantity;
+                    item.AverageCost = newQty == 0m ? 0m : Math.Round((existingValue + incomingValue) / newQty, 6);
+                }
 
-            movement.JournalEntryId = je.Id;
-            await _db.SaveChangesAsync(ct);
-            return movement;
+                item.QuantityOnHand += quantity;
+                var totalValue = Math.Round(quantity * unitCost, 6);
+                var offsetAccountId = await ResolveReceiptOffsetAccountAsync(companyId, item, type, token);
+                var journal = await _gl.PostAsync(companyId, date, MapSource(type),
+                    $"Stock receipt: {item.Sku} x{quantity}", reference,
+                    new[]
+                    {
+                        new GlLineRequest(item.AssetAccountId, totalValue, 0m, functionalCurrency, 1m, costCentreId, "Inventory asset increase"),
+                        new GlLineRequest(offsetAccountId, 0m, totalValue, functionalCurrency, 1m, costCentreId, "GRNI / WIP / inventory adjustment offset")
+                    }, token);
+
+                movement.JournalEntryId = journal.Id;
+                await _db.SaveChangesAsync(token);
+                return movement;
+            }, ct);
         }
 
         /// <summary>Issue stock out (sale, production issue, negative adjustment). Costs the issue using the
         /// item's configured valuation method and posts COGS.</summary>
-        public async Task<InventoryMovement> IssueAsync(Guid companyId, Guid itemId, Guid? warehouseId,
+        public Task<InventoryMovement> IssueAsync(Guid companyId, Guid itemId, Guid? warehouseId,
             decimal quantity, DateTime date, MovementType type, string? reference,
             Guid? costCentreId = null, CancellationToken ct = default)
         {
-            if (quantity <= 0) throw new InvalidOperationException("Issue quantity must be positive.");
+            if (quantity <= 0m || date == default)
+                throw new InvalidOperationException("A valid issue date and positive issue quantity are required.");
 
-            var item = await _db.InventoryItems.FirstOrDefaultAsync(i => i.Id == itemId && i.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Inventory item not found.");
-
-            if (item.QuantityOnHand < quantity)
-                throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
-
-            decimal costOfIssue;
-            if (item.ValuationMethod == ValuationMethod.FIFO)
+            return _db.InTransactionAsync(async token =>
             {
-                costOfIssue = await ConsumeFifoLayersAsync(companyId, itemId, quantity, ct);
-            }
-            else
-            {
-                costOfIssue = Math.Round(quantity * item.AverageCost, 6);
-            }
+                await _db.AcquireTransactionLockAsync($"inventory:item:{companyId:N}:{itemId:N}", token);
+                var item = await _db.InventoryItems.FirstOrDefaultAsync(
+                    i => i.Id == itemId && i.CompanyId == companyId && i.IsActive, token)
+                    ?? throw new InvalidOperationException("Active inventory item not found in this company.");
+                if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(
+                    w => w.Id == warehouseId.Value && w.CompanyId == companyId && w.IsActive, token))
+                    throw new InvalidOperationException("The selected warehouse is not active in this company.");
+                if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(
+                    c => c.Id == costCentreId.Value && c.CompanyId == companyId, token))
+                    throw new InvalidOperationException("The selected cost centre does not belong to this company.");
+                if (item.QuantityOnHand < quantity)
+                    throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the inventory movement company.");
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
 
-            item.QuantityOnHand -= quantity;
+                var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
+                    ? await ConsumeFifoLayersAsync(companyId, itemId, quantity, token)
+                    : Math.Round(quantity * item.AverageCost, 6);
+                item.QuantityOnHand -= quantity;
 
-            var movement = new InventoryMovement
-            {
-                CompanyId = companyId,
-                InventoryItemId = itemId,
-                WarehouseId = warehouseId,
-                MovementDate = date,
-                MovementType = type,
-                Quantity = -quantity,
-                UnitCost = quantity == 0 ? 0 : Math.Round(costOfIssue / quantity, 6),
-                Reference = reference
-            };
-            _db.InventoryMovements.Add(movement);
-
-            var je = await _gl.PostAsync(companyId, date, MapSource(type), $"Stock issue: {item.Sku} x{quantity}",
-                reference,
-                new[]
+                var movement = new InventoryMovement
                 {
-                    new GlLineRequest(item.CogsAccountId, costOfIssue, 0, "USD", 1m, costCentreId, "Cost of goods sold"),
-                    new GlLineRequest(item.AssetAccountId, 0, costOfIssue, "USD", 1m, costCentreId, "Inventory asset decrease")
-                }, ct);
+                    CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
+                    MovementDate = date, MovementType = type, Quantity = -quantity,
+                    UnitCost = Math.Round(costOfIssue / quantity, 6), Reference = reference
+                };
+                _db.InventoryMovements.Add(movement);
 
-            movement.JournalEntryId = je.Id;
-            await _db.SaveChangesAsync(ct);
-            return movement;
+                var debitAccountId = await ResolveIssueDebitAccountAsync(companyId, item, type, token);
+                var journal = await _gl.PostAsync(companyId, date, MapSource(type),
+                    $"Stock issue: {item.Sku} x{quantity}", reference,
+                    new[]
+                    {
+                        new GlLineRequest(debitAccountId, costOfIssue, 0m, functionalCurrency, 1m, costCentreId, "COGS / WIP / inventory adjustment loss"),
+                        new GlLineRequest(item.AssetAccountId, 0m, costOfIssue, functionalCurrency, 1m, costCentreId, "Inventory asset decrease")
+                    }, token);
+
+                movement.JournalEntryId = journal.Id;
+                await _db.SaveChangesAsync(token);
+                return movement;
+            }, ct);
         }
 
         /// <summary>Consumes the oldest remaining FIFO cost layers first and returns the total cost of the issue.</summary>
@@ -175,8 +189,39 @@ namespace ApexERP.Application.Services
             _ => JournalSource.Inventory
         };
 
-        /// <summary>For a GRN, the offset is AP accrual; for a positive adjustment/production receipt it is
-        /// an inventory adjustment/WIP account. Defaults to the item's COGS account as a configurable clearing account.</summary>
-        private static Guid GetOffsetAccount(InventoryItem item, MovementType type) => item.CogsAccountId;
+        private Task<Guid> ResolveReceiptOffsetAccountAsync(Guid companyId, InventoryItem item, MovementType type, CancellationToken ct)
+        {
+            return type switch
+            {
+                MovementType.GRN => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.grniAccountId", GlAccountType.Liability, "GRNI liability", ct),
+                MovementType.ProductionReceipt => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId", GlAccountType.Asset, "work-in-progress asset", ct),
+                MovementType.Adjustment => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.adjustmentGainAccountId", GlAccountType.Income, "inventory adjustment gain", ct),
+                MovementType.Transfer => throw new InvalidOperationException("Use the controlled stock-transfer workflow; transfer postings cannot be inferred from a single receipt."),
+                _ => Task.FromResult(item.CogsAccountId)
+            };
+        }
+
+        private Task<Guid> ResolveIssueDebitAccountAsync(Guid companyId, InventoryItem item, MovementType type, CancellationToken ct)
+        {
+            return type switch
+            {
+                MovementType.ProductionIssue => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.wipAccountId", GlAccountType.Asset, "work-in-progress asset", ct),
+                MovementType.Adjustment => ResolveConfiguredAccountAsync(companyId, "inventory.accounting.adjustmentLossAccountId", GlAccountType.Expense, "inventory adjustment loss", ct),
+                MovementType.Transfer => throw new InvalidOperationException("Use the controlled stock-transfer workflow; transfer postings cannot be inferred from a single issue."),
+                _ => Task.FromResult(item.CogsAccountId)
+            };
+        }
+
+        private async Task<Guid> ResolveConfiguredAccountAsync(Guid companyId, string key, GlAccountType expectedType,
+            string description, CancellationToken ct)
+        {
+            var setting = await _db.CompanySettings.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.Key == key, ct);
+            if (setting == null || !Guid.TryParse(setting.Value, out var accountId))
+                throw new InvalidOperationException($"Configure the {description} GL account in Inventory > Accounting Setup before posting this movement.");
+            if (!await _db.GlAccounts.AnyAsync(a => a.Id == accountId && a.CompanyId == companyId &&
+                a.IsActive && a.IsPostable && a.Type == expectedType, ct))
+                throw new InvalidOperationException($"The configured {description} account is missing, inactive, or has the wrong account type.");
+            return accountId;
+        }
     }
 }

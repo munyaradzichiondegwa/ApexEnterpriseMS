@@ -69,7 +69,7 @@ public sealed class SupplyChainIntegrationTests
             {
                 Id = poId, CompanyId = companyId, VendorId = vendorId, PoNo = "PO-GRN-ITEM",
                 IssueDate = new DateTime(2026, 3, 1), Status = PurchaseOrderStatus.Approved,
-                Total = 100m,
+                Total = 100m, Currency = "USD",
                 Lines = new List<PurchaseOrderLine>
                 {
                     new()
@@ -173,6 +173,7 @@ public sealed class SupplyChainIntegrationTests
         var otherItemId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
         var cogsAccountId = Guid.NewGuid();
+        var grniAccountId = Guid.NewGuid();
 
         await using var seed = db.NewContext(companyId, tenantId: tenantId);
         seed.CustomerOrganisations.Add(new CustomerOrganisation
@@ -199,8 +200,17 @@ public sealed class SupplyChainIntegrationTests
             new GlAccount
             {
                 Id = cogsAccountId, CompanyId = companyId,
-                Code = "5000", Name = "Inventory Clearing", Type = GlAccountType.Expense, Currency = "USD"
+                Code = "5000", Name = "Cost of Sales", Type = GlAccountType.Expense, Currency = "USD"
+            },
+            new GlAccount
+            {
+                Id = grniAccountId, CompanyId = companyId,
+                Code = "2190", Name = "Goods Received Not Invoiced", Type = GlAccountType.Liability, Currency = "USD"
             });
+        seed.CompanySettings.Add(new CompanySetting
+        {
+            CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = grniAccountId.ToString()
+        });
         seed.InventoryItems.AddRange(
             new InventoryItem
             {
@@ -328,6 +338,8 @@ public sealed class SupplyChainIntegrationTests
         var inventoryItemId = Guid.NewGuid();
         var inventoryAssetAccountId = Guid.NewGuid();
         var inventoryOffsetAccountId = Guid.NewGuid();
+        var inventoryGrniAccountId = Guid.NewGuid();
+        var inventoryPpvAccountId = Guid.NewGuid();
         var poLineId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(companyId))
@@ -376,8 +388,21 @@ public sealed class SupplyChainIntegrationTests
                 new GlAccount
                 {
                     Id = inventoryOffsetAccountId, CompanyId = companyId, Code = "5100",
-                    Name = "Inventory receipt offset", Type = GlAccountType.Expense, Currency = "USD"
+                    Name = "Inventory COGS", Type = GlAccountType.Expense, Currency = "USD"
+                },
+                new GlAccount
+                {
+                    Id = inventoryGrniAccountId, CompanyId = companyId, Code = "2190",
+                    Name = "Goods Received Not Invoiced", Type = GlAccountType.Liability, Currency = "USD"
+                },
+                new GlAccount
+                {
+                    Id = inventoryPpvAccountId, CompanyId = companyId, Code = "5201",
+                    Name = "Purchase price variance", Type = GlAccountType.Expense, Currency = "USD"
                 });
+            seed.CompanySettings.AddRange(
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = inventoryGrniAccountId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.purchasePriceVarianceAccountId", Value = inventoryPpvAccountId.ToString() });
             seed.FundCentres.Add(new FundCentre
             {
                 Id = fundCentreId, CompanyId = companyId, Code = "VOTE-AP",
@@ -449,6 +474,13 @@ public sealed class SupplyChainIntegrationTests
             purchaseOrderId: poId);
         await ap.PostInvoiceAsync(companyId, finalInvoice.Id, apControlAccountId,
             vatInputAccountId, whtPayableAccountId);
+
+        var grniJournalLines = await ctx.JournalEntries.Include(j => j.Lines)
+            .SelectMany(j => j.Lines).Where(l => l.GlAccountId == inventoryGrniAccountId).ToListAsync();
+        Assert.Equal(100m, grniJournalLines.Sum(l => l.Debit));
+        Assert.Equal(100m, grniJournalLines.Sum(l => l.Credit));
+        Assert.Empty(await ctx.JournalEntries.Include(j => j.Lines)
+            .SelectMany(j => j.Lines).Where(l => l.GlAccountId == inventoryPpvAccountId).ToListAsync());
 
         var fullyRealised = await ctx.Commitments.SingleAsync(x => x.Id == commitmentId);
         Assert.Equal(100m, fullyRealised.RealisedAmount);

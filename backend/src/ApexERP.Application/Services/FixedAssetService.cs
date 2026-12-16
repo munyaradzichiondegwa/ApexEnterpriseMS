@@ -18,29 +18,48 @@ namespace ApexERP.Application.Services
             _gl = gl;
         }
 
-        public async Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
+        public Task<FixedAsset> RegisterAssetAsync(Guid companyId, string assetNo, string name, Guid categoryId,
             DateTime acquisitionDate, decimal acquisitionCost, DepreciationMethod method, int usefulLifeMonths,
             decimal residualValue, Guid? costCentreId, CancellationToken ct = default)
         {
-            var asset = new FixedAsset
+            if (string.IsNullOrWhiteSpace(assetNo) || string.IsNullOrWhiteSpace(name))
+                throw new InvalidOperationException("An asset number and name are required.");
+            if (acquisitionDate == default || acquisitionCost <= 0m || usefulLifeMonths <= 0 ||
+                residualValue < 0m || residualValue > acquisitionCost)
+                throw new InvalidOperationException("Asset acquisition date, cost, useful life and residual value are invalid.");
+            if (!Enum.IsDefined(typeof(DepreciationMethod), method))
+                throw new InvalidOperationException("A supported depreciation method is required.");
+
+            return _db.InTransactionAsync(async token =>
             {
-                CompanyId = companyId,
-                AssetNo = assetNo,
-                Name = name,
-                CategoryId = categoryId,
-                AcquisitionDate = acquisitionDate,
-                AcquisitionCost = acquisitionCost,
-                DepreciationMethod = method,
-                UsefulLifeMonths = usefulLifeMonths,
-                ResidualValue = residualValue,
-                AccumulatedDepreciation = 0,
-                CurrentNbv = acquisitionCost,
-                Status = AssetStatus.Active,
-                CostCentreId = costCentreId
-            };
-            _db.FixedAssets.Add(asset);
-            await _db.SaveChangesAsync(ct);
-            return asset;
+                if (!await _db.AssetCategories.AnyAsync(c => c.Id == categoryId && c.CompanyId == companyId, token))
+                    throw new InvalidOperationException("The asset category does not belong to this company.");
+                if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(c =>
+                    c.Id == costCentreId.Value && c.CompanyId == companyId, token))
+                    throw new InvalidOperationException("The cost centre does not belong to this company.");
+                if (await _db.FixedAssets.AnyAsync(a => a.CompanyId == companyId && a.AssetNo == assetNo.Trim(), token))
+                    throw new InvalidOperationException("The asset number already exists in this company.");
+
+                var asset = new FixedAsset
+                {
+                    CompanyId = companyId,
+                    AssetNo = assetNo.Trim(),
+                    Name = name.Trim(),
+                    CategoryId = categoryId,
+                    AcquisitionDate = acquisitionDate,
+                    AcquisitionCost = acquisitionCost,
+                    DepreciationMethod = method,
+                    UsefulLifeMonths = usefulLifeMonths,
+                    ResidualValue = residualValue,
+                    AccumulatedDepreciation = 0m,
+                    CurrentNbv = acquisitionCost,
+                    Status = AssetStatus.Active,
+                    CostCentreId = costCentreId
+                };
+                _db.FixedAssets.Add(asset);
+                await _db.SaveChangesAsync(token);
+                return asset;
+            }, ct);
         }
 
         /// <summary>Computes one period's depreciation charge for a single asset without persisting it.
@@ -48,6 +67,8 @@ namespace ApexERP.Application.Services
         /// Reducing-balance: NBV * (2 / UsefulLifeMonths) -- double-declining-balance rate, floored at residual.</summary>
         public decimal CalculateMonthlyDepreciation(FixedAsset asset)
         {
+            if (asset.UsefulLifeMonths <= 0)
+                throw new InvalidOperationException($"Asset {asset.AssetNo} has an invalid useful life.");
             if (asset.Status != AssetStatus.Active || asset.CurrentNbv <= asset.ResidualValue) return 0m;
 
             decimal charge = asset.DepreciationMethod switch
@@ -63,148 +84,204 @@ namespace ApexERP.Application.Services
 
         /// <summary>Runs depreciation for every active asset for the given period and posts one
         /// consolidated journal per asset category (Dr Depreciation Expense, Cr Accumulated Depreciation).</summary>
-        public async Task<List<DepreciationEntry>> RunMonthlyDepreciationAsync(Guid companyId, DateTime periodDate, CancellationToken ct = default)
+        public Task<List<DepreciationEntry>> RunMonthlyDepreciationAsync(Guid companyId, DateTime periodDate, CancellationToken ct = default)
         {
-            var assets = await _db.FixedAssets
-                .Include(a => a.Category)
-                .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active)
-                .ToListAsync(ct);
+            if (periodDate == default)
+                throw new InvalidOperationException("A valid depreciation period date is required.");
 
-            var entries = new List<DepreciationEntry>();
-            var byCategory = assets.GroupBy(a => a.CategoryId);
-
-            foreach (var group in byCategory)
+            return _db.InTransactionAsync(async token =>
             {
-                var category = group.First().Category!;
-                decimal categoryTotal = 0;
-                var lineEntries = new List<(FixedAsset asset, decimal amount)>();
+                await _db.AcquireTransactionLockAsync($"fixed-assets:depreciation:{companyId:N}:{periodDate:yyyyMM}", token);
+                if (await _db.DepreciationEntries.AnyAsync(d => d.CompanyId == companyId &&
+                    d.PeriodDate.Year == periodDate.Year && d.PeriodDate.Month == periodDate.Month, token))
+                    throw new InvalidOperationException($"Depreciation has already been posted for {periodDate:yyyy-MM}. Use a controlled correction or reversal.");
 
-                foreach (var asset in group)
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the fixed-asset company.");
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
+                var assets = await _db.FixedAssets.Include(a => a.Category)
+                    .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active)
+                    .OrderBy(a => a.CategoryId).ThenBy(a => a.AssetNo).ToListAsync(token);
+                var entries = new List<DepreciationEntry>();
+
+                foreach (var group in assets.GroupBy(a => a.CategoryId))
                 {
-                    var amount = CalculateMonthlyDepreciation(asset);
-                    if (amount <= 0) continue;
-                    asset.AccumulatedDepreciation += amount;
-                    asset.CurrentNbv -= amount;
-                    categoryTotal += amount;
-                    lineEntries.Add((asset, amount));
+                    var category = group.First().Category
+                        ?? throw new InvalidOperationException("An active asset has no valid category.");
+                    if (category.CompanyId != companyId)
+                        throw new InvalidOperationException("An active asset has a category outside this company.");
+
+                    decimal categoryTotal = 0m;
+                    var lineEntries = new List<(FixedAsset Asset, decimal Amount)>();
+                    foreach (var asset in group)
+                    {
+                        await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{asset.Id:N}", token);
+                        var amount = CalculateMonthlyDepreciation(asset);
+                        if (amount <= 0m) continue;
+                        asset.AccumulatedDepreciation += amount;
+                        asset.CurrentNbv -= amount;
+                        categoryTotal += amount;
+                        lineEntries.Add((asset, amount));
+                    }
+
+                    if (categoryTotal <= 0m) continue;
+                    var journal = await _gl.PostAsync(companyId, periodDate, JournalSource.Assets,
+                        $"Depreciation - {category.Name} - {periodDate:yyyy-MM}",
+                        $"DEPR-{periodDate:yyyyMM}-{category.Id.ToString()[..8]}",
+                        new[]
+                        {
+                            new GlLineRequest(category.DepreciationExpenseAccountId, categoryTotal, 0, functionalCurrency, 1m, null, "Depreciation expense"),
+                            new GlLineRequest(category.AccumulatedDepreciationAccountId, 0, categoryTotal, functionalCurrency, 1m, null, "Accumulated depreciation")
+                        }, token);
+
+                    foreach (var (asset, amount) in lineEntries)
+                    {
+                        entries.Add(new DepreciationEntry
+                        {
+                            CompanyId = companyId,
+                            FixedAssetId = asset.Id,
+                            PeriodDate = periodDate,
+                            Amount = amount,
+                            NbvAfter = asset.CurrentNbv,
+                            JournalEntryId = journal.Id
+                        });
+                    }
                 }
 
-                if (categoryTotal <= 0) continue;
-
-                var je = await _gl.PostAsync(companyId, periodDate, JournalSource.Assets,
-                    $"Depreciation - {category.Name} - {periodDate:yyyy-MM}", $"DEPR-{periodDate:yyyyMM}-{category.Id.ToString()[..8]}",
-                    new[]
-                    {
-                        new GlLineRequest(category.DepreciationExpenseAccountId, categoryTotal, 0, "USD", 1m, null, "Depreciation expense"),
-                        new GlLineRequest(category.AccumulatedDepreciationAccountId, 0, categoryTotal, "USD", 1m, null, "Accumulated depreciation")
-                    }, ct);
-
-                foreach (var (asset, amount) in lineEntries)
-                {
-                    entries.Add(new DepreciationEntry
-                    {
-                        CompanyId = companyId,
-                        FixedAssetId = asset.Id,
-                        PeriodDate = periodDate,
-                        Amount = amount,
-                        NbvAfter = asset.CurrentNbv,
-                        JournalEntryId = je.Id
-                    });
-                }
-            }
-
-            _db.DepreciationEntries.AddRange(entries);
-            await _db.SaveChangesAsync(ct);
-            return entries;
+                _db.DepreciationEntries.AddRange(entries);
+                await _db.SaveChangesAsync(token);
+                return entries;
+            }, ct);
         }
 
         /// <summary>Disposes an asset: writes off remaining NBV against proceeds, posting the gain/loss.</summary>
-        public async Task<FixedAsset> DisposeAsync(Guid companyId, Guid assetId, DateTime disposalDate, decimal proceeds,
+        public Task<FixedAsset> DisposeAsync(Guid companyId, Guid assetId, DateTime disposalDate, decimal proceeds,
             Guid bankOrReceivableAccountId, Guid gainLossOnDisposalAccountId, CancellationToken ct = default)
         {
-            var asset = await _db.FixedAssets.Include(a => a.Category)
-                .FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Asset not found.");
-            if (asset.Status != AssetStatus.Active) throw new InvalidOperationException("Asset is already disposed.");
+            if (disposalDate == default || proceeds < 0m)
+                throw new InvalidOperationException("A valid disposal date and non-negative proceeds are required.");
 
-            var category = asset.Category!;
-            var gainLoss = proceeds - asset.CurrentNbv; // positive = gain, negative = loss
-
-            var glLines = new List<GlLineRequest>
+            return _db.InTransactionAsync(async token =>
             {
-                new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, "USD", 1m, null, "Clear accumulated depreciation"),
-                new(bankOrReceivableAccountId, proceeds, 0, "USD", 1m, null, "Disposal proceeds"),
-            };
-            var costLessAccDep = asset.AcquisitionCost;
-            glLines.Add(new GlLineRequest(category.AssetAccountId, 0, costLessAccDep, "USD", 1m, null, "Remove asset at cost"));
+                await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
+                var asset = await _db.FixedAssets.Include(a => a.Category)
+                    .FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Asset not found.");
+                if (asset.Status != AssetStatus.Active)
+                    throw new InvalidOperationException("Asset is already disposed.");
+                if (disposalDate.Date < asset.AcquisitionDate.Date)
+                    throw new InvalidOperationException("The disposal date cannot precede the acquisition date.");
 
-            if (gainLoss > 0)
-                glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, 0, gainLoss, "USD", 1m, null, "Gain on disposal"));
-            else if (gainLoss < 0)
-                glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, -gainLoss, 0, "USD", 1m, null, "Loss on disposal"));
+                var category = asset.Category
+                    ?? throw new InvalidOperationException("The asset category is missing.");
+                if (category.CompanyId != companyId)
+                    throw new InvalidOperationException("The asset category does not belong to this company.");
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the fixed-asset company.");
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
+                var gainLoss = proceeds - asset.CurrentNbv;
 
-            await _gl.PostAsync(companyId, disposalDate, JournalSource.Assets, $"Disposal of {asset.AssetNo}", asset.AssetNo, glLines, ct);
+                var glLines = new List<GlLineRequest>
+                {
+                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, null, "Clear accumulated depreciation"),
+                    new(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m, null, "Disposal proceeds"),
+                    new(category.AssetAccountId, 0, asset.AcquisitionCost, functionalCurrency, 1m, null, "Remove asset at cost")
+                };
 
-            asset.Status = AssetStatus.Disposed;
-            asset.DisposalDate = disposalDate;
-            asset.DisposalProceeds = proceeds;
-            asset.CurrentNbv = 0;
-            await _db.SaveChangesAsync(ct);
-            return asset;
+                if (gainLoss > 0m)
+                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, 0, gainLoss, functionalCurrency, 1m, null, "Gain on disposal"));
+                else if (gainLoss < 0m)
+                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, -gainLoss, 0, functionalCurrency, 1m, null, "Loss on disposal"));
+
+                await _gl.PostAsync(companyId, disposalDate, JournalSource.Assets,
+                    $"Disposal of {asset.AssetNo}", asset.AssetNo, glLines, token);
+
+                asset.Status = AssetStatus.Disposed;
+                asset.DisposalDate = disposalDate;
+                asset.DisposalProceeds = proceeds;
+                asset.CurrentNbv = 0m;
+                asset.AccumulatedDepreciation = 0m;
+                await _db.SaveChangesAsync(token);
+                return asset;
+            }, ct);
         }
+
         /// <summary>IAS 16 revaluation model: restates an asset to fair value. An increase is
         /// recognised in Other Comprehensive Income (Revaluation Surplus equity account); this
         /// implementation does not yet handle the reversal-through-P&amp;L case for a decrease below
         /// a prior surplus (a refinement for a future pass -- flagged here rather than silently
         /// mishandled) and simply posts the OCI side for any surplus amount, positive or negative.</summary>
-        public async Task<AssetRevaluation> RevalueAsync(Guid companyId, Guid assetId, DateTime revaluationDate,
+        public Task<AssetRevaluation> RevalueAsync(Guid companyId, Guid assetId, DateTime revaluationDate,
             decimal fairValue, string? valuerName, CancellationToken ct = default)
         {
-            var asset = await _db.FixedAssets.Include(a => a.Category)
-                .FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Asset not found.");
-            if (asset.Status != AssetStatus.Active) throw new InvalidOperationException("Cannot revalue a disposed asset.");
-            var category = asset.Category!;
-            if (!category.RevaluationSurplusEquityAccountId.HasValue)
-                throw new InvalidOperationException($"Asset category '{category.Name}' has no Revaluation Surplus equity account configured.");
+            if (revaluationDate == default || fairValue < 0m)
+                throw new InvalidOperationException("A valid revaluation date and non-negative fair value are required.");
 
-            var nbvBefore = asset.CurrentNbv;
-            var surplus = fairValue - nbvBefore;
-
-            JournalEntry? je = null;
-            if (surplus != 0)
+            return _db.InTransactionAsync(async token =>
             {
-                je = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets, $"Revaluation of {asset.AssetNo}", asset.AssetNo,
-                    surplus > 0
-                        ? new[]
-                        {
-                            new GlLineRequest(category.AssetAccountId, surplus, 0, "USD", 1m, null, "Revaluation increase"),
-                            new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0, surplus, "USD", 1m, null, "Revaluation surplus (OCI)")
-                        }
-                        : new[]
-                        {
-                            new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, -surplus, 0, "USD", 1m, null, "Revaluation decrease (OCI)"),
-                            new GlLineRequest(category.AssetAccountId, 0, -surplus, "USD", 1m, null, "Revaluation decrease")
-                        }, ct);
-            }
+                await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
+                var asset = await _db.FixedAssets.Include(a => a.Category)
+                    .FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Asset not found.");
+                if (asset.Status != AssetStatus.Active)
+                    throw new InvalidOperationException("Cannot revalue a disposed asset.");
+                var category = asset.Category
+                    ?? throw new InvalidOperationException("The asset category is missing.");
+                if (category.CompanyId != companyId)
+                    throw new InvalidOperationException("The asset category does not belong to this company.");
+                if (!category.RevaluationSurplusEquityAccountId.HasValue)
+                    throw new InvalidOperationException($"Asset category '{category.Name}' has no Revaluation Surplus equity account configured.");
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the fixed-asset company.");
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
 
-            asset.CurrentNbv = fairValue;
-            asset.CumulativeRevaluationSurplus += surplus;
+                var nbvBefore = asset.CurrentNbv;
+                var surplus = fairValue - nbvBefore;
+                JournalEntry? journal = null;
+                if (surplus != 0m)
+                {
+                    journal = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets,
+                        $"Revaluation of {asset.AssetNo}", asset.AssetNo,
+                        surplus > 0m
+                            ? new[]
+                            {
+                                new GlLineRequest(category.AssetAccountId, surplus, 0, functionalCurrency, 1m, null, "Revaluation increase"),
+                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0, surplus, functionalCurrency, 1m, null, "Revaluation surplus (OCI)")
+                            }
+                            : new[]
+                            {
+                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, -surplus, 0, functionalCurrency, 1m, null, "Revaluation decrease (OCI)"),
+                                new GlLineRequest(category.AssetAccountId, 0, -surplus, functionalCurrency, 1m, null, "Revaluation decrease")
+                            }, token);
+                }
 
-            var revaluation = new AssetRevaluation
-            {
-                CompanyId = companyId,
-                FixedAssetId = assetId,
-                RevaluationDate = revaluationDate,
-                NbvBeforeRevaluation = nbvBefore,
-                FairValue = fairValue,
-                SurplusAmount = surplus,
-                JournalEntryId = je?.Id,
-                ValuerName = valuerName
-            };
-            _db.AssetRevaluations.Add(revaluation);
-            await _db.SaveChangesAsync(ct);
-            return revaluation;
+                asset.CurrentNbv = fairValue;
+                asset.CumulativeRevaluationSurplus += surplus;
+                var revaluation = new AssetRevaluation
+                {
+                    CompanyId = companyId,
+                    FixedAssetId = assetId,
+                    RevaluationDate = revaluationDate,
+                    NbvBeforeRevaluation = nbvBefore,
+                    FairValue = fairValue,
+                    SurplusAmount = surplus,
+                    JournalEntryId = journal?.Id,
+                    ValuerName = valuerName
+                };
+                _db.AssetRevaluations.Add(revaluation);
+                await _db.SaveChangesAsync(token);
+                return revaluation;
+            }, ct);
         }
+
     }
 }

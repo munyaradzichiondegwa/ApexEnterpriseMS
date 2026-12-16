@@ -1,3 +1,35 @@
+## Integrated inventory, manufacturing, procurement, fixed-assets and projects increment — 16 December 2026
+
+**Status: implementation on this feature branch; acceptance is pending CI and deployment. This is not a module-completion declaration.**
+
+### Implemented in this batch
+
+- Inventory UI now exposes the item register, active warehouse register, FIFO/AVCO stock receipt and issue actions, movement history, reorder exceptions, GL-account selection and manufactured-item classification. Inventory posting now validates active same-company items/warehouses/accounts and serializes each item’s stock movements; movement, valuation, GL journal and journal link commit atomically. Company-level GRNI liability, WIP asset, adjustment-gain income, adjustment-loss expense and purchase-price-variance mappings are configured in the Inventory workspace; GRNs no longer credit the item's COGS expense account. Matched PO-linked AP invoices clear GRNI and route receipt/invoice price differences to PPV.
+- Manufacturing UI now exposes sequentially versioned BOM creation with component lines and scrap factors, BOM activation, standard unit-cost preview, work-order planning, release and completion with actual labour and overhead costs.
+- Manufacturing API validates active same-company finished goods/components, BOM state and quantities, work-order schedule and cost-centre scope. Standard costing fails closed when BOM components are missing/inactive.
+- Work-order release and completion now run inside the existing nested-safe transaction helper and serialize on a work-order advisory lock. A failure while issuing a later component rolls back earlier stock movements and GL postings; the completion receipt and status transition commit together.
+- Supply Chain UI now exposes pending vendor registration, independent eligibility review, PO creation, approval/cancellation and partial goods receipt into an optional warehouse. Vendor and PO preparers cannot approve their own records; PO numbering and goods receipt use transaction-scoped locking. Goods receipt reuses the transactional PO/GRN/inventory/GL service, and matched AP invoices clear GRNI with price variance separated. Foreign-currency inventory receipts remain gated.
+- Fixed Assets UI now exposes category/account setup, asset registration, depreciation schedules, monthly depreciation and controlled disposal. Category account types and same-company scope are validated. Monthly depreciation is atomic, guarded by a company/month advisory lock, and rejects duplicate period runs; disposal and its journal commit together.
+- Projects UI now exposes project setup, task assignment/completion, timesheet submission and approval, and budget-to-actual review. The API validates active same-company employees, same-project tasks, manager/assignee ownership, and maker-checker timesheet approval. Submitted hourly cost rates now feed approved-timesheet actuals.
+- Six PostgreSQL integration tests cover manufacturing rollback/completion, project timesheet scope/approval/costing, and fixed-asset depreciation idempotency.
+
+### Explicitly outstanding after this batch
+
+| Module | What is still not complete |
+|---|---|
+| Inventory | Warehouse is currently recorded on movements and FIFO layers, but the item balance is still company-wide; warehouse-specific on-hand valuation/availability and transfers are not a complete operational stock ledger. Stock counts, controlled adjustments/returns, reservations, lot/serial/expiry tracking and inventory movement reversal need acceptance. |
+| Manufacturing | Work centres/routings, capacity and production scheduling, WIP accounting, labour/overhead absorption policy, scrap/rework, quality inspection and production variance analysis are not delivered by this batch. |
+| Supply Chain | Supplier performance/qualification evidence, sourcing and tender-to-PO linkage, contract lifecycle, controlled PO change orders, supplier returns, GRN register/reversal, AP discrepancy resolution and complete three-way-match exception handling remain separate workflow gates. |
+| Fixed Assets | Category, register, schedule, monthly depreciation, disposal and IAS 16 revaluation workflows are now exposed on this branch. Downward revaluation reversal through profit or loss after prior surplus is exhausted, component accounting, impairment integration, physical verification and full acquisition-to-disposal subledger reconciliation still need acceptance. |
+| Payroll & HR | Current frontend is primarily employee creation and payroll-run initiation. Department/employee lifecycle, payroll review, payslip retrieval, leave, approvals, statutory reporting and filing evidence require a full workflow cycle. |
+| Projects | Project, task, timesheet and budget-to-actual workflows are now exposed on this branch. Resource planning, milestone billing, project cost journals, task dependencies, project closeout and full grant/cost-centre acceptance remain. |
+| CRM & Sales | Lead progression and sales-order conversion exist in the API, but customer pipeline management, quotation/order fulfilment, delivery and returns need complete operational acceptance. |
+| Other modules | GL, AP, AR, Cash & Bank, Group, Grants, Public Sector, Tax, Reporting, Period Close, Audit, Governance, Exceptions, Organisation and Admin still require a capability-by-capability UI/API/permission/test audit. Existing entities, services or routes alone are not sufficient evidence of completion. |
+
+The above is a focused source/UI audit of the modules touched and the most visibly thin adjacent pages, not a declaration that the remaining backlog is exhaustive. Continue with integrated, multi-module production batches. Do not mark any module complete until its main workflows, exceptions, permissions, audit trail, tenant isolation, browser acceptance and PostgreSQL integration evidence all pass on the same commit.
+
+---
+
 ## Current production RLS and recovery milestone — 16 December 2026
 
 **Authoritative status after PR #124 merge, readiness evidence refresh and the completed application-code verification/managed-Neon workflows.** The code-verification baseline is `b012914`; subsequent commits `1213bfd` and `26116b2` are documentation-only.

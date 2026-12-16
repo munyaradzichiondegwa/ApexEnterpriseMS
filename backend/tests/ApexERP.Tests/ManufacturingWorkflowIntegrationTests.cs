@@ -1,0 +1,150 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class ManufacturingWorkflowIntegrationTests
+{
+    [PostgresFact]
+    public async Task Work_order_release_rolls_back_every_component_issue_when_a_later_component_is_short()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 0m, workOrderStatus: WorkOrderStatus.Draft);
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var service = CreateService(ctx);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 16)));
+            Assert.Contains("Insufficient stock", error.Message);
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        Assert.Equal(10m, (await verify.InventoryItems.SingleAsync(i => i.Id == scenario.FirstComponentId)).QuantityOnHand);
+        Assert.Equal(0m, (await verify.InventoryItems.SingleAsync(i => i.Id == scenario.SecondComponentId)).QuantityOnHand);
+        Assert.Empty(await verify.InventoryMovements.ToListAsync());
+        Assert.Empty(await verify.JournalEntries.ToListAsync());
+        var workOrder = await verify.WorkOrders.SingleAsync(w => w.Id == scenario.WorkOrderId);
+        Assert.Equal(WorkOrderStatus.Draft, workOrder.Status);
+        Assert.Equal(0m, workOrder.TotalMaterialCost);
+    }
+
+    [PostgresFact]
+    public async Task Work_order_completion_rejects_zero_output_and_negative_conversion_costs_without_mutation()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.InProgress);
+
+        await using var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var service = CreateService(ctx);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CompleteAsync(scenario.CompanyId, scenario.WorkOrderId, 0m, 0m, 0m, new DateTime(2026, 12, 16)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CompleteAsync(scenario.CompanyId, scenario.WorkOrderId, 1m, -1m, 0m, new DateTime(2026, 12, 16)));
+
+        Assert.Empty(await ctx.InventoryMovements.ToListAsync());
+        Assert.Empty(await ctx.JournalEntries.ToListAsync());
+        var workOrder = await ctx.WorkOrders.SingleAsync(w => w.Id == scenario.WorkOrderId);
+        Assert.Equal(WorkOrderStatus.InProgress, workOrder.Status);
+        Assert.Equal(0m, workOrder.QtyProduced);
+    }
+
+    [PostgresFact]
+    public async Task Work_order_completion_receives_finished_goods_at_actual_material_labour_and_overhead_cost()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.InProgress);
+
+        await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
+        {
+            var service = CreateService(ctx);
+            var completed = await service.CompleteAsync(
+                scenario.CompanyId, scenario.WorkOrderId, 2m, 5m, 3m, new DateTime(2026, 12, 16));
+            Assert.Equal(WorkOrderStatus.Completed, completed.Status);
+            Assert.Equal(2m, completed.QtyProduced);
+            Assert.Equal(8m, completed.TotalLabourCost + completed.TotalOverheadCost);
+        }
+
+        await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var finished = await verify.InventoryItems.SingleAsync(i => i.Id == scenario.FinishedItemId);
+        Assert.Equal(2m, finished.QuantityOnHand);
+        Assert.Equal(9m, finished.AverageCost);
+        var movement = await verify.InventoryMovements.SingleAsync(m => m.InventoryItemId == scenario.FinishedItemId);
+        Assert.Equal(MovementType.ProductionReceipt, movement.MovementType);
+        Assert.Equal(9m, movement.UnitCost);
+        Assert.Single(await verify.JournalEntries.ToListAsync());
+    }
+
+    private static ManufacturingService CreateService(ApexErpDbContext db)
+    {
+        var audit = new AuditService(db);
+        var gl = new GlPostingService(db, audit, new JournalControlOptions());
+        return new ManufacturingService(db, new InventoryService(db, gl));
+    }
+
+    private static async Task<Scenario> SeedScenarioAsync(TestDb db, decimal secondComponentQuantity, WorkOrderStatus workOrderStatus)
+    {
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var assetAccountId = Guid.NewGuid();
+        var wipAccountId = Guid.NewGuid();
+        var expenseAccountId = Guid.NewGuid();
+        var firstComponentId = Guid.NewGuid();
+        var secondComponentId = Guid.NewGuid();
+        var finishedItemId = Guid.NewGuid();
+        var bomId = Guid.NewGuid();
+        var workOrderId = Guid.NewGuid();
+
+        await using var seed = db.NewContext(null);
+        seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Manufacturing test tenant" });
+        seed.Companies.Add(new Company
+        {
+            Id = companyId, TenantId = tenantId, Name = "Manufacturing test company",
+            BaseCurrency = "USD", FunctionalCurrency = "USD"
+        });
+        seed.AccountingPeriods.Add(new AccountingPeriod
+        {
+            CompanyId = companyId, Year = 2026, PeriodNo = 12,
+            StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31)
+        });
+        seed.GlAccounts.AddRange(
+            new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD" },
+            new GlAccount { Id = wipAccountId, CompanyId = companyId, Code = "1310", Name = "Work in progress", Type = GlAccountType.Asset, Currency = "USD" },
+            new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "Production expense", Type = GlAccountType.Expense, Currency = "USD" });
+        seed.CompanySettings.Add(new CompanySetting
+        {
+            CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString()
+        });
+        seed.InventoryItems.AddRange(
+            new InventoryItem { Id = firstComponentId, CompanyId = companyId, Sku = "COMP-1", Name = "Component one", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = 10m, AverageCost = 2m, ValuationMethod = ValuationMethod.AVCO, IsActive = true },
+            new InventoryItem { Id = secondComponentId, CompanyId = companyId, Sku = "COMP-2", Name = "Component two", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = secondComponentQuantity, AverageCost = 3m, ValuationMethod = ValuationMethod.AVCO, IsActive = true },
+            new InventoryItem { Id = finishedItemId, CompanyId = companyId, Sku = "FIN-1", Name = "Finished good", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = 0m, AverageCost = 0m, ValuationMethod = ValuationMethod.AVCO, IsActive = true, IsManufactured = true });
+        seed.BomHeaders.Add(new BomHeader
+        {
+            Id = bomId, CompanyId = companyId, FinishedItemId = finishedItemId,
+            EffectiveDate = new DateTime(2026, 12, 1), StandardBatchQty = 1m, Status = BomStatus.Active,
+            Lines = new List<BomLine>
+            {
+                new() { ComponentItemId = firstComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m },
+                new() { ComponentItemId = secondComponentId, QtyPerUnit = 1m, UnitOfMeasure = "EA", ScrapFactor = 0m }
+            }
+        });
+        seed.WorkOrders.Add(new WorkOrder
+        {
+            Id = workOrderId, CompanyId = companyId, WoNo = "WO-2026-00001",
+            BomHeaderId = bomId, QtyToProduce = 1m, Status = workOrderStatus,
+            ActualStart = workOrderStatus == WorkOrderStatus.InProgress ? new DateTime(2026, 12, 15) : null,
+            TotalMaterialCost = workOrderStatus == WorkOrderStatus.InProgress ? 10m : 0m
+        });
+        await seed.SaveChangesAsync();
+        return new Scenario(companyId, tenantId, firstComponentId, secondComponentId, finishedItemId, workOrderId);
+    }
+
+    private sealed record Scenario(Guid CompanyId, Guid TenantId, Guid FirstComponentId,
+        Guid SecondComponentId, Guid FinishedItemId, Guid WorkOrderId);
+}

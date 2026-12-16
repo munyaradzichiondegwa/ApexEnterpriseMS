@@ -179,7 +179,8 @@ namespace ApexERP.Application.Services
             return invoice;
         }
 
-        /// <summary>Posts: Dr Expense/Asset per line, Dr VAT Input, Cr Trade Creditors (net of WHT), Cr WHT Payable.
+        /// <summary>Posts PO-linked inventory lines to GRNI (with purchase-price variance separated), non-PO lines to their
+        /// selected expense/asset accounts, Dr VAT Input, Cr Trade Creditors net of WHT, and Cr WHT Payable.
         /// If the invoice carries a FundCentreId/GrantId, every GL line is tagged with them so Public
         /// Sector budget utilisation and Grant budget-vs-actual reporting pick up the actual spend.</summary>
         public Task<ApInvoice> PostInvoiceAsync(Guid companyId, Guid invoiceId, Guid apControlAccountId,
@@ -277,9 +278,72 @@ namespace ApexERP.Application.Services
                 }
 
                 var glLines = new List<GlLineRequest>();
-                foreach (var group in invoice.Lines.GroupBy(l => new { l.GlAccountId, l.CostCentreId }))
-                    glLines.Add(new GlLineRequest(group.Key.GlAccountId, group.Sum(l => l.LineSubtotal), 0, invoice.Currency,
-                        invoice.ExchangeRate, group.Key.CostCentreId, "Purchase expense/asset", invoice.FundCentreId, invoice.GrantId));
+                if (invoice.PurchaseOrderId.HasValue)
+                {
+                    if (invoice.Lines.Any(l => !l.InventoryItemId.HasValue))
+                        throw new InvalidOperationException("Every line on a PO-linked inventory invoice must identify its inventory item for GRNI clearing.");
+
+                    var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(p =>
+                        p.Id == invoice.PurchaseOrderId.Value && p.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The linked purchase order was not found.");
+                    if (_db.CurrentCompanyId != companyId)
+                        throw new InvalidOperationException("The active company context does not match the AP invoice company.");
+                    var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == companyId, token)
+                        ?? throw new InvalidOperationException("Company not found.");
+                    if (string.IsNullOrWhiteSpace(purchaseOrder.Currency) ||
+                        !string.Equals(purchaseOrder.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(invoice.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                        invoice.ExchangeRate != 1m)
+                        throw new InvalidOperationException("PO-linked inventory invoices must use the purchase-order and company functional currency. Foreign-currency inventory GRN/GRNI accounting is not yet enabled.");
+
+                    var purchaseOrderLines = await _db.PurchaseOrderLines
+                        .Where(l => l.PurchaseOrderId == purchaseOrder.Id).ToListAsync(token);
+                    var otherInvoices = await _db.ApInvoices.Include(i => i.Lines)
+                        .Where(i => i.CompanyId == companyId && i.PurchaseOrderId == purchaseOrder.Id &&
+                            i.Id != invoice.Id && i.Status != InvoiceStatus.Cancelled).ToListAsync(token);
+                    var grniAccountId = await ResolveInventoryAccountAsync(companyId,
+                        "inventory.accounting.grniAccountId", GlAccountType.Liability, "GRNI liability", token);
+
+                    foreach (var group in invoice.Lines.GroupBy(l => l.InventoryItemId!.Value))
+                    {
+                        var poItemLines = purchaseOrderLines.Where(l => l.InventoryItemId == group.Key).ToList();
+                        if (poItemLines.Count == 0)
+                            throw new InvalidOperationException($"Inventory item {group.Key} is not on the linked purchase order.");
+                        var receivedQuantity = poItemLines.Sum(l => l.QuantityReceived);
+                        var receivedValue = poItemLines.Sum(l => l.QuantityReceived * l.UnitCost);
+                        var previouslyInvoicedQuantity = otherInvoices.SelectMany(i => i.Lines)
+                            .Where(l => l.InventoryItemId == group.Key).Sum(l => l.Quantity);
+                        var invoiceQuantity = group.Sum(l => l.Quantity);
+                        if (receivedQuantity <= 0m || invoiceQuantity <= 0m ||
+                            invoiceQuantity > receivedQuantity - previouslyInvoicedQuantity)
+                            throw new InvalidOperationException($"Invoice quantity for item {group.Key} exceeds the received, uninvoiced quantity available for GRNI clearing.");
+
+                        var receivedUnitCost = receivedValue / receivedQuantity;
+                        var grniClearingAmount = Math.Round(invoiceQuantity * receivedUnitCost, 6);
+                        var invoiceLineAmount = group.Sum(l => l.LineSubtotal);
+                        glLines.Add(new GlLineRequest(grniAccountId, grniClearingAmount, 0m, invoice.Currency,
+                            invoice.ExchangeRate, null, "Clear goods received not invoiced", invoice.FundCentreId, invoice.GrantId));
+
+                        var priceVariance = Math.Round(invoiceLineAmount - grniClearingAmount, 6);
+                        if (priceVariance != 0m)
+                        {
+                            var varianceAccountId = await ResolveInventoryAccountAsync(companyId,
+                                "inventory.accounting.purchasePriceVarianceAccountId", GlAccountType.Expense,
+                                "purchase price variance expense", token);
+                            glLines.Add(priceVariance > 0m
+                                ? new GlLineRequest(varianceAccountId, priceVariance, 0m, invoice.Currency, invoice.ExchangeRate,
+                                    null, "Purchase price variance", invoice.FundCentreId, invoice.GrantId)
+                                : new GlLineRequest(varianceAccountId, 0m, -priceVariance, invoice.Currency, invoice.ExchangeRate,
+                                    null, "Purchase price variance", invoice.FundCentreId, invoice.GrantId));
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (var group in invoice.Lines.GroupBy(l => new { l.GlAccountId, l.CostCentreId }))
+                        glLines.Add(new GlLineRequest(group.Key.GlAccountId, group.Sum(l => l.LineSubtotal), 0, invoice.Currency,
+                            invoice.ExchangeRate, group.Key.CostCentreId, "Purchase expense/asset", invoice.FundCentreId, invoice.GrantId));
+                }
                 if (invoice.VatAmount > 0)
                 {
                     foreach (var taxCodeId in invoice.Lines.Where(x => x.LineVat > 0m).Select(x => x.TaxCodeId!.Value).Distinct())
@@ -560,6 +624,18 @@ namespace ApexERP.Application.Services
                     }
                     return (g.Key, name, current, d30, d60, d90, current + d30 + d60 + d90);
                 }).ToList();
+        }
+
+        private async Task<Guid> ResolveInventoryAccountAsync(Guid companyId, string key, GlAccountType expectedType,
+            string description, CancellationToken ct)
+        {
+            var setting = await _db.CompanySettings.FirstOrDefaultAsync(s => s.CompanyId == companyId && s.Key == key, ct);
+            if (setting == null || !Guid.TryParse(setting.Value, out var accountId))
+                throw new InvalidOperationException($"Configure the {description} account in Inventory > Accounting Setup.");
+            if (!await _db.GlAccounts.AnyAsync(a => a.Id == accountId && a.CompanyId == companyId &&
+                a.IsActive && a.IsPostable && a.Type == expectedType, ct))
+                throw new InvalidOperationException($"The configured {description} account must be active, postable and of type {expectedType} in this company.");
+            return accountId;
         }
 
         private async Task<string> GenerateNoAsync(Guid companyId, string prefix, CancellationToken ct)
