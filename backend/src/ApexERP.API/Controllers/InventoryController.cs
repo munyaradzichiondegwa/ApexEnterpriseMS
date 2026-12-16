@@ -9,6 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record ReceiveStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, decimal UnitCost, DateTime Date, string? Reference, Guid? CostCentreId);
     public record IssueStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, DateTime Date, string? Reference, Guid? CostCentreId);
+    public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId);
 
     [Route("api/v1/inventory")]
     public class InventoryController : ApiControllerBase
@@ -20,6 +21,67 @@ namespace ApexERP.API.Controllers
         {
             _db = db;
             _inventory = inventory;
+        }
+
+        private static readonly (string Key, string Description, GlAccountType Type)[] AccountingMappings =
+        {
+            ("inventory.accounting.grniAccountId", "GRNI liability", GlAccountType.Liability),
+            ("inventory.accounting.wipAccountId", "Work-in-progress asset", GlAccountType.Asset),
+            ("inventory.accounting.adjustmentGainAccountId", "Inventory adjustment gain", GlAccountType.Income),
+            ("inventory.accounting.adjustmentLossAccountId", "Inventory adjustment loss", GlAccountType.Expense)
+        };
+
+        [HttpGet("accounting-settings")]
+        public async Task<IActionResult> GetAccountingSettings(CancellationToken ct)
+        {
+            var values = await _db.CompanySettings.Where(s => s.CompanyId == CompanyId &&
+                AccountingMappings.Select(m => m.Key).Contains(s.Key)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
+            Guid? Read(string key) => values.TryGetValue(key, out var value) && Guid.TryParse(value, out var id) ? id : null;
+            return Ok(new
+            {
+                grniAccountId = Read(AccountingMappings[0].Key),
+                wipAccountId = Read(AccountingMappings[1].Key),
+                adjustmentGainAccountId = Read(AccountingMappings[2].Key),
+                adjustmentLossAccountId = Read(AccountingMappings[3].Key)
+            });
+        }
+
+        [HttpPut("accounting-settings")]
+        public async Task<IActionResult> UpdateAccountingSettings(InventoryAccountingSettingsRequest req, CancellationToken ct)
+        {
+            var requested = new[]
+            {
+                (AccountingMappings[0].Key, req.GrniAccountId, AccountingMappings[0].Type, AccountingMappings[0].Description),
+                (AccountingMappings[1].Key, req.WipAccountId, AccountingMappings[1].Type, AccountingMappings[1].Description),
+                (AccountingMappings[2].Key, req.AdjustmentGainAccountId, AccountingMappings[2].Type, AccountingMappings[2].Description),
+                (AccountingMappings[3].Key, req.AdjustmentLossAccountId, AccountingMappings[3].Type, AccountingMappings[3].Description)
+            };
+            if (requested.Any(x => x.Item2 == Guid.Empty) || requested.Select(x => x.Item2).Distinct().Count() != requested.Length)
+                return BadRequest(new { error = "Configure four distinct GL accounts for GRNI, WIP, adjustment gain and adjustment loss." });
+
+            var ids = requested.Select(x => x.Item2).ToList();
+            var accounts = await _db.GlAccounts.Where(a => a.CompanyId == CompanyId && a.IsActive && ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
+            foreach (var mapping in requested)
+            {
+                if (!accounts.TryGetValue(mapping.Item2, out var account) || account.Type != mapping.Item3)
+                    return BadRequest(new { error = $"The {mapping.Item4} mapping must reference an active same-company {mapping.Item3} GL account." });
+            }
+
+            await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"inventory:accounting-settings:{CompanyId:N}", token);
+                foreach (var mapping in requested)
+                {
+                    var setting = await _db.CompanySettings.FirstOrDefaultAsync(s =>
+                        s.CompanyId == CompanyId && s.Key == mapping.Item1, token);
+                    if (setting == null)
+                        _db.CompanySettings.Add(new CompanySetting { CompanyId = CompanyId, Key = mapping.Item1, Value = mapping.Item2.ToString() });
+                    else
+                        setting.Value = mapping.Item2.ToString();
+                }
+                await _db.SaveChangesAsync(token);
+            }, ct);
+            return Ok(new { message = "Inventory accounting mappings saved." });
         }
 
         [HttpGet("warehouses")]
