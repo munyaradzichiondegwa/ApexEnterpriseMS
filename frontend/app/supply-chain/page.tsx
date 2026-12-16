@@ -100,11 +100,14 @@ export default function SupplyChainPage() {
     await run(async () => {
       await api.post("/supply-chain/purchase-orders/" + po.id + "/receive", { receiptDate, warehouseId: warehouseId || null, lines });
       setReceiptQuantities({});
+      setSelectedPoId("");
     }, "Goods receipt posted. Inventory, FIFO/AVCO valuation and the GL were updated together.");
   }
 
   const selectedPo = orders.find(x => x.id === selectedPoId);
-  const eligibleVendors = vendors.filter(v => v.isApproved && !v.isBlacklisted && !!v.taxClearanceValidTo && !!v.registrationValidTo);
+  const eligibleVendors = vendors.filter(v => v.isApproved && !v.isBlacklisted && !!v.taxClearanceValidTo && !!v.registrationValidTo &&
+    new Date(v.taxClearanceValidTo).getTime() >= new Date(today()).getTime() &&
+    new Date(v.registrationValidTo).getTime() >= new Date(today()).getTime());
   const openOrders = orders.filter(p => ["Draft", "Submitted", "Approved", "Partial"].includes(p.status));
 
   return <AppShell>
