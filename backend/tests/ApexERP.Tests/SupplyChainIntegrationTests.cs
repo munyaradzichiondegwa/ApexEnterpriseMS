@@ -475,6 +475,13 @@ public sealed class SupplyChainIntegrationTests
         await ap.PostInvoiceAsync(companyId, finalInvoice.Id, apControlAccountId,
             vatInputAccountId, whtPayableAccountId);
 
+        var grniJournalLines = await ctx.JournalEntries.Include(j => j.Lines)
+            .SelectMany(j => j.Lines).Where(l => l.GlAccountId == inventoryGrniAccountId).ToListAsync();
+        Assert.Equal(100m, grniJournalLines.Sum(l => l.Debit));
+        Assert.Equal(100m, grniJournalLines.Sum(l => l.Credit));
+        Assert.Empty(await ctx.JournalEntries.Include(j => j.Lines)
+            .SelectMany(j => j.Lines).Where(l => l.GlAccountId == inventoryPpvAccountId).ToListAsync());
+
         var fullyRealised = await ctx.Commitments.SingleAsync(x => x.Id == commitmentId);
         Assert.Equal(100m, fullyRealised.RealisedAmount);
         Assert.Equal(CommitmentStatus.Released, fullyRealised.Status);
