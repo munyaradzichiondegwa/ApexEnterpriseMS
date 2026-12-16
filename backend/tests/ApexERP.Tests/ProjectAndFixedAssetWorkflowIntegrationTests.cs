@@ -33,8 +33,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             seed.Companies.AddRange(
                 new Company { Id = companyA, TenantId = tenantA, Name = "Project company A", BaseCurrency = "USD", FunctionalCurrency = "USD" },
                 new Company { Id = companyB, TenantId = tenantB, Name = "Project company B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
-            seed.Roles.Add(new Role { Id = roleA, TenantId = tenantA, Name = "Project Manager" });
-            seed.Users.Add(new User { Id = managerA, TenantId = tenantA, Email = "manager-a@example.test", PasswordHash = "test-hash", RoleId = roleA, FirstName = "Project", LastName = "Manager" });
+            seed.Roles.Add(new Role { Id = roleA, CompanyId = companyA, Name = "Project Manager" });
+            seed.Users.Add(new User { Id = managerA, CompanyId = companyA, Email = "manager-a@example.test", PasswordHash = "test-hash", RoleId = roleA, FirstName = "Project", LastName = "Manager" });
             seed.Employees.Add(new Employee
             {
                 Id = employeeA, CompanyId = companyA, EmployeeNo = "EMP-A",
@@ -90,8 +90,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         {
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project cost tenant" });
             seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Project cost company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
-            seed.Roles.Add(new Role { Id = roleId, TenantId = tenantId, Name = "Project Manager" });
-            seed.Users.Add(new User { Id = managerId, TenantId = tenantId, Email = "manager@example.test", PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project", LastName = "Manager" });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Users.Add(new User { Id = managerId, CompanyId = companyId, Email = "manager@example.test", PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project", LastName = "Manager" });
             seed.Employees.Add(new Employee
             {
                 Id = employeeId, CompanyId = companyId, EmployeeNo = "EMP-001",
