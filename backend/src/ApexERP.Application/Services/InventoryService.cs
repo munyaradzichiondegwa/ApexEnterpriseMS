@@ -114,7 +114,9 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The selected cost centre does not belong to this company.");
                 if (item.QuantityOnHand < quantity)
                     throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
-                var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the inventory movement company.");
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
                     .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
