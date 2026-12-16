@@ -4,7 +4,7 @@
 
 ### Implemented in this batch
 
-- Inventory UI now exposes the existing item register, active warehouse register, FIFO/AVCO stock receipt and issue actions, movement history, reorder exceptions, GL-account selection and manufactured-item classification.
+- Inventory UI now exposes the item register, active warehouse register, FIFO/AVCO stock receipt and issue actions, movement history, reorder exceptions, GL-account selection and manufactured-item classification. Inventory posting now validates active same-company items/warehouses/accounts and serializes each item’s stock movements; movement, valuation, GL journal and journal link commit atomically.
 - Manufacturing UI now exposes BOM creation with component lines and scrap factors, BOM activation, standard unit-cost preview, work-order planning, release and completion with actual labour and overhead costs.
 - Manufacturing API validates active same-company finished goods/components, BOM state and quantities, work-order schedule and cost-centre scope. Standard costing fails closed when BOM components are missing/inactive.
 - Work-order release and completion now run inside the existing nested-safe transaction helper and serialize on a work-order advisory lock. A failure while issuing a later component rolls back earlier stock movements and GL postings; the completion receipt and status transition commit together.
