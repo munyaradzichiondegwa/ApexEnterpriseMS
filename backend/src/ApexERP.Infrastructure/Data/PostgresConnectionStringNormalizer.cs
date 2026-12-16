@@ -120,7 +120,7 @@ public static class PostgresConnectionStringNormalizer
     }
 
 
-    private static string RequireDirectNeonHost(string host)
+    private static string RequireDirectNeonHost(string? host)
     {
         if (string.IsNullOrWhiteSpace(host))
             throw new InvalidOperationException("A direct PostgreSQL host is required when RLS is enabled.");

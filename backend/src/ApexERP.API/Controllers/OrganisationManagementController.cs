@@ -1001,7 +1001,7 @@ public sealed class OrganisationManagementController : ApiControllerBase
                 TenantId = TenantId,
                 Action = "Tenant.DeploymentProfileApplied",
                 TargetType = "DeploymentProfile",
-                TargetId = selectedProfile.Id.ToString(),
+                TargetId = selectedProfile!.Id.ToString(),
                 Outcome = "Succeeded",
                 DetailsJson = JsonSerializer.Serialize(new
                 {
