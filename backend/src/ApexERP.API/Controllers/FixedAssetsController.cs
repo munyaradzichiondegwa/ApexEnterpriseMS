@@ -35,13 +35,13 @@ namespace ApexERP.API.Controllers
         {
             if (string.IsNullOrWhiteSpace(c.Name) || c.DefaultUsefulLifeMonths <= 0)
                 return BadRequest(new { error = "A category name and positive default useful life are required." });
-            var accounts = await _db.GlAccounts.Where(a => a.CompanyId == CompanyId &&
+            var accounts = await _db.GlAccounts.Where(a => a.CompanyId == CompanyId && a.IsActive &&
                 new[] { c.AssetAccountId, c.DepreciationExpenseAccountId, c.AccumulatedDepreciationAccountId }.Contains(a.Id))
                 .ToListAsync(ct);
             if (accounts.Count != 3 ||
-                accounts.All(a => a.Id != c.AssetAccountId || a.Type != GlAccountType.Asset) ||
-                accounts.All(a => a.Id != c.DepreciationExpenseAccountId || a.Type != GlAccountType.Expense) ||
-                accounts.All(a => a.Id != c.AccumulatedDepreciationAccountId || a.Type != GlAccountType.Asset))
+                !accounts.Any(a => a.Id == c.AssetAccountId && a.Type == GlAccountType.Asset) ||
+                !accounts.Any(a => a.Id == c.DepreciationExpenseAccountId && a.Type == GlAccountType.Expense) ||
+                !accounts.Any(a => a.Id == c.AccumulatedDepreciationAccountId && a.Type == GlAccountType.Asset))
                 return BadRequest(new { error = "Select same-company GL accounts: asset and accumulated depreciation accounts must be Asset type; depreciation expense must be Expense type." });
             if (c.RevaluationSurplusEquityAccountId.HasValue && !await _db.GlAccounts.AnyAsync(a =>
                 a.Id == c.RevaluationSurplusEquityAccountId.Value && a.CompanyId == CompanyId && a.Type == GlAccountType.Equity, ct))
