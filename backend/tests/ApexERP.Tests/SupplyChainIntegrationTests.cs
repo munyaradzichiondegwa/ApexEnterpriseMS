@@ -339,6 +339,7 @@ public sealed class SupplyChainIntegrationTests
         var inventoryAssetAccountId = Guid.NewGuid();
         var inventoryOffsetAccountId = Guid.NewGuid();
         var inventoryGrniAccountId = Guid.NewGuid();
+        var inventoryPpvAccountId = Guid.NewGuid();
         var poLineId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(companyId))
@@ -393,11 +394,15 @@ public sealed class SupplyChainIntegrationTests
                 {
                     Id = inventoryGrniAccountId, CompanyId = companyId, Code = "2190",
                     Name = "Goods Received Not Invoiced", Type = GlAccountType.Liability, Currency = "USD"
+                },
+                new GlAccount
+                {
+                    Id = inventoryPpvAccountId, CompanyId = companyId, Code = "5201",
+                    Name = "Purchase price variance", Type = GlAccountType.Expense, Currency = "USD"
                 });
-            seed.CompanySettings.Add(new CompanySetting
-            {
-                CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = inventoryGrniAccountId.ToString()
-            });
+            seed.CompanySettings.AddRange(
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = inventoryGrniAccountId.ToString() },
+                new CompanySetting { CompanyId = companyId, Key = "inventory.accounting.purchasePriceVarianceAccountId", Value = inventoryPpvAccountId.ToString() });
             seed.FundCentres.Add(new FundCentre
             {
                 Id = fundCentreId, CompanyId = companyId, Code = "VOTE-AP",
