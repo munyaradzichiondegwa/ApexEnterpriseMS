@@ -194,6 +194,7 @@ namespace ApexERP.Application.Services
                 asset.DisposalDate = disposalDate;
                 asset.DisposalProceeds = proceeds;
                 asset.CurrentNbv = 0m;
+                asset.AccumulatedDepreciation = 0m;
                 await _db.SaveChangesAsync(token);
                 return asset;
             }, ct);
@@ -204,54 +205,65 @@ namespace ApexERP.Application.Services
         /// implementation does not yet handle the reversal-through-P&amp;L case for a decrease below
         /// a prior surplus (a refinement for a future pass -- flagged here rather than silently
         /// mishandled) and simply posts the OCI side for any surplus amount, positive or negative.</summary>
-        public async Task<AssetRevaluation> RevalueAsync(Guid companyId, Guid assetId, DateTime revaluationDate,
+        public Task<AssetRevaluation> RevalueAsync(Guid companyId, Guid assetId, DateTime revaluationDate,
             decimal fairValue, string? valuerName, CancellationToken ct = default)
         {
-            var asset = await _db.FixedAssets.Include(a => a.Category)
-                .FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Asset not found.");
-            if (asset.Status != AssetStatus.Active) throw new InvalidOperationException("Cannot revalue a disposed asset.");
-            var category = asset.Category!;
-            if (!category.RevaluationSurplusEquityAccountId.HasValue)
-                throw new InvalidOperationException($"Asset category '{category.Name}' has no Revaluation Surplus equity account configured.");
+            if (revaluationDate == default || fairValue < 0m)
+                throw new InvalidOperationException("A valid revaluation date and non-negative fair value are required.");
 
-            var nbvBefore = asset.CurrentNbv;
-            var surplus = fairValue - nbvBefore;
-
-            JournalEntry? je = null;
-            if (surplus != 0)
+            return _db.InTransactionAsync(async token =>
             {
-                je = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets, $"Revaluation of {asset.AssetNo}", asset.AssetNo,
-                    surplus > 0
-                        ? new[]
-                        {
-                            new GlLineRequest(category.AssetAccountId, surplus, 0, "USD", 1m, null, "Revaluation increase"),
-                            new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0, surplus, "USD", 1m, null, "Revaluation surplus (OCI)")
-                        }
-                        : new[]
-                        {
-                            new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, -surplus, 0, "USD", 1m, null, "Revaluation decrease (OCI)"),
-                            new GlLineRequest(category.AssetAccountId, 0, -surplus, "USD", 1m, null, "Revaluation decrease")
-                        }, ct);
-            }
+                await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{assetId:N}", token);
+                var asset = await _db.FixedAssets.Include(a => a.Category)
+                    .FirstOrDefaultAsync(a => a.Id == assetId && a.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Asset not found.");
+                if (asset.Status != AssetStatus.Active)
+                    throw new InvalidOperationException("Cannot revalue a disposed asset.");
+                var category = asset.Category
+                    ?? throw new InvalidOperationException("The asset category is missing.");
+                if (category.CompanyId != companyId)
+                    throw new InvalidOperationException("The asset category does not belong to this company.");
+                if (!category.RevaluationSurplusEquityAccountId.HasValue)
+                    throw new InvalidOperationException($"Asset category '{category.Name}' has no Revaluation Surplus equity account configured.");
 
-            asset.CurrentNbv = fairValue;
-            asset.CumulativeRevaluationSurplus += surplus;
+                var nbvBefore = asset.CurrentNbv;
+                var surplus = fairValue - nbvBefore;
+                JournalEntry? journal = null;
+                if (surplus != 0m)
+                {
+                    journal = await _gl.PostAsync(companyId, revaluationDate, JournalSource.Assets,
+                        $"Revaluation of {asset.AssetNo}", asset.AssetNo,
+                        surplus > 0m
+                            ? new[]
+                            {
+                                new GlLineRequest(category.AssetAccountId, surplus, 0, "USD", 1m, null, "Revaluation increase"),
+                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0, surplus, "USD", 1m, null, "Revaluation surplus (OCI)")
+                            }
+                            : new[]
+                            {
+                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, -surplus, 0, "USD", 1m, null, "Revaluation decrease (OCI)"),
+                                new GlLineRequest(category.AssetAccountId, 0, -surplus, "USD", 1m, null, "Revaluation decrease")
+                            }, token);
+                }
 
-            var revaluation = new AssetRevaluation
-            {
-                CompanyId = companyId,
-                FixedAssetId = assetId,
-                RevaluationDate = revaluationDate,
-                NbvBeforeRevaluation = nbvBefore,
-                FairValue = fairValue,
-                SurplusAmount = surplus,
-                JournalEntryId = je?.Id,
-                ValuerName = valuerName
-            };
-            _db.AssetRevaluations.Add(revaluation);
-            await _db.SaveChangesAsync(ct);
-            return revaluation;
+                asset.CurrentNbv = fairValue;
+                asset.CumulativeRevaluationSurplus += surplus;
+                var revaluation = new AssetRevaluation
+                {
+                    CompanyId = companyId,
+                    FixedAssetId = assetId,
+                    RevaluationDate = revaluationDate,
+                    NbvBeforeRevaluation = nbvBefore,
+                    FairValue = fairValue,
+                    SurplusAmount = surplus,
+                    JournalEntryId = journal?.Id,
+                    ValuerName = valuerName
+                };
+                _db.AssetRevaluations.Add(revaluation);
+                await _db.SaveChangesAsync(token);
+                return revaluation;
+            }, ct);
         }
+
     }
 }
