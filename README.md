@@ -46,7 +46,7 @@
 | **Optimize** | Five IFRS statements are computed live from posted ledger data, not templated. Perpetual FIFO and AVCO costing, three-way matching, auto-matching bank reconciliation, multi-tier approval chains with SLA tracking, and real-time budget enforcement replace manual work. Zimbabwe tax and statutory rules (PAYE, NSSA, AIDS Levy, VAT, Withholding Tax, ZIMRA FDMS) are built in. |
 | **Scale** | Every business table is tenant-scoped, so many companies share one deployment with isolated data. Multi-entity consolidation, inter-company netting, and fund-centre and grant tagging take the same platform from a single SME to a group, an NGO, or a public sector body. The stack runs from one `docker compose up` to a hosted deployment. |
 
-ApexERP runs real, working business logic across all 16 core ERP modules, not UI mockups. It uses a hybrid **ASP.NET Core 8 Web API + Next.js 15.5.28** architecture backed by **PostgreSQL 16**.
+The codebase contains business logic and API foundations across 16 core ERP modules, but module-level product readiness varies: some screens still expose only a subset of the available backend workflows. A module is not considered complete merely because its entities, services or endpoints exist; see the [readiness tracker](docs/READINESS_TRACKER.md) for implemented workflows and outstanding acceptance gaps. ApexERP uses a hybrid **ASP.NET Core 8 Web API + Next.js 15.5.28** architecture backed by **PostgreSQL 16**.
 
 ### Who it is for
 
