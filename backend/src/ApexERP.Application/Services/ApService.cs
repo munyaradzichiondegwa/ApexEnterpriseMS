@@ -289,7 +289,8 @@ namespace ApexERP.Application.Services
                         ?? throw new InvalidOperationException("Company not found.");
                     if (string.IsNullOrWhiteSpace(purchaseOrder.Currency) ||
                         !string.Equals(purchaseOrder.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
-                        !string.Equals(invoice.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                        !string.Equals(invoice.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase) ||
+                        invoice.ExchangeRate != 1m)
                         throw new InvalidOperationException("PO-linked inventory invoices must use the purchase-order and company functional currency. Foreign-currency inventory GRN/GRNI accounting is not yet enabled.");
 
                     var purchaseOrderLines = await _db.PurchaseOrderLines
