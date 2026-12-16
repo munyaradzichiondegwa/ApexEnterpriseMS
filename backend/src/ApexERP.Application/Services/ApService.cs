@@ -286,6 +286,8 @@ namespace ApexERP.Application.Services
                     var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(p =>
                         p.Id == invoice.PurchaseOrderId.Value && p.CompanyId == companyId, token)
                         ?? throw new InvalidOperationException("The linked purchase order was not found.");
+                    if (_db.CurrentCompanyId != companyId)
+                        throw new InvalidOperationException("The active company context does not match the AP invoice company.");
                     var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == companyId, token)
                         ?? throw new InvalidOperationException("Company not found.");
                     if (string.IsNullOrWhiteSpace(purchaseOrder.Currency) ||
