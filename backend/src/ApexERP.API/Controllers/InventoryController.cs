@@ -56,7 +56,7 @@ namespace ApexERP.API.Controllers
             if (string.IsNullOrWhiteSpace(item.Sku) || string.IsNullOrWhiteSpace(item.Name) ||
                 string.IsNullOrWhiteSpace(item.UnitOfMeasure) || item.ReorderLevel < 0m || item.ReorderQuantity < 0m)
                 return BadRequest(new { error = "SKU, item name, unit of measure and non-negative reorder settings are required." });
-            if (!Enum.IsDefined(item.ValuationMethod))
+            if (!Enum.IsDefined(typeof(ValuationMethod), item.ValuationMethod))
                 return BadRequest(new { error = "Select a supported inventory valuation method." });
             var assetAccount = await _db.GlAccounts.FirstOrDefaultAsync(
                 a => a.Id == item.AssetAccountId && a.CompanyId == CompanyId && a.IsActive && a.Type == GlAccountType.Asset, ct);
