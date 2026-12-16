@@ -30,8 +30,14 @@ export default function InventoryPage() {
   async function load() {
     setError(null);
     try {
-      const [i, w, a, l] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/gl/accounts"), api.get("/inventory/items/low-stock")]);
-      setItems(i.data); setWarehouses(w.data); setAccounts(a.data.filter((x: Account) => x.isActive)); setLowStock(l.data);
+      const [i, w, l] = await Promise.all([api.get("/inventory/items"), api.get("/inventory/warehouses"), api.get("/inventory/items/low-stock")]);
+      setItems(i.data); setWarehouses(w.data); setLowStock(l.data);
+      try {
+        const a = await api.get("/gl/accounts");
+        setAccounts(a.data.filter((x: Account) => x.isActive));
+      } catch {
+        setAccounts([]);
+      }
       setSelected(v => v || i.data[0]?.id || "");
       setMoveForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "" }));
     } catch (e) { setError(extractErrorMessage(e)); }
