@@ -179,7 +179,9 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The asset category is missing.");
                 if (category.CompanyId != companyId)
                     throw new InvalidOperationException("The asset category does not belong to this company.");
-                var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the fixed-asset company.");
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
                     .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
@@ -235,7 +237,9 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The asset category does not belong to this company.");
                 if (!category.RevaluationSurplusEquityAccountId.HasValue)
                     throw new InvalidOperationException($"Asset category '{category.Name}' has no Revaluation Surplus equity account configured.");
-                var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the fixed-asset company.");
+                var functionalCurrency = await _db.Companies.IgnoreQueryFilters().Where(x => x.Id == companyId)
                     .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
                 if (string.IsNullOrWhiteSpace(functionalCurrency))
                     throw new InvalidOperationException("Company functional currency is not configured.");
