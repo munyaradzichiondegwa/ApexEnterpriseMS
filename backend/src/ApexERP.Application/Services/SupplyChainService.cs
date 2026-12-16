@@ -141,6 +141,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Purchase order not found.");
                 if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial))
                     throw new InvalidOperationException("Only approved purchase orders can receive goods.");
+                if (_db.CurrentCompanyId != companyId)
+                    throw new InvalidOperationException("The active company context does not match the purchase order company.");
                 var company = await _db.Companies.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 if (string.IsNullOrWhiteSpace(po.Currency) ||
