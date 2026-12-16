@@ -97,6 +97,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Purchase order not found.");
                 if (po.Status != PurchaseOrderStatus.Submitted && po.Status != PurchaseOrderStatus.Draft)
                     throw new InvalidOperationException("Purchase order cannot be approved in its current status.");
+                if (po.CreatedBy.HasValue && po.CreatedBy.Value == approvedBy)
+                    throw new InvalidOperationException("The purchase-order preparer cannot approve their own purchase order.");
                 var vendor = await _db.Vendors.FirstOrDefaultAsync(v => v.Id == po.VendorId && v.CompanyId == companyId, token)
                     ?? throw new InvalidOperationException("The purchase-order vendor no longer exists in this company.");
                 var today = DateTime.UtcNow.Date;
