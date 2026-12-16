@@ -99,7 +99,17 @@ namespace ApexERP.Application.Services
         public async Task<Timesheet> SubmitTimesheetAsync(Guid companyId, Guid employeeId, Guid projectId, Guid? taskId,
             DateTime date, decimal hours, string? description, CancellationToken ct = default)
         {
-            if (hours <= 0 || hours > 24) throw new InvalidOperationException("Hours must be between 0 and 24.");
+            if (date == default || hours <= 0m || hours > 24m)
+                throw new InvalidOperationException("A valid date and hours between 0 and 24 are required.");
+
+            if (!await _db.Employees.AnyAsync(e => e.Id == employeeId && e.CompanyId == companyId && e.IsActive, ct))
+                throw new InvalidOperationException("The employee must be active and belong to this company.");
+            if (!await _db.Projects.AnyAsync(p => p.Id == projectId && p.CompanyId == companyId, ct))
+                throw new InvalidOperationException("The project does not belong to this company.");
+            if (taskId.HasValue && !await _db.ProjectTasks.AnyAsync(t =>
+                t.Id == taskId.Value && t.ProjectId == projectId && t.CompanyId == companyId, ct))
+                throw new InvalidOperationException("The selected task does not belong to this project and company.");
+
             var ts = new Timesheet
             {
                 CompanyId = companyId,
@@ -108,7 +118,7 @@ namespace ApexERP.Application.Services
                 TaskId = taskId,
                 Date = date,
                 Hours = hours,
-                Description = description,
+                Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
                 IsApproved = false
             };
             _db.Timesheets.Add(ts);
@@ -116,17 +126,26 @@ namespace ApexERP.Application.Services
             return ts;
         }
 
-        public async Task<Timesheet> ApproveTimesheetAsync(Guid companyId, Guid timesheetId, Guid approvedBy, CancellationToken ct = default)
+        public Task<Timesheet> ApproveTimesheetAsync(Guid companyId, Guid timesheetId, Guid approvedBy, CancellationToken ct = default)
         {
-            var ts = await _db.Timesheets.FirstOrDefaultAsync(t => t.Id == timesheetId && t.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Timesheet not found.");
-            ts.IsApproved = true;
-            ts.ApprovedBy = approvedBy;
-            await _db.SaveChangesAsync(ct);
-            return ts;
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"project:timesheet:{companyId:N}:{timesheetId:N}", token);
+                var ts = await _db.Timesheets.FirstOrDefaultAsync(
+                    t => t.Id == timesheetId && t.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Timesheet not found.");
+                if (ts.IsApproved)
+                    throw new InvalidOperationException("The timesheet has already been approved.");
+                if (ts.CreatedBy.HasValue && ts.CreatedBy.Value == approvedBy)
+                    throw new InvalidOperationException("The timesheet preparer cannot approve their own submission.");
+                ts.IsApproved = true;
+                ts.ApprovedBy = approvedBy;
+                await _db.SaveChangesAsync(token);
+                return ts;
+            }, ct);
         }
 
-        /// <summary>Budget vs actual: sums approved timesheet hours * bill rate against the project budget.</summary>
+        /// <summary>Budget vs actual: sums approved timesheet hours multiplied by bill rate against the project budget.</summary>
         public async Task<(decimal BudgetedCost, decimal ActualCost, decimal VariancePct)> GetBudgetVsActualAsync(
             Guid companyId, Guid projectId, CancellationToken ct = default)
         {
@@ -134,10 +153,10 @@ namespace ApexERP.Application.Services
                 ?? throw new InvalidOperationException("Project not found.");
 
             var actual = await _db.Timesheets
-                .Where(t => t.ProjectId == projectId && t.IsApproved)
-                .SumAsync(t => t.Hours * (t.BillRate ?? 0), ct);
+                .Where(t => t.CompanyId == companyId && t.ProjectId == projectId && t.IsApproved)
+                .SumAsync(t => t.Hours * (t.BillRate ?? 0m), ct);
 
-            var variance = project.Budget == 0 ? 0 : Math.Round((actual - project.Budget) / project.Budget * 100, 2);
+            var variance = project.Budget == 0m ? 0m : Math.Round((actual - project.Budget) / project.Budget * 100m, 2);
             return (project.Budget, actual, variance);
         }
     }
