@@ -91,8 +91,7 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
-                var periodKey = $"fixed-assets:depreciation:{companyId:N}:{periodDate:yyyyMM}";
-                await _db.AcquireTransactionLockAsync(periodKey, token);
+                await _db.AcquireTransactionLockAsync($"fixed-assets:depreciation:{companyId:N}:{periodDate:yyyyMM}", token);
                 if (await _db.DepreciationEntries.AnyAsync(d => d.CompanyId == companyId &&
                     d.PeriodDate.Year == periodDate.Year && d.PeriodDate.Month == periodDate.Month, token))
                     throw new InvalidOperationException($"Depreciation has already been posted for {periodDate:yyyy-MM}. Use a controlled correction or reversal.");
@@ -100,39 +99,50 @@ namespace ApexERP.Application.Services
                 var assets = await _db.FixedAssets.Include(a => a.Category)
                     .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active)
                     .OrderBy(a => a.CategoryId).ThenBy(a => a.AssetNo).ToListAsync(token);
-
                 var entries = new List<DepreciationEntry>();
-                foreach (var asset in assets)
+
+                foreach (var group in assets.GroupBy(a => a.CategoryId))
                 {
-                    await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{asset.Id:N}", token);
-                    var category = asset.Category
-                        ?? throw new InvalidOperationException($"Asset {asset.AssetNo} has no valid category.");
+                    var category = group.First().Category
+                        ?? throw new InvalidOperationException("An active asset has no valid category.");
                     if (category.CompanyId != companyId)
-                        throw new InvalidOperationException($"Asset {asset.AssetNo} has a category outside this company.");
+                        throw new InvalidOperationException("An active asset has a category outside this company.");
 
-                    var amount = CalculateMonthlyDepreciation(asset);
-                    if (amount <= 0m) continue;
+                    decimal categoryTotal = 0m;
+                    var lineEntries = new List<(FixedAsset Asset, decimal Amount)>();
+                    foreach (var asset in group)
+                    {
+                        await _db.AcquireTransactionLockAsync($"fixed-assets:asset:{companyId:N}:{asset.Id:N}", token);
+                        var amount = CalculateMonthlyDepreciation(asset);
+                        if (amount <= 0m) continue;
+                        asset.AccumulatedDepreciation += amount;
+                        asset.CurrentNbv -= amount;
+                        categoryTotal += amount;
+                        lineEntries.Add((asset, amount));
+                    }
 
-                    asset.AccumulatedDepreciation += amount;
-                    asset.CurrentNbv -= amount;
-                    var je = await _gl.PostAsync(companyId, periodDate, JournalSource.Assets,
+                    if (categoryTotal <= 0m) continue;
+                    var journal = await _gl.PostAsync(companyId, periodDate, JournalSource.Assets,
                         $"Depreciation - {category.Name} - {periodDate:yyyy-MM}",
-                        $"DEPR-{periodDate:yyyyMM}-{asset.Id.ToString()[..8]}",
+                        $"DEPR-{periodDate:yyyyMM}-{category.Id.ToString()[..8]}",
                         new[]
                         {
-                            new GlLineRequest(category.DepreciationExpenseAccountId, amount, 0, "USD", 1m, asset.CostCentreId, $"Depreciation expense: {asset.AssetNo}"),
-                            new GlLineRequest(category.AccumulatedDepreciationAccountId, 0, amount, "USD", 1m, asset.CostCentreId, $"Accumulated depreciation: {asset.AssetNo}")
+                            new GlLineRequest(category.DepreciationExpenseAccountId, categoryTotal, 0, "USD", 1m, null, "Depreciation expense"),
+                            new GlLineRequest(category.AccumulatedDepreciationAccountId, 0, categoryTotal, "USD", 1m, null, "Accumulated depreciation")
                         }, token);
 
-                    entries.Add(new DepreciationEntry
+                    foreach (var (asset, amount) in lineEntries)
                     {
-                        CompanyId = companyId,
-                        FixedAssetId = asset.Id,
-                        PeriodDate = periodDate,
-                        Amount = amount,
-                        NbvAfter = asset.CurrentNbv,
-                        JournalEntryId = je.Id
-                    });
+                        entries.Add(new DepreciationEntry
+                        {
+                            CompanyId = companyId,
+                            FixedAssetId = asset.Id,
+                            PeriodDate = periodDate,
+                            Amount = amount,
+                            NbvAfter = asset.CurrentNbv,
+                            JournalEntryId = journal.Id
+                        });
+                    }
                 }
 
                 _db.DepreciationEntries.AddRange(entries);
