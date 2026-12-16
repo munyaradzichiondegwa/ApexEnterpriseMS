@@ -64,7 +64,7 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "Configure five distinct GL accounts for GRNI, WIP, adjustment gain, adjustment loss and purchase price variance." });
 
             var ids = requested.Select(x => x.Item2).ToList();
-            var accounts = await _db.GlAccounts.Where(a => a.CompanyId == CompanyId && a.IsActive && ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
+            var accounts = await _db.GlAccounts.Where(a => a.CompanyId == CompanyId && a.IsActive && a.IsPostable && ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
             foreach (var mapping in requested)
             {
                 if (!accounts.TryGetValue(mapping.Item2, out var account) || account.Type != mapping.Item3)
