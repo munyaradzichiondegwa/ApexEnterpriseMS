@@ -9,7 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record ReceiveStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, decimal UnitCost, DateTime Date, string? Reference, Guid? CostCentreId);
     public record IssueStockRequest(Guid ItemId, Guid? WarehouseId, decimal Quantity, DateTime Date, string? Reference, Guid? CostCentreId);
-    public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId);
+    public record InventoryAccountingSettingsRequest(Guid GrniAccountId, Guid WipAccountId, Guid AdjustmentGainAccountId, Guid AdjustmentLossAccountId, Guid PurchasePriceVarianceAccountId);
 
     [Route("api/v1/inventory")]
     public class InventoryController : ApiControllerBase
@@ -28,7 +28,8 @@ namespace ApexERP.API.Controllers
             ("inventory.accounting.grniAccountId", "GRNI liability", GlAccountType.Liability),
             ("inventory.accounting.wipAccountId", "Work-in-progress asset", GlAccountType.Asset),
             ("inventory.accounting.adjustmentGainAccountId", "Inventory adjustment gain", GlAccountType.Income),
-            ("inventory.accounting.adjustmentLossAccountId", "Inventory adjustment loss", GlAccountType.Expense)
+            ("inventory.accounting.adjustmentLossAccountId", "Inventory adjustment loss", GlAccountType.Expense),
+            ("inventory.accounting.purchasePriceVarianceAccountId", "Purchase price variance", GlAccountType.Expense)
         };
 
         [HttpGet("accounting-settings")]
@@ -43,7 +44,8 @@ namespace ApexERP.API.Controllers
                 grniAccountId = Read(AccountingMappings[0].Key),
                 wipAccountId = Read(AccountingMappings[1].Key),
                 adjustmentGainAccountId = Read(AccountingMappings[2].Key),
-                adjustmentLossAccountId = Read(AccountingMappings[3].Key)
+                adjustmentLossAccountId = Read(AccountingMappings[3].Key),
+                purchasePriceVarianceAccountId = Read(AccountingMappings[4].Key)
             });
         }
 
@@ -55,10 +57,11 @@ namespace ApexERP.API.Controllers
                 (AccountingMappings[0].Key, req.GrniAccountId, AccountingMappings[0].Type, AccountingMappings[0].Description),
                 (AccountingMappings[1].Key, req.WipAccountId, AccountingMappings[1].Type, AccountingMappings[1].Description),
                 (AccountingMappings[2].Key, req.AdjustmentGainAccountId, AccountingMappings[2].Type, AccountingMappings[2].Description),
-                (AccountingMappings[3].Key, req.AdjustmentLossAccountId, AccountingMappings[3].Type, AccountingMappings[3].Description)
+                (AccountingMappings[3].Key, req.AdjustmentLossAccountId, AccountingMappings[3].Type, AccountingMappings[3].Description),
+                (AccountingMappings[4].Key, req.PurchasePriceVarianceAccountId, AccountingMappings[4].Type, AccountingMappings[4].Description)
             };
             if (requested.Any(x => x.Item2 == Guid.Empty) || requested.Select(x => x.Item2).Distinct().Count() != requested.Length)
-                return BadRequest(new { error = "Configure four distinct GL accounts for GRNI, WIP, adjustment gain and adjustment loss." });
+                return BadRequest(new { error = "Configure five distinct GL accounts for GRNI, WIP, adjustment gain, adjustment loss and purchase price variance." });
 
             var ids = requested.Select(x => x.Item2).ToList();
             var accounts = await _db.GlAccounts.Where(a => a.CompanyId == CompanyId && a.IsActive && ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
