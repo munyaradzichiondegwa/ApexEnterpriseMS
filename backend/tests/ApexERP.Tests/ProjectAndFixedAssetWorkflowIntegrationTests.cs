@@ -17,8 +17,10 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var companyB = Guid.NewGuid();
         var tenantA = Guid.NewGuid();
         var tenantB = Guid.NewGuid();
+        var employeeA = Guid.NewGuid();
         var employeeB = Guid.NewGuid();
         var projectA = Guid.NewGuid();
+        var otherProjectA = Guid.NewGuid();
         var taskB = Guid.NewGuid();
         var managerA = Guid.NewGuid();
         var roleA = Guid.NewGuid();
@@ -35,6 +37,11 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             seed.Users.Add(new User { Id = managerA, TenantId = tenantA, Email = "manager-a@example.test", PasswordHash = "test-hash", RoleId = roleA, FirstName = "Project", LastName = "Manager" });
             seed.Employees.Add(new Employee
             {
+                Id = employeeA, CompanyId = companyA, EmployeeNo = "EMP-A",
+                FirstName = "Local", LastName = "Employee", StartDate = new DateTime(2026, 1, 1), BasicSalary = 100m
+            });
+            seed.Employees.Add(new Employee
+            {
                 Id = employeeB, CompanyId = companyB, EmployeeNo = "EMP-B",
                 FirstName = "Other", LastName = "Company", StartDate = new DateTime(2026, 1, 1), BasicSalary = 100m
             });
@@ -43,9 +50,14 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
                 Id = projectA, CompanyId = companyA, ProjectNo = "PRJ-A", Name = "Project A",
                 ManagerId = managerA, StartDate = new DateTime(2026, 1, 1), Budget = 1000m
             });
+            seed.Projects.Add(new Project
+            {
+                Id = otherProjectA, CompanyId = companyA, ProjectNo = "PRJ-A2", Name = "Other local project",
+                ManagerId = managerA, StartDate = new DateTime(2026, 1, 1), Budget = 100m
+            });
             seed.ProjectTasks.Add(new ProjectTask
             {
-                Id = taskB, CompanyId = companyB, ProjectId = Guid.NewGuid(), Name = "Foreign task"
+                Id = taskB, CompanyId = companyA, ProjectId = otherProjectA, Name = "Task on another project"
             });
             await seed.SaveChangesAsync();
         }
@@ -56,7 +68,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             service.SubmitTimesheetAsync(companyA, employeeB, projectA, null,
                 new DateTime(2026, 12, 15), 2m, "Cross-company employee", 20m));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.SubmitTimesheetAsync(companyA, Guid.NewGuid(), projectA, taskB,
+            service.SubmitTimesheetAsync(companyA, employeeA, projectA, taskB,
                 new DateTime(2026, 12, 15), 2m, "Foreign task", 20m));
         Assert.Empty(await ctx.Timesheets.ToListAsync());
     }
