@@ -1,3 +1,33 @@
+## Integrated inventory, manufacturing and procurement workflow increment — 16 December 2026
+
+**Status: implementation on this feature branch; acceptance is pending CI and deployment. This is not a module-completion declaration.**
+
+### Implemented in this batch
+
+- Inventory UI now exposes the existing item register, active warehouse register, FIFO/AVCO stock receipt and issue actions, movement history, reorder exceptions, GL-account selection and manufactured-item classification.
+- Manufacturing UI now exposes BOM creation with component lines and scrap factors, BOM activation, standard unit-cost preview, work-order planning, release and completion with actual labour and overhead costs.
+- Manufacturing API validates active same-company finished goods/components, BOM state and quantities, work-order schedule and cost-centre scope. Standard costing fails closed when BOM components are missing/inactive.
+- Work-order release and completion now run inside the existing nested-safe transaction helper and serialize on a work-order advisory lock. A failure while issuing a later component rolls back earlier stock movements and GL postings; the completion receipt and status transition commit together.
+- Supply Chain UI now exposes pending vendor registration, independent eligibility review, PO creation, approval/cancellation and partial goods receipt into an optional warehouse. Goods receipt uses the existing transactional PO/GRN/inventory/GL service.
+- Three PostgreSQL integration tests were added for manufacturing release rollback, invalid completion inputs and actual-cost finished-goods receipt.
+
+### Explicitly outstanding after this batch
+
+| Module | What is still not complete |
+|---|---|
+| Inventory | Warehouse is currently recorded on movements and FIFO layers, but the item balance is still company-wide; warehouse-specific on-hand valuation/availability and transfers are not a complete operational stock ledger. Stock counts, controlled adjustments/returns, reservations, lot/serial/expiry tracking and inventory movement reversal need acceptance. |
+| Manufacturing | Work centres/routings, capacity and production scheduling, WIP accounting, labour/overhead absorption policy, scrap/rework, quality inspection and production variance analysis are not delivered by this batch. |
+| Supply Chain | Supplier performance/qualification evidence, sourcing and tender-to-PO linkage, contract lifecycle, controlled PO change orders, supplier returns, GRN register/reversal, AP discrepancy resolution and complete three-way-match exception handling remain separate workflow gates. |
+| Fixed Assets | Current frontend is a short asset-register workflow. Category setup, depreciation schedule review, depreciation posting, disposal, revaluation, component accounting and physical verification need a complete UI-to-API acceptance cycle. |
+| Payroll & HR | Current frontend is primarily employee creation and payroll-run initiation. Department/employee lifecycle, payroll review, payslip retrieval, leave, approvals, statutory reporting and filing evidence require a full workflow cycle. |
+| Projects | Current frontend is primarily project creation. Task management, timesheet submission/approval, project budget-to-actual and grant/cost-centre integration require end-to-end coverage. |
+| CRM & Sales | Lead progression and sales-order conversion exist in the API, but customer pipeline management, quotation/order fulfilment, delivery and returns need complete operational acceptance. |
+| Other modules | GL, AP, AR, Cash & Bank, Group, Grants, Public Sector, Tax, Reporting, Period Close, Audit, Governance, Exceptions, Organisation and Admin still require a capability-by-capability UI/API/permission/test audit. Existing entities, services or routes alone are not sufficient evidence of completion. |
+
+The above is a focused source/UI audit of the modules touched and the most visibly thin adjacent pages, not a declaration that the remaining backlog is exhaustive. Continue with integrated, multi-module production batches. Do not mark any module complete until its main workflows, exceptions, permissions, audit trail, tenant isolation, browser acceptance and PostgreSQL integration evidence all pass on the same commit.
+
+---
+
 ## Current production RLS and recovery milestone — 16 December 2026
 
 **Authoritative status after PR #124 merge, readiness evidence refresh and the completed application-code verification/managed-Neon workflows.** The code-verification baseline is `b012914`; subsequent commits `1213bfd` and `26116b2` are documentation-only.
