@@ -176,7 +176,7 @@ namespace ApexERP.Application.Services
             _ => JournalSource.Inventory
         };
 
-        private static Task<Guid> ResolveReceiptOffsetAccountAsync(Guid companyId, InventoryItem item, MovementType type, CancellationToken ct)
+        private Task<Guid> ResolveReceiptOffsetAccountAsync(Guid companyId, InventoryItem item, MovementType type, CancellationToken ct)
         {
             return type switch
             {
@@ -188,7 +188,7 @@ namespace ApexERP.Application.Services
             };
         }
 
-        private static Task<Guid> ResolveIssueDebitAccountAsync(Guid companyId, InventoryItem item, MovementType type, CancellationToken ct)
+        private Task<Guid> ResolveIssueDebitAccountAsync(Guid companyId, InventoryItem item, MovementType type, CancellationToken ct)
         {
             return type switch
             {
