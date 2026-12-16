@@ -173,6 +173,7 @@ public sealed class SupplyChainIntegrationTests
         var otherItemId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
         var cogsAccountId = Guid.NewGuid();
+        var grniAccountId = Guid.NewGuid();
 
         await using var seed = db.NewContext(companyId, tenantId: tenantId);
         seed.CustomerOrganisations.Add(new CustomerOrganisation
@@ -199,8 +200,17 @@ public sealed class SupplyChainIntegrationTests
             new GlAccount
             {
                 Id = cogsAccountId, CompanyId = companyId,
-                Code = "5000", Name = "Inventory Clearing", Type = GlAccountType.Expense, Currency = "USD"
+                Code = "5000", Name = "Cost of Sales", Type = GlAccountType.Expense, Currency = "USD"
+            },
+            new GlAccount
+            {
+                Id = grniAccountId, CompanyId = companyId,
+                Code = "2190", Name = "Goods Received Not Invoiced", Type = GlAccountType.Liability, Currency = "USD"
             });
+        seed.CompanySettings.Add(new CompanySetting
+        {
+            CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = grniAccountId.ToString()
+        });
         seed.InventoryItems.AddRange(
             new InventoryItem
             {
@@ -328,6 +338,7 @@ public sealed class SupplyChainIntegrationTests
         var inventoryItemId = Guid.NewGuid();
         var inventoryAssetAccountId = Guid.NewGuid();
         var inventoryOffsetAccountId = Guid.NewGuid();
+        var inventoryGrniAccountId = Guid.NewGuid();
         var poLineId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(companyId))
@@ -376,8 +387,17 @@ public sealed class SupplyChainIntegrationTests
                 new GlAccount
                 {
                     Id = inventoryOffsetAccountId, CompanyId = companyId, Code = "5100",
-                    Name = "Inventory receipt offset", Type = GlAccountType.Expense, Currency = "USD"
+                    Name = "Inventory COGS", Type = GlAccountType.Expense, Currency = "USD"
+                },
+                new GlAccount
+                {
+                    Id = inventoryGrniAccountId, CompanyId = companyId, Code = "2190",
+                    Name = "Goods Received Not Invoiced", Type = GlAccountType.Liability, Currency = "USD"
                 });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "inventory.accounting.grniAccountId", Value = inventoryGrniAccountId.ToString()
+            });
             seed.FundCentres.Add(new FundCentre
             {
                 Id = fundCentreId, CompanyId = companyId, Code = "VOTE-AP",
