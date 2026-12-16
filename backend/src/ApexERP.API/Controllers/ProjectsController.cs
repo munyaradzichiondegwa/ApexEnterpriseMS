@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record SubmitTimesheetRequest(Guid EmployeeId, Guid ProjectId, Guid? TaskId, DateTime Date, decimal Hours, string? Description);
+    public record SubmitTimesheetRequest(Guid EmployeeId, Guid ProjectId, Guid? TaskId, DateTime Date, decimal Hours, string? Description, decimal? BillRate = null);
 
     [Route("api/v1/projects")]
     public class ProjectsController : ApiControllerBase
@@ -71,6 +71,17 @@ namespace ApexERP.API.Controllers
             return Ok(task);
         }
 
+        [HttpPut("{id}/tasks/{taskId}/completion")]
+        public async Task<IActionResult> SetTaskCompletion(Guid id, Guid taskId, [FromBody] bool isComplete, CancellationToken ct)
+        {
+            var task = await _db.ProjectTasks.FirstOrDefaultAsync(
+                t => t.Id == taskId && t.ProjectId == id && t.CompanyId == CompanyId, ct);
+            if (task == null) return NotFound();
+            task.IsComplete = isComplete;
+            await _db.SaveChangesAsync(ct);
+            return Ok(task);
+        }
+
         [HttpGet("{id}/budget-vs-actual")]
         public async Task<IActionResult> GetBudgetVsActual(Guid id)
         {
@@ -87,7 +98,7 @@ namespace ApexERP.API.Controllers
         {
             try
             {
-                var ts = await _projects.SubmitTimesheetAsync(CompanyId, req.EmployeeId, req.ProjectId, req.TaskId, req.Date, req.Hours, req.Description);
+                var ts = await _projects.SubmitTimesheetAsync(CompanyId, req.EmployeeId, req.ProjectId, req.TaskId, req.Date, req.Hours, req.Description, req.BillRate);
                 return Ok(ts);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
@@ -110,7 +121,7 @@ namespace ApexERP.API.Controllers
                 var ts = await _projects.ApproveTimesheetAsync(CompanyId, id, UserId);
                 return Ok(ts);
             }
-            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
     }
 }
