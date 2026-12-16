@@ -138,7 +138,7 @@ export default function InventoryPage() {
         </form>
         <form onSubmit={e=>void postMovement("issue",e)} className="card space-y-3"><h2 className="font-semibold">Issue stock</h2><p className="text-xs text-slate-500">The system calculates FIFO/AVCO cost and posts the inventory decrease and expense to the GL.</p>
           <div><label className="label">Issue quantity</label><input className="input" type="number" min="0.000001" step="0.000001" required value={moveForm.quantity} onChange={e=>setMoveForm({...moveForm,quantity:Number(e.target.value)})}/></div>
-          <button className="btn-secondary w-full" disabled={busy||!moveForm.itemId}>Post issue</button>
+          <button className="btn-secondary w-full" disabled={busy||!moveForm.itemId||!accounting.adjustmentLossAccountId}>Post issue</button>{!accounting.adjustmentLossAccountId&&<p className="text-xs text-amber-700">Configure the inventory adjustment loss account in Accounting setup first.</p>}
         </form>
       </div>
     </div>}
