@@ -20,6 +20,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var employeeB = Guid.NewGuid();
         var projectA = Guid.NewGuid();
         var taskB = Guid.NewGuid();
+        var managerA = Guid.NewGuid();
+        var roleA = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
@@ -29,6 +31,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             seed.Companies.AddRange(
                 new Company { Id = companyA, TenantId = tenantA, Name = "Project company A", BaseCurrency = "USD", FunctionalCurrency = "USD" },
                 new Company { Id = companyB, TenantId = tenantB, Name = "Project company B", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Roles.Add(new Role { Id = roleA, TenantId = tenantA, Name = "Project Manager" });
+            seed.Users.Add(new User { Id = managerA, TenantId = tenantA, Email = "manager-a@example.test", PasswordHash = "test-hash", RoleId = roleA, FirstName = "Project", LastName = "Manager" });
             seed.Employees.Add(new Employee
             {
                 Id = employeeB, CompanyId = companyB, EmployeeNo = "EMP-B",
@@ -37,7 +41,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             seed.Projects.Add(new Project
             {
                 Id = projectA, CompanyId = companyA, ProjectNo = "PRJ-A", Name = "Project A",
-                ManagerId = Guid.NewGuid(), StartDate = new DateTime(2026, 1, 1), Budget = 1000m
+                ManagerId = managerA, StartDate = new DateTime(2026, 1, 1), Budget = 1000m
             });
             seed.ProjectTasks.Add(new ProjectTask
             {
@@ -67,11 +71,15 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var projectId = Guid.NewGuid();
         var preparerId = Guid.NewGuid();
         var approverId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project cost tenant" });
             seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Project cost company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Roles.Add(new Role { Id = roleId, TenantId = tenantId, Name = "Project Manager" });
+            seed.Users.Add(new User { Id = managerId, TenantId = tenantId, Email = "manager@example.test", PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project", LastName = "Manager" });
             seed.Employees.Add(new Employee
             {
                 Id = employeeId, CompanyId = companyId, EmployeeNo = "EMP-001",
@@ -80,7 +88,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             seed.Projects.Add(new Project
             {
                 Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-001", Name = "Costed project",
-                ManagerId = Guid.NewGuid(), StartDate = new DateTime(2026, 1, 1), Budget = 500m
+                ManagerId = managerId, StartDate = new DateTime(2026, 1, 1), Budget = 500m
             });
             await seed.SaveChangesAsync();
         }
