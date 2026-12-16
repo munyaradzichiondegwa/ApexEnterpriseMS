@@ -110,10 +110,16 @@ namespace ApexERP.API.Controllers
             Ok(await _db.PurchaseOrders.Include(p => p.Lines).Where(p => p.CompanyId == CompanyId).OrderByDescending(p => p.IssueDate).ToListAsync());
 
         [HttpPost("purchase-orders")]
-        public async Task<IActionResult> CreatePurchaseOrder(CreatePoRequest req)
+        public async Task<IActionResult> CreatePurchaseOrder(CreatePoRequest req, CancellationToken ct)
         {
-            var po = await _sc.CreatePurchaseOrderAsync(CompanyId, req.VendorId, req.IssueDate, req.ExpectedDelivery, req.Lines, req.FundCentreId, req.GrantId);
-            return Ok(po);
+            try
+            {
+                var po = await _db.InTransactionAsync(token =>
+                    _sc.CreatePurchaseOrderAsync(CompanyId, req.VendorId, req.IssueDate, req.ExpectedDelivery,
+                        req.Lines, req.FundCentreId, req.GrantId, token), ct);
+                return Ok(po);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
         /// <summary>Approving a PO that carries a FundCentreId creates the budget commitment
