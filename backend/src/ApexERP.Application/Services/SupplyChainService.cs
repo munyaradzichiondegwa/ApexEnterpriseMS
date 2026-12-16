@@ -141,6 +141,11 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Purchase order not found.");
                 if (po.Status is not (PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial))
                     throw new InvalidOperationException("Only approved purchase orders can receive goods.");
+                var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                if (string.IsNullOrWhiteSpace(po.Currency) ||
+                    !string.Equals(po.Currency, company.FunctionalCurrency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Inventory goods receipts currently require the PO currency to equal the company functional currency; foreign-currency GRN valuation is not yet enabled.");
                 if (receiptDate.Date < po.IssueDate.Date)
                     throw new InvalidOperationException("A goods receipt date cannot precede the purchase-order issue date.");
                 if (warehouseId.HasValue && !await _db.Warehouses.AnyAsync(w =>
