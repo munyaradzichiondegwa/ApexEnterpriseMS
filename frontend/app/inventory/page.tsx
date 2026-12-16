@@ -9,6 +9,7 @@ type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quan
 type Warehouse = { id: string; code: string; name: string; location?: string | null; isActive: boolean };
 type Account = { id: string; code: string; name: string; type: string; isActive: boolean };
 type Movement = { id: string; movementDate: string; movementType: string; quantity: number; unitCost: number; reference?: string | null; journalEntryId?: string | null };
+type AccountingSettings = { grniAccountId: string; wipAccountId: string; adjustmentGainAccountId: string; adjustmentLossAccountId: string };
 const today = () => new Date().toISOString().slice(0, 10);
 const fmt = (n: number) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 
@@ -16,10 +17,11 @@ export default function InventoryPage() {
   const [items, setItems] = useState<Item[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accounting, setAccounting] = useState<AccountingSettings>({grniAccountId:"",wipAccountId:"",adjustmentGainAccountId:"",adjustmentLossAccountId:""});
   const [lowStock, setLowStock] = useState<Item[]>([]);
   const [selected, setSelected] = useState("");
   const [movements, setMovements] = useState<Movement[]>([]);
-  const [tab, setTab] = useState<"items" | "movements" | "warehouses" | "reorder">("items");
+  const [tab, setTab] = useState<"items" | "movements" | "warehouses" | "reorder" | "accounting">("items");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,6 +39,12 @@ export default function InventoryPage() {
         setAccounts(a.data.filter((x: Account) => x.isActive));
       } catch {
         setAccounts([]);
+      }
+      try {
+        const s = await api.get("/inventory/accounting-settings");
+        setAccounting({grniAccountId:s.data.grniAccountId||"",wipAccountId:s.data.wipAccountId||"",adjustmentGainAccountId:s.data.adjustmentGainAccountId||"",adjustmentLossAccountId:s.data.adjustmentLossAccountId||""});
+      } catch {
+        setAccounting({grniAccountId:"",wipAccountId:"",adjustmentGainAccountId:"",adjustmentLossAccountId:""});
       }
       setSelected(v => v || i.data[0]?.id || "");
       setMoveForm(v => ({ ...v, itemId: v.itemId || i.data[0]?.id || "" }));
@@ -67,6 +75,10 @@ export default function InventoryPage() {
     e.preventDefault();
     await submit(async () => { await api.post("/inventory/warehouses", warehouseForm); setWarehouseForm({ code: "", name: "", location: "" }); }, "Warehouse created.");
   }
+  async function saveAccounting(e: React.FormEvent) {
+    e.preventDefault();
+    await submit(async () => { await api.put("/inventory/accounting-settings", accounting); }, "Inventory accounting mappings saved.");
+  }
   async function postMovement(kind: "receive" | "issue", e: React.FormEvent) {
     e.preventDefault();
     await submit(async () => {
@@ -90,7 +102,7 @@ export default function InventoryPage() {
       <div className="card"><div className="text-xs text-slate-500">Reorder alerts</div><div className="text-2xl font-semibold">{lowStock.length}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Indicative book value</div><div className="text-2xl font-semibold">{fmt(bookValue)}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["warehouses","Warehouses"],["reorder","Reorder alerts"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["items","Items & balances"],["movements","Stock movements"],["warehouses","Warehouses"],["reorder","Reorder alerts"],["accounting","Accounting setup"]] as const).map(([k,l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-secondary"} onClick={() => setTab(k)}>{l}</button>)}</div>
 
     {tab === "items" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Item register and stock position</h2><table className="table-base"><thead><tr><th>SKU / Item</th><th>On hand</th><th>Average cost</th><th>Method</th><th>Reorder at</th><th>Class</th></tr></thead><tbody>
@@ -134,6 +146,25 @@ export default function InventoryPage() {
     {tab === "warehouses" && <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
       <section className="lg:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Warehouse register</h2><table className="table-base"><thead><tr><th>Code</th><th>Name</th><th>Location</th><th>Status</th></tr></thead><tbody>{warehouses.map(w=><tr key={w.id}><td className="font-mono">{w.code}</td><td>{w.name}</td><td>{w.location||"—"}</td><td>{w.isActive?"Active":"Inactive"}</td></tr>)}</tbody></table></section>
       <form onSubmit={createWarehouse} className="card space-y-3 h-fit"><h2 className="font-semibold">Create warehouse</h2><div><label className="label">Code</label><input className="input" required value={warehouseForm.code} onChange={e=>setWarehouseForm({...warehouseForm,code:e.target.value})}/></div><div><label className="label">Name</label><input className="input" required value={warehouseForm.name} onChange={e=>setWarehouseForm({...warehouseForm,name:e.target.value})}/></div><div><label className="label">Location</label><input className="input" value={warehouseForm.location} onChange={e=>setWarehouseForm({...warehouseForm,location:e.target.value})}/></div><button className="btn-primary w-full" disabled={busy}>Create warehouse</button></form>
+    </div>}
+
+    {tab === "accounting" && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+      <section className="xl:col-span-2 card"><h2 className="font-semibold mb-2">Posting policy</h2><p className="text-sm text-slate-600 mb-4">These company-level mappings prevent receipts and production movements from being posted to the wrong expense account. Four distinct active accounts of the required types are mandatory.</p>
+        <div className="space-y-3 text-sm">
+          <div><strong>Purchase receipt (GRN)</strong><p className="text-slate-500">Debit inventory asset; credit Goods Received Not Invoiced liability.</p></div>
+          <div><strong>Production issue and receipt</strong><p className="text-slate-500">Transfer component cost to WIP, then clear WIP into finished goods.</p></div>
+          <div><strong>Manual stock adjustment</strong><p className="text-slate-500">Positive adjustments credit adjustment gain; negative adjustments debit adjustment loss.</p></div>
+          <div><strong>Sales issue</strong><p className="text-slate-500">Uses each item's configured COGS expense account.</p></div>
+        </div>
+      </section>
+      <form onSubmit={saveAccounting} className="card space-y-3 h-fit"><h2 className="font-semibold">Configure inventory accounts</h2>
+        <div><label className="label">GRNI liability account</label><select className="input" required value={accounting.grniAccountId} onChange={e=>setAccounting({...accounting,grniAccountId:e.target.value})}><option value="">Select Liability account</option>{accounts.filter(a=>a.type==="Liability").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+        <div><label className="label">Work-in-progress account</label><select className="input" required value={accounting.wipAccountId} onChange={e=>setAccounting({...accounting,wipAccountId:e.target.value})}><option value="">Select Asset account</option>{accounts.filter(a=>a.type==="Asset").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+        <div><label className="label">Inventory adjustment gain</label><select className="input" required value={accounting.adjustmentGainAccountId} onChange={e=>setAccounting({...accounting,adjustmentGainAccountId:e.target.value})}><option value="">Select Income account</option>{accounts.filter(a=>a.type==="Income").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+        <div><label className="label">Inventory adjustment loss</label><select className="input" required value={accounting.adjustmentLossAccountId} onChange={e=>setAccounting({...accounting,adjustmentLossAccountId:e.target.value})}><option value="">Select Expense account</option>{accounts.filter(a=>a.type==="Expense").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+        <button className="btn-primary w-full" disabled={busy||!accounts.length}>Save accounting mappings</button>
+        <p className="text-xs text-slate-500">All four mappings must be distinct and belong to this company. Configure them before posting GRNs, production or manual adjustments.</p>
+      </form>
     </div>}
 
     {tab === "reorder" && <section className="card overflow-x-auto"><h2 className="font-semibold mb-2">Reorder exceptions</h2><p className="text-sm text-slate-500 mb-3">Active items at or below their configured reorder level.</p><table className="table-base"><thead><tr><th>SKU</th><th>Item</th><th>On hand</th><th>Reorder at</th><th>Suggested quantity</th><th>Method</th></tr></thead><tbody>{lowStock.map(i=><tr key={i.id}><td className="font-mono">{i.sku}</td><td>{i.name}</td><td className="text-right">{fmt(i.quantityOnHand)}</td><td className="text-right">{fmt(i.reorderLevel)}</td><td className="text-right font-semibold">{fmt(i.reorderQuantity)}</td><td>{i.valuationMethod}</td></tr>)}</tbody></table>{!lowStock.length&&<p className="text-sm text-emerald-700 py-4">No active items are currently below their reorder threshold.</p>}</section>}
