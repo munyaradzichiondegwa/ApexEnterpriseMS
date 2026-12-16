@@ -56,7 +56,7 @@ export default function FixedAssetsPage() {
   }
   async function createCategory(e:React.FormEvent){
     e.preventDefault();
-    await run(async()=>{await api.post("/fixed-assets/categories",categoryForm);setCategoryForm({name:"",defaultMethod:"StraightLine",defaultUsefulLifeMonths:60,assetAccountId:"",depreciationExpenseAccountId:"",accumulatedDepreciationAccountId:"",revaluationSurplusEquityAccountId:""});},"Asset category created.");
+    await run(async()=>{await api.post("/fixed-assets/categories",{...categoryForm,defaultUsefulLifeMonths:Number(categoryForm.defaultUsefulLifeMonths),revaluationSurplusEquityAccountId:categoryForm.revaluationSurplusEquityAccountId||null});setCategoryForm({name:"",defaultMethod:"StraightLine",defaultUsefulLifeMonths:60,assetAccountId:"",depreciationExpenseAccountId:"",accumulatedDepreciationAccountId:"",revaluationSurplusEquityAccountId:""});},"Asset category created.");
   }
   async function createAsset(e:React.FormEvent){
     e.preventDefault();
