@@ -71,6 +71,11 @@ namespace ApexERP.API.Controllers
 
             await _db.InTransactionAsync(async token =>
             {
+                await _db.AcquireTransactionLockAsync($"bom-version:{CompanyId:N}:{finishedItem.Id:N}", token);
+                var latestVersion = await _db.BomHeaders
+                    .Where(b => b.CompanyId == CompanyId && b.FinishedItemId == finishedItem.Id)
+                    .MaxAsync(b => (int?)b.Version, token) ?? 0;
+                bom.Version = latestVersion + 1;
                 finishedItem.IsManufactured = true;
                 _db.BomHeaders.Add(bom);
                 await _db.SaveChangesAsync(token);
