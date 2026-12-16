@@ -27,7 +27,7 @@ namespace ApexERP.Application.Services
             if (acquisitionDate == default || acquisitionCost <= 0m || usefulLifeMonths <= 0 ||
                 residualValue < 0m || residualValue > acquisitionCost)
                 throw new InvalidOperationException("Asset acquisition date, cost, useful life and residual value are invalid.");
-            if (!Enum.IsDefined(method))
+            if (!Enum.IsDefined(typeof(DepreciationMethod), method))
                 throw new InvalidOperationException("A supported depreciation method is required.");
 
             return _db.InTransactionAsync(async token =>
