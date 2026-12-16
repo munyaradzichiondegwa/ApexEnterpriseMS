@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
 
-type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; averageCost: number; isActive: boolean };
+type Item = { id: string; sku: string; name: string; unitOfMeasure: string; quantityOnHand: number; averageCost: number; isActive: boolean; isManufactured?: boolean };
 type BomLine = { id?: string; componentItemId: string; qtyPerUnit: number; unitOfMeasure: string; scrapFactor: number };
 type Bom = { id: string; finishedItemId: string; effectiveDate: string; standardBatchQty: number; status: string; version: number; lines: BomLine[] };
 type WorkOrder = { id: string; woNo: string; bomHeaderId: string; qtyToProduce: number; qtyProduced: number; status: string; totalMaterialCost: number; totalLabourCost: number; totalOverheadCost: number; scheduledStart?: string | null; scheduledEnd?: string | null; actualStart?: string | null; actualEnd?: string | null };
