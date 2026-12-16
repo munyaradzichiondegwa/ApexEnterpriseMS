@@ -96,6 +96,10 @@ namespace ApexERP.Application.Services
                     d.PeriodDate.Year == periodDate.Year && d.PeriodDate.Month == periodDate.Month, token))
                     throw new InvalidOperationException($"Depreciation has already been posted for {periodDate:yyyy-MM}. Use a controlled correction or reversal.");
 
+                var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
                 var assets = await _db.FixedAssets.Include(a => a.Category)
                     .Where(a => a.CompanyId == companyId && a.Status == AssetStatus.Active)
                     .OrderBy(a => a.CategoryId).ThenBy(a => a.AssetNo).ToListAsync(token);
@@ -127,8 +131,8 @@ namespace ApexERP.Application.Services
                         $"DEPR-{periodDate:yyyyMM}-{category.Id.ToString()[..8]}",
                         new[]
                         {
-                            new GlLineRequest(category.DepreciationExpenseAccountId, categoryTotal, 0, "USD", 1m, null, "Depreciation expense"),
-                            new GlLineRequest(category.AccumulatedDepreciationAccountId, 0, categoryTotal, "USD", 1m, null, "Accumulated depreciation")
+                            new GlLineRequest(category.DepreciationExpenseAccountId, categoryTotal, 0, functionalCurrency, 1m, null, "Depreciation expense"),
+                            new GlLineRequest(category.AccumulatedDepreciationAccountId, 0, categoryTotal, functionalCurrency, 1m, null, "Accumulated depreciation")
                         }, token);
 
                     foreach (var (asset, amount) in lineEntries)
@@ -173,19 +177,23 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("The asset category is missing.");
                 if (category.CompanyId != companyId)
                     throw new InvalidOperationException("The asset category does not belong to this company.");
+                var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
                 var gainLoss = proceeds - asset.CurrentNbv;
 
                 var glLines = new List<GlLineRequest>
                 {
-                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, "USD", 1m, null, "Clear accumulated depreciation"),
-                    new(bankOrReceivableAccountId, proceeds, 0, "USD", 1m, null, "Disposal proceeds"),
-                    new(category.AssetAccountId, 0, asset.AcquisitionCost, "USD", 1m, null, "Remove asset at cost")
+                    new(category.AccumulatedDepreciationAccountId, asset.AccumulatedDepreciation, 0, functionalCurrency, 1m, null, "Clear accumulated depreciation"),
+                    new(bankOrReceivableAccountId, proceeds, 0, functionalCurrency, 1m, null, "Disposal proceeds"),
+                    new(category.AssetAccountId, 0, asset.AcquisitionCost, functionalCurrency, 1m, null, "Remove asset at cost")
                 };
 
                 if (gainLoss > 0m)
-                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, 0, gainLoss, "USD", 1m, null, "Gain on disposal"));
+                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, 0, gainLoss, functionalCurrency, 1m, null, "Gain on disposal"));
                 else if (gainLoss < 0m)
-                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, -gainLoss, 0, "USD", 1m, null, "Loss on disposal"));
+                    glLines.Add(new GlLineRequest(gainLossOnDisposalAccountId, -gainLoss, 0, functionalCurrency, 1m, null, "Loss on disposal"));
 
                 await _gl.PostAsync(companyId, disposalDate, JournalSource.Assets,
                     $"Disposal of {asset.AssetNo}", asset.AssetNo, glLines, token);
@@ -225,6 +233,10 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The asset category does not belong to this company.");
                 if (!category.RevaluationSurplusEquityAccountId.HasValue)
                     throw new InvalidOperationException($"Asset category '{category.Name}' has no Revaluation Surplus equity account configured.");
+                var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
 
                 var nbvBefore = asset.CurrentNbv;
                 var surplus = fairValue - nbvBefore;
@@ -236,13 +248,13 @@ namespace ApexERP.Application.Services
                         surplus > 0m
                             ? new[]
                             {
-                                new GlLineRequest(category.AssetAccountId, surplus, 0, "USD", 1m, null, "Revaluation increase"),
-                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0, surplus, "USD", 1m, null, "Revaluation surplus (OCI)")
+                                new GlLineRequest(category.AssetAccountId, surplus, 0, functionalCurrency, 1m, null, "Revaluation increase"),
+                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, 0, surplus, functionalCurrency, 1m, null, "Revaluation surplus (OCI)")
                             }
                             : new[]
                             {
-                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, -surplus, 0, "USD", 1m, null, "Revaluation decrease (OCI)"),
-                                new GlLineRequest(category.AssetAccountId, 0, -surplus, "USD", 1m, null, "Revaluation decrease")
+                                new GlLineRequest(category.RevaluationSurplusEquityAccountId.Value, -surplus, 0, functionalCurrency, 1m, null, "Revaluation decrease (OCI)"),
+                                new GlLineRequest(category.AssetAccountId, 0, -surplus, functionalCurrency, 1m, null, "Revaluation decrease")
                             }, token);
                 }
 
