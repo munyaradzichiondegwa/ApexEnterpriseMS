@@ -42,6 +42,11 @@ namespace ApexERP.Application.Services
                     c => c.Id == costCentreId.Value && c.CompanyId == companyId, token))
                     throw new InvalidOperationException("The selected cost centre does not belong to this company.");
 
+                var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
+
                 var movement = new InventoryMovement
                 {
                     CompanyId = companyId, InventoryItemId = itemId, WarehouseId = warehouseId,
@@ -74,8 +79,8 @@ namespace ApexERP.Application.Services
                     $"Stock receipt: {item.Sku} x{quantity}", reference,
                     new[]
                     {
-                        new GlLineRequest(item.AssetAccountId, totalValue, 0m, "USD", 1m, costCentreId, "Inventory asset increase"),
-                        new GlLineRequest(offsetAccountId, 0m, totalValue, "USD", 1m, costCentreId, "GRNI / WIP / inventory adjustment offset")
+                        new GlLineRequest(item.AssetAccountId, totalValue, 0m, functionalCurrency, 1m, costCentreId, "Inventory asset increase"),
+                        new GlLineRequest(offsetAccountId, 0m, totalValue, functionalCurrency, 1m, costCentreId, "GRNI / WIP / inventory adjustment offset")
                     }, token);
 
                 movement.JournalEntryId = journal.Id;
@@ -107,6 +112,10 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("The selected cost centre does not belong to this company.");
                 if (item.QuantityOnHand < quantity)
                     throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
+                var functionalCurrency = await _db.Companies.Where(x => x.Id == companyId)
+                    .Select(x => x.FunctionalCurrency).FirstOrDefaultAsync(token);
+                if (string.IsNullOrWhiteSpace(functionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is not configured.");
 
                 var costOfIssue = item.ValuationMethod == ValuationMethod.FIFO
                     ? await ConsumeFifoLayersAsync(companyId, itemId, quantity, token)
@@ -126,8 +135,8 @@ namespace ApexERP.Application.Services
                     $"Stock issue: {item.Sku} x{quantity}", reference,
                     new[]
                     {
-                        new GlLineRequest(debitAccountId, costOfIssue, 0m, "USD", 1m, costCentreId, "COGS / WIP / inventory adjustment loss"),
-                        new GlLineRequest(item.AssetAccountId, 0m, costOfIssue, "USD", 1m, costCentreId, "Inventory asset decrease")
+                        new GlLineRequest(debitAccountId, costOfIssue, 0m, functionalCurrency, 1m, costCentreId, "COGS / WIP / inventory adjustment loss"),
+                        new GlLineRequest(item.AssetAccountId, 0m, costOfIssue, functionalCurrency, 1m, costCentreId, "Inventory asset decrease")
                     }, token);
 
                 movement.JournalEntryId = journal.Id;
