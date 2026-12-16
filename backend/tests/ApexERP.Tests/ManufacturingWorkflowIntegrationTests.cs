@@ -133,7 +133,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
             Id = workOrderId, CompanyId = companyId, WoNo = "WO-2026-00001",
             BomHeaderId = bomId, QtyToProduce = 1m, Status = workOrderStatus,
             ActualStart = workOrderStatus == WorkOrderStatus.InProgress ? new DateTime(2026, 12, 15) : null,
-            TotalMaterialCost = workOrderStatus == WorkOrderStatus.InProgress ? 5m : 0m
+            TotalMaterialCost = workOrderStatus == WorkOrderStatus.InProgress ? 10m : 0m
         });
         await seed.SaveChangesAsync();
         return new Scenario(companyId, tenantId, firstComponentId, secondComponentId, finishedItemId, workOrderId);
