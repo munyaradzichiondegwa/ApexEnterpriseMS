@@ -32,9 +32,8 @@ namespace ApexERP.API.Controllers
             if (string.IsNullOrWhiteSpace(p.ProjectNo) || string.IsNullOrWhiteSpace(p.Name) ||
                 p.StartDate == default || p.Budget < 0m)
                 return BadRequest(new { error = "Project number, name, start date and a non-negative budget are required." });
-            var tenantId = await _db.Companies.Where(x => x.Id == CompanyId).Select(x => x.TenantId).FirstOrDefaultAsync(ct);
-            if (!tenantId.HasValue || !await _db.Users.AnyAsync(u => u.Id == p.ManagerId && u.TenantId == tenantId.Value && u.IsActive, ct))
-                return BadRequest(new { error = "The project manager must be an active user in the owning tenant." });
+            if (!await _db.Users.AnyAsync(u => u.Id == p.ManagerId && u.CompanyId == CompanyId && u.IsActive, ct))
+                return BadRequest(new { error = "The project manager must be an active user in this company." });
             if (await _db.Projects.AnyAsync(x => x.CompanyId == CompanyId && x.ProjectNo == p.ProjectNo.Trim(), ct))
                 return Conflict(new { error = "The project number already exists in this company." });
             if (p.EndDate.HasValue && p.EndDate.Value.Date < p.StartDate.Date)
@@ -62,10 +61,9 @@ namespace ApexERP.API.Controllers
             if (project == null) return NotFound();
             if (string.IsNullOrWhiteSpace(task.Name) || task.BudgetedHours < 0m)
                 return BadRequest(new { error = "A task name and non-negative budgeted hours are required." });
-            var tenantId = await _db.Companies.Where(x => x.Id == CompanyId).Select(x => x.TenantId).FirstOrDefaultAsync(ct);
-            if (task.AssignedTo.HasValue && (!tenantId.HasValue || !await _db.Users.AnyAsync(
-                u => u.Id == task.AssignedTo.Value && u.TenantId == tenantId.Value && u.IsActive, ct)))
-                return BadRequest(new { error = "The task assignee must be an active user in the owning tenant." });
+            if (task.AssignedTo.HasValue && !await _db.Users.AnyAsync(
+                u => u.Id == task.AssignedTo.Value && u.CompanyId == CompanyId && u.IsActive, ct))
+                return BadRequest(new { error = "The task assignee must be an active user in this company." });
             if (task.DueDate.HasValue && task.DueDate.Value.Date < project.StartDate.Date)
                 return BadRequest(new { error = "The task due date cannot precede the project start date." });
 
