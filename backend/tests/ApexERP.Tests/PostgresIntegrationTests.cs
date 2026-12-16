@@ -123,6 +123,8 @@ namespace ApexERP.Tests
                     WHERE granted.rolname = @role
                       AND member.rolname = @login
                 ), false)";
+            if (string.IsNullOrWhiteSpace(login))
+                throw new InvalidOperationException("The PostgreSQL test connection must specify a login role.");
             command.Parameters.AddWithValue("@role", role);
             command.Parameters.AddWithValue("@login", login);
             return (bool)(await command.ExecuteScalarAsync())!;
