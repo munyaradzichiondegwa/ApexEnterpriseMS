@@ -179,7 +179,8 @@ namespace ApexERP.Application.Services
             return invoice;
         }
 
-        /// <summary>Posts: Dr Expense/Asset per line, Dr VAT Input, Cr Trade Creditors (net of WHT), Cr WHT Payable.
+        /// <summary>Posts PO-linked inventory lines to GRNI (with purchase-price variance separated), non-PO lines to their
+        /// selected expense/asset accounts, Dr VAT Input, Cr Trade Creditors net of WHT, and Cr WHT Payable.
         /// If the invoice carries a FundCentreId/GrantId, every GL line is tagged with them so Public
         /// Sector budget utilisation and Grant budget-vs-actual reporting pick up the actual spend.</summary>
         public Task<ApInvoice> PostInvoiceAsync(Guid companyId, Guid invoiceId, Guid apControlAccountId,
