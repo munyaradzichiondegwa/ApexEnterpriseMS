@@ -92,6 +92,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
         var companyId = Guid.NewGuid();
         var tenantId = Guid.NewGuid();
         var assetAccountId = Guid.NewGuid();
+        var wipAccountId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
         var firstComponentId = Guid.NewGuid();
         var secondComponentId = Guid.NewGuid();
@@ -113,7 +114,12 @@ public sealed class ManufacturingWorkflowIntegrationTests
         });
         seed.GlAccounts.AddRange(
             new GlAccount { Id = assetAccountId, CompanyId = companyId, Code = "1300", Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD" },
+            new GlAccount { Id = wipAccountId, CompanyId = companyId, Code = "1310", Name = "Work in progress", Type = GlAccountType.Asset, Currency = "USD" },
             new GlAccount { Id = expenseAccountId, CompanyId = companyId, Code = "5100", Name = "Production expense", Type = GlAccountType.Expense, Currency = "USD" });
+        seed.CompanySettings.Add(new CompanySetting
+        {
+            CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString()
+        });
         seed.InventoryItems.AddRange(
             new InventoryItem { Id = firstComponentId, CompanyId = companyId, Sku = "COMP-1", Name = "Component one", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = 10m, AverageCost = 2m, ValuationMethod = ValuationMethod.AVCO, IsActive = true },
             new InventoryItem { Id = secondComponentId, CompanyId = companyId, Sku = "COMP-2", Name = "Component two", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = secondComponentQuantity, AverageCost = 3m, ValuationMethod = ValuationMethod.AVCO, IsActive = true },
