@@ -24,11 +24,24 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetProjects() => Ok(await _db.Projects.Where(p => p.CompanyId == CompanyId).ToListAsync());
 
         [HttpPost]
-        public async Task<IActionResult> CreateProject([FromBody] Project p)
+        public async Task<IActionResult> CreateProject([FromBody] Project p, CancellationToken ct)
         {
+            if (string.IsNullOrWhiteSpace(p.ProjectNo) || string.IsNullOrWhiteSpace(p.Name) ||
+                p.StartDate == default || p.Budget < 0m)
+                return BadRequest(new { error = "Project number, name, start date and a non-negative budget are required." });
+            if (!await _db.Users.AnyAsync(u => u.Id == p.ManagerId && u.CompanyId == CompanyId && u.IsActive, ct))
+                return BadRequest(new { error = "The project manager must be an active user in this company." });
+            if (await _db.Projects.AnyAsync(x => x.CompanyId == CompanyId && x.ProjectNo == p.ProjectNo.Trim(), ct))
+                return Conflict(new { error = "The project number already exists in this company." });
+            if (p.EndDate.HasValue && p.EndDate.Value.Date < p.StartDate.Date)
+                return BadRequest(new { error = "The project end date cannot precede its start date." });
+
             p.CompanyId = CompanyId;
+            p.ProjectNo = p.ProjectNo.Trim();
+            p.Name = p.Name.Trim();
+            p.Status = Domain.Common.ProjectStatus.Planning;
             _db.Projects.Add(p);
-            await _db.SaveChangesAsync();
+            await _db.SaveChangesAsync(ct);
             return Ok(p);
         }
 
@@ -36,12 +49,24 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetTasks(Guid id) => Ok(await _db.ProjectTasks.Where(t => t.CompanyId == CompanyId && t.ProjectId == id).ToListAsync());
 
         [HttpPost("{id}/tasks")]
-        public async Task<IActionResult> CreateTask(Guid id, [FromBody] ProjectTask task)
+        public async Task<IActionResult> CreateTask(Guid id, [FromBody] ProjectTask task, CancellationToken ct)
         {
+            var project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == id && p.CompanyId == CompanyId, ct);
+            if (project == null) return NotFound();
+            if (string.IsNullOrWhiteSpace(task.Name) || task.BudgetedHours < 0m)
+                return BadRequest(new { error = "A task name and non-negative budgeted hours are required." });
+            if (task.AssignedTo.HasValue && !await _db.Users.AnyAsync(
+                u => u.Id == task.AssignedTo.Value && u.CompanyId == CompanyId && u.IsActive, ct))
+                return BadRequest(new { error = "The task assignee must be an active user in this company." });
+            if (task.DueDate.HasValue && task.DueDate.Value.Date < project.StartDate.Date)
+                return BadRequest(new { error = "The task due date cannot precede the project start date." });
+
             task.CompanyId = CompanyId;
             task.ProjectId = id;
+            task.Name = task.Name.Trim();
+            task.IsComplete = false;
             _db.ProjectTasks.Add(task);
-            await _db.SaveChangesAsync();
+            await _db.SaveChangesAsync(ct);
             return Ok(task);
         }
 
