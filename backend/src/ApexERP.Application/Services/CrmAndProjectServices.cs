@@ -97,9 +97,9 @@ namespace ApexERP.Application.Services
         }
 
         public async Task<Timesheet> SubmitTimesheetAsync(Guid companyId, Guid employeeId, Guid projectId, Guid? taskId,
-            DateTime date, decimal hours, string? description, CancellationToken ct = default)
+            DateTime date, decimal hours, string? description, decimal? billRate = null, CancellationToken ct = default)
         {
-            if (date == default || hours <= 0m || hours > 24m)
+            if (date == default || hours <= 0m || hours > 24m || billRate < 0m)
                 throw new InvalidOperationException("A valid date and hours between 0 and 24 are required.");
 
             if (!await _db.Employees.AnyAsync(e => e.Id == employeeId && e.CompanyId == companyId && e.IsActive, ct))
@@ -119,6 +119,7 @@ namespace ApexERP.Application.Services
                 Date = date,
                 Hours = hours,
                 Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
+                BillRate = billRate,
                 IsApproved = false
             };
             _db.Timesheets.Add(ts);
