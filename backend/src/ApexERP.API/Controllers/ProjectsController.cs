@@ -1,4 +1,5 @@
 using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
@@ -39,7 +40,7 @@ namespace ApexERP.API.Controllers
             p.CompanyId = CompanyId;
             p.ProjectNo = p.ProjectNo.Trim();
             p.Name = p.Name.Trim();
-            p.Status = Domain.Common.ProjectStatus.Planning;
+            p.Status = ProjectStatus.Planning;
             _db.Projects.Add(p);
             await _db.SaveChangesAsync(ct);
             return Ok(p);
