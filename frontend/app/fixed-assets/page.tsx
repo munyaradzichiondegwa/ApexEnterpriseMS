@@ -91,7 +91,7 @@ export default function FixedAssetsPage() {
       <div className="card"><div className="text-xs text-slate-500">Gross acquisition cost</div><div className="text-2xl font-semibold">{fmt(assets.reduce((s,a)=>s+a.acquisitionCost,0))}</div></div>
       <div className="card"><div className="text-xs text-slate-500">Net book value</div><div className="text-2xl font-semibold">{fmt(activeAssets.reduce((s,a)=>s+a.currentNbv,0))}</div></div>
     </div>
-    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["disposal","Disposals"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
+    <div className="flex flex-wrap gap-2 mb-5">{([["assets","Asset register"],["categories","Categories & accounts"],["depreciation","Depreciation"],["disposal","Disposals"],["revaluation","Revaluation"]] as const).map(([k,l])=><button key={k} className={tab===k?"btn-primary":"btn-secondary"} onClick={()=>setTab(k)}>{l}</button>)}</div>
 
     {tab==="assets"&&<div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
       <section className="xl:col-span-2 card overflow-x-auto"><h2 className="font-semibold mb-3">Asset register</h2><table className="table-base"><thead><tr><th>Asset</th><th>Category</th><th>Acquisition cost</th><th>Accumulated depreciation</th><th>NBV</th><th>Status</th><th>Schedule</th></tr></thead><tbody>
