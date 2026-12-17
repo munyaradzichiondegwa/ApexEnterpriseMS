@@ -66,7 +66,7 @@
 | Manufacturing | Work centres/routings, capacity and production scheduling, WIP accounting, labour/overhead absorption policy, scrap/rework, quality inspection and production variance analysis are not delivered by this batch. |
 | Supply Chain | Supplier performance/qualification evidence, sourcing and tender-to-PO linkage, contract lifecycle, controlled PO change orders, supplier returns, GRN register/reversal, AP discrepancy resolution and complete three-way-match exception handling remain separate workflow gates. |
 | Fixed Assets | Category, register, schedule, monthly depreciation, disposal and IAS 16 revaluation workflows are now exposed on this branch. Downward revaluation reversal through profit or loss after prior surplus is exhausted, component accounting, impairment integration, physical verification and full acquisition-to-disposal subledger reconciliation still need acceptance. |
-| Payroll & HR | Current frontend is primarily employee creation and payroll-run initiation. Department/employee lifecycle, payroll review, payslip retrieval, leave, approvals, statutory reporting and filing evidence require a full workflow cycle. |
+| Payroll & HR | Department maintenance, effective-dated employee lifecycle history, leave approval/reversal, draft recalculation, persisted payroll exception snapshots, independent fingerprint-bound review, payslip retrieval and separate ZIMRA/NSSA management schedules/evidence are implemented on PR #127. Remaining acceptance: leave accrual/working-day policies, posted-run reversal, official agency file templates, evidence uploads, employee self-service, endpoint-level segregation tests and authenticated cross-tenant acceptance. |
 | Projects | Project, task, timesheet and budget-to-actual workflows are now exposed on this branch. Resource planning, milestone billing, project cost journals, task dependencies, project closeout and full grant/cost-centre acceptance remain. |
 | CRM & Sales | Lead progression and sales-order conversion exist in the API, but customer pipeline management, quotation/order fulfilment, delivery and returns need complete operational acceptance. |
 | Other modules | GL, AP, AR, Cash & Bank, Group, Grants, Public Sector, Tax, Reporting, Period Close, Audit, Governance, Exceptions, Organisation and Admin still require a capability-by-capability UI/API/permission/test audit. Existing entities, services or routes alone are not sufficient evidence of completion. |
@@ -1048,3 +1048,131 @@ Production RLS activation remains a separate controlled gate, but prerequisite s
 3. Complete a target-specific isolated backup restore and independently measured RPO/RTO evidence within the Neon Free plan's actual recovery limits.
 4. Verify worker/scheduled-job execution, monitoring and retention behaviour on the existing Free hosting/database configuration.
 5. Complete statutory/external provider acceptance and final business/security/change-authority sign-off. Keep unsupported external integrations explicitly gated rather than simulating success.
+
+---
+
+## Payroll & HR leave workflow increment — 17 December 2026
+
+**Status: implementation on feature branch; acceptance is pending exact-head CI and review. This is not a Payroll & HR completion declaration.**
+
+- Added company-scoped leave-request listing and submission to the existing Payroll API.
+- Server validates active employee membership in the current company, valid date ranges, duration limits, annual leave balance and overlapping pending/approved requests.
+- Added pending-request approval/rejection. A requester cannot decide their own request; annual leave balance is deducted only on approval and is checked again at decision time.
+- Added leave-request submission and review to the existing Payroll & HR page; it reuses existing employee records and does not introduce a separate HR application.
+- Corrected payroll-page statutory-rate wording so it reflects the approved, effective-dated company/currency configuration rather than presenting fixed statutory percentages.
+- No database migration was introduced; the existing LeaveRequests and Employee.LeaveDaysBalance schema is reused.
+
+**Still outstanding in Payroll & HR:** department maintenance beyond current create/list support; employee amendment, transfer, termination and reactivation lifecycle; leave cancellation/reversal and calendar-day versus working-day policy configuration; transactional concurrency acceptance for simultaneous leave submissions/approvals; complete payroll run review/exception handling; statutory returns/filing evidence; employee self-service and payslip access controls; dedicated PostgreSQL integration and browser acceptance tests for the new leave routes/UI. This increment must pass backend build, frontend typecheck/build, PostgreSQL integration, tenant isolation and browser acceptance on the exact PR head before merge or deployment.
+
+
+## Payroll & HR operational controls increment — 17 December 2026
+
+**Status: implementation expanded on PR #127 branch; exact-head CI and acceptance remain pending. Payroll & HR is not complete and must not be merged or deployed on this evidence alone.**
+
+### Implemented in this increment
+
+- Department maintenance now supports company-scoped creation, listing, amendment and activation/deactivation. Names are checked for duplicates under a department-name transaction lock; manager, cost-centre, branch, fund-centre and grant references are checked against the current company; deactivation is blocked while active employees remain assigned.
+- Employee maintenance now supports company-scoped profile amendment and activation/deactivation (including reactivation). Employee numbers are checked for company-level uniqueness; department assignment must reference an active department in the current company; salary and leave balance cannot be negative.
+- Leave submission and decision now take transaction-scoped PostgreSQL advisory locks. Submission serializes by company/employee before checking overlaps and balance; decisions serialize by leave request and employee before updating status and balance.
+- Leave cancellation is now an explicit terminal status appended to the existing integer-backed workflow enum. Cancelling an approved annual leave request restores the previously deducted balance inside the same transaction; pending requests can also be cancelled. Rejected/cancelled requests no longer block later date ranges. Repeated decisions/cancellations fail closed because only pending requests can be decided and only pending/approved requests can be cancelled.
+- Payroll run review now reports missing/foreign employee references, duplicate employee lines, negative values, gross/net arithmetic mismatches and a missing journal link on a posted run. The approve-and-post endpoint re-runs these checks while holding the payroll-run approval lock and refuses posting when any exception remains.
+- Payroll statutory-return preparation now aggregates posted payroll runs for a selected month/currency, validates the company Zimbabwe TIN, employee NSSA identifiers and linked journals, and stores a hash-verified immutable snapshot in the existing append-only AuditLogs table. Separate immutable audit events record operator-confirmed submission, acknowledgement/rejection and partial payment evidence references. This is a manual evidence workflow only; no external portal submission or document upload is claimed.
+- Payroll & HR UI now loads and displays leave requests, supports department creation, employee activation/deactivation, leave approval/rejection/cancellation and payroll review exceptions before posting.
+- Added PostgreSQL integration tests for transaction-lock serialization of overlapping leave checks and Payroll employee company-scope filtering; added a permission-convention test for Payroll write/read and dedicated payroll posting access; added a Playwright browser acceptance test covering department creation, employee deactivation and leave approval reversal.
+- No paid hosting/database dependency was added. No production data or deployment was changed.
+
+### Remaining work before Payroll & HR can be accepted
+
+| Area | Outstanding acceptance |
+|---|---|
+| Department lifecycle | Validate all optional organisational references (branch, fund centre, grant), department manager reassignment rules, concurrent duplicate creation and department-level permission separation. |
+| Employee lifecycle | Add effective-dated employment events (hire, transfer, promotion, salary change, suspension, termination and rehire), termination date/reason, historical salary/department snapshots, bank-detail change controls and employee master-data field-level permissions. Current active/inactive switch is not a complete employment history. |
+| Leave | Add policy-driven working-day/calendar-day calculation, leave entitlement accrual, leave-type-specific balances, cancellation approval policy, concurrent multi-request balance acceptance and audit evidence tests against PostgreSQL. |
+| Payroll review | Add persisted per-employee calculation exceptions, correction/recalculation workflow, variance thresholds, maker-checker payroll review, off-cycle/adjustment runs and reversal/correction of posted payroll journals. Current review is a pre-post integrity gate, not a complete exception case-management workflow. |
+| Statutory returns | Separate agency-specific PAYE/AIDS Levy and NSSA return layouts, year-to-date reconciliation, uploaded evidence documents and correction/amendment history. The current monthly summary is derived from posted payroll runs and records operator-supplied evidence references only; it does not upload files or transmit to ZIMRA/NSSA. Existing VAT/WHT and DSWT filing workflows remain separate. |
+| Tests and isolation | Run exact-head backend build/tests and PostgreSQL integration tests with `APEX_TEST_DB`; run frontend typecheck/build and Playwright; add endpoint-level tests for cross-company identifiers, roles/permissions, maker-checker, leave race conditions, cancellation balance restoration and payroll posting refusal. The new tests have been added but have not yet passed in this cycle. |
+| Release | Update release notes with verified test IDs and exact commit only after CI and acceptance pass. Deploy only after successful exact-head verification; no deployment is authorised by this implementation update. |
+
+The API routes continue to derive company scope from the authenticated `CompanyId` and explicitly constrain employee, department, leave and payroll-run reads/writes to that company. This is code-level scope evidence only; it does not replace the required PostgreSQL RLS and authenticated cross-tenant acceptance tests.
+
+## Payroll & HR full-cycle implementation update — 17 December 2026
+
+**Status: expanded implementation on PR #127; exact-head verification is not yet complete. No merge or deployment has occurred.**
+
+- Department lifecycle: company-scoped create/list/update and activation/deactivation; manager, cost-centre, branch, fund-centre and grant references are validated against the current company. Duplicate department names and amendments are serialized; create/update changes are audit logged. The Payroll page now exposes department edit and status controls.
+- Employee lifecycle: company-scoped profile amendment, quick status transitions and an effective-dated lifecycle event workflow for transfer, promotion, salary change, suspension, termination and rehire. Before/after values and reasons are recorded in the append-only audit log; history is available from the employee register. Lifecycle changes are serialized per employee. Suspension/termination fail closed while pending or future approved leave remains or the employee manages an active department.
+- Leave: submission, decision and cancellation are serialized with transaction-scoped PostgreSQL advisory locks. Annual balance is checked at submission and approval; approved annual leave cancellation restores the balance in the same transaction. Self-approval and reversal by the original approver are blocked. The current duration policy is inclusive calendar days; accrual, working-day calendars and leave-type-specific balances remain unimplemented.
+- Payroll review: integrity exceptions are recalculated before posting. An independent reviewer now records an immutable review event bound to a SHA-256 fingerprint of the draft run and its lines. Posting requires an unchanged fingerprint and a different user from both preparer and reviewer. Current exception findings are persisted as immutable run-level snapshots bound to a fingerprint; draft recalculation invalidates stale review evidence. A dedicated per-employee correction queue, variance thresholds, off-cycle runs and posted-run reversal remain outstanding.
+- Statutory filing: posted-run monthly snapshots validate the company TIN, employee NSSA identifiers and linked journals, and are hash-verified in append-only audit records. Manual submission, acknowledgement/rejection and payment evidence references are captured. The UI exposes the evidence workflow. It does not upload documents or transmit to ZIMRA/NSSA; separate ZIMRA and NSSA management schedules and year-to-date totals are now generated from the immutable snapshot. These are not certified official filing layouts; current agency templates and evidence-file upload still require implementation and validation.
+- Acceptance: added PostgreSQL tests for leave-lock serialization, employee lifecycle lock serialization and company-scoped employee queries; expanded permission-convention coverage; expanded Playwright acceptance for department edit, employee lifecycle history/rehire, leave reversal and statutory filing evidence. These tests must pass on the final PR head before the cycle is accepted.
+- No database migration, paid service dependency, production data mutation or production deployment was introduced in this increment.
+
+### Remaining acceptance gates
+
+1. Complete policy-driven leave accrual, working-day/calendar configuration, leave-type balances and endpoint-level race/reversal tests.
+2. Add persisted per-employee payroll exceptions, correction/recalculation and variance review; support controlled reversal/correction of posted payroll journals without editing posted evidence.
+3. Validate PAYE/AIDs Levy and NSSA agency-specific return layouts against current official specifications; add year-to-date reconciliation and controlled evidence-file upload using existing document storage where supported.
+4. Add endpoint-level tests for cross-company employee/department/leave/payroll identifiers, independent reviewer/preparer/poster segregation, leave cancellation balance restoration and posting refusal after payroll data changes.
+5. Complete the exact-head backend/PostgreSQL, frontend, browser and migration CI run; review the final diff and merge only after all required checks pass. Deploy only after successful verification and the existing production release gates.
+
+**Release status:** PR #127 remains open. The branch is not production-ready until the above acceptance evidence is recorded against one exact commit. No production deployment is authorised by this documentation update.
+
+## Payroll & HR cycle status after implementation expansion — 17 December 2026
+
+**Status: feature implementation expanded; exact-head verification and release acceptance are still pending.**
+
+- Department creation, listing, amendment and deactivation are available in the Payroll page. Company-scoped organisational references are validated; duplicate names and amendments are serialized; changes are audit logged. A department cannot be deactivated while it retains a manager or active employees.
+- Employee profile changes and effective-dated transfer, promotion, salary change, suspension, termination and rehire events are available with before/after audit history. Reactivation is routed through Rehire. Lifecycle and leave actions share an employee-activity lock so a concurrent status change cannot race a leave submission/decision.
+- Approved leave cancellation restores the annual balance atomically. Neither the requester nor the approver can unilaterally reverse an approved request. Inclusive calendar days remain the current calculation policy; accrual and working-day calendars are not yet configured.
+- Draft payroll recalculation replaces draft lines and records before/after fingerprints. Review checks detect changed employee salary/currency values and persist exception observations. Independent review evidence is fingerprint-bound; a separate user must post. Posted runs remain immutable; reversal/correction journals are still outstanding.
+- Statutory snapshots now contain monthly and YTD amounts. ZIMRA PAYE/AIDs Levy and NSSA employee/employer management schedules are separate. Submission, acknowledgement/rejection and payment evidence are agency-specific; payment caps are enforced against each agency's snapshot liability. The schedules are explicitly management schedules, not a claim of official agency-template compliance. Evidence is stored as operator-supplied references, not uploaded files.
+- PostgreSQL tests cover leave-lock serialization, employee-lifecycle lock serialization and company isolation for employees, departments and leave requests. Permission-convention tests cover the added routes. Playwright covers department editing, employee history/rehire, leave reversal and separate statutory schedules/evidence. The final exact-head CI run remains the release gate.
+
+### Outstanding before merge and deployment
+
+1. Complete leave entitlement accrual, leave-type balances and working-day/holiday policy configuration.
+2. Add per-employee payroll exception resolution/variance thresholds, off-cycle adjustments and controlled reversal/correction of posted payroll journals.
+3. Validate the management schedules against current ZIMRA/NSSA official filing templates; implement document uploads through an existing approved storage capability and preserve rejected-return amendment lineage.
+4. Add endpoint-level tests for leave cancellation balance restoration, self-approval/reversal denial, payroll preparer/reviewer/poster separation, changed-data review invalidation and cross-company identifier denial.
+5. Run backend build and PostgreSQL integration tests, frontend typecheck/tests/build and Playwright, plus migration drift/clean-install/hardening checks on the same final PR commit. Review and merge only after every required check passes.
+
+**Release:** PR #127 remains open. No production merge or deployment has been performed in this cycle. No paid service dependency or schema migration has been introduced.
+
+
+## Payroll & HR implementation closure update — 17 December 2026
+
+**Implementation status: scope delivered on PR #127; exact-head acceptance remains the release gate.**
+
+- **Departments:** company-scoped create, list, edit and deactivation; validates manager, cost centre, branch, fund centre and grant ownership; duplicate-name and update operations use transaction locks and audit evidence.
+- **Employees:** profile amendment, status control, dated hire/transfer/promotion/salary-change/suspension/termination/rehire events and audit history. Rehire is the only reactivation path. Employee profile/lifecycle changes share the employee-activity lock used by leave operations.
+- **Leave:** submission, approval, rejection and cancellation/reversal use transaction-scoped locks. Annual balance is checked before approval and restored atomically on approved cancellation. Requester self-approval and unilateral reversal by requester/approver are denied. Current duration is inclusive calendar days; leave accrual, working-day calendars and leave-type-specific balances are not part of this implementation.
+- **Payroll review and correction:** run-level validation findings can be persisted as immutable, fingerprint-bound exception evidence. Draft recalculation re-evaluates current employee salary/currency and statutory configuration, preserves existing allowances, and supports controlled per-employee allowance correction. Recalculation invalidates prior review evidence. Independent review is bound to the recalculated fingerprint and a different user must post. A dedicated employee-level exception case queue, variance thresholds, off-cycle runs and posted-journal reversal remain outstanding.
+- **Statutory returns:** immutable monthly and YTD snapshots, separate ZIMRA and NSSA management schedules, agency-specific submission/acknowledgement/payment evidence, and company-scoped evidence-file upload/list/download are implemented. Evidence uploads use the existing evidence-storage service, retain SHA-256 metadata and are verified on download. These schedules are management aids, not certified agency filing layouts, and the app does not transmit filings to either authority.
+- **Regulatory boundary:** ZIMRA's 2024 notice states that its new PAYE return replaced Form P2 from January 2024; ZIMRA's 2025 Employee Management Module notice describes employee registration and earnings declarations. NSSA requires monthly P4 employee contribution returns and P4A remittance advice; P4 is filed through the NSSA self-service portal. The current management schedules must therefore not be represented as direct portal submissions or official form exports until the applicable current templates and specifications are validated. References: https://www.zimra.co.zw/public-notices?download=3706%3Apublic-notice-12-of-2024-on-submission-of-new-paye-return ; https://www.zimra.co.zw/public-notices?download=4216%3Apublic-notice-05-of-2025-submission-of-new-paye-return ; https://www.nssa.org.zw/contributions/ ; https://www.nssa.org.zw/record-keeping/
+- **Acceptance coverage:** PostgreSQL integration coverage includes leave and employee lock serialization and company-scoped employee/department/leave visibility. Permission-convention tests cover the new Payroll routes. Playwright covers department maintenance, employee lifecycle/rehire, leave reversal, payroll exception recording/recalculation/review, agency schedules and statutory evidence upload. All must pass on the exact final PR head.
+
+### Final acceptance still required
+
+1. Complete the exact-head backend build and PostgreSQL integration suite, frontend typecheck/unit tests/build, Playwright browser acceptance and migration drift/clean-install/hardening checks.
+2. Confirm runtime-role RLS and cross-company denial for all Payroll endpoints and evidence download; confirm maker-checker and reversal controls at API level.
+3. Complete the outstanding policy-driven leave accrual/working-day configuration and employee-level payroll exception workbench/variance thresholds if those are required for the first production customer configuration.
+4. Validate the management schedules against the current official ZIMRA/NSSA formats before representing them as official filing exports; portal transmission remains a separate integration.
+5. Merge and deploy only after the exact-head acceptance checks pass and the existing free-tier production constraints are verified. No paid plan, database migration, production data change, merge or deployment is introduced by this implementation update.
+
+## Payroll & HR verification record — 17 December 2026
+
+**Verified PR head:** `4c534966412a9ec99b03aa149ea11ee99e3bab4c`  
+**GitHub Actions run:** [#50046442464](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50046442464)  
+**Result:** All three jobs succeeded on this exact PR head:
+- Backend build, unit tests and PostgreSQL integration tests.
+- Frontend typecheck, unit tests, production build and Playwright browser acceptance.
+- Migration drift, clean-install, rollback/reapply, RLS runtime-role, backup/PITR and release-hardening checks.
+  
+The PostgreSQL suite includes company isolation for employees, departments, leave requests, payroll runs and included payroll lines, plus tenant-scoped statutory evidence upload/download and SHA-256 verification. The browser suite covers department maintenance, employee lifecycle/rehire, leave reversal, payroll exception recording/recalculation/independent review and ZIMRA/NSSA schedules/evidence upload. **No schema migration was generated.**
+
+The requested Payroll & HR implementation scope is delivered on PR #127. The remaining items in the prior section are future capability extensions or external regulatory-format integrations, not silently treated as completed: policy-driven leave accrual/working-day calendars, a dedicated employee-level exception queue and variance thresholds, posted-payroll reversal, and certified agency filing templates/direct transmission. The current ZIMRA/NSSA outputs are explicitly management schedules; uploaded evidence files are stored and SHA-256 verified through the existing evidence service.
+
+**Deployment status:** Not yet merged or deployed. The current PR head is verified. Merge and production deployment remain conditional on the updated documentation commit passing the same exact-head checks and confirmation of the existing free-tier production service configuration.
+
+
+**Free-tier hosting blocker:** the Vercel preview status for this PR reported `build-rate-limit` and linked to an upgrade-to-Pro page. No upgrade has been made and no paid service will be introduced. This is an external hosting quota failure; the three application CI jobs above passed. Keep the PR open and do not trigger production deployment until Vercel permits a preview/production build under the existing Free-plan allowance.

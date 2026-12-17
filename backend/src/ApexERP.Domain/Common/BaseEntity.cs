@@ -200,7 +200,8 @@ namespace ApexERP.Domain.Common
     {
         Pending,
         Approved,
-        Rejected
+        Rejected,
+        Cancelled
     }
 
     // ---------- Added for full IFRS statement suite / Group / Public Sector / Grants ----------

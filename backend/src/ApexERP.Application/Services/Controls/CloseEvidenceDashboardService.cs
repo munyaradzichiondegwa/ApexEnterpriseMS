@@ -172,7 +172,7 @@ namespace ApexERP.Application.Services
             nameof(JournalEntry), nameof(ApInvoice), nameof(ArInvoice), nameof(ApPayment), nameof(ApPaymentRun), nameof(ControlException), nameof(ReconciliationRun),
             nameof(BankReconciliation), nameof(ImpairmentAssessment), nameof(InventoryNrvAssessment), nameof(AccrualSchedule), nameof(PrepaymentSchedule), nameof(RevenueContract),
             nameof(ArCreditNote), nameof(SupplierBankChange), nameof(PeriodCloseTask), nameof(PettyCashVoucher),
-            nameof(TenderNotice)
+            nameof(TenderNotice), "PayrollStatutoryReturn"
         };
 
         public EvidenceService(ApexErpDbContext db, AuditService audit) { _db = db; _audit = audit; }
@@ -273,6 +273,9 @@ namespace ApexERP.Application.Services
                 "periodclosetask" => await _db.PeriodCloseTasks.AnyAsync(x => x.Id == entityId && x.CompanyId == companyId, ct),
                 "pettycashvoucher" => await _db.PettyCashVouchers.AnyAsync(x => x.Id == entityId && x.CompanyId == companyId, ct),
                 "tendernotice" => await _db.TenderNotices.AnyAsync(x => x.Id == entityId && x.CompanyId == companyId, ct),
+                "payrollstatutoryreturn" => await _db.AuditLogs.AnyAsync(x => x.CompanyId == companyId &&
+                    x.Module == "Payroll" && x.EntityType == "PayrollStatutoryReturn" &&
+                    x.EntityId == entityId && x.Action == "PayrollStatutoryReturn.Prepared", ct),
                 _ => false
             };
         }

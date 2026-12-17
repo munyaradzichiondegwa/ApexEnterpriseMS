@@ -2129,5 +2129,201 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.Equal(1L, reader.GetInt64(1));
         }
 
+
+        [PostgresFact]
+        public async Task Payroll_leave_employee_lock_serializes_overlapping_request_checks()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var employeeId = Guid.NewGuid();
+            var userId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId, userId))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Payroll leave lock test" });
+                seed.Employees.Add(new Employee
+                {
+                    Id = employeeId, CompanyId = companyId, EmployeeNo = "LEAVE-001",
+                    FirstName = "Test", LastName = "Employee", StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc),
+                    BasicSalary = 1000m, Currency = "USD", LeaveDaysBalance = 22
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            var lockKey = $"employee-activity:{companyId:N}:{employeeId:N}";
+            await using var first = db.NewContext(companyId, userId);
+            await using var firstTransaction = await first.Database.BeginTransactionAsync();
+            await first.AcquireTransactionLockAsync(lockKey);
+            first.LeaveRequests.Add(new LeaveRequest
+            {
+                CompanyId = companyId, EmployeeId = employeeId,
+                StartDate = DateTime.SpecifyKind(new DateTime(2026, 12, 21), DateTimeKind.Utc), EndDate = DateTime.SpecifyKind(new DateTime(2026, 12, 23), DateTimeKind.Utc),
+                Days = 3, LeaveType = "Annual", Status = WorkflowStatus.Pending, CreatedBy = userId
+            });
+            await first.SaveChangesAsync();
+
+            await using var second = db.NewContext(companyId, Guid.NewGuid());
+            var secondCheck = Task.Run(async () =>
+            {
+                await using var secondTransaction = await second.Database.BeginTransactionAsync();
+                await second.AcquireTransactionLockAsync(lockKey);
+                var overlap = await second.LeaveRequests.AnyAsync(x => x.CompanyId == companyId &&
+                    x.EmployeeId == employeeId && x.Status != WorkflowStatus.Rejected &&
+                    x.Status != WorkflowStatus.Cancelled && x.StartDate <= DateTime.SpecifyKind(new DateTime(2026, 12, 23), DateTimeKind.Utc) &&
+                    x.EndDate >= DateTime.SpecifyKind(new DateTime(2026, 12, 21), DateTimeKind.Utc));
+                await secondTransaction.RollbackAsync();
+                return overlap;
+            });
+
+            await firstTransaction.CommitAsync();
+            Assert.True(await secondCheck);
+        }
+
+
+        [PostgresFact]
+        public async Task Payroll_employee_lifecycle_lock_serializes_status_and_salary_changes()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var employeeId = Guid.NewGuid();
+            await using (var seed = db.NewContext(null))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Employee lifecycle lock test" });
+                await seed.SaveChangesAsync();
+            }
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Employees.Add(new Employee
+                {
+                    Id = employeeId, CompanyId = companyId, EmployeeNo = "LIFE-001",
+                    FirstName = "Lifecycle", LastName = "Employee",
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc),
+                    BasicSalary = 1000m, Currency = "USD", IsActive = true
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            var lockKey = $"employee-activity:{companyId:N}:{employeeId:N}";
+            await using var first = db.NewContext(companyId, Guid.NewGuid());
+            await using var firstTransaction = await first.Database.BeginTransactionAsync();
+            await first.AcquireTransactionLockAsync(lockKey);
+            var employee = await first.Employees.SingleAsync(x => x.Id == employeeId);
+            employee.BasicSalary = 1250m;
+            await first.SaveChangesAsync();
+
+            await using var second = db.NewContext(companyId, Guid.NewGuid());
+            var secondCheck = Task.Run(async () =>
+            {
+                await using var transaction = await second.Database.BeginTransactionAsync();
+                await second.AcquireTransactionLockAsync(lockKey);
+                var current = await second.Employees.SingleAsync(x => x.Id == employeeId);
+                var salary = current.BasicSalary;
+                await transaction.RollbackAsync();
+                return salary;
+            });
+
+            await firstTransaction.CommitAsync();
+            Assert.Equal(1250m, await secondCheck);
+        }
+
+        [PostgresFact]
+        public async Task Payroll_employee_queries_are_scoped_to_the_selected_company()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyA = Guid.NewGuid();
+            var companyB = Guid.NewGuid();
+            await using (var companies = db.NewContext(null))
+            {
+                companies.Companies.AddRange(
+                    new Company { Id = companyA, Name = "Payroll tenant A" },
+                    new Company { Id = companyB, Name = "Payroll tenant B" });
+                await companies.SaveChangesAsync();
+            }
+            await using (var tenantA = db.NewContext(companyA))
+            {
+                var employeeA = new Employee { CompanyId = companyA, EmployeeNo = "A-001", FirstName = "Tenant", LastName = "A",
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" };
+                tenantA.Employees.Add(employeeA);
+                tenantA.Departments.Add(new Department { CompanyId = companyA, Name = "A Department" });
+                tenantA.LeaveRequests.Add(new LeaveRequest { CompanyId = companyA, EmployeeId = employeeA.Id,
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 12, 21), DateTimeKind.Utc),
+                    EndDate = DateTime.SpecifyKind(new DateTime(2026, 12, 22), DateTimeKind.Utc), Days = 2 });
+                await tenantA.SaveChangesAsync();
+            }
+            await using (var tenantB = db.NewContext(companyB))
+            {
+                var employeeB = new Employee { CompanyId = companyB, EmployeeNo = "B-001", FirstName = "Tenant", LastName = "B",
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" };
+                tenantB.Employees.Add(employeeB);
+                tenantB.Departments.Add(new Department { CompanyId = companyB, Name = "B Department" });
+                tenantB.LeaveRequests.Add(new LeaveRequest { CompanyId = companyB, EmployeeId = employeeB.Id,
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 12, 21), DateTimeKind.Utc),
+                    EndDate = DateTime.SpecifyKind(new DateTime(2026, 12, 22), DateTimeKind.Utc), Days = 2 });
+                await tenantB.SaveChangesAsync();
+            }
+
+            await using var companyAContext = db.NewContext(companyA);
+            var visible = await companyAContext.Employees.OrderBy(x => x.EmployeeNo).ToListAsync();
+            Assert.Single(visible);
+            Assert.Equal("A-001", visible[0].EmployeeNo);
+            Assert.Equal(new[] { "A Department" }, await companyAContext.Departments.Select(x => x.Name).ToArrayAsync());
+            Assert.Equal(1, await companyAContext.LeaveRequests.CountAsync());
+            Assert.All(await companyAContext.LeaveRequests.ToListAsync(), x => Assert.Equal(companyA, x.CompanyId));
+        }
+
+        [PostgresFact]
+        public async Task Payroll_runs_and_included_lines_are_scoped_to_the_selected_company()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyA = Guid.NewGuid();
+            var companyB = Guid.NewGuid();
+            await using (var companies = db.NewContext(null))
+            {
+                companies.Companies.AddRange(
+                    new Company { Id = companyA, Name = "Payroll run tenant A" },
+                    new Company { Id = companyB, Name = "Payroll run tenant B" });
+                await companies.SaveChangesAsync();
+            }
+
+            var employeeAId = Guid.NewGuid();
+            var employeeBId = Guid.NewGuid();
+            foreach (var (companyId, employeeId, employeeNo, basicPay) in new[]
+            {
+                (companyA, employeeAId, "RUN-A-001", 1000m),
+                (companyB, employeeBId, "RUN-B-001", 2000m)
+            })
+            {
+                await using var tenant = db.NewContext(companyId, Guid.NewGuid());
+                var employee = new Employee
+                {
+                    Id = employeeId, CompanyId = companyId, EmployeeNo = employeeNo,
+                    FirstName = "Payroll", LastName = "Employee",
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc),
+                    BasicSalary = basicPay, Currency = "USD", IsActive = true
+                };
+                var run = new PayrollRun
+                {
+                    Id = Guid.NewGuid(), CompanyId = companyId, PeriodMonth = 12, PeriodYear = 2026,
+                    Currency = "USD", Status = PayrollRunStatus.Draft
+                };
+                run.Lines.Add(new PayrollLine
+                {
+                    Id = Guid.NewGuid(), EmployeeId = employeeId, BasicPay = basicPay,
+                    Allowances = 0m, GrossPay = basicPay, Paye = 100m, NssaEmployee = 45m,
+                    NssaEmployer = 45m, AidsLevy = 3m, OtherDeductions = 0m, NetPay = basicPay - 148m
+                });
+                tenant.Employees.Add(employee);
+                tenant.PayrollRuns.Add(run);
+                await tenant.SaveChangesAsync();
+            }
+
+            await using var companyAContext = db.NewContext(companyA);
+            var visibleRuns = await companyAContext.PayrollRuns.Include(x => x.Lines).ToListAsync();
+            Assert.Single(visibleRuns);
+            Assert.Equal(companyA, visibleRuns[0].CompanyId);
+            Assert.Single(visibleRuns[0].Lines);
+            Assert.Equal(employeeAId, visibleRuns[0].Lines.Single().EmployeeId);
+            Assert.DoesNotContain(visibleRuns.SelectMany(x => x.Lines), x => x.EmployeeId == employeeBId);
+        }
+
     }
 }
