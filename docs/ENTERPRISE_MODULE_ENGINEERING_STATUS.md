@@ -49,6 +49,14 @@ This branch is intentionally based on current main. It does not import the diver
 ### Public Sector
 - Original/revised budget-version creation now executes inside a database transaction and acquires a company/year/version-kind advisory lock before checking the original budget and allocating the next version number. Concurrent submissions therefore cannot pass the same existence check or allocate the same version number.
 
+### Reporting
+- Income-statement, financial-trend and statement-of-changes-in-equity services now reject missing or reversed date ranges before querying the ledger. Controller-level ten-year range checks remain in place.
+
+### Governance
+- Segregation-of-duties rules now canonicalise permission keys, require a reason, and serialise duplicate-pair checks and inserts inside a transaction. Reversed or differently cased submissions cannot create a second copy.
+- Added a PostgreSQL regression test for reversed/case-variant duplicate SoD rules.
+
+
 ## Remaining module families
 
 No family below is marked complete by this branch. Each needs an API/service/UI/permission/audit/tenant-scope/database/browser acceptance audit, including positive and negative cases.
