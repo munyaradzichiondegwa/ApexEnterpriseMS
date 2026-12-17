@@ -103,7 +103,18 @@ export default function GrantsPage() {
 
   async function startCloseout() {
     if(!selectedGrant) return;
-    try { setCloseout((await api.post(`/grants/${selectedGrant.id}/closeout/initiate`)).data); }
+    try {
+      const checklist=(await api.post(`/grants/${selectedGrant.id}/closeout/initiate`)).data;
+      setCloseout(checklist);
+      setCloseoutForm({
+        allExpendituresPosted:checklist.allExpendituresPosted,
+        subAwardsClosed:checklist.subAwardsClosed,
+        indirectCostCalculated:checklist.indirectCostCalculated,
+        finalReportGenerated:checklist.finalDonorReportGenerated,
+        surplusAmount:checklist.surplusAmount==null?"":String(checklist.surplusAmount),
+        surplusDisposition:checklist.surplusDisposition||""
+      });
+    }
     catch(err) { setError(extractErrorMessage(err)); }
   }
 
@@ -111,7 +122,7 @@ export default function GrantsPage() {
     if(!closeout) return;
     try {
       const result=await api.put(`/grants/closeout/${closeout.id}`,{...closeoutForm,surplusAmount:closeoutForm.surplusAmount===""?null:Number(closeoutForm.surplusAmount)});
-      setCloseout(result.data); setMsg("Grant closeout checklist updated.");
+      setCloseout(result.data); setCloseoutForm({...closeoutForm,surplusAmount:result.data.surplusAmount==null?"":String(result.data.surplusAmount),surplusDisposition:result.data.surplusDisposition||""}); setMsg(result.data.acknowledgedAt?"Grant closeout independently acknowledged and grant closed.":"Grant closeout checklist updated. A different user must complete the final acknowledgement.");
     } catch(err) { setError(extractErrorMessage(err)); }
   }
 
