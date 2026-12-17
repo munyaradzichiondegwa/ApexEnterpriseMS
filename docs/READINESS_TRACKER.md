@@ -1176,3 +1176,24 @@ The requested Payroll & HR implementation scope is delivered on PR #127. The rem
 
 
 **Free-tier hosting blocker:** the Vercel preview status for this PR reported `build-rate-limit` and linked to an upgrade-to-Pro page. No upgrade has been made and no paid service will be introduced. This is an external hosting quota failure; the three application CI jobs above passed. Keep the PR open and do not trigger production deployment until Vercel permits a preview/production build under the existing Free-plan allowance.
+
+
+## AP/AR acceptance record — 17 December 2026
+
+**PR #129:** [Complete AP/AR multi-invoice settlement acceptance](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/129)  
+**Verified source commit:** `bea1f9a22fcfecd4e9a093e86abab0c832d886aa`  
+**GitHub Actions:** [run #50132666569](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50132666569)  
+**Result:** all three jobs passed on the same commit.
+
+- Backend build and PostgreSQL integration suite: **691 passed, 0 failed, 0 skipped**.
+- Frontend clean install, lockfile integrity, typecheck, unit tests and production build: passed.
+- Playwright browser acceptance: passed, including multi-invoice AP payment, AP VAT component allocation, multi-invoice AR receipt and AR VAT component allocation.
+- Migration checks: no model drift; clean install; rollback/reapply; least-privilege runtime role; signed RLS context; backup/PITR and hardening checks all passed.
+
+**AP delivered:** multi-invoice same-supplier/currency direct payments; exact bank-to-invoice allocation totals; explicit invoice-line/VAT component allocation for tax-bearing and partial multi-line settlements; WHT excluded from supplier cash. Existing payment-run workspace now supports currency selection and partial amounts, excludes invoices already in an open run, and retains independent authorisation/release revalidation.
+
+**AR delivered:** multi-invoice same-customer/currency receipts; exact receipt-to-invoice totals; explicit invoice-line/VAT component allocation; active customer, invoice ownership, posted/partial status, currency, positive amount and outstanding-balance validation.
+
+**Control boundaries:** the existing payment-run item schema does not persist settlement-component evidence. The service therefore rejects tax-bearing invoices and partial multi-line invoices from payment runs at preparation; those require direct payment with explicit component evidence. No unreleasable payment run is accepted. Existing AP/AR posting, GL, supplier holds, three-way match, procurement milestones, credit limits, credit notes, ECL and statement-reconciliation workspaces are reused.
+
+**Database and deployment:** no schema migration was generated and no production data/schema was changed by this branch. This record is branch acceptance evidence only; PR #129 remains subject to final documentation-commit CI, merge and post-merge verification.
