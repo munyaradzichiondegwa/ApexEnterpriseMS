@@ -1212,6 +1212,8 @@ namespace ApexERP.Tests
             var company = Guid.NewGuid();
             var otherCompany = Guid.NewGuid();
             var customerId = Guid.NewGuid();
+            var wrongCustomerId = Guid.NewGuid();
+            var otherCustomerId = Guid.NewGuid();
             var supplierId = Guid.NewGuid();
             var taxCodeId = Guid.NewGuid();
             var otherTaxCodeId = Guid.NewGuid();
@@ -1250,7 +1252,9 @@ namespace ApexERP.Tests
                     AccountNo = "BANK-001", BankName = "Test Bank", Currency = "USD",
                     GlAccountId = accounts["bank"].Id, CurrentBalance = 1000m
                 });
-                seed.Customers.Add(new Customer { Id = customerId, CompanyId = company, Code = "C-TAX", Name = "Tax customer" });
+                seed.Customers.AddRange(
+                    new Customer { Id = customerId, CompanyId = company, Code = "C-TAX", Name = "Tax customer" },
+                    new Customer { Id = wrongCustomerId, CompanyId = company, Code = "C-WRONG", Name = "Different customer" });
                 seed.Suppliers.Add(new Supplier
                 {
                     Id = supplierId, CompanyId = company, Code = "S-TAX", Name = "Tax supplier",
@@ -1313,6 +1317,7 @@ namespace ApexERP.Tests
                     Id = otherGlAccountId, CompanyId = otherCompany, Code = "2100",
                     Name = "Other-company VAT account", Type = GlAccountType.Liability
                 });
+                otherSeed.Customers.Add(new Customer { Id = otherCustomerId, CompanyId = otherCompany, Code = "C-OTHER", Name = "Other company customer" });
                 otherSeed.TaxCodes.Add(new TaxCode
                 {
                     Id = otherTaxCodeId, CompanyId = otherCompany, Code = "VAT15",
@@ -1325,6 +1330,9 @@ namespace ApexERP.Tests
             Guid arInvoiceId;
             Guid arLine1Id;
             Guid arLine2Id;
+            Guid arInvoiceId2;
+            Guid arLine1Id2;
+            Guid arLine2Id2;
             await using (var ctx = db.NewContext(company))
             {
                 var ar = new ArService(ctx, Gl(ctx));
@@ -1338,11 +1346,24 @@ namespace ApexERP.Tests
                 arLine1Id = invoice.Lines.First(x => x.GlAccountId == accounts["income1"].Id).Id;
                 arLine2Id = invoice.Lines.First(x => x.GlAccountId == accounts["income2"].Id).Id;
                 await ar.PostInvoiceAsync(company, invoice.Id, accounts["ar"].Id, accounts["vatOut"].Id);
+                var second = await ar.CreateInvoiceAsync(company, customerId, Oct15.AddDays(1), "USD", 1m,
+                    new[]
+                    {
+                        new ArInvoiceLineRequest("Revenue one second", 1m, 100m, taxCodeId, accounts["income1"].Id),
+                        new ArInvoiceLineRequest("Revenue two second", 1m, 100m, taxCodeId, accounts["income2"].Id)
+                    }, accounts["vatOut"].Id);
+                arInvoiceId2 = second.Id;
+                arLine1Id2 = second.Lines.First(x => x.GlAccountId == accounts["income1"].Id).Id;
+                arLine2Id2 = second.Lines.First(x => x.GlAccountId == accounts["income2"].Id).Id;
+                await ar.PostInvoiceAsync(company, second.Id, accounts["ar"].Id, accounts["vatOut"].Id);
             }
 
             Guid apInvoiceId;
             Guid apLine1Id;
             Guid apLine2Id;
+            Guid apInvoiceId2;
+            Guid apLine1Id2;
+            Guid apLine2Id2;
             await using (var ctx = db.NewContext(company))
             {
                 var ap = new ApService(ctx, Gl(ctx));
@@ -1358,6 +1379,17 @@ namespace ApexERP.Tests
                 Assert.Equal(20m, invoice.WhtAmount);
                 Assert.Equal(210m, invoice.Outstanding);
                 await ap.PostInvoiceAsync(company, invoice.Id, accounts["ap"].Id, accounts["vatIn"].Id, accounts["wht"].Id);
+                var second = await ap.CreateInvoiceAsync(company, supplierId, Oct15.AddDays(1), "USD", 1m,
+                    new[]
+                    {
+                        new ApInvoiceLineRequest("Expense one second", 1m, 100m, taxCodeId, accounts["expense1"].Id),
+                        new ApInvoiceLineRequest("Expense two second", 1m, 100m, taxCodeId, accounts["expense2"].Id)
+                    });
+                apInvoiceId2 = second.Id;
+                apLine1Id2 = second.Lines.First(x => x.GlAccountId == accounts["expense1"].Id).Id;
+                apLine2Id2 = second.Lines.First(x => x.GlAccountId == accounts["expense2"].Id).Id;
+                Assert.Equal(210m, second.Outstanding);
+                await ap.PostInvoiceAsync(company, second.Id, accounts["ap"].Id, accounts["vatIn"].Id, accounts["wht"].Id);
             }
 
             Guid arVat1;
@@ -1365,6 +1397,10 @@ namespace ApexERP.Tests
             Guid apVat1;
             Guid apVat2;
             Guid apWht;
+            Guid arVat1b;
+            Guid arVat2b;
+            Guid apVat1b;
+            Guid apVat2b;
             await using (var verify = db.NewContext(company))
             {
                 var arTaxes = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AR" && x.InvoiceId == arInvoiceId).ToListAsync();
@@ -1377,11 +1413,29 @@ namespace ApexERP.Tests
                 apVat1 = apTaxes.Single(x => x.InvoiceLineId == apLine1Id && x.TaxType == TaxType.VAT).Id;
                 apVat2 = apTaxes.Single(x => x.InvoiceLineId == apLine2Id && x.TaxType == TaxType.VAT).Id;
                 apWht = apTaxes.Single(x => x.TaxType == TaxType.WHT).Id;
+                var arTaxes2 = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AR" && x.InvoiceId == arInvoiceId2).ToListAsync();
+                var apTaxes2 = await verify.InvoiceTaxComponents.Where(x => x.InvoiceKind == "AP" && x.InvoiceId == apInvoiceId2).ToListAsync();
+                arVat1b = arTaxes2.Single(x => x.InvoiceLineId == arLine1Id2).Id;
+                arVat2b = arTaxes2.Single(x => x.InvoiceLineId == arLine2Id2).Id;
+                apVat1b = apTaxes2.Single(x => x.InvoiceLineId == apLine1Id2 && x.TaxType == TaxType.VAT).Id;
+                apVat2b = apTaxes2.Single(x => x.InvoiceLineId == apLine2Id2 && x.TaxType == TaxType.VAT).Id;
             }
 
             await using (var ctx = db.NewContext(company))
             {
                 var ar = new ArService(ctx, Gl(ctx));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    ar.ReceiveAndAllocateAsync(company, wrongCustomerId, Oct15, "USD", 1m,
+                        PaymentMethod.BankTransfer, "AR-WRONG-CUSTOMER", accounts["bank"].Id,
+                        accounts["ar"].Id, new Dictionary<Guid, decimal> { [arInvoiceId] = 1m }));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    ar.ReceiveAndAllocateAsync(company, customerId, Oct15, "USD", 0m,
+                        PaymentMethod.BankTransfer, "AR-NON-POSITIVE", accounts["bank"].Id,
+                        accounts["ar"].Id, new Dictionary<Guid, decimal> { [arInvoiceId] = 0m }));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    ar.ReceiveAndAllocateAsync(company, customerId, Oct15, "USD", 116m,
+                        PaymentMethod.BankTransfer, "AR-UNAPPLIED-CASH", accounts["bank"].Id,
+                        accounts["ar"].Id, new Dictionary<Guid, decimal> { [arInvoiceId] = 115m }));
                 var noEvidence = new Dictionary<Guid, decimal> { [arInvoiceId] = 115m };
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     ar.ReceiveAndAllocateAsync(company, customerId, Oct15, "USD", 115m,
@@ -1391,22 +1445,37 @@ namespace ApexERP.Tests
             await using (var ctx = db.NewContext(company))
             {
                 var ar = new ArService(ctx, Gl(ctx));
-                var allocations = new Dictionary<Guid, decimal> { [arInvoiceId] = 115m };
+                var allocations = new Dictionary<Guid, decimal> { [arInvoiceId] = 115m, [arInvoiceId2] = 115m };
                 var components = new[]
                 {
                     new SettlementComponentInput(arInvoiceId, arLine1Id, null, 50m),
                     new SettlementComponentInput(arInvoiceId, null, arVat1, 7.5m),
                     new SettlementComponentInput(arInvoiceId, arLine2Id, null, 50m),
-                    new SettlementComponentInput(arInvoiceId, null, arVat2, 7.5m)
+                    new SettlementComponentInput(arInvoiceId, null, arVat2, 7.5m),
+                    new SettlementComponentInput(arInvoiceId2, arLine1Id2, null, 50m),
+                    new SettlementComponentInput(arInvoiceId2, null, arVat1b, 7.5m),
+                    new SettlementComponentInput(arInvoiceId2, arLine2Id2, null, 50m),
+                    new SettlementComponentInput(arInvoiceId2, null, arVat2b, 7.5m)
                 };
-                await ar.ReceiveAndAllocateAsync(company, customerId, Oct15, "USD", 115m,
-                    PaymentMethod.BankTransfer, "AR-TAX-PARTIAL-001", accounts["bank"].Id,
+                await ar.ReceiveAndAllocateAsync(company, customerId, Oct15, "USD", 230m,
+                    PaymentMethod.BankTransfer, "AR-TAX-MULTI-INVOICE", accounts["bank"].Id,
                     accounts["ar"].Id, allocations, componentAllocations: components);
             }
 
             await using (var ctx = db.NewContext(company))
             {
+                var audit = new AuditService(ctx);
+                var settings = new SettingsService(ctx);
+                var governance = new GovernanceService(ctx, audit, settings);
                 var ap = new ApService(ctx, Gl(ctx));
+                var controls = new ApControlsService(ctx, ap, governance, settings, audit);
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    controls.CreateRunAsync(company, Oct15, "USD", accounts["bank"].Id, accounts["ap"].Id,
+                        new[] { (apInvoiceId, 105m) }, Guid.NewGuid()));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    ap.PayAndAllocateAsync(company, supplierId, Oct15, "USD", 106m,
+                        PaymentMethod.BankTransfer, accounts["bank"].Id, accounts["ap"].Id,
+                        new Dictionary<Guid, decimal> { [apInvoiceId] = 105m }));
                 var noEvidence = new Dictionary<Guid, decimal> { [apInvoiceId] = 105m };
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     ap.PayAndAllocateAsync(company, supplierId, Oct15, "USD", 105m,
@@ -1415,15 +1484,19 @@ namespace ApexERP.Tests
             await using (var ctx = db.NewContext(company))
             {
                 var ap = new ApService(ctx, Gl(ctx));
-                var allocations = new Dictionary<Guid, decimal> { [apInvoiceId] = 105m };
+                var allocations = new Dictionary<Guid, decimal> { [apInvoiceId] = 105m, [apInvoiceId2] = 105m };
                 var components = new[]
                 {
                     new SettlementComponentInput(apInvoiceId, apLine1Id, null, 50m),
                     new SettlementComponentInput(apInvoiceId, null, apVat1, 7.5m),
                     new SettlementComponentInput(apInvoiceId, apLine2Id, null, 40m),
-                    new SettlementComponentInput(apInvoiceId, null, apVat2, 7.5m)
+                    new SettlementComponentInput(apInvoiceId, null, apVat2, 7.5m),
+                    new SettlementComponentInput(apInvoiceId2, apLine1Id2, null, 50m),
+                    new SettlementComponentInput(apInvoiceId2, null, apVat1b, 7.5m),
+                    new SettlementComponentInput(apInvoiceId2, apLine2Id2, null, 40m),
+                    new SettlementComponentInput(apInvoiceId2, null, apVat2b, 7.5m)
                 };
-                await ap.PayAndAllocateAsync(company, supplierId, Oct15, "USD", 105m,
+                await ap.PayAndAllocateAsync(company, supplierId, Oct15, "USD", 210m,
                     PaymentMethod.BankTransfer, accounts["bank"].Id, accounts["ap"].Id,
                     allocations, componentAllocations: components);
             }
@@ -1439,6 +1512,8 @@ namespace ApexERP.Tests
                 Assert.Equal(115m, arComponents.Sum(x => x.AmountApplied));
                 Assert.Equal(2, arComponents.Count(x => x.ComponentKind == SettlementComponentKind.InvoiceLine));
                 Assert.Equal(2, arComponents.Count(x => x.ComponentKind == SettlementComponentKind.TaxComponent));
+                var receiptId = await verify.ArReceiptAllocations.Where(a => a.ArInvoiceId == arInvoiceId).Select(a => a.ArReceiptId).SingleAsync();
+                Assert.Equal(2, await verify.ArReceiptAllocations.CountAsync(x => x.ArReceiptId == receiptId));
 
                 var apAllocation = await verify.ApPaymentAllocations.SingleAsync(x => x.ApInvoiceId == apInvoiceId);
                 apAllocationId = apAllocation.Id;
@@ -1448,6 +1523,8 @@ namespace ApexERP.Tests
                 Assert.Equal(105m, apComponents.Sum(x => x.AmountApplied));
                 Assert.Equal(2, apComponents.Count(x => x.ComponentKind == SettlementComponentKind.InvoiceLine));
                 Assert.Equal(2, apComponents.Count(x => x.ComponentKind == SettlementComponentKind.TaxComponent));
+                var paymentId = await verify.ApPaymentAllocations.Where(a => a.ApInvoiceId == apInvoiceId).Select(a => a.ApPaymentId).SingleAsync();
+                Assert.Equal(2, await verify.ApPaymentAllocations.CountAsync(x => x.ApPaymentId == paymentId));
                 Assert.DoesNotContain(apComponents, x => x.TaxComponentId == apWht);
             }
 

@@ -212,8 +212,15 @@ namespace ApexERP.Application.Services
             Guid arControlAccountId, Dictionary<Guid, decimal> allocations, CancellationToken ct,
             IReadOnlyCollection<SettlementComponentInput>? componentAllocations = null)
         {
-            if (allocations.Values.Sum() > amount)
-                throw new InvalidOperationException("Total allocated amount exceeds the receipt amount.");
+            if (amount <= 0m || string.IsNullOrWhiteSpace(currency) || allocations.Count == 0 || allocations.Any(x => x.Value <= 0m))
+                throw new InvalidOperationException("An AR receipt requires a positive amount, currency and positive allocation for at least one invoice.");
+            if (allocations.Values.Sum() != amount)
+                throw new InvalidOperationException("AR receipt amount must equal the total invoice allocations; unapplied customer cash is not supported.");
+
+            var customer = await _db.Customers.FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == customerId, ct)
+                ?? throw new InvalidOperationException("Customer not found.");
+            if (!customer.IsActive)
+                throw new InvalidOperationException($"Customer {customer.Name} is inactive.");
 
             // Lock every affected invoice in deterministic order so concurrent partial receipts
             // cannot consume the same remaining line/tax-component balance.
@@ -237,8 +244,14 @@ namespace ApexERP.Application.Services
             {
                 var invoice = await _db.ArInvoices.FirstOrDefaultAsync(i => i.Id == invoiceId && i.CompanyId == companyId, ct)
                     ?? throw new InvalidOperationException($"Invoice {invoiceId} not found.");
-                if (appliedAmount > invoice.Outstanding)
-                    throw new InvalidOperationException($"Allocation of {appliedAmount} exceeds outstanding {invoice.Outstanding} on invoice {invoice.InvoiceNo}.");
+                if (invoice.CustomerId != customerId)
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} belongs to a different customer.");
+                if (invoice.Status is not (InvoiceStatus.Posted or InvoiceStatus.Partial))
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} is not in a receivable posted state.");
+                if (!string.Equals(invoice.Currency, currency, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"Invoice {invoice.InvoiceNo} currency does not match the AR receipt currency.");
+                if (appliedAmount <= 0m || appliedAmount > invoice.Outstanding)
+                    throw new InvalidOperationException($"Allocation of {appliedAmount} exceeds outstanding {invoice.Outstanding} on invoice {invoice.InvoiceNo} or is not positive.");
 
                 invoice.Outstanding -= appliedAmount;
                 invoice.Status = invoice.Outstanding == 0 ? InvoiceStatus.Paid : InvoiceStatus.Partial;

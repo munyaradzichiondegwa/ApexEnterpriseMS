@@ -70,6 +70,37 @@ namespace ApexERP.API.Controllers
             return page == null ? Ok(await q.Take(200).ToListAsync()) : Ok(await q.ToPagedAsync(page, pageSize));
         }
 
+        [HttpGet("invoices/{id:guid}/settlement-components")]
+        public async Task<IActionResult> GetSettlementComponents(Guid id, CancellationToken ct)
+        {
+            var invoice = await _db.ArInvoices.Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.CompanyId == CompanyId && x.Id == id, ct);
+            if (invoice == null) return NotFound(new { error = "Invoice not found." });
+
+            var taxes = await _db.InvoiceTaxComponents.Where(x => x.CompanyId == CompanyId &&
+                x.InvoiceKind == "AR" && x.InvoiceId == id && x.TaxType == TaxType.VAT).ToListAsync(ct);
+            var prior = await _db.SettlementComponentAllocations.Where(x => x.CompanyId == CompanyId &&
+                x.SettlementKind == "AR" && x.InvoiceId == id).ToListAsync(ct);
+
+            return Ok(new
+            {
+                invoiceId = id,
+                invoice.VatAmount,
+                lines = invoice.Lines.Select(line => new
+                {
+                    id = line.Id, description = line.Description, amount = line.LineSubtotal,
+                    allocated = prior.Where(x => x.InvoiceLineId == line.Id).Sum(x => x.AmountApplied),
+                    remaining = line.LineSubtotal - prior.Where(x => x.InvoiceLineId == line.Id).Sum(x => x.AmountApplied)
+                }),
+                taxComponents = taxes.Select(tax => new
+                {
+                    id = tax.Id, taxType = tax.TaxType.ToString(), amount = tax.Amount,
+                    allocated = prior.Where(x => x.TaxComponentId == tax.Id).Sum(x => x.AmountApplied),
+                    remaining = tax.Amount - prior.Where(x => x.TaxComponentId == tax.Id).Sum(x => x.AmountApplied)
+                })
+            });
+        }
+
         [HttpPost("invoices")]
         public async Task<IActionResult> CreateInvoice(CreateArInvoiceRequest req)
         {

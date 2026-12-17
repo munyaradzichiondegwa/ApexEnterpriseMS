@@ -433,8 +433,8 @@ namespace ApexERP.Application.Services
             if (amount <= 0m || string.IsNullOrWhiteSpace(currency) ||
                 allocations.Count == 0 || allocations.Any(x => x.Value <= 0m))
                 throw new InvalidOperationException("An AP payment requires a positive amount, currency and positive allocation for at least one invoice.");
-            if (allocations.Values.Sum() > amount)
-                throw new InvalidOperationException("Total allocated amount exceeds the payment amount.");
+            if (allocations.Values.Sum() != amount)
+                throw new InvalidOperationException("AP payment amount must equal the total invoice allocations; unapplied supplier cash is not supported.");
 
             var supplier = await _db.Suppliers.FirstOrDefaultAsync(x =>
                 x.CompanyId == companyId && x.Id == supplierId, ct)

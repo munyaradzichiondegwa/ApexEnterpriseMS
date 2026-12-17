@@ -30,28 +30,33 @@ function Runs() {
   const invoices = useLoad<Row[]>("/ap/invoices", []);
   const act = useAction();
   const [bank, setBank] = useState(""); const [apAcct, setApAcct] = useState(""); const [date, setDate] = useState(today());
-  const [picked, setPicked] = useState<Record<string, boolean>>({});
-  const payable = invoices.data.filter((i) => i.outstanding > 0 && i.status !== "Draft" && i.status !== "Cancelled" && i.currency === "USD" && i.matchStatus !== "Discrepancy");
-  const chosen = payable.filter((i) => picked[i.id]);
-  const total = chosen.reduce((s, i) => s + i.outstanding, 0);
+  const [currency, setCurrency] = useState("USD");
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const openRunInvoiceIds = new Set(runs.data.filter((r) => r.status === "Draft" || r.status === "Authorised").flatMap((r) => (r.items ?? []).map((i: Row) => i.apInvoiceId)));
+  const payable = invoices.data.filter((i) => i.outstanding > 0 && i.status !== "Draft" && i.status !== "Cancelled" && i.currency === currency && i.matchStatus !== "Discrepancy" && !openRunInvoiceIds.has(i.id) && Number(i.vatAmount || 0) === 0 && Number(i.whtAmount || 0) === 0);
+  const chosen = payable.filter((i) => Number(picked[i.id] ?? 0) > 0 && Number(picked[i.id]) <= Number(i.outstanding) && ((i.lines ?? []).length <= 1 || Number(picked[i.id]) === Number(i.outstanding)));
+  const total = chosen.reduce((s, i) => s + Number(picked[i.id]), 0);
+  const currencies = Array.from(new Set(invoices.data.filter((i) => i.outstanding > 0 && i.status !== "Draft" && i.status !== "Cancelled").map((i) => i.currency))).sort();
   const call = (id: string, verb: string, msg: string) => act.run(async () => { await api.post(`/ap/controls/payment-runs/${id}/${verb}`); await runs.reload(); await invoices.reload(); }, msg);
   return (
     <>
       <Notice error={act.error ?? runs.error} notice={act.notice} />
-      <Section title="Prepare a payment run" description="Select the invoices to pay. The run then needs authorisation from someone with payment-authorisation rights who did not prepare it, and is checked again when released.">
-        <div className="grid md:grid-cols-3 gap-4 mb-4">
+      <Section title="Prepare a payment run" description="Select tax-free invoices to pay. VAT/WHT-bearing invoices and partial multi-line settlements require invoice-line/tax-component evidence and must be processed as direct payments. The run needs authorisation from someone with payment-authorisation rights who did not prepare it, and is checked again when released.">
+        <div className="grid md:grid-cols-4 gap-4 mb-4">
           <AccountSelect label="Bank account (GL)" required value={bank} onChange={setBank} />
           <AccountSelect label="Trade creditors account (GL)" required value={apAcct} onChange={setApAcct} />
           <TextField label="Payment date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+          <div><label className="label" htmlFor="ap-run-currency">Payment currency</label><select id="ap-run-currency" className="input" value={currency} onChange={(e) => { setCurrency(e.target.value); setPicked({}); }}><option value="">Select…</option>{currencies.map((v) => <option key={v} value={v}>{v}</option>)}</select></div>
         </div>
-        <DataTable caption="Payable invoices" rowKey={(r) => r.id} rows={payable} empty="No payable USD invoices." columns={[
-          { header: "Pay", cell: (r) => <input type="checkbox" aria-label={`Include invoice ${r.invoiceNo}`} checked={!!picked[r.id]} onChange={(e) => setPicked({ ...picked, [r.id]: e.target.checked })} /> },
+        <DataTable caption="Payable invoices" rowKey={(r) => r.id} rows={payable} empty={`No eligible ${currency || "currency"} invoices. Invoices already in an open payment run are excluded.`} columns={[
           { header: "Invoice", cell: (r) => r.invoiceNo }, { header: "Supplier", cell: (r) => r.supplier?.name ?? "" }, { header: "Due", cell: (r) => fmtDate(r.dueDate) },
-          { header: "Outstanding", align: "right", cell: (r) => fmtMoney(r.outstanding) }, { header: "Match", cell: (r) => r.matchStatus }]} />
+          { header: "Outstanding", align: "right", cell: (r) => fmtMoney(r.outstanding) },
+          { header: "Pay this amount", align: "right", cell: (r) => <input className="input min-w-28" type="number" min="0" max={r.outstanding} step="0.01" aria-label={`Payment amount for invoice ${r.invoiceNo}`} value={picked[r.id] ?? ""} onChange={(e) => setPicked({ ...picked, [r.id]: e.target.value })} /> },
+          { header: "Match", cell: (r) => r.matchStatus }]} />
         <div className="flex items-center gap-4 mt-4">
-          <strong>Total {fmtMoney(total)}</strong>
-          <button className="btn-primary" disabled={act.busy || chosen.length === 0 || !bank || !apAcct} onClick={() => act.run(async () => {
-            await api.post("/ap/controls/payment-runs", { paymentDate: date, currency: "USD", bankGlAccountId: bank, apControlAccountId: apAcct, items: chosen.map((i) => ({ invoiceId: i.id, amount: i.outstanding })) });
+          <strong>Total {fmtMoney(total, currency)}</strong>
+          <button className="btn-primary" disabled={act.busy || chosen.length === 0 || chosen.length !== Object.values(picked).filter((v) => Number(v) > 0).length || !bank || !apAcct || !currency} onClick={() => act.run(async () => {
+            await api.post("/ap/controls/payment-runs", { paymentDate: date, currency, bankGlAccountId: bank, apControlAccountId: apAcct, items: chosen.map((i) => ({ invoiceId: i.id, amount: Number(picked[i.id]) })) });
             setPicked({}); await runs.reload(); await invoices.reload();
           }, "Run prepared. Another person must authorise it.")}>Prepare run</button>
         </div>
