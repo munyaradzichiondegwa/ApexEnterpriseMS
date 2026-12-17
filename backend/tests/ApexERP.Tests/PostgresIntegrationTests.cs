@@ -2149,7 +2149,7 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 await seed.SaveChangesAsync();
             }
 
-            const string lockKey = "leave-employee:" + "company-employee-test";
+            var lockKey = $"leave-employee:{companyId:N}:{employeeId:N}";
             await using var first = db.NewContext(companyId, userId);
             await using var firstTransaction = await first.Database.BeginTransactionAsync();
             await first.AcquireTransactionLockAsync(lockKey);
@@ -2185,17 +2185,24 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             await using var db = await TestDb.CreateAsync();
             var companyA = Guid.NewGuid();
             var companyB = Guid.NewGuid();
-            await using (var seed = db.NewContext(companyA))
+            await using (var companies = db.NewContext(null))
             {
-                seed.Companies.AddRange(
+                companies.Companies.AddRange(
                     new Company { Id = companyA, Name = "Payroll tenant A" },
                     new Company { Id = companyB, Name = "Payroll tenant B" });
-                seed.Employees.AddRange(
-                    new Employee { CompanyId = companyA, EmployeeNo = "A-001", FirstName = "Tenant", LastName = "A",
-                        StartDate = new DateTime(2026, 1, 1, DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" },
-                    new Employee { CompanyId = companyB, EmployeeNo = "B-001", FirstName = "Tenant", LastName = "B",
-                        StartDate = new DateTime(2026, 1, 1, DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" });
-                await seed.SaveChangesAsync();
+                await companies.SaveChangesAsync();
+            }
+            await using (var tenantA = db.NewContext(companyA))
+            {
+                tenantA.Employees.Add(new Employee { CompanyId = companyA, EmployeeNo = "A-001", FirstName = "Tenant", LastName = "A",
+                    StartDate = new DateTime(2026, 1, 1, DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" });
+                await tenantA.SaveChangesAsync();
+            }
+            await using (var tenantB = db.NewContext(companyB))
+            {
+                tenantB.Employees.Add(new Employee { CompanyId = companyB, EmployeeNo = "B-001", FirstName = "Tenant", LastName = "B",
+                    StartDate = new DateTime(2026, 1, 1, DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" });
+                await tenantB.SaveChangesAsync();
             }
 
             await using var companyAContext = db.NewContext(companyA);
