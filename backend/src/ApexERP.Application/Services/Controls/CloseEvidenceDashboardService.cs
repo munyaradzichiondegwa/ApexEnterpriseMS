@@ -72,9 +72,15 @@ namespace ApexERP.Application.Services
                     var bad = new List<string>();
                     foreach (var area in ReconciliationService.Areas)
                     {
-                        var latest = await _db.ReconciliationRuns.Where(r => r.CompanyId == companyId && r.Area == area && r.AsOfDate >= p.EndDate.Date).OrderByDescending(r => r.CreatedAt).FirstOrDefaultAsync(ct);
-                        if (latest == null) bad.Add($"{area}: not run");
-                        else if (latest.Status == "Unreconciled") bad.Add($"{area}: difference {latest.Difference:N2}");
+                        // A reconciliation for a later date is not evidence for this period end.
+                        var latest = await _db.ReconciliationRuns
+                            .Where(r => r.CompanyId == companyId && r.Area == area && r.AsOfDate == p.EndDate.Date)
+                            .OrderByDescending(r => r.CreatedAt)
+                            .FirstOrDefaultAsync(ct);
+                        if (latest == null)
+                            bad.Add($"{area}: no reconciliation run exists for {p.EndDate:yyyy-MM-dd}");
+                        else if (latest.Status != "SignedOff" || latest.SignedOffBy == null || latest.SignedOffAt == null || latest.SignedOffBy == latest.RunBy)
+                            bad.Add($"{area}: independent reviewer sign-off is outstanding (status: {latest.Status})");
                     }
                     return (bad.Count == 0, bad.Count == 0 ? "All areas reconciled." : string.Join("; ", bad));
                 }
