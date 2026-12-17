@@ -36,13 +36,19 @@ export default function PeriodClosePage() {
       {periodId && period?.status === "Closed" && (
         <Section title="Closed period">
           <p className="text-sm text-slate-600 mb-3">This period is closed. Reopening is an exceptional, audited action and requires a documented reason.</p>
-          {can("accounting.period.reopen") ? (
-            <button className="btn-secondary" disabled={act.busy} onClick={() => {
+          <div className="flex flex-wrap gap-2">
+            {can("accounting.period.reopen") && <button className="btn-secondary" disabled={act.busy} onClick={() => {
               const reason = window.prompt("Reason for reopening this accounting period (required):");
               if (!reason?.trim()) return;
               act.run(async () => { await api.post(`/gl/periods/${periodId}/reopen`, { reason: reason.trim() }); await periods.reload(); setPeriodId(""); }, "Period reopened; the action was recorded in the audit trail.");
-            }}>Reopen period</button>
-          ) : <p className="text-xs text-slate-500">You do not have permission to reopen accounting periods.</p>}
+            }}>Reopen period</button>}
+            {can("accounting.period.close") && <button className="btn-primary" disabled={act.busy} onClick={() => {
+              const reason = window.prompt("Reason for permanently locking this closed period (required):");
+              if (!reason?.trim()) return;
+              act.run(async () => { await api.post(`/gl/periods/${periodId}/lock`, { reason: reason.trim() }); await periods.reload(); setPeriodId(""); }, "Period permanently locked; the action was recorded in the audit trail.");
+            }}>Permanently lock period</button>}
+            {!can("accounting.period.reopen") && !can("accounting.period.close") && <p className="text-xs text-slate-500">You do not have permission to change this period status.</p>}
+          </div>
         </Section>
       )}
       {periodId && period?.status === "Locked" && (
