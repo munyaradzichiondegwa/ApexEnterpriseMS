@@ -194,7 +194,7 @@ namespace ApexERP.API.Controllers
             if (leave.Status != WorkflowStatus.Pending)
                 return Conflict(new { error = "Only pending leave requests can be decided." });
             if (leave.CreatedBy == UserId)
-                return Forbid("A requester cannot approve or reject their own leave request.");
+                return StatusCode(403, new { error = "A requester cannot approve or reject their own leave request." });
 
             var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == leave.EmployeeId && e.CompanyId == CompanyId);
             if (employee == null) return Conflict(new { error = "The employee record for this leave request no longer exists." });
