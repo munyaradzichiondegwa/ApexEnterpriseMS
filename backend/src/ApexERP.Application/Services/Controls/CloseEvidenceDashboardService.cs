@@ -97,7 +97,7 @@ namespace ApexERP.Application.Services
                     var banks = await _db.BankAccounts.Where(b => b.CompanyId == companyId).Select(b => b.Id).ToListAsync(ct);
                     var missing = 0;
                     foreach (var b in banks)
-                        if (!await _db.BankReconciliations.AnyAsync(r => r.CompanyId == companyId && r.BankAccountId == b && r.Status == "Certified" && r.StatementDate >= p.EndDate.Date, ct)) missing++;
+                        if (!await _db.BankReconciliations.AnyAsync(r => r.CompanyId == companyId && r.BankAccountId == b && r.Status == "Certified" && r.StatementDate == p.EndDate.Date, ct)) missing++;
                     return (missing == 0, missing == 0 ? "All bank accounts certified." : $"{missing} bank account(s) lack a certified reconciliation.");
                 }
                 case "SCHEDULES_POSTED":
@@ -130,7 +130,7 @@ namespace ApexERP.Application.Services
                 }
                 case "TRIAL_BALANCE_BALANCES":
                 {
-                    var t = await _db.JournalEntries.Where(j => j.CompanyId == companyId && (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) && j.EntryDate <= p.EndDate)
+                    var t = await _db.JournalEntries.Where(j => j.CompanyId == companyId && (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) && j.EntryDate < ReportingDates.EndExclusive(p.EndDate))
                         .SelectMany(j => j.Lines).GroupBy(_ => 1).Select(g => new { D = g.Sum(l => l.BaseDebit), C = g.Sum(l => l.BaseCredit) }).FirstOrDefaultAsync(ct);
                     var diff = t == null ? 0m : t.D - t.C;
                     return (diff == 0m, diff == 0m ? "In balance." : $"Out of balance by {diff:N2}.");
