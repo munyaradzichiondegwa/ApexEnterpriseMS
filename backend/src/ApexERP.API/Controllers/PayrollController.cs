@@ -554,6 +554,8 @@ namespace ApexERP.API.Controllers
                     if (leave == null) throw new KeyNotFoundException("Leave request not found.");
                     if (leave.Status != WorkflowStatus.Pending && leave.Status != WorkflowStatus.Approved)
                         throw new InvalidOperationException("Only pending or approved leave requests can be cancelled.");
+                    if (leave.Status == WorkflowStatus.Approved && leave.UpdatedBy == UserId)
+                        throw new UnauthorizedAccessException("The user who approved this leave request cannot reverse that approval.");
                     await _db.AcquireTransactionLockAsync($"leave-employee:{CompanyId:N}:{leave.EmployeeId:N}", token);
                     var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == leave.EmployeeId && e.CompanyId == CompanyId, token);
                     if (employee == null) throw new InvalidOperationException("The employee record for this leave request no longer exists.");
@@ -568,6 +570,7 @@ namespace ApexERP.API.Controllers
                 return Ok(result);
             }
             catch (KeyNotFoundException) { return NotFound(); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { error = ex.Message }); }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
     }
