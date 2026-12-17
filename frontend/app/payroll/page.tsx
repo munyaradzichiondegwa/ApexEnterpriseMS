@@ -11,6 +11,7 @@ export default function PayrollPage() {
   const [statutoryReturns, setStatutoryReturns] = useState<any[]>([]);
   const [selectedFilingId, setSelectedFilingId] = useState("");
   const [filingEvents, setFilingEvents] = useState<any[]>([]);
+  const [statutorySchedule, setStatutorySchedule] = useState<any>(null);
   const [statutoryForm, setStatutoryForm] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1, currency: "USD" });
   const [submissionForm, setSubmissionForm] = useState({ submissionReference: "", evidenceReference: "" });
   const [ackForm, setAckForm] = useState({ accepted: true, acknowledgementReference: "", evidenceReference: "" });
@@ -167,6 +168,15 @@ export default function PayrollPage() {
       const { data } = await api.get(`/payroll/statutory-returns/${id}`);
       setSelectedFilingId(id);
       setFilingEvents(data);
+      setStatutorySchedule(null);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function viewStatutorySchedule(agency: "ZIMRA" | "NSSA") {
+    if (!selectedFilingId) return;
+    try {
+      const { data } = await api.get(`/payroll/statutory-returns/${selectedFilingId}/schedule/${agency}`);
+      setStatutorySchedule(data);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -404,8 +414,9 @@ export default function PayrollPage() {
           </tr>)}{statutoryReturns.length === 0 && <tr><td colSpan={4} className="text-slate-500">No statutory return snapshots prepared.</td></tr>}</tbody>
         </table></div>
         {selectedFilingId && <div className="border-t pt-4 space-y-4">
-          <h3 className="font-semibold">Filing evidence · {selectedFilingId}</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Filing evidence · {selectedFilingId}</h3><div className="flex gap-2"><button type="button" className="btn-secondary text-xs" onClick={() => viewStatutorySchedule("ZIMRA")}>ZIMRA schedule</button><button type="button" className="btn-secondary text-xs" onClick={() => viewStatutorySchedule("NSSA")}>NSSA schedule</button></div></div>
           <div className="flex flex-wrap gap-2 text-xs">{filingEvents.map((event) => <span key={event.id} className="rounded border px-2 py-1">{event.action.replace("PayrollStatutoryReturn.", "")} · {new Date(event.timestamp).toLocaleString()}</span>)}</div>
+          {statutorySchedule && <details open className="rounded border p-3 text-xs"><summary className="cursor-pointer font-semibold">{statutorySchedule.agency} management schedule · {statutorySchedule.year}/{statutorySchedule.month}</summary><p className="mt-2 text-slate-500">{statutorySchedule.scheduleType}</p><pre className="mt-2 overflow-x-auto whitespace-pre-wrap">{JSON.stringify(statutorySchedule, null, 2)}</pre></details>}
           {filingEvents[0]?.afterValueJson && <details className="rounded border p-3 text-xs"><summary className="cursor-pointer font-semibold">View immutable return snapshot and totals</summary><pre className="mt-2 overflow-x-auto whitespace-pre-wrap">{JSON.stringify(JSON.parse(filingEvents[0].afterValueJson), null, 2)}</pre></details>}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <form onSubmit={recordStatutorySubmission} className="space-y-2">
