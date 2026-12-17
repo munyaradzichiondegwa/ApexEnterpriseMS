@@ -22,6 +22,7 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   const departments: any[] = [];
   const statutoryReturns: any[] = [];
   const statutoryEvents: any[] = [];
+  const statutoryEvidence: any[] = [];
   const lifecycleEvents: any[] = [];
   const payrollRunId = "c9fcaef2-6c4c-4d80-8c84-4dfbc49b0006";
   const payrollRun: any = {
@@ -109,9 +110,12 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
       return route.fulfill({ json: snapshot });
     }
     if (/\/payroll\/statutory-returns\/[^/]+\/evidence$/.test(path) && request.method() === "GET")
-      return route.fulfill({ json: [{ id: "evidence-001", fileName: "zimra-return.pdf", contentType: "application/pdf", sizeBytes: 128, sha256: "a".repeat(64), description: "Submission receipt" }] });
-    if (/\/payroll\/statutory-returns\/[^/]+\/evidence$/.test(path) && request.method() === "POST")
-      return route.fulfill({ json: { id: "evidence-001", fileName: "zimra-return.pdf", contentType: "application/pdf", sizeBytes: 128, sha256: "a".repeat(64) } });
+      return route.fulfill({ json: statutoryEvidence });
+    if (/\/payroll\/statutory-returns\/[^/]+\/evidence$/.test(path) && request.method() === "POST") {
+      const item = { id: "evidence-001", fileName: "zimra-return.pdf", contentType: "application/pdf", sizeBytes: 128, sha256: "a".repeat(64), description: "Submission receipt" };
+      statutoryEvidence.push(item);
+      return route.fulfill({ json: item });
+    }
     if (path.endsWith("/schedule/ZIMRA") && request.method() === "GET") return route.fulfill({ json: { agency: "ZIMRA", scheduleType: "Management schedule", year: 2026, month: 12, rows: [], yearToDate: { paye: 100 } } });
     if (path.endsWith("/schedule/NSSA") && request.method() === "GET") return route.fulfill({ json: { agency: "NSSA", scheduleType: "Management schedule", year: 2026, month: 12, rows: [], yearToDate: { employeeContribution: 45 } } });
     if (path === "/payroll/statutory-returns/" + statutoryReturns[0]?.filingId && request.method() === "GET") {
@@ -157,7 +161,7 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   await page.getByRole("button", { name: "Edit", exact: true }).first().click();
   await page.getByLabel("Edit department name").fill("Finance & Administration");
   await page.getByRole("button", { name: "Save department" }).click();
-  await expect(page.getByText("Finance & Administration", { exact: true })).toBeVisible();
+  await expect(page.getByText("Finance & Administration", { exact: true }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "Deactivate" }).click();
   await expect(page.getByText("Inactive", { exact: true })).toBeVisible();
