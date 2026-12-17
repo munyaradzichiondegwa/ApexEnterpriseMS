@@ -75,7 +75,7 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
       return route.fulfill({ json: { run: payrollRun, lines: payrollRun.lines, fingerprint: payrollReview.fingerprint } });
     }
     if (path === `/payroll/runs/${payrollRunId}/review/confirm` && request.method() === "POST") {
-      payrollReview = { ...payrollReview, canReview: false, reviewed: false };
+      payrollReview = { ...payrollReview, canReview: false, reviewed: true, reviewerId: "reviewer" };
       return route.fulfill({ json: { runId: payrollRunId, fingerprint: payrollReview.fingerprint, issueCount: 0, reviewerId: "reviewer" } });
     }
     if (path === "/payroll/departments" && request.method() === "GET") return route.fulfill({ json: departments });
