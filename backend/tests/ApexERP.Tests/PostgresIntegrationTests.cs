@@ -2402,5 +2402,85 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.DoesNotContain(visibleRuns.SelectMany(x => x.Lines), x => x.EmployeeId == employeeBId);
         }
 
+
+        [PostgresFact]
+        public async Task Period_close_requires_exact_period_end_reconciliations_and_independent_signoff()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var company = Guid.NewGuid();
+            var preparer = Guid.NewGuid();
+            var reviewer = Guid.NewGuid();
+            var periodEnd = new DateTime(2026, 10, 31, 0, 0, 0, DateTimeKind.Utc);
+            var periodId = Guid.NewGuid();
+
+            await using var context = db.NewContext(company, preparer);
+            context.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId,
+                CompanyId = company,
+                Year = 2026,
+                PeriodNo = 10,
+                StartDate = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+                EndDate = periodEnd,
+                Status = PeriodStatus.Open
+            });
+
+            // A signed-off reconciliation for a later date must not satisfy this period's close.
+            foreach (var area in ReconciliationService.Areas)
+            {
+                context.ReconciliationRuns.Add(new ReconciliationRun
+                {
+                    CompanyId = company,
+                    Area = area,
+                    AsOfDate = periodEnd.AddDays(1),
+                    SubledgerTotal = 100m,
+                    GlTotal = 100m,
+                    Difference = 0m,
+                    Status = "SignedOff",
+                    RunBy = preparer,
+                    SignedOffBy = reviewer,
+                    SignedOffAt = periodEnd.AddDays(2)
+                });
+            }
+            await context.SaveChangesAsync();
+
+            var audit = new AuditService(context);
+            var close = new PeriodCloseService(context, new SettingsService(context), audit);
+            var tasks = await close.EnsureChecklistAsync(company, periodId);
+            var reconciliationTask = tasks.Single(t => t.Code == "SUBLEDGERS_RECONCILED");
+            Assert.Equal("Blocked", reconciliationTask.Status);
+            Assert.Contains("no reconciliation run exists", reconciliationTask.Note);
+
+            // Correct the as-of date, but an unsigned reconciliation still cannot clear the gate.
+            var runs = await context.ReconciliationRuns.Where(r => r.CompanyId == company).ToListAsync();
+            foreach (var run in runs)
+            {
+                run.AsOfDate = periodEnd;
+                run.Status = "Reconciled";
+                run.SignedOffBy = null;
+                run.SignedOffAt = null;
+            }
+            await context.SaveChangesAsync();
+
+            tasks = await close.EvaluateAsync(company, periodId);
+            reconciliationTask = tasks.Single(t => t.Code == "SUBLEDGERS_RECONCILED");
+            Assert.Equal("Blocked", reconciliationTask.Status);
+            Assert.Contains("independent reviewer sign-off is outstanding", reconciliationTask.Note);
+
+            // Only a separate reviewer-signed reconciliation for the exact period end clears the gate.
+            foreach (var run in runs)
+            {
+                run.Status = "SignedOff";
+                run.SignedOffBy = reviewer;
+                run.SignedOffAt = periodEnd.AddDays(2);
+            }
+            await context.SaveChangesAsync();
+
+            tasks = await close.EvaluateAsync(company, periodId);
+            reconciliationTask = tasks.Single(t => t.Code == "SUBLEDGERS_RECONCILED");
+            Assert.Equal("Done", reconciliationTask.Status);
+            Assert.Equal("All areas reconciled and independently signed off.", reconciliationTask.Note);
+        }
+
     }
 }
