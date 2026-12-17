@@ -28,6 +28,11 @@ namespace ApexERP.Application.Services
             string message, Guid? userId, CancellationToken ct = default)
         {
             var text = Truncate(message);
+            // The open-item lookup and insert/update are one logical operation. Serialise
+            // concurrent failures for the same source so parallel retries cannot create
+            // duplicate open exception rows. Mutating API requests provide the transaction.
+            await _db.AcquireTransactionLockAsync(
+                $"exception-open:{companyId:N}:{category}:{sourceType}:{sourceId:N}", ct);
             var existing = await _db.ExceptionItems.IgnoreQueryFilters().FirstOrDefaultAsync(e =>
                 e.CompanyId == companyId && e.Category == category && e.SourceType == sourceType &&
                 e.SourceId == sourceId && e.Status == ExceptionStatus.Open, ct);
