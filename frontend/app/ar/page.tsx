@@ -10,7 +10,13 @@ export default function ArPage() {
   const [customers, setCustomers] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [ageing, setAgeing] = useState<any[]>([]);
-  const [tab, setTab] = useState<"customers" | "invoices" | "ageing" | "controls">("invoices");
+  const [receipts, setReceipts] = useState<any[]>([]);
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [taxCodes, setTaxCodes] = useState<any[]>([]);
+  const [tab, setTab] = useState<"customers" | "invoices" | "receipts" | "ageing" | "controls">("invoices");
+  const [invoiceForm,setInvoiceForm]=useState({customerId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,description:"",quantity:1,unitPrice:0,glAccountId:"",taxCodeId:"",vatControlAccountId:""});
+  const [postAccounts,setPostAccounts]=useState({arControlAccountId:"",vatOutputAccountId:"",fiscaliseWithFdms:false});
+  const [receiptForm,setReceiptForm]=useState({customerId:"",invoiceId:"",receiptDate:new Date().toISOString().slice(0,10),currency:"USD",amount:0,bankGlAccountId:"",arControlAccountId:"",reference:""});
   const [error, setError] = useState<string | null>(null);
   const [newCustomer, setNewCustomer] = useState({ code: "", name: "", email: "", currency: "USD", creditLimit: 0, paymentTermsDays: 30 });
 
@@ -18,6 +24,9 @@ export default function ArPage() {
     api.get("/ar/customers").then((r) => setCustomers(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/ar/invoices").then((r) => setInvoices(r.data)).catch(() => {});
     api.get("/ar/ageing").then((r) => setAgeing(r.data)).catch(() => {});
+    api.get("/ar/receipts").then((r) => setReceipts(r.data)).catch(() => {});
+    api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x:any)=>x.isActive))).catch(() => {});
+    api.get("/tax/codes").then((r) => setTaxCodes(r.data.filter((x:any)=>x.isActive))).catch(() => {});
   }
   useEffect(load, []);
 
@@ -30,6 +39,43 @@ export default function ArPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function createInvoice(e:React.FormEvent) {
+    e.preventDefault();
+    try {
+      await api.post("/ar/invoices",{
+        customerId:invoiceForm.customerId,invoiceDate:invoiceForm.invoiceDate,currency:invoiceForm.currency,
+        exchangeRate:invoiceForm.exchangeRate,vatControlAccountId:invoiceForm.vatControlAccountId,
+        grantId:null,fundCentreId:null,
+        lines:[{description:invoiceForm.description,quantity:invoiceForm.quantity,unitPrice:invoiceForm.unitPrice,
+          taxCodeId:invoiceForm.taxCodeId||null,glAccountId:invoiceForm.glAccountId}]
+      });
+      setError(null);setInvoiceForm({...invoiceForm,description:"",quantity:1,unitPrice:0});load();
+    } catch(err){setError(extractErrorMessage(err));}
+  }
+
+  async function postInvoice(id:string) {
+    if(!postAccounts.arControlAccountId||!postAccounts.vatOutputAccountId){setError("Select AR control and VAT output accounts before posting.");return;}
+    try {
+      const result=await api.post(`/ar/invoices/${id}/post`,postAccounts);
+      if(result.data?.interCompany?.status==="Failed")setError("Invoice posted locally, but the inter-company mirror failed and was queued for exception follow-up.");
+      else setError(null);
+      load();
+    } catch(err){setError(extractErrorMessage(err));}
+  }
+
+  async function createReceipt(e:React.FormEvent) {
+    e.preventDefault();
+    try {
+      await api.post("/ar/receipts",{
+        customerId:receiptForm.customerId,receiptDate:receiptForm.receiptDate,currency:receiptForm.currency,
+        amount:receiptForm.amount,method:"BankTransfer",reference:receiptForm.reference||null,
+        bankGlAccountId:receiptForm.bankGlAccountId,arControlAccountId:receiptForm.arControlAccountId,
+        allocations:{[receiptForm.invoiceId]:receiptForm.amount}
+      });
+      setError(null);setReceiptForm({...receiptForm,invoiceId:"",amount:0,reference:""});load();
+    } catch(err){setError(extractErrorMessage(err));}
+  }
+
   return (
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">Accounts Receivable</h1>
@@ -38,30 +84,37 @@ export default function ArPage() {
 
 
       <div className="flex gap-2 mb-6">
-        {(["invoices", "customers", "ageing", "controls"] as const).map((t) => (
+        {(["invoices", "customers", "receipts", "ageing", "controls"] as const).map((t) => (
           <button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
       {tab === "invoices" && (
-        <div className="card overflow-x-auto">
-          <table className="table-base">
-            <thead><tr><th>Invoice #</th><th>Customer</th><th>Date</th><th>Due</th><th>Total</th><th>Outstanding</th><th>Status</th></tr></thead>
-            <tbody>
-              {invoices.map((i) => (
-                <tr key={i.id}>
-                  <td className="font-mono">{i.invoiceNo}</td>
-                  <td>{i.customer?.name}</td>
-                  <td>{new Date(i.invoiceDate).toLocaleDateString()}</td>
-                  <td>{new Date(i.dueDate).toLocaleDateString()}</td>
-                  <td className="text-right">{Number(i.total).toFixed(2)}</td>
-                  <td className="text-right">{Number(i.outstanding).toFixed(2)}</td>
-                  <td>{i.status}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-5">
+          <section className="card overflow-x-auto"><h2 className="font-semibold mb-3">Customer invoice register</h2><table className="table-base"><thead><tr><th>Invoice #</th><th>Customer</th><th>Date</th><th>Due</th><th>Total</th><th>Outstanding</th><th>Status</th><th>Action</th></tr></thead><tbody>{invoices.map(i=><tr key={i.id}><td className="font-mono">{i.invoiceNo}</td><td>{i.customer?.name}</td><td>{new Date(i.invoiceDate).toLocaleDateString()}</td><td>{new Date(i.dueDate).toLocaleDateString()}</td><td className="text-right">{Number(i.total).toFixed(2)} {i.currency}</td><td className="text-right">{Number(i.outstanding).toFixed(2)}</td><td>{i.status}</td><td>{i.status==="Draft"&&<button className="btn-secondary text-xs" onClick={()=>postInvoice(i.id)}>Post to GL</button>}</td></tr>)}</tbody></table>{!invoices.length&&<p className="text-sm text-slate-500 py-3">No customer invoices recorded.</p>}</section>
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+            <form onSubmit={createInvoice} className="card space-y-3 xl:col-span-2">
+              <h2 className="font-semibold">Create draft customer invoice</h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div><label className="label">Customer</label><select className="input" required value={invoiceForm.customerId} onChange={e=>{const customer=customers.find(x=>x.id===e.target.value);setInvoiceForm({...invoiceForm,customerId:e.target.value,currency:customer?.currency||"USD"})}}><option value="">Select customer</option>{customers.filter(x=>x.isActive).map(x=><option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</select></div>
+                <div><label className="label">Invoice date</label><input className="input" type="date" required value={invoiceForm.invoiceDate} onChange={e=>setInvoiceForm({...invoiceForm,invoiceDate:e.target.value})}/></div>
+                <div><label className="label">Currency</label><input className="input" value={invoiceForm.currency} onChange={e=>setInvoiceForm({...invoiceForm,currency:e.target.value.toUpperCase()})}/></div>
+                <div><label className="label">Exchange rate to functional currency</label><input className="input" type="number" min="0.0000001" step="0.0000001" value={invoiceForm.exchangeRate} onChange={e=>setInvoiceForm({...invoiceForm,exchangeRate:Number(e.target.value)})}/></div>
+                <div><label className="label">Income GL account</label><select className="input" required value={invoiceForm.glAccountId} onChange={e=>setInvoiceForm({...invoiceForm,glAccountId:e.target.value})}><option value="">Select income account</option>{accounts.filter(a=>a.type==="Income").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+                <div><label className="label">VAT output control account</label><select className="input" required value={invoiceForm.vatControlAccountId} onChange={e=>setInvoiceForm({...invoiceForm,vatControlAccountId:e.target.value})}><option value="">Select liability account</option>{accounts.filter(a=>a.type==="Liability").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+                <div><label className="label">VAT tax code (optional)</label><select className="input" value={invoiceForm.taxCodeId} onChange={e=>setInvoiceForm({...invoiceForm,taxCodeId:e.target.value})}><option value="">No tax code</option>{taxCodes.map(t=><option key={t.id} value={t.id}>{t.code} — {t.name}</option>)}</select></div>
+                <div><label className="label">Description</label><input className="input" required value={invoiceForm.description} onChange={e=>setInvoiceForm({...invoiceForm,description:e.target.value})}/></div>
+                <div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" value={invoiceForm.quantity} onChange={e=>setInvoiceForm({...invoiceForm,quantity:Number(e.target.value)})}/></div>
+                <div><label className="label">Unit price</label><input className="input" type="number" min="0" step="0.01" value={invoiceForm.unitPrice} onChange={e=>setInvoiceForm({...invoiceForm,unitPrice:Number(e.target.value)})}/></div>
+              </div>
+              <button className="btn-primary" disabled={!customers.length||!accounts.length}>Save draft invoice</button>
+            </form>
+            <section className="card space-y-3"><h2 className="font-semibold">GL posting mappings</h2>
+              {([["arControlAccountId","Accounts receivable control"],["vatOutputAccountId","VAT output control"]] as const).map(([key,label])=><div key={key}><label className="label">{label}</label><select className="input" value={postAccounts[key]} onChange={e=>setPostAccounts({...postAccounts,[key]:e.target.value})}><option value="">Select liability account</option>{accounts.filter(a=>a.type==="Liability").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>)}
+              <p className="text-xs text-slate-500">Posting is permission-controlled. FDMS fiscalisation is optional and remains subject to configured ZIMRA credentials.</p>
+            </section>
+          </div>
         </div>
       )}
 
@@ -88,6 +141,22 @@ export default function ArPage() {
         </div>
       )}
 
+      {tab === "receipts" && (
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+          <section className="card overflow-x-auto xl:col-span-2"><h2 className="font-semibold mb-3">Customer receipt register</h2><table className="table-base"><thead><tr><th>Date</th><th>Customer</th><th>Reference</th><th>Amount</th><th>Currency</th></tr></thead><tbody>{receipts.map(r=><tr key={r.id}><td>{new Date(r.receiptDate).toLocaleDateString()}</td><td>{customers.find(c=>c.id===r.customerId)?.name||r.customerId}</td><td>{r.reference||"—"}</td><td className="text-right">{Number(r.amount).toFixed(2)}</td><td>{r.currency}</td></tr>)}</tbody></table></section>
+          <form onSubmit={createReceipt} className="card space-y-3"><h2 className="font-semibold">Receive and allocate customer payment</h2>
+            <div><label className="label">Customer</label><select className="input" required value={receiptForm.customerId} onChange={e=>{const x=customers.find(c=>c.id===e.target.value);setReceiptForm({...receiptForm,customerId:e.target.value,currency:x?.currency||"USD",invoiceId:""})}}><option value="">Select customer</option>{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+            <div><label className="label">Open invoice</label><select className="input" required value={receiptForm.invoiceId} onChange={e=>{const i=invoices.find(x=>x.id===e.target.value);setReceiptForm({...receiptForm,invoiceId:e.target.value,amount:Number(i?.outstanding||0),currency:i?.currency||receiptForm.currency})}}><option value="">Select invoice</option>{invoices.filter(i=>i.customerId===receiptForm.customerId&&i.outstanding>0&&i.status!=="Draft").map(i=><option key={i.id} value={i.id}>{i.invoiceNo} · outstanding {Number(i.outstanding).toFixed(2)} {i.currency}</option>)}</select></div>
+            <div><label className="label">Receipt date</label><input className="input" type="date" required value={receiptForm.receiptDate} onChange={e=>setReceiptForm({...receiptForm,receiptDate:e.target.value})}/></div>
+            <div><label className="label">Currency</label><input className="input" value={receiptForm.currency} onChange={e=>setReceiptForm({...receiptForm,currency:e.target.value.toUpperCase()})}/></div>
+            <div><label className="label">Amount</label><input className="input" type="number" min="0.01" step="0.01" required value={receiptForm.amount} onChange={e=>setReceiptForm({...receiptForm,amount:Number(e.target.value)})}/></div>
+            <div><label className="label">Bank GL account</label><select className="input" required value={receiptForm.bankGlAccountId} onChange={e=>setReceiptForm({...receiptForm,bankGlAccountId:e.target.value})}><option value="">Select bank GL account</option>{accounts.filter(a=>a.type==="Asset").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+            <div><label className="label">AR control account</label><select className="input" required value={receiptForm.arControlAccountId} onChange={e=>setReceiptForm({...receiptForm,arControlAccountId:e.target.value})}><option value="">Select AR control</option>{accounts.filter(a=>a.type==="Asset").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+            <div><label className="label">Bank reference</label><input className="input" value={receiptForm.reference} onChange={e=>setReceiptForm({...receiptForm,reference:e.target.value})}/></div>
+            <button className="btn-primary w-full" disabled={!receiptForm.invoiceId}>Record bank receipt</button>
+          </form>
+        </div>
+      )}
       {tab === "ageing" && (
         <div className="card overflow-x-auto">
           <table className="table-base">
