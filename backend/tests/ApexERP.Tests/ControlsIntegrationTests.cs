@@ -178,7 +178,9 @@ namespace ApexERP.Tests
                 var invoice = await verify.ApInvoices.SingleAsync(x => x.Id == invoiceId);
                 Assert.Equal(0m, invoice.Outstanding);
                 Assert.Equal(InvoiceStatus.Paid, invoice.Status);
-                Assert.Equal(1, await verify.JournalEntries.CountAsync(x => x.Source == JournalSource.AP && x.SourceReference == payment.PaymentNo));
+                var paymentJournal = await verify.JournalEntries.SingleAsync(x => x.Id == payment.JournalEntryId);
+                Assert.Equal(JournalSource.AP, paymentJournal.Source);
+                Assert.Equal(JournalStatus.Posted, paymentJournal.Status);
             }
 
             await using (var ctx = db.NewContext(company))
