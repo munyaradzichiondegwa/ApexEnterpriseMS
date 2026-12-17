@@ -387,6 +387,13 @@ namespace ApexERP.API.Controllers
                     var lines = runs.SelectMany(x => x.Lines).ToList();
                     if (lines.Count == 0)
                         throw new InvalidOperationException("The selected period has no payroll lines to report.");
+                    var ytdRuns = await _db.PayrollRuns.Include(x => x.Lines)
+                        .Where(x => x.CompanyId == CompanyId && x.PeriodYear == request.Year && x.PeriodMonth <= request.Month &&
+                            x.Currency == currency && x.Status == PayrollRunStatus.Posted)
+                        .ToListAsync(token);
+                    if (ytdRuns.Any(x => !x.JournalEntryId.HasValue))
+                        throw new InvalidOperationException("Every year-to-date posted payroll run must have a linked general-ledger journal.");
+                    var ytdLines = ytdRuns.SelectMany(x => x.Lines).ToList();
                     var filingId = Guid.NewGuid();
                     var preparedAt = DateTime.UtcNow;
                     var payload = new
@@ -397,6 +404,10 @@ namespace ApexERP.API.Controllers
                         Paye = lines.Sum(x => x.Paye), NssaEmployee = lines.Sum(x => x.NssaEmployee),
                         NssaEmployer = lines.Sum(x => x.NssaEmployer), AidsLevy = lines.Sum(x => x.AidsLevy),
                         TotalLiability = lines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy),
+                        YtdGrossPayroll = ytdLines.Sum(x => x.GrossPay), YtdPaye = ytdLines.Sum(x => x.Paye),
+                        YtdNssaEmployee = ytdLines.Sum(x => x.NssaEmployee), YtdNssaEmployer = ytdLines.Sum(x => x.NssaEmployer),
+                        YtdAidsLevy = ytdLines.Sum(x => x.AidsLevy),
+                        YtdTotalLiability = ytdLines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy),
                         PayrollRunIds = runs.Select(x => x.Id).OrderBy(x => x).ToList(), PreparedAtUtc = preparedAt
                     };
                     var canonical = JsonSerializer.Serialize(payload);
@@ -404,7 +415,8 @@ namespace ApexERP.API.Controllers
                     var result = new PayrollStatutoryReturnSnapshot(payload.FilingId, payload.CompanyId, payload.TaxpayerTin,
                         payload.Year, payload.Month, payload.Currency, payload.EmployeeCount, payload.GrossPayroll, payload.Paye,
                         payload.NssaEmployee, payload.NssaEmployer, payload.AidsLevy, payload.TotalLiability,
-                        payload.PayrollRunIds, payload.PreparedAtUtc, hash);
+                        payload.YtdGrossPayroll, payload.YtdPaye, payload.YtdNssaEmployee, payload.YtdNssaEmployer,
+                        payload.YtdAidsLevy, payload.YtdTotalLiability, payload.PayrollRunIds, payload.PreparedAtUtc, hash);
                     _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.Prepared", "Payroll",
                         "PayrollStatutoryReturn", filingId, null, result);
                     await _db.SaveChangesAsync(token);
