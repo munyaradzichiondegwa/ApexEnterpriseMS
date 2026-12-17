@@ -37,14 +37,33 @@ namespace ApexERP.API.Controllers
         [HttpPost("departments")]
         public async Task<IActionResult> CreateDepartment([FromBody] Department d, CancellationToken ct)
         {
-            if (string.IsNullOrWhiteSpace(d.Name)) return BadRequest(new { error = "Department name is required." });
+            if (string.IsNullOrWhiteSpace(d.Name) || d.Name.Trim().Length > 120)
+                return BadRequest(new { error = "Department name is required and cannot exceed 120 characters." });
             var name = d.Name.Trim();
-            if (await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.Name == name, ct))
-                return Conflict(new { error = "A department with this name already exists." });
             if (d.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x => x.Id == d.CostCentreId && x.CompanyId == CompanyId, ct))
                 return BadRequest(new { error = "The cost centre must belong to this company." });
-            d.Id = Guid.NewGuid(); d.CompanyId = CompanyId; d.Name = name;
-            _db.Departments.Add(d); await _db.SaveChangesAsync(ct); return Ok(d);
+            if (d.ManagerId.HasValue && !await _db.Employees.AnyAsync(x => x.Id == d.ManagerId && x.CompanyId == CompanyId && x.IsActive, ct))
+                return BadRequest(new { error = "The department manager must be an active employee in this company." });
+            if (d.BranchId.HasValue && !await _db.OrganisationalBranches.AnyAsync(x => x.Id == d.BranchId && x.CompanyId == CompanyId, ct))
+                return BadRequest(new { error = "The branch must belong to this company." });
+            if (d.FundCentreId.HasValue && !await _db.FundCentres.AnyAsync(x => x.Id == d.FundCentreId && x.CompanyId == CompanyId, ct))
+                return BadRequest(new { error = "The fund centre must belong to this company." });
+            if (d.GrantId.HasValue && !await _db.Grants.AnyAsync(x => x.Id == d.GrantId && x.CompanyId == CompanyId, ct))
+                return BadRequest(new { error = "The grant must belong to this company." });
+            try
+            {
+                await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"department-name:{CompanyId:N}:{name.ToUpperInvariant()}", token);
+                    if (await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.Name == name, token))
+                        throw new InvalidOperationException("A department with this name already exists.");
+                    d.Id = Guid.NewGuid(); d.CompanyId = CompanyId; d.Name = name;
+                    _db.Departments.Add(d);
+                    await _db.SaveChangesAsync(token);
+                }, ct);
+                return Ok(d);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPut("departments/{id:guid}")]
@@ -61,6 +80,12 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "The cost centre must belong to this company." });
             if (request.ManagerId.HasValue && !await _db.Employees.AnyAsync(x => x.Id == request.ManagerId && x.CompanyId == CompanyId && x.IsActive, ct))
                 return BadRequest(new { error = "The department manager must be an active employee in this company." });
+            if (request.BranchId.HasValue && !await _db.OrganisationalBranches.AnyAsync(x => x.Id == request.BranchId && x.CompanyId == CompanyId, ct))
+                return BadRequest(new { error = "The branch must belong to this company." });
+            if (request.FundCentreId.HasValue && !await _db.FundCentres.AnyAsync(x => x.Id == request.FundCentreId && x.CompanyId == CompanyId, ct))
+                return BadRequest(new { error = "The fund centre must belong to this company." });
+            if (request.GrantId.HasValue && !await _db.Grants.AnyAsync(x => x.Id == request.GrantId && x.CompanyId == CompanyId, ct))
+                return BadRequest(new { error = "The grant must belong to this company." });
             if (!request.IsActive && await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.DepartmentId == id && x.IsActive, ct))
                 return Conflict(new { error = "Reassign or deactivate active employees before deactivating this department." });
             department.Name = name; department.ManagerId = request.ManagerId; department.CostCentreId = request.CostCentreId;
