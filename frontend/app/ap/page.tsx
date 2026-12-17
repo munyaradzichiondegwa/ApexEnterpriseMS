@@ -12,7 +12,7 @@ export default function ApPage() {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [taxCodes, setTaxCodes] = useState<any[]>([]);
   const [tab, setTab] = useState<"invoices" | "suppliers" | "payments" | "controls">("invoices");
-  const [invoiceForm,setInvoiceForm]=useState({supplierId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:"",supplierInvoiceNo:""});
+  const [invoiceForm,setInvoiceForm]=useState({supplierId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:""}]});
   const [postAccounts,setPostAccounts]=useState({apControlAccountId:"",vatInputAccountId:"",whtPayableAccountId:""});
   const [paymentForm,setPaymentForm]=useState({supplierId:"",invoiceId:"",paymentDate:new Date().toISOString().slice(0,10),currency:"USD",amount:0,bankGlAccountId:"",apControlAccountId:"",bankReference:""});
   const [error, setError] = useState<string | null>(null);
@@ -42,12 +42,12 @@ export default function ApPage() {
       await api.post("/ap/invoices",{
         supplierId:invoiceForm.supplierId,invoiceDate:invoiceForm.invoiceDate,currency:invoiceForm.currency,
         exchangeRate:invoiceForm.exchangeRate,
-        lines:[{description:invoiceForm.description,quantity:invoiceForm.quantity,unitCost:invoiceForm.unitCost,
-          taxCodeId:invoiceForm.taxCodeId||null,glAccountId:invoiceForm.glAccountId}],
+        lines:invoiceForm.lines.map(line=>({description:line.description,quantity:line.quantity,unitCost:line.unitCost,
+          taxCodeId:line.taxCodeId||null,glAccountId:line.glAccountId})),
         fundCentreId:null,grantId:null,commitmentId:null,
         supplierInvoiceNo:invoiceForm.supplierInvoiceNo||null,purchaseOrderId:null
       });
-      setError(null);setInvoiceForm({...invoiceForm,description:"",quantity:1,unitCost:0,supplierInvoiceNo:""});
+      setError(null);setInvoiceForm({...invoiceForm,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:""}]});
       load();
     } catch(err) {setError(extractErrorMessage(err));}
   }
@@ -103,10 +103,15 @@ export default function ApPage() {
                 <div><label className="label">Currency</label><input className="input" value={invoiceForm.currency} onChange={e=>setInvoiceForm({...invoiceForm,currency:e.target.value.toUpperCase()})}/></div>
                 <div><label className="label">Exchange rate to functional currency</label><input className="input" type="number" min="0.0000001" step="0.0000001" value={invoiceForm.exchangeRate} onChange={e=>setInvoiceForm({...invoiceForm,exchangeRate:Number(e.target.value)})}/></div>
                 <div><label className="label">Expense GL account</label><select className="input" required value={invoiceForm.glAccountId} onChange={e=>setInvoiceForm({...invoiceForm,glAccountId:e.target.value})}><option value="">Select expense account</option>{accounts.filter(a=>a.type==="Expense").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
-                <div><label className="label">VAT input tax code (optional)</label><select className="input" value={invoiceForm.taxCodeId} onChange={e=>setInvoiceForm({...invoiceForm,taxCodeId:e.target.value})}><option value="">No tax code</option>{taxCodes.map(t=><option key={t.id} value={t.id}>{t.code} — {t.name}</option>)}</select></div>
-                <div><label className="label">Description</label><input className="input" required value={invoiceForm.description} onChange={e=>setInvoiceForm({...invoiceForm,description:e.target.value})}/></div>
-                <div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" value={invoiceForm.quantity} onChange={e=>setInvoiceForm({...invoiceForm,quantity:Number(e.target.value)})}/></div>
-                <div><label className="label">Unit cost</label><input className="input" type="number" min="0" step="0.01" value={invoiceForm.unitCost} onChange={e=>setInvoiceForm({...invoiceForm,unitCost:Number(e.target.value)})}/></div>
+                <div className="md:col-span-2 space-y-3"><div className="flex items-center justify-between"><h3 className="font-medium">Invoice lines</h3><button type="button" className="btn-secondary text-xs" onClick={()=>setInvoiceForm({...invoiceForm,lines:[...invoiceForm.lines,{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:""}]})}>Add line</button></div>
+                  {invoiceForm.lines.map((line,index)=><div key={index} className="rounded-lg border p-3 grid grid-cols-1 md:grid-cols-2 gap-2"><div className="md:col-span-2 flex items-center justify-between"><span className="text-sm font-medium">Line {index+1}</span>{invoiceForm.lines.length>1&&<button type="button" className="text-xs text-red-600" onClick={()=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.filter((_,i)=>i!==index)})}>Remove</button>}</div>
+                    <div><label className="label">Description</label><input className="input" required value={line.description} onChange={e=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.map((x,i)=>i===index?{...x,description:e.target.value}:x)})}/></div>
+                    <div><label className="label">Expense GL account</label><select className="input" required value={line.glAccountId} onChange={e=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.map((x,i)=>i===index?{...x,glAccountId:e.target.value}:x)})}><option value="">Select expense account</option>{accounts.filter(a=>a.type==="Expense").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+                    <div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" value={line.quantity} onChange={e=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.map((x,i)=>i===index?{...x,quantity:Number(e.target.value)}:x)})}/></div>
+                    <div><label className="label">Unit cost</label><input className="input" type="number" min="0" step="0.01" value={line.unitCost} onChange={e=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.map((x,i)=>i===index?{...x,unitCost:Number(e.target.value)}:x)})}/></div>
+                    <div><label className="label">VAT input tax code (optional)</label><select className="input" value={line.taxCodeId} onChange={e=>setInvoiceForm({...invoiceForm,lines:invoiceForm.lines.map((x,i)=>i===index?{...x,taxCodeId:e.target.value}:x)})}><option value="">No tax code</option>{taxCodes.map(t=><option key={t.id} value={t.id}>{t.code} — {t.name}</option>)}</select></div>
+                  </div>)}
+                </div>
               </div>
               <button className="btn-primary" disabled={!suppliers.length||!accounts.length}>Save draft invoice</button>
             </form>
@@ -136,6 +141,9 @@ export default function ApPage() {
             <div><label className="label">Code</label><input className="input" required value={newSupplier.code} onChange={(e) => setNewSupplier({ ...newSupplier, code: e.target.value })} /></div>
             <div><label className="label">Name</label><input className="input" required value={newSupplier.name} onChange={(e) => setNewSupplier({ ...newSupplier, name: e.target.value })} /></div>
             <div><label className="label">Email</label><input className="input" type="email" value={newSupplier.email} onChange={(e) => setNewSupplier({ ...newSupplier, email: e.target.value })} /></div>
+            <div><label className="label">Currency</label><input className="input" maxLength={3} value={newSupplier.currency} onChange={e=>setNewSupplier({...newSupplier,currency:e.target.value.toUpperCase()})}/></div>
+            <div><label className="label">Payment terms (days)</label><input className="input" type="number" min="0" value={newSupplier.paymentTermsDays} onChange={e=>setNewSupplier({...newSupplier,paymentTermsDays:Number(e.target.value)})}/></div>
+            <div><label className="label">WHT rate (decimal)</label><input className="input" type="number" min="0" max="1" step="0.001" value={newSupplier.whtRate} onChange={e=>setNewSupplier({...newSupplier,whtRate:Number(e.target.value)})}/></div>
             <div className="flex items-center gap-2">
               <input type="checkbox" checked={newSupplier.whtApplicable} onChange={(e) => setNewSupplier({ ...newSupplier, whtApplicable: e.target.checked })} />
               <label className="text-sm">WHT applicable (non-compliant supplier)</label>
