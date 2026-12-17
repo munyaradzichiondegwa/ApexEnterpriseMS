@@ -50,6 +50,54 @@ public sealed class BankStatementImportController : ApiControllerBase
         _originVerifiers = originVerifiers;
     }
 
+    [HttpGet("imports")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> GetImports(CancellationToken ct)
+    {
+        var batches = await _db.BankStatementImportBatches.AsNoTracking()
+            .Where(x => x.CompanyId == CompanyId)
+            .OrderByDescending(x => x.UploadedAt)
+            .Select(x => new
+            {
+                x.Id, x.BankAccountId, x.SourceInstitution, x.SourceAccountReference,
+                x.StatementReference, x.PeriodStart, x.PeriodEnd, x.OpeningBalance,
+                x.ClosingBalance, x.TotalDebits, x.TotalCredits, x.TransactionCount,
+                x.OriginalFileName, x.Sha256, x.ByteLength, x.UploadedBy, x.UploadedAt,
+                x.AuthenticationMethod, x.AuthenticationWorkflowId, x.AuthenticatedBy,
+                x.AuthenticatedAt, x.Status, x.CompletenessCertifiedBy, x.CompletenessCertifiedAt
+            }).ToListAsync(ct);
+        return Ok(batches);
+    }
+
+    [HttpGet("imports/{id:guid}")]
+    [HasPermission(Permissions.PublicSectorBudgetOverride)]
+    public async Task<IActionResult> GetImport(Guid id, CancellationToken ct)
+    {
+        var batch = await _db.BankStatementImportBatches.AsNoTracking()
+            .Where(x => x.Id == id && x.CompanyId == CompanyId)
+            .Select(x => new
+            {
+                x.Id, x.BankAccountId, x.SourceInstitution, x.SourceAccountReference,
+                x.StatementReference, x.PeriodStart, x.PeriodEnd, x.OpeningBalance,
+                x.ClosingBalance, x.TotalDebits, x.TotalCredits, x.TransactionCount,
+                x.OriginalFileName, x.Sha256, x.ByteLength, x.UploadedBy, x.UploadedAt,
+                x.AuthenticationMethod, x.AuthenticationWorkflowId, x.AuthenticatedBy,
+                x.AuthenticatedAt, x.Status, x.CompletenessCertifiedBy, x.CompletenessCertifiedAt
+            }).FirstOrDefaultAsync(ct);
+        if (batch == null) return NotFound();
+        var transactions = await _db.BankStatementImportedTransactions.AsNoTracking()
+            .Where(x => x.CompanyId == CompanyId && x.ImportBatchId == id)
+            .OrderBy(x => x.SourceLineNumber)
+            .Select(x => new
+            {
+                x.Id, x.ExternalTransactionId, x.TransactionDate, x.Description,
+                x.Reference, x.Debit, x.Credit, x.Currency, x.SourceLineNumber,
+                x.Status, x.MatchedBankTransactionId, x.MatchedBy, x.MatchedAt,
+                x.ExclusionReason, x.ExcludedBy, x.ExcludedAt
+            }).ToListAsync(ct);
+        return Ok(new { batch, transactions });
+    }
+
     /// <summary>Imports a strict UTF-8 CSV. The original bytes are retained and hashed, but the
     /// batch remains unauthenticated until an independent bank-confirmation approval is completed.</summary>
     [HttpPost("imports")]
