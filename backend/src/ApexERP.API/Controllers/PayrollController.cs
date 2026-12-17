@@ -268,10 +268,13 @@ namespace ApexERP.API.Controllers
                         throw new InvalidOperationException("Only an active employee can be suspended or terminated.");
                     if (eventType == "Rehire" && employee.IsActive)
                         throw new InvalidOperationException("Only an inactive employee can be rehired.");
+                    if (eventType != "Rehire" && !employee.IsActive)
+                        throw new InvalidOperationException("Only an active employee can receive a transfer, promotion, salary change, suspension or termination event.");
                     if (eventType == "Suspension" || eventType == "Termination")
                     {
-                        if (await _db.LeaveRequests.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeId == id && x.Status == WorkflowStatus.Pending, token))
-                            throw new InvalidOperationException("Pending leave requests must be decided or cancelled before suspension or termination.");
+                        if (await _db.LeaveRequests.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeId == id &&
+                                (x.Status == WorkflowStatus.Pending || (x.Status == WorkflowStatus.Approved && x.EndDate >= request.EffectiveDate.Date)), token))
+                            throw new InvalidOperationException("Pending or future approved leave must be decided or cancelled before suspension or termination.");
                         if (await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.ManagerId == id && x.IsActive, token))
                             throw new InvalidOperationException("Reassign active department manager responsibilities before suspension or termination.");
                     }
