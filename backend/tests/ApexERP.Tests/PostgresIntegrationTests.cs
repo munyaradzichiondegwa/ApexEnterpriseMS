@@ -2129,5 +2129,54 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.Equal(1L, reader.GetInt64(1));
         }
 
+
+        [PostgresFact]
+        public async Task Payroll_leave_employee_lock_serializes_overlapping_request_checks()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var employeeId = Guid.NewGuid();
+            var userId = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyId, userId))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Payroll leave lock test" });
+                seed.Employees.Add(new Employee
+                {
+                    Id = employeeId, CompanyId = companyId, EmployeeNo = "LEAVE-001",
+                    FirstName = "Test", LastName = "Employee", StartDate = new DateTime(2026, 1, 1),
+                    BasicSalary = 1000m, Currency = "USD", LeaveDaysBalance = 22
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            const string lockKey = "leave-employee:" + "company-employee-test";
+            await using var first = db.NewContext(companyId, userId);
+            await using var firstTransaction = await first.Database.BeginTransactionAsync();
+            await first.AcquireTransactionLockAsync(lockKey);
+            first.LeaveRequests.Add(new LeaveRequest
+            {
+                CompanyId = companyId, EmployeeId = employeeId,
+                StartDate = new DateTime(2026, 12, 21), EndDate = new DateTime(2026, 12, 23),
+                Days = 3, LeaveType = "Annual", Status = WorkflowStatus.Pending, CreatedBy = userId
+            });
+            await first.SaveChangesAsync();
+
+            await using var second = db.NewContext(companyId, Guid.NewGuid());
+            var secondCheck = Task.Run(async () =>
+            {
+                await using var secondTransaction = await second.Database.BeginTransactionAsync();
+                await second.AcquireTransactionLockAsync(lockKey);
+                var overlap = await second.LeaveRequests.AnyAsync(x => x.CompanyId == companyId &&
+                    x.EmployeeId == employeeId && x.Status != WorkflowStatus.Rejected &&
+                    x.Status != WorkflowStatus.Cancelled && x.StartDate <= new DateTime(2026, 12, 23) &&
+                    x.EndDate >= new DateTime(2026, 12, 21));
+                await secondTransaction.RollbackAsync();
+                return overlap;
+            });
+
+            await firstTransaction.CommitAsync();
+            Assert.True(await secondCheck);
+        }
+
     }
 }
