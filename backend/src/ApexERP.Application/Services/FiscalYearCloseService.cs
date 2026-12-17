@@ -176,11 +176,11 @@ public sealed class FiscalYearCloseService
                 return new FiscalYearCloseResult(start, end, configuredAccount.Id, null, true);
 
             var priorPnl = await (from line in _db.JournalLines
-                                  join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                                  join priorJournal in _db.JournalEntries on line.JournalEntryId equals priorJournal.Id
                                   join account in _db.GlAccounts on line.GlAccountId equals account.Id
-                                  where journal.CompanyId == companyId && account.CompanyId == companyId &&
-                                        journal.EntryDate < start &&
-                                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                                  where priorJournal.CompanyId == companyId && account.CompanyId == companyId &&
+                                        priorJournal.EntryDate < start &&
+                                        (priorJournal.Status == JournalStatus.Posted || priorJournal.Status == JournalStatus.Reversed) &&
                                         (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
                                   group line by new { account.Code, account.Name } into g
                                   select new { g.Key.Code, g.Key.Name, NetDebit = g.Sum(x => x.BaseDebit - x.BaseCredit) }).ToListAsync(token);
@@ -194,11 +194,11 @@ public sealed class FiscalYearCloseService
             if (pending > 0) throw new InvalidOperationException($"There are {pending} unposted journal(s) in the fiscal year. Resolve them before year-end close.");
 
             var activity = await (from line in _db.JournalLines
-                                  join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                                  join activityJournal in _db.JournalEntries on line.JournalEntryId equals activityJournal.Id
                                   join account in _db.GlAccounts on line.GlAccountId equals account.Id
-                                  where journal.CompanyId == companyId && account.CompanyId == companyId &&
-                                        periodIds.Contains(journal.PeriodId) && journal.EntryDate >= start && journal.EntryDate < end.AddDays(1) &&
-                                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                                  where activityJournal.CompanyId == companyId && account.CompanyId == companyId &&
+                                        periodIds.Contains(activityJournal.PeriodId) && activityJournal.EntryDate >= start && activityJournal.EntryDate < end.AddDays(1) &&
+                                        (activityJournal.Status == JournalStatus.Posted || activityJournal.Status == JournalStatus.Reversed) &&
                                         (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
                                   group line by new { account.Id, account.Code, account.Name, account.Type, account.IsActive, account.IsPostable } into g
                                   select new
