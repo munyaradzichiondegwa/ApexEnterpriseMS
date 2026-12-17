@@ -84,6 +84,7 @@ namespace ApexERP.Application.Services
             var movements = await _db.JournalLines
                 .Where(l => l.JournalEntry!.CompanyId == companyId
                             && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
+                            && l.JournalEntry.Source != JournalSource.YearEnd
                             && l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < endExclusive)
                 .GroupBy(l => l.GlAccountId)
                 .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
@@ -212,6 +213,7 @@ namespace ApexERP.Application.Services
                 join account in _db.GlAccounts on line.GlAccountId equals account.Id
                 where line.JournalEntry!.CompanyId == companyId
                     && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
+                    && line.JournalEntry.Source != JournalSource.YearEnd
                     && line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive
                 group new { line, account } by new { line.JournalEntry!.EntryDate.Year, line.JournalEntry.EntryDate.Month } into g
                 select new
