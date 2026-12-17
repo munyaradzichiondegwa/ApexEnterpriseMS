@@ -81,6 +81,7 @@ namespace ApexERP.Application.Services
             IReadOnlyCollection<GlLineRequest> lines, Guid? postedBy, Guid? reversalOfId, bool allowInactiveAccounts,
             CancellationToken ct)
         {
+            await EnsureFiscalYearOpenForPostingAsync(companyId, entryDate, source, reference, ct);
             if (reversalOfId == null) lines = await ApplyFxControlsAsync(companyId, entryDate, lines, ct);
             var validated = JournalValidator.ValidateLines(lines, allowZeroLines: true);
 
@@ -145,6 +146,8 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Journal entry {original.EntryNo} has already been reversed.");
                 if (original.Status != JournalStatus.Posted)
                     throw new InvalidOperationException("Only posted journal entries can be reversed.");
+                if (original.Source == JournalSource.YearEnd)
+                    throw new InvalidOperationException("A fiscal-year closing journal cannot be reversed through the standard journal workflow. A controlled fiscal-year reopening process is required.");
 
                 // Belt and braces for data written before the unique index existed.
                 var alreadyReversed = await _db.JournalEntries.IgnoreQueryFilters()
@@ -275,6 +278,7 @@ namespace ApexERP.Application.Services
                 if (entry.Status == JournalStatus.Posted) return entry;         // repeated request: idempotent no-op
                 JournalWorkflow.EnsureTransition(entry.Status, JournalStatus.Posted);   // only Approved -> Posted
 
+                await EnsureFiscalYearOpenForPostingAsync(companyId, entry.EntryDate, entry.Source, entry.Reference, token);
                 var persisted = entry.Lines.Select(l => new GlLineRequest(l.GlAccountId, l.Debit, l.Credit, l.Currency,
                     l.ExchangeRate, l.CostCentreId, l.Narrative, l.FundCentreId, l.GrantId)).ToList();
                 JournalValidator.ValidateLines(persisted, allowZeroLines: false);
@@ -385,6 +389,8 @@ namespace ApexERP.Application.Services
                 if (period.Status == PeriodStatus.Open) return period;
                 if (period.Status == PeriodStatus.Locked)
                     throw new InvalidOperationException("A locked period cannot be reopened.");
+                if (await IsFiscalYearClosedAsync(companyId, period.EndDate, token))
+                    throw new InvalidOperationException("A period in a completed fiscal year cannot be reopened through the monthly workflow. A controlled fiscal-year reopening process is required.");
 
                 period.Status = PeriodStatus.Open;
                 period.ClosedBy = null;
@@ -432,6 +438,50 @@ namespace ApexERP.Application.Services
             GrantId = v.Source.GrantId,
             TaxCodeId = v.Source.TaxCodeId
         };
+
+        private async Task EnsureFiscalYearOpenForPostingAsync(Guid companyId, DateTime entryDate, JournalSource source, string? reference, CancellationToken ct)
+        {
+            if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
+                throw new UnauthorizedAccessException("Ledger posting must use the authenticated company context.");
+            var startMonth = await _db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId)
+                .Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
+            if (startMonth == 0) startMonth = 1; // Company defaults to January for legacy records.
+            if (startMonth is < 1 or > 12) throw new InvalidOperationException("The company fiscal-year start month is invalid.");
+            var fiscalStart = FiscalCalendar.FiscalYearStart(entryDate, startMonth);
+            var fiscalEnd = fiscalStart.AddYears(1).AddDays(-1);
+            var closeReference = $"FY-CLOSE:{fiscalStart:yyyyMMdd}:{fiscalEnd:yyyyMMdd}";
+            await _db.AcquireTransactionLockAsync($"fiscal-year-close:{companyId:N}:{fiscalStart:yyyyMMdd}", ct);
+
+            if (source == JournalSource.YearEnd)
+            {
+                if (!string.Equals(reference, closeReference, StringComparison.Ordinal))
+                    throw new InvalidOperationException("A YearEnd journal must use the controlled fiscal-year close reference.");
+                var duplicate = await _db.JournalEntries.IgnoreQueryFilters().AnyAsync(j => j.CompanyId == companyId &&
+                    j.Source == JournalSource.YearEnd && j.Reference == closeReference, ct);
+                if (duplicate) throw new InvalidOperationException("A fiscal-year closing journal already exists for this year.");
+                return;
+            }
+
+            if (await IsFiscalYearClosedAsync(companyId, entryDate, ct))
+                throw new InvalidOperationException($"Fiscal year {fiscalStart:yyyy-MM-dd} to {fiscalEnd:yyyy-MM-dd} has completed its year-end close. No further journals may be posted to that year.");
+        }
+
+        private async Task<bool> IsFiscalYearClosedAsync(Guid companyId, DateTime date, CancellationToken ct)
+        {
+            var startMonth = await _db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId)
+                .Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
+            if (startMonth == 0) startMonth = 1;
+            if (startMonth is < 1 or > 12) throw new InvalidOperationException("The company fiscal-year start month is invalid.");
+            var fiscalStart = FiscalCalendar.FiscalYearStart(date, startMonth);
+            var fiscalEnd = fiscalStart.AddYears(1).AddDays(-1);
+            var reference = $"FY-CLOSE:{fiscalStart:yyyyMMdd}:{fiscalEnd:yyyyMMdd}";
+            if (await _db.JournalEntries.IgnoreQueryFilters().AnyAsync(j => j.CompanyId == companyId && j.Source == JournalSource.YearEnd &&
+                j.Reference == reference && j.Status == JournalStatus.Posted, ct)) return true;
+            var finalPeriodId = await _db.AccountingPeriods.IgnoreQueryFilters().Where(p => p.CompanyId == companyId &&
+                p.Year == fiscalEnd.Year && p.PeriodNo == fiscalEnd.Month).Select(p => p.Id).FirstOrDefaultAsync(ct);
+            return finalPeriodId != Guid.Empty && await _db.AuditLogs.IgnoreQueryFilters().AnyAsync(a => a.CompanyId == companyId &&
+                a.Action == "FiscalYear.CloseNoPnlActivity" && a.EntityId == finalPeriodId, ct);
+        }
 
         private static void EnsurePeriodOpen(AccountingPeriod period)
         {
