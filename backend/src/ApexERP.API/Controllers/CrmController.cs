@@ -7,6 +7,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
+    public record CreateCrmLeadRequest(string Name, string? Email, string? Phone, string? CompanyName,
+        string? Source, decimal ValueEstimate, string? Notes);
     public record CreateSalesOrderRequest(Guid CustomerId, DateTime OrderDate, List<SalesOrderLineRequest> Lines);
     public record ConvertToInvoiceRequest(Guid IncomeAccountId, Guid VatControlAccountId);
 
@@ -26,9 +28,25 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetLeads() => Ok(await _db.CrmLeads.Where(l => l.CompanyId == CompanyId).ToListAsync());
 
         [HttpPost("leads")]
-        public async Task<IActionResult> CreateLead([FromBody] CrmLead lead)
+        public async Task<IActionResult> CreateLead([FromBody] CreateCrmLeadRequest request)
         {
-            lead.CompanyId = CompanyId;
+            if (string.IsNullOrWhiteSpace(request.Name) || request.ValueEstimate < 0m)
+                return BadRequest(new { error = "A lead name and non-negative value estimate are required." });
+
+            // Accept only prospect data. Status, assignment, identity and tenant scope are
+            // controlled by the server and cannot be mass-assigned from the request body.
+            var lead = new CrmLead
+            {
+                CompanyId = CompanyId,
+                Name = request.Name.Trim(),
+                Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim(),
+                Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
+                CompanyName = string.IsNullOrWhiteSpace(request.CompanyName) ? null : request.CompanyName.Trim(),
+                Source = string.IsNullOrWhiteSpace(request.Source) ? null : request.Source.Trim(),
+                ValueEstimate = request.ValueEstimate,
+                Notes = string.IsNullOrWhiteSpace(request.Notes) ? null : request.Notes.Trim(),
+                Status = LeadStatus.New
+            };
             _db.CrmLeads.Add(lead);
             await _db.SaveChangesAsync();
             return Ok(lead);
