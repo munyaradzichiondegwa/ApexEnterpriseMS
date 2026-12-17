@@ -31,6 +31,8 @@ namespace ApexERP.API.Controllers
         string Currency, int EmployeeCount, decimal GrossPayroll, decimal Paye, decimal NssaEmployee, decimal NssaEmployer,
         decimal AidsLevy, decimal TotalLiability, List<Guid> PayrollRunIds, DateTime PreparedAtUtc, string SnapshotHash);
     public record PayrollStatutoryPaymentEvidence(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference);
+    public record PayrollRunReviewEvidence(Guid RunId, string Fingerprint, int IssueCount, Guid ReviewerId, DateTime ReviewedAtUtc, string Comment);
+    public record ConfirmPayrollRunReviewRequest(string? Comment = null);
 
     [Route("api/v1/payroll")]
     public class PayrollController : ApiControllerBase
@@ -503,7 +505,67 @@ namespace ApexERP.API.Controllers
                 .FirstOrDefaultAsync(r => r.Id == id && r.CompanyId == CompanyId, ct);
             if (run == null) return NotFound();
             var issues = await GetPayrollReviewIssuesAsync(run, ct);
-            return Ok(new { run.Id, run.Status, issueCount = issues.Count, canPost = run.Status == PayrollRunStatus.Draft && issues.Count == 0, issues });
+            var fingerprint = GetPayrollReviewFingerprint(run);
+            var latestReview = await _db.AuditLogs.Where(x => x.CompanyId == CompanyId && x.Module == "Payroll" &&
+                    x.EntityType == "PayrollRun" && x.EntityId == id && x.Action == "PayrollRun.Reviewed")
+                .OrderByDescending(x => x.Timestamp).FirstOrDefaultAsync(ct);
+            PayrollRunReviewEvidence? evidence = null;
+            if (latestReview?.AfterValueJson != null)
+            {
+                try { evidence = JsonSerializer.Deserialize<PayrollRunReviewEvidence>(latestReview.AfterValueJson); }
+                catch (JsonException) { evidence = null; }
+            }
+            var currentReview = evidence != null && evidence.Fingerprint == fingerprint && evidence.IssueCount == 0 &&
+                evidence.ReviewerId != run.CreatedBy && evidence.ReviewerId != UserId;
+            return Ok(new { run.Id, run.Status, issueCount = issues.Count, issues, fingerprint,
+                reviewed = currentReview, reviewerId = currentReview ? evidence!.ReviewerId : (Guid?)null,
+                canReview = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && run.CreatedBy != UserId,
+                canPost = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && currentReview && run.CreatedBy != UserId });
+        }
+
+        [HttpPost("runs/{id:guid}/review/confirm")]
+        public async Task<IActionResult> ConfirmPayrollRunReview(Guid id, [FromBody] ConfirmPayrollRunReviewRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var evidence = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"payroll-approval:{CompanyId:N}:{id:N}", token);
+                    var run = await _db.PayrollRuns.Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
+                        ?? throw new KeyNotFoundException("Payroll run not found.");
+                    if (run.Status != PayrollRunStatus.Draft)
+                        throw new InvalidOperationException("Only a draft payroll run can be reviewed.");
+                    if (run.CreatedBy == UserId)
+                        throw new UnauthorizedAccessException("The payroll preparer cannot independently review their own payroll run.");
+                    var issues = await GetPayrollReviewIssuesAsync(run, token);
+                    if (issues.Count > 0)
+                        throw new InvalidOperationException("Payroll review has unresolved exceptions: " + string.Join(" ", issues));
+                    var review = new PayrollRunReviewEvidence(id, GetPayrollReviewFingerprint(run), 0, UserId, DateTime.UtcNow,
+                        string.IsNullOrWhiteSpace(request.Comment) ? "Independent payroll review completed." : request.Comment.Trim());
+                    _audit.Record(CompanyId, UserId, "PayrollRun.Reviewed", "Payroll", "PayrollRun", id, null, review);
+                    await _db.SaveChangesAsync(token);
+                    return review;
+                }, ct);
+                return Ok(evidence);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        private static string GetPayrollReviewFingerprint(PayrollRun run)
+        {
+            var canonical = JsonSerializer.Serialize(new
+            {
+                run.Id, run.CompanyId, run.PeriodMonth, run.PeriodYear, run.Currency, run.Status,
+                Lines = run.Lines.OrderBy(x => x.EmployeeId).Select(x => new
+                {
+                    x.EmployeeId, x.BasicPay, x.Allowances, x.GrossPay, x.Paye, x.NssaEmployee,
+                    x.NssaEmployer, x.AidsLevy, x.OtherDeductions, x.NetPay
+                }).ToList()
+            });
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
         }
 
         private async Task<List<string>> GetPayrollReviewIssuesAsync(PayrollRun run, CancellationToken ct)
@@ -568,13 +630,28 @@ namespace ApexERP.API.Controllers
                     var issues = await GetPayrollReviewIssuesAsync(draft, token);
                     if (issues.Count > 0)
                         throw new InvalidOperationException("Payroll run review failed: " + string.Join(" ", issues));
+                    if (draft.CreatedBy == UserId)
+                        throw new UnauthorizedAccessException("The payroll preparer cannot approve and post their own payroll run.");
+                    var reviewEvent = await _db.AuditLogs.Where(x => x.CompanyId == CompanyId && x.Module == "Payroll" &&
+                            x.EntityType == "PayrollRun" && x.EntityId == id && x.Action == "PayrollRun.Reviewed")
+                        .OrderByDescending(x => x.Timestamp).FirstOrDefaultAsync(token);
+                    PayrollRunReviewEvidence? reviewEvidence = null;
+                    if (reviewEvent?.AfterValueJson != null)
+                    {
+                        try { reviewEvidence = JsonSerializer.Deserialize<PayrollRunReviewEvidence>(reviewEvent.AfterValueJson); }
+                        catch (JsonException) { reviewEvidence = null; }
+                    }
+                    if (reviewEvidence == null || reviewEvidence.Fingerprint != GetPayrollReviewFingerprint(draft) ||
+                        reviewEvidence.IssueCount != 0 || reviewEvidence.ReviewerId == UserId || reviewEvidence.ReviewerId == draft.CreatedBy)
+                        throw new InvalidOperationException("A current independent review by a different user is required before posting. Re-review the run if any payroll data changed.");
                     return await _payroll.ApproveAndPostAsync(CompanyId, id, UserId, req.SalariesExpenseAccountId,
                         req.NssaEmployerExpenseAccountId, req.PayeControlAccountId, req.NssaControlAccountId,
                         req.AidsLevyControlAccountId, req.NetPayControlAccountId, token);
                 });
                 return Ok(run);
             }
-            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         /// <summary>Payslip for a single employee within a run -- gross, PAYE, NSSA, AIDS Levy, net.</summary>
