@@ -186,6 +186,11 @@ namespace ApexERP.API.Controllers
         public Task<IActionResult> CloseFiscalYear(FiscalYearCloseRequest req) =>
             Run(async () => Ok(await _fiscalYearClose.CloseFiscalYearAsync(CompanyId, UserId, req.FiscalYearEnd)));
 
+        [HttpGet("fiscal-year/opening-balances")]
+        [HasPermission(Permissions.GlAccountsRead)]
+        public Task<IActionResult> GetFiscalYearOpeningBalances([FromQuery] DateTime asOfDate) =>
+            Run(async () => Ok(await _fiscalYearClose.GetOpeningBalanceContinuityAsync(CompanyId, asOfDate)));
+
         /// <summary>Closes a period. Refused while the period still holds unposted (draft / submitted / approved)
         /// journals; serialised against posting so nothing can slip in while it closes.</summary>
         [HttpPost("periods/{id}/close")]
