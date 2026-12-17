@@ -22,7 +22,7 @@ namespace ApexERP.Application.Services
         {
             ("NO_DRAFT_JOURNALS", "No draft or submitted journals remain in the period", true),
             ("SUBLEDGERS_RECONCILED", "AP, AR, inventory, fixed assets, payroll and bank reconciled to the GL (no unexplained differences)", true),
-            ("BANK_RECS_CERTIFIED", "Every bank account has a certified reconciliation dated on or after period end", true),
+            ("BANK_RECS_CERTIFIED", "Every bank account has a certified reconciliation dated exactly on period end", true),
             ("SCHEDULES_POSTED", "Accrual, prepayment and revenue schedules due in the period are posted", true),
             ("NO_CRITICAL_EXCEPTIONS", "No open critical control exceptions", true),
             ("TRIAL_BALANCE_BALANCES", "Trial balance debits equal credits", true),
