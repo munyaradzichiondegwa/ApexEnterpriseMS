@@ -18,6 +18,7 @@ export default function GrantsPage() {
   const [budgetForm, setBudgetForm] = useState({ glAccountId: "", year: new Date().getFullYear(), month: "", amount: 0 });
   const [subAwardForm, setSubAwardForm] = useState({ subAwardeeName: "", vendorId: "", amount: 0, currency: "USD", startDate: "", endDate: "", reportingRequirements: "" });
   const [disbursementAmount, setDisbursementAmount] = useState(0);
+  const [disbursementDate, setDisbursementDate] = useState(new Date().toISOString().slice(0,10));
   const [distributionForm, setDistributionForm] = useState({ beneficiaryId: "", distributionDate: new Date().toISOString().slice(0,10), itemsOrServices: "", quantity: 1 });
   const [reportPeriod, setReportPeriod] = useState({ from: new Date(new Date().getFullYear(),0,1).toISOString().slice(0,10), to: new Date().toISOString().slice(0,10) });
   const [closeoutForm, setCloseoutForm] = useState({ allExpendituresPosted: false, subAwardsClosed: false, indirectCostCalculated: false, finalReportGenerated: false, surplusAmount: "", surplusDisposition: "" });
@@ -88,7 +89,7 @@ export default function GrantsPage() {
   async function recordDisbursement(e: React.FormEvent) {
     e.preventDefault(); if(!selectedSubAwardId) return;
     try {
-      await api.post(`/grants/sub-awards/${selectedSubAwardId}/disbursements`,{amount:disbursementAmount,date:new Date().toISOString(),apPaymentId:null});
+      await api.post(`/grants/sub-awards/${selectedSubAwardId}/disbursements`,{amount:disbursementAmount,date:disbursementDate,apPaymentId:null});
       setDisbursementAmount(0); await viewGrant(selectedGrant); setMsg("Sub-award disbursement recorded.");
     } catch(err) { setError(extractErrorMessage(err)); }
   }
@@ -227,7 +228,7 @@ export default function GrantsPage() {
               <section className="card space-y-3">
                 <h2 className="font-semibold">Sub-award register</h2>
                 <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Sub-awardee</th><th>Amount</th><th>Disbursed</th><th>Status</th></tr></thead><tbody>{subAwards.map(s=><tr key={s.id}><td>{s.subAwardeeName}</td><td>{Number(s.amount).toFixed(2)} {s.currency}</td><td>{Number(s.totalDisbursed).toFixed(2)}</td><td>{s.status}</td></tr>)}</tbody></table></div>
-                <form onSubmit={recordDisbursement} className="border-t pt-3 space-y-2"><label className="label">Record disbursement against sub-award</label><select className="input" required value={selectedSubAwardId} onChange={e=>setSelectedSubAwardId(e.target.value)}><option value="">Select sub-award</option>{subAwards.filter(s=>s.status==="Active"&&s.totalDisbursed<s.amount).map(s=><option key={s.id} value={s.id}>{s.subAwardeeName} — remaining {(s.amount-s.totalDisbursed).toFixed(2)} {s.currency}</option>)}</select><input className="input" type="number" min="0.01" step="0.01" required value={disbursementAmount} onChange={e=>setDisbursementAmount(Number(e.target.value))}/><button className="btn-primary w-full" disabled={!selectedSubAwardId}>Record disbursement</button><p className="text-xs text-slate-500">This records sub-award disbursement evidence; it does not itself initiate an AP payment.</p></form>
+                <form onSubmit={recordDisbursement} className="border-t pt-3 space-y-2"><label className="label">Record disbursement against sub-award</label><select className="input" required value={selectedSubAwardId} onChange={e=>setSelectedSubAwardId(e.target.value)}><option value="">Select sub-award</option>{subAwards.filter(s=>s.status==="Active"&&s.totalDisbursed<s.amount).map(s=><option key={s.id} value={s.id}>{s.subAwardeeName} — remaining {(s.amount-s.totalDisbursed).toFixed(2)} {s.currency}</option>)}</select><div><label className="label">Disbursement date</label><input className="input" type="date" required value={disbursementDate} onChange={e=>setDisbursementDate(e.target.value)}/></div><input className="input" type="number" min="0.01" step="0.01" required value={disbursementAmount} onChange={e=>setDisbursementAmount(Number(e.target.value))}/><button className="btn-primary w-full" disabled={!selectedSubAwardId}>Record disbursement</button><p className="text-xs text-slate-500">This records sub-award disbursement evidence; it does not itself initiate an AP payment.</p></form>
               </section>
             </div>
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
