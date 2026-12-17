@@ -62,7 +62,8 @@ namespace ApexERP.Domain.Common
         Revenue,
         Impairment,
         Provision,
-        FxRevaluation
+        FxRevaluation,
+        YearEnd
     }
 
     /// <summary>
