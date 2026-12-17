@@ -60,7 +60,7 @@ async function prepare(page: Page, permissions: string[]) {
 }
 
 test("finance controller configures retained earnings, prepares periods, posts the close and verifies opening balances", async ({ page }) => {
-  const api = await prepare(page, ["gl.accounts.read", "gl.accounts.manage", "accounting.period.close"]);
+  const api = await prepare(page, ["controls.read", "gl.accounts.read", "gl.accounts.manage", "accounting.period.close"]);
   await page.goto("/period-close/year-end");
 
   await page.getByLabel("Retained-earnings account").selectOption(retainedId);
@@ -85,7 +85,7 @@ test("finance controller configures retained earnings, prepares periods, posts t
 });
 
 test("users without accounting-period-close permission cannot prepare or post a fiscal year close", async ({ page }) => {
-  await prepare(page, ["gl.accounts.read"]);
+  await prepare(page, ["controls.read", "gl.accounts.read"]);
   await page.goto("/period-close/year-end");
   await page.getByLabel("Fiscal-year end date").fill("2027-03-31");
   await expect(page.getByRole("button", { name: "Prepare 12 periods" })).toBeDisabled();
