@@ -73,7 +73,7 @@ test("authorised finance user can reopen a closed period with a recorded reason 
 
   await expect.poll(() => api.reopenRequests.length).toBe(1);
   expect(api.reopenRequests[0]).toEqual({ reason: "Approved correction after independent review." });
-  await expect(page.getByLabel("Accounting period")).toContainText("2026-10 · Open");
+  await expect(page.getByRole("option", { name: /2026-10 · Open/ })).toHaveCount(1);
 
   await page.getByLabel("Accounting period").selectOption(lockedPeriodId);
   await expect(page.getByRole("heading", { name: "Locked period" })).toBeVisible();
@@ -94,7 +94,7 @@ test("authorised finance user can permanently lock a closed period with a record
 
   await expect.poll(() => api.lockRequests.length).toBe(1);
   expect(api.lockRequests[0]).toEqual({ reason: "Year-end review completed; no further adjustments are authorised." });
-  await expect(page.getByLabel("Accounting period")).toContainText("2026-10 · Locked");
+  await expect(page.getByRole("option", { name: /2026-10 · Locked/ })).toHaveCount(1);
 });
 
 test("users without period-reopen permission cannot reopen a closed period", async ({ page }) => {
