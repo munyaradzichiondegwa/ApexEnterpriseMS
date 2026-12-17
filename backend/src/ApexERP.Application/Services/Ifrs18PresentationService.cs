@@ -614,6 +614,7 @@ public sealed class Ifrs18PresentationService
         var movements = await _db.JournalLines.AsNoTracking()
             .Where(l => ids.Contains(l.GlAccountId) && l.JournalEntry!.CompanyId == companyId &&
                 (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
+                l.JournalEntry.Source != JournalSource.YearEnd &&
                 l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < end)
             .GroupBy(l => l.GlAccountId)
             .Select(g => new { AccountId = g.Key, Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
@@ -621,6 +622,7 @@ public sealed class Ifrs18PresentationService
         var sourceRows = await _db.JournalLines.AsNoTracking()
             .Where(l => ids.Contains(l.GlAccountId) && l.JournalEntry!.CompanyId == companyId &&
                 (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
+                l.JournalEntry.Source != JournalSource.YearEnd &&
                 l.JournalEntry.EntryDate >= start && l.JournalEntry.EntryDate < end)
             .OrderBy(l => l.JournalEntry!.EntryDate).ThenBy(l => l.JournalEntryId).ThenBy(l => l.Id)
             .Select(l => new
