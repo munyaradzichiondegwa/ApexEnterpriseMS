@@ -726,7 +726,7 @@ namespace ApexERP.API.Controllers
                 catch (JsonException) { evidence = null; }
             }
             var currentReview = evidence != null && evidence.Fingerprint == fingerprint && evidence.IssueCount == 0 &&
-                evidence.ReviewerId != run.CreatedBy && evidence.ReviewerId != UserId;
+                evidence.ReviewerId != run.CreatedBy;
             var exceptionEvent = await _db.AuditLogs.Where(x => x.CompanyId == CompanyId && x.Module == "Payroll" &&
                     x.EntityType == "PayrollRun" && x.EntityId == id && x.Action == "PayrollRun.ExceptionsObserved")
                 .OrderByDescending(x => x.Timestamp).FirstOrDefaultAsync(ct);
@@ -741,8 +741,8 @@ namespace ApexERP.API.Controllers
                 reviewed = currentReview, reviewerId = currentReview ? evidence!.ReviewerId : (Guid?)null,
                 exceptionRecorded = currentExceptions, exceptionEvidence = currentExceptions ? exceptionEvidence : null,
                 canRecordExceptions = run.Status == PayrollRunStatus.Draft && issues.Count > 0 && !currentExceptions,
-                canReview = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && run.CreatedBy != UserId,
-                canPost = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && currentReview && run.CreatedBy != UserId });
+                canReview = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && run.CreatedBy != UserId && !currentReview,
+                canPost = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && currentReview && evidence!.ReviewerId != UserId && run.CreatedBy != UserId });
         }
 
         [HttpPost("runs/{id:guid}/recalculate")]
@@ -820,6 +820,20 @@ namespace ApexERP.API.Controllers
                     var issues = await GetPayrollReviewIssuesAsync(run, token);
                     if (issues.Count > 0)
                         throw new InvalidOperationException("Payroll review has unresolved exceptions: " + string.Join(" ", issues));
+                    var priorReviewEvent = await _db.AuditLogs.Where(x => x.CompanyId == CompanyId && x.Module == "Payroll" &&
+                            x.EntityType == "PayrollRun" && x.EntityId == id && x.Action == "PayrollRun.Reviewed")
+                        .OrderByDescending(x => x.Timestamp).FirstOrDefaultAsync(token);
+                    if (priorReviewEvent?.AfterValueJson != null)
+                    {
+                        try
+                        {
+                            var priorReview = JsonSerializer.Deserialize<PayrollRunReviewEvidence>(priorReviewEvent.AfterValueJson);
+                            if (priorReview != null && priorReview.Fingerprint == GetPayrollReviewFingerprint(run) &&
+                                priorReview.IssueCount == 0 && priorReview.ReviewerId != run.CreatedBy)
+                                throw new InvalidOperationException("A valid independent review already exists for this unchanged draft.");
+                        }
+                        catch (JsonException) { }
+                    }
                     var review = new PayrollRunReviewEvidence(id, GetPayrollReviewFingerprint(run), 0, UserId, DateTime.UtcNow,
                         string.IsNullOrWhiteSpace(request.Comment) ? "Independent payroll review completed." : request.Comment.Trim());
                     _audit.Record(CompanyId, UserId, "PayrollRun.Reviewed", "Payroll", "PayrollRun", id, null, review);
