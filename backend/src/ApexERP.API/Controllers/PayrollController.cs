@@ -36,6 +36,7 @@ namespace ApexERP.API.Controllers
     public record PayrollStatutoryAcknowledgementEvidence(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference, string Agency);
     public record PayrollRunReviewEvidence(Guid RunId, string Fingerprint, int IssueCount, Guid ReviewerId, DateTime ReviewedAtUtc, string Comment);
     public record ConfirmPayrollRunReviewRequest(string? Comment = null);
+    public record PayrollRunExceptionEvidence(Guid RunId, string Fingerprint, int IssueCount, List<string> Issues, Guid ObservedBy, DateTime ObservedAtUtc);
     public record RecalculatePayrollRunRequest(Dictionary<Guid, decimal>? Allowances = null);
 
     [Route("api/v1/payroll")]
@@ -662,8 +663,20 @@ namespace ApexERP.API.Controllers
             }
             var currentReview = evidence != null && evidence.Fingerprint == fingerprint && evidence.IssueCount == 0 &&
                 evidence.ReviewerId != run.CreatedBy && evidence.ReviewerId != UserId;
+            var exceptionEvent = await _db.AuditLogs.Where(x => x.CompanyId == CompanyId && x.Module == "Payroll" &&
+                    x.EntityType == "PayrollRun" && x.EntityId == id && x.Action == "PayrollRun.ExceptionsObserved")
+                .OrderByDescending(x => x.Timestamp).FirstOrDefaultAsync(ct);
+            PayrollRunExceptionEvidence? exceptionEvidence = null;
+            if (exceptionEvent?.AfterValueJson != null)
+            {
+                try { exceptionEvidence = JsonSerializer.Deserialize<PayrollRunExceptionEvidence>(exceptionEvent.AfterValueJson); }
+                catch (JsonException) { exceptionEvidence = null; }
+            }
+            var currentExceptions = exceptionEvidence != null && exceptionEvidence.Fingerprint == fingerprint;
             return Ok(new { run.Id, run.Status, issueCount = issues.Count, issues, fingerprint,
                 reviewed = currentReview, reviewerId = currentReview ? evidence!.ReviewerId : (Guid?)null,
+                exceptionRecorded = currentExceptions, exceptionEvidence = currentExceptions ? exceptionEvidence : null,
+                canRecordExceptions = run.Status == PayrollRunStatus.Draft && issues.Count > 0,
                 canReview = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && run.CreatedBy != UserId,
                 canPost = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && currentReview && run.CreatedBy != UserId });
         }
@@ -692,6 +705,34 @@ namespace ApexERP.API.Controllers
                     return new { run = recalculated.Run, lines = recalculated.Lines, beforeFingerprint, fingerprint = afterFingerprint };
                 }, ct);
                 return Ok(result);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("runs/{id:guid}/review/exceptions")]
+        public async Task<IActionResult> RecordPayrollRunExceptions(Guid id, CancellationToken ct)
+        {
+            try
+            {
+                var evidence = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"payroll-approval:{CompanyId:N}:{id:N}", token);
+                    var run = await _db.PayrollRuns.Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
+                        ?? throw new KeyNotFoundException("Payroll run not found.");
+                    if (run.Status != PayrollRunStatus.Draft)
+                        throw new InvalidOperationException("Only a draft payroll run can have review exceptions recorded.");
+                    var issues = await GetPayrollReviewIssuesAsync(run, token);
+                    if (issues.Count == 0)
+                        throw new InvalidOperationException("No current payroll exceptions exist to record.");
+                    var snapshot = new PayrollRunExceptionEvidence(id, GetPayrollReviewFingerprint(run), issues.Count,
+                        issues, UserId, DateTime.UtcNow);
+                    _audit.Record(CompanyId, UserId, "PayrollRun.ExceptionsObserved", "Payroll", "PayrollRun", id, null, snapshot);
+                    await _db.SaveChangesAsync(token);
+                    return snapshot;
+                }, ct);
+                return Ok(evidence);
             }
             catch (KeyNotFoundException) { return NotFound(); }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
