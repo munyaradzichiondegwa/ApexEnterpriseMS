@@ -309,11 +309,13 @@ namespace ApexERP.Tests
         {
             var controller = Model(typeof(PayrollController));
             foreach (var actionName in new[] { "CreateDepartment", "UpdateDepartment", "CreateEmployee", "UpdateEmployee",
-                         "SetEmployeeStatus", "CreateLeaveRequest", "DecideLeaveRequest", "CancelLeaveRequest" })
+                         "SetEmployeeStatus", "CreateLeaveRequest", "DecideLeaveRequest", "CancelLeaveRequest", "PrepareStatutoryReturn",
+                         "RecordStatutoryReturnSubmission", "RecordStatutoryReturnAcknowledgement", "RecordStatutoryReturnPayment" })
                 Assert.Equal(new[] { "perm:payroll.write" },
                     Required(controller.Actions.Single(a => a.ActionName == actionName)));
-            Assert.Equal(new[] { "perm:payroll.read" },
-                Required(controller.Actions.Single(a => a.ActionName == "GetLeaveRequests")));
+            foreach (var actionName in new[] { "GetLeaveRequests", "GetStatutoryReturns", "GetStatutoryReturn" })
+                Assert.Equal(new[] { "perm:payroll.read" },
+                    Required(controller.Actions.Single(a => a.ActionName == actionName)));
             var posting = typeof(PayrollController).GetMethod("ApproveAndPost")!;
             Assert.Equal("payroll.runs.post", posting.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
         }
