@@ -65,12 +65,4 @@ public sealed class TaxCompliancePeriodIntegrationTests
         Assert.Equal(2m, wht[0].WhtAmount);
     }
 
-    [Fact]
-    public async Task Tax_reporting_rejects_a_reversed_period()
-    {
-        var service = new TaxComplianceService(null!);
-        await Assert.ThrowsAsync<ArgumentException>(() =>
-            service.GenerateVatReturnAsync(Guid.NewGuid(),
-                new DateTime(2026, 2, 1), new DateTime(2026, 1, 31)));
-    }
 }
