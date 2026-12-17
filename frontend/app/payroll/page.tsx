@@ -15,7 +15,7 @@ export default function PayrollPage() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [newEmployee, setNewEmployee] = useState({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "USD", departmentId: "" });
-  const [runForm, setRunForm] = useState({ month: new Date().getMonth() + 1, year: new Date().getFullYear() });
+  const [runForm, setRunForm] = useState({ month: new Date().getMonth() + 1, year: new Date().getFullYear(), currency: "USD" });
 
   function load() {
     api.get("/payroll/employees").then((r) => setEmployees(r.data)).catch((e) => setError(extractErrorMessage(e)));
@@ -38,7 +38,7 @@ export default function PayrollPage() {
   async function runPayroll(e: React.FormEvent) {
     e.preventDefault();
     try {
-      const { data } = await api.post("/payroll/run", { month: runForm.month, year: runForm.year, allowances: {}, currency: "USD" });
+      const { data } = await api.post("/payroll/run", { month: runForm.month, year: runForm.year, allowances: {}, currency: runForm.currency });
       setMsg(`Draft payroll run created with ${data.lines.length} employee lines. Total net pay: ${data.lines.reduce((s: number, l: any) => s + l.netPay, 0).toFixed(2)}`);
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
@@ -129,7 +129,8 @@ export default function PayrollPage() {
         <form onSubmit={runPayroll} className="card space-y-3 h-fit">
           <h2 className="font-semibold">Run Payroll</h2>
           <div><label className="label">Month</label><input className="input" type="number" min={1} max={12} value={runForm.month} onChange={(e) => setRunForm({ ...runForm, month: Number(e.target.value) })} /></div>
-          <div><label className="label">Year</label><input className="input" type="number" value={runForm.year} onChange={(e) => setRunForm({ ...runForm, year: Number(e.target.value) })} /></div>
+          <div><label className="label">Year</label><input className="input" type="number" min="2000" max="2200" value={runForm.year} onChange={(e) => setRunForm({ ...runForm, year: Number(e.target.value) })} /></div>
+          <div><label className="label">Currency</label><select className="input" value={runForm.currency} onChange={e=>setRunForm({...runForm,currency:e.target.value})}><option>USD</option><option>ZWG</option><option>ZWL</option></select></div>
           <button className="btn-primary w-full">Run Payroll</button>
           <p className="text-xs text-slate-400">Configure PAYE bands under ZW Tax Compliance before your first run.</p>
         </form>
