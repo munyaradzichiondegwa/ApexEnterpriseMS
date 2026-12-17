@@ -207,6 +207,7 @@ namespace ApexERP.API.Controllers
                 string.IsNullOrWhiteSpace(request.Currency) || request.Currency.Trim().Length != 3)
                 return BadRequest(new { error = "A valid payroll tax period and three-letter currency are required." });
             var currency = request.Currency.Trim().ToUpperInvariant();
+            await _db.AcquireTransactionLockAsync($"payroll-statutory-period:{CompanyId:N}:{request.Year}:{request.Month}:{currency}", ct);
             var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == CompanyId, ct);
             if (company == null || string.IsNullOrWhiteSpace(company.ZimbabweTaxpayerTin))
                 return Conflict(new { error = "Configure the company's Zimbabwe taxpayer TIN before preparing a payroll statutory return." });
@@ -257,6 +258,7 @@ namespace ApexERP.API.Controllers
                 request.SubmissionReference.Trim().Length > 200 || request.EvidenceReference.Trim().Length > 1000 ||
                 request.SubmittedAt == default)
                 return BadRequest(new { error = "Submission date, reference and evidence reference are required." });
+            await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", ct);
             var prepared = await GetPayrollStatutoryPreparedEventAsync(id, ct);
             if (prepared == null) return NotFound();
             var prior = await GetPayrollStatutoryEventsAsync(id, ct);
@@ -275,6 +277,7 @@ namespace ApexERP.API.Controllers
                 string.IsNullOrWhiteSpace(request.EvidenceReference) || request.AcknowledgementReference.Trim().Length > 200 ||
                 request.EvidenceReference.Trim().Length > 1000)
                 return BadRequest(new { error = "Acknowledgement date, reference and evidence reference are required." });
+            await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", ct);
             if (await GetPayrollStatutoryPreparedEventAsync(id, ct) == null) return NotFound();
             var prior = await GetPayrollStatutoryEventsAsync(id, ct);
             if (!prior.Any(x => x.Action == "PayrollStatutoryReturn.Submitted"))
@@ -297,6 +300,7 @@ namespace ApexERP.API.Controllers
                 string.IsNullOrWhiteSpace(request.EvidenceReference) || request.PaymentReference.Trim().Length > 200 ||
                 request.EvidenceReference.Trim().Length > 1000)
                 return BadRequest(new { error = "Payment date, positive amount, payment reference and evidence reference are required." });
+            await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", ct);
             var prepared = await GetPayrollStatutoryPreparedEventAsync(id, ct);
             if (prepared == null) return NotFound();
             var prior = await GetPayrollStatutoryEventsAsync(id, ct);
