@@ -696,7 +696,7 @@ namespace ApexERP.API.Controllers
             return Ok(new { run.Id, run.Status, issueCount = issues.Count, issues, fingerprint,
                 reviewed = currentReview, reviewerId = currentReview ? evidence!.ReviewerId : (Guid?)null,
                 exceptionRecorded = currentExceptions, exceptionEvidence = currentExceptions ? exceptionEvidence : null,
-                canRecordExceptions = run.Status == PayrollRunStatus.Draft && issues.Count > 0,
+                canRecordExceptions = run.Status == PayrollRunStatus.Draft && issues.Count > 0 && !currentExceptions,
                 canReview = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && run.CreatedBy != UserId,
                 canPost = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && currentReview && run.CreatedBy != UserId });
         }
@@ -810,11 +810,14 @@ namespace ApexERP.API.Controllers
             var duplicateEmployees = run.Lines.GroupBy(x => x.EmployeeId).Where(x => x.Count() > 1).Select(x => x.Key).ToList();
             if (duplicateEmployees.Count > 0) issues.Add($"Duplicate payroll lines exist for {duplicateEmployees.Count} employee(s).");
             var employeeIds = run.Lines.Select(x => x.EmployeeId).Distinct().ToList();
-            var validEmployeeIds = await _db.Employees.Where(x => x.CompanyId == CompanyId && employeeIds.Contains(x.Id))
-                .Select(x => x.Id).ToListAsync(ct);
-            if (validEmployeeIds.Count != employeeIds.Count) issues.Add("One or more payroll lines reference an employee outside this company or a missing employee.");
+            var employeeRecords = await _db.Employees.Where(x => x.CompanyId == CompanyId && employeeIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            if (employeeRecords.Count != employeeIds.Count) issues.Add("One or more payroll lines reference an employee outside this company or a missing employee.");
             foreach (var line in run.Lines)
             {
+                if (employeeRecords.TryGetValue(line.EmployeeId, out var employee) &&
+                    (employee.BasicSalary != line.BasicPay || !string.Equals(employee.Currency, run.Currency, StringComparison.OrdinalIgnoreCase)))
+                    issues.Add($"Employee {employee.EmployeeNo}: salary or currency changed after calculation; recalculate the draft before review.");
                 if (line.BasicPay < 0m || line.Allowances < 0m || line.GrossPay < 0m || line.Paye < 0m ||
                     line.NssaEmployee < 0m || line.NssaEmployer < 0m || line.AidsLevy < 0m || line.OtherDeductions < 0m || line.NetPay < 0m)
                     issues.Add($"Employee {line.EmployeeId}: payroll amounts must not be negative.");
