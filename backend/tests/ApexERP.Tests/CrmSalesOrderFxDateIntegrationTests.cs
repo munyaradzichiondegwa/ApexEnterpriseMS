@@ -73,12 +73,28 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         order.Status = SalesOrderStatus.Confirmed;
         await context.SaveChangesAsync();
 
-        var invoice = await crm.ConvertToInvoiceAsync(companyId, order.Id, incomeId, vatId);
+        async Task<ArInvoice> ConvertFromIndependentRequestAsync()
+        {
+            await using var requestContext = db.NewContext(companyId, tenantId: tenantId);
+            var requestGl = new GlPostingService(requestContext, new AuditService(requestContext), new JournalControlOptions());
+            var requestCrm = new CrmService(requestContext, new ArService(requestContext, requestGl));
+            return await requestCrm.ConvertToInvoiceAsync(companyId, order.Id, incomeId, vatId);
+        }
 
+        // Two separate DbContexts model two API instances racing to invoice the same order.
+        var converted = await Task.WhenAll(
+            ConvertFromIndependentRequestAsync(),
+            ConvertFromIndependentRequestAsync());
+        Assert.Equal(converted[0].Id, converted[1].Id);
+
+        await using var verify = db.NewContext(companyId, tenantId: tenantId);
+        var invoice = await verify.ArInvoices.SingleAsync(x => x.Id == converted[0].Id);
+        var persistedOrder = await verify.SalesOrders.SingleAsync(x => x.Id == order.Id);
+        Assert.Single(await verify.ArInvoices.Where(x => x.CompanyId == companyId).ToListAsync());
         Assert.Equal(orderDate, invoice.InvoiceDate);
         Assert.Equal(1.10m, invoice.ExchangeRate);
         Assert.Equal("EUR", invoice.Currency);
-        Assert.Equal(SalesOrderStatus.Invoiced, order.Status);
-        Assert.Equal(invoice.Id, order.ArInvoiceId);
+        Assert.Equal(SalesOrderStatus.Invoiced, persistedOrder.Status);
+        Assert.Equal(invoice.Id, persistedOrder.ArInvoiceId);
     }
 }
