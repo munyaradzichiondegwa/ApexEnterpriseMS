@@ -101,7 +101,7 @@ export default function ApPage() {
 
 
       <div className="flex gap-2 mb-6">
-        
+        {(["invoices", "suppliers", "payments", "controls"] as const).map((t) => (
           <button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
