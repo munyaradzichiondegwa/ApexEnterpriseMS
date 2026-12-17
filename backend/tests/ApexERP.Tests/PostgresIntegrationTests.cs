@@ -1144,6 +1144,7 @@ namespace ApexERP.Tests
                 ["wht"] = new() { CompanyId = company, Code = "2230", Name = "WHT Payable", Type = GlAccountType.Liability }
             };
             var customerId = Guid.NewGuid();
+            var otherCustomerId = Guid.NewGuid();
             var supplierId = Guid.NewGuid();
             var taxCodeId = Guid.NewGuid();
             await using (var seed = db.NewContext(company))
@@ -1323,6 +1324,7 @@ namespace ApexERP.Tests
                     Id = otherGlAccountId, CompanyId = otherCompany, Code = "2100",
                     Name = "Other-company VAT account", Type = GlAccountType.Liability
                 });
+                otherSeed.Customers.Add(new Customer { Id = otherCustomerId, CompanyId = otherCompany, Code = "C-OTHER", Name = "Other company customer" });
                 otherSeed.TaxCodes.Add(new TaxCode
                 {
                     Id = otherTaxCodeId, CompanyId = otherCompany, Code = "VAT15",
@@ -1419,6 +1421,18 @@ namespace ApexERP.Tests
             await using (var ctx = db.NewContext(company))
             {
                 var ar = new ArService(ctx, Gl(ctx));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    ar.ReceiveAndAllocateAsync(company, otherCustomerId, Oct15, "USD", 1m,
+                        PaymentMethod.BankTransfer, "AR-WRONG-CUSTOMER", accounts["bank"].Id,
+                        accounts["ar"].Id, new Dictionary<Guid, decimal> { [arInvoiceId] = 1m }));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    ar.ReceiveAndAllocateAsync(company, customerId, Oct15, "USD", 0m,
+                        PaymentMethod.BankTransfer, "AR-NON-POSITIVE", accounts["bank"].Id,
+                        accounts["ar"].Id, new Dictionary<Guid, decimal> { [arInvoiceId] = 0m }));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    ar.ReceiveAndAllocateAsync(company, customerId, Oct15, "USD", 116m,
+                        PaymentMethod.BankTransfer, "AR-UNAPPLIED-CASH", accounts["bank"].Id,
+                        accounts["ar"].Id, new Dictionary<Guid, decimal> { [arInvoiceId] = 115m }));
                 var noEvidence = new Dictionary<Guid, decimal> { [arInvoiceId] = 115m };
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     ar.ReceiveAndAllocateAsync(company, customerId, Oct15, "USD", 115m,
@@ -1448,6 +1462,10 @@ namespace ApexERP.Tests
             await using (var ctx = db.NewContext(company))
             {
                 var ap = new ApService(ctx, Gl(ctx));
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    ap.PayAndAllocateAsync(company, supplierId, Oct15, "USD", 106m,
+                        PaymentMethod.BankTransfer, accounts["bank"].Id, accounts["ap"].Id,
+                        new Dictionary<Guid, decimal> { [apInvoiceId] = 105m }));
                 var noEvidence = new Dictionary<Guid, decimal> { [apInvoiceId] = 105m };
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     ap.PayAndAllocateAsync(company, supplierId, Oct15, "USD", 105m,
