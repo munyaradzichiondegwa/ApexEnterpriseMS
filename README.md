@@ -136,9 +136,12 @@ To explore the API, run the stack locally (see [Getting Started](#getting-starte
 - Work order release and completion at actual cost
 
 ### Payroll and HR
-- Employee and department management
-- ZIMRA PAYE from database-stored tax bands, NSSA (3% employee / 3% employer), and AIDS Levy (3% of PAYE)
-- Gross-to-net payroll runs with GL posting and payslip retrieval
+- Company-scoped employee and department registers with controlled amendment, activation/deactivation and organisational-reference validation
+- Audited employee lifecycle history for transfers, promotions, salary changes, suspension, termination and rehire
+- Leave request submission, independent approval/rejection, overlap and balance checks, cancellation and annual-balance restoration
+- Gross-to-net payroll runs using approved effective-dated PAYE and statutory-rate configuration, with arithmetic/employee-integrity review and GL posting
+- Fingerprint-bound independent payroll review and separate-user posting control
+- Monthly statutory payroll snapshots with manual submission, acknowledgement/rejection and payment evidence registers; external agency transmission and document upload remain provider/workflow gates
 
 ### CRM and Sales
 - Lead pipeline and opportunity tracking
