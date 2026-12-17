@@ -43,7 +43,7 @@ This branch is intentionally based on current main. It does not import the diver
 ### Tax
 - VAT and withholding-tax reports now treat the selected end date as a full calendar day using a half-open date range, and reject reversed reporting periods.
 - WHT reports derive the effective rate from the invoice's stored withholding amount and VAT-exclusive base, rather than the supplier's current master-data rate, which may have changed since invoice capture.
-- Tax-code creation uses a narrow request DTO; company scope, identity and active state are server-controlled, with code/name/rate/type/effective-date validation and duplicate-code rejection.
+- Tax-code creation uses a narrow request DTO; company scope, identity and active state are server-controlled, with code/name/rate/type/effective-date validation and duplicate-code rejection under a transaction lock.
 - Invalid reporting periods are returned as client validation errors rather than unhandled server errors.
 - Added a PostgreSQL regression test covering end-of-day invoices, next-day exclusion, and draft/cancelled invoice exclusion.
 
