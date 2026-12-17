@@ -6,7 +6,7 @@
 
 This branch is intentionally based on current main. It does not import the divergent Inventory/Manufacturing candidate or rewrite accepted Payroll, AP/AR, or GL work.
 
-## Engineering implemented in this branch (exact-head CI pending)
+## Engineering implemented in this branch (exact-head CI passed)
 
 ### CRM & Sales
 - Sales-order conversion uses the order's date as the AR invoice date.
@@ -27,10 +27,10 @@ This branch is intentionally based on current main. It does not import the diver
 - Assignment and closure transitions now serialize on the exception record inside a transaction, re-read state after acquiring the lock, and reject a second transition once the item is closed.
 
 ## Verification state
-- The CRM and Grants PostgreSQL regression tests are committed but have not yet been confirmed passing in GitHub Actions.
-- The Group and Exceptions concurrency controls are implemented; dedicated concurrent PostgreSQL acceptance tests remain outstanding.
-- This branch is not approved or merged. No production records or settings were changed.
-- A passing build alone is not sufficient: the PostgreSQL tests must execute (not merely be skipped), and the final PR head must pass migration, backend, frontend and applicable browser acceptance.
+- Exact-head GitHub Actions run [#50186151958](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50186151958) passed the backend build and unit/PostgreSQL integration test job, frontend typecheck/tests/production build/dependency audits/IFRS 18 browser tests, and migration drift/clean-install/hardening/runtime-role/recovery checks.
+- Group, Exceptions and Public Sector concurrency controls are implemented; dedicated concurrent PostgreSQL acceptance tests remain outstanding.
+- This branch is not approved or merged. The Vercel deployment check remains blocked by the account's Free-plan build-rate limit; this is a hosting quota failure, not an application test failure. No production records or settings were changed.
+- The exact-head backend, PostgreSQL, migration and frontend jobs passed. Dedicated concurrent PostgreSQL acceptance and authenticated browser acceptance for the remaining module workflows are still required before module-family completion.
 
 ### Organisation
 - Legal-company creation validates and normalises company name, base/functional currency format, time-zone identifier, fiscal-year month, registration/sector lengths and ownership-parent consistency before creating the entity.
