@@ -22,6 +22,7 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   const departments: any[] = [];
   const statutoryReturns: any[] = [];
   const statutoryEvents: any[] = [];
+  const lifecycleEvents: any[] = [];
   const leaveRequests: any[] = [{
     id: "a9fcaef2-6c4c-4d80-8c84-4dfbc49b0003",
     employeeId, startDate: "2026-12-21T00:00:00", endDate: "2026-12-23T00:00:00",
@@ -44,6 +45,18 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
     if (path === "/payroll/employees" && request.method() === "GET") return route.fulfill({ json: employees });
     if (path === "/payroll/runs" && request.method() === "GET") return route.fulfill({ json: [] });
     if (path === "/payroll/departments" && request.method() === "GET") return route.fulfill({ json: departments });
+    if (path.startsWith("/payroll/departments/") && request.method() === "PUT") {
+      const department = departments.find(d => path.endsWith(d.id));
+      Object.assign(department, request.postDataJSON());
+      return route.fulfill({ json: department });
+    }
+    if (path === `/payroll/employees/${employeeId}/history` && request.method() === "GET") return route.fulfill({ json: lifecycleEvents });
+    if (path === `/payroll/employees/${employeeId}/lifecycle` && request.method() === "POST") {
+      const body = request.postDataJSON();
+      if (body.eventType === "Rehire") employees[0].isActive = true;
+      lifecycleEvents.unshift({ id: "lifecycle-" + lifecycleEvents.length, userId: "reviewer", timestamp: new Date().toISOString(), action: "Payroll.EmployeeLifecycle." + body.eventType, beforeValueJson: null, afterValueJson: JSON.stringify(body) });
+      return route.fulfill({ json: { id: employeeId, employeeNo: "EMP-001", isActive: employees[0].isActive } });
+    }
     if (path === "/payroll/leave-requests" && request.method() === "GET") return route.fulfill({ json: leaveRequests });
     if (path === "/payroll/statutory-returns" && request.method() === "GET") return route.fulfill({ json: statutoryReturns });
     if (path === "/payroll/statutory-returns/prepare" && request.method() === "POST") {
@@ -81,6 +94,7 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
     }
     if (path === `/payroll/employees/${employeeId}/status` && request.method() === "POST") {
       employees[0].isActive = request.postDataJSON().isActive;
+      lifecycleEvents.unshift({ id: "status-" + lifecycleEvents.length, userId: "reviewer", timestamp: new Date().toISOString(), action: "Payroll.EmployeeLifecycle.StatusChanged", beforeValueJson: null, afterValueJson: JSON.stringify({ isActive: employees[0].isActive }) });
       return route.fulfill({ json: employees[0] });
     }
     if (path.endsWith("/cancel") && request.method() === "POST") {
@@ -97,10 +111,20 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   await expect(page.getByRole("heading", { name: "Payroll & HR" })).toBeVisible();
   await page.getByRole("textbox", { name: "Department name" }).fill("Finance");
   await page.getByRole("button", { name: "Add department" }).click();
-  await expect(page.getByText("Finance · Active")).toBeVisible();
+  await expect(page.getByText("Finance", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Edit", exact: true }).first().click();
+  await page.getByLabel("Department name").fill("Finance & Administration");
+  await page.getByRole("button", { name: "Save department" }).click();
+  await expect(page.getByText("Finance & Administration", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Deactivate" }).click();
   await expect(page.getByText("Inactive", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "History" }).click();
+  await expect(page.getByRole("heading", { name: /Employment history/ })).toBeVisible();
+  await page.getByLabel("Lifecycle event").selectOption("Rehire");
+  await page.getByLabel("Reason / reference").fill("Rehire after contract renewal");
+  await page.getByRole("button", { name: "Record lifecycle event" }).click();
+  await expect(page.getByText("Rehire", { exact: true })).toBeVisible();
 
   await expect(page.getByText("Approved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reverse approval" }).click();
