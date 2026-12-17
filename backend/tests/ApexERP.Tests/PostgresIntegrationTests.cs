@@ -2450,6 +2450,8 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             var reconciliationTask = tasks.Single(t => t.Code == "SUBLEDGERS_RECONCILED");
             Assert.Equal("Blocked", reconciliationTask.Status);
             Assert.Contains("no reconciliation run exists", reconciliationTask.Note);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                close.WaiveAsync(company, reconciliationTask.Id, reviewer, "Period-end reconciliation evidence is missing."));
 
             // Correct the as-of date, but an unsigned reconciliation still cannot clear the gate.
             var runs = await context.ReconciliationRuns.Where(r => r.CompanyId == company).ToListAsync();
