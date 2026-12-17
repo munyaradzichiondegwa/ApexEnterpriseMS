@@ -177,7 +177,7 @@ namespace ApexERP.API.Controllers
 
             var leave = new LeaveRequest
             {
-                CompanyId = CompanyId, EmployeeId = employee.Id, StartDate = start, EndDate = end,
+                CompanyId = CompanyId, CreatedBy = UserId, EmployeeId = employee.Id, StartDate = start, EndDate = end,
                 Days = days, LeaveType = leaveType, Reason = request.Reason?.Trim()
             };
             _db.LeaveRequests.Add(leave);
@@ -206,6 +206,7 @@ namespace ApexERP.API.Controllers
             }
 
             leave.Status = decision.Approve ? WorkflowStatus.Approved : WorkflowStatus.Rejected;
+            leave.UpdatedBy = UserId;
             if (!string.IsNullOrWhiteSpace(decision.Reason))
                 leave.Reason = string.IsNullOrWhiteSpace(leave.Reason) ? decision.Reason.Trim() : $"{leave.Reason}\nDecision: {decision.Reason.Trim()}";
             await _db.SaveChangesAsync();
