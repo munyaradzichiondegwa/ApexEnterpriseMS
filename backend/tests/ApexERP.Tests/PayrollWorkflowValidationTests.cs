@@ -50,6 +50,27 @@ public sealed class PayrollWorkflowValidationTests
         Assert.Contains("No approved NSSA employee rate", error.Message);
     }
 
+    [Fact]
+    public async Task CRM_rejects_a_sales_order_without_valid_lines_before_database_access()
+    {
+        var service = new CrmService(null!, null!);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateSalesOrderAsync(Guid.NewGuid(), Guid.NewGuid(), new DateTime(2026, 12, 1),
+                Array.Empty<SalesOrderLineRequest>()));
+        Assert.Contains("at least one valid item line", error.Message);
+    }
+
+    [Fact]
+    public async Task Grants_reject_a_non_positive_award_before_database_access()
+    {
+        var service = new GrantService(null!, null!, null!);
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.CreateGrantAsync(Guid.NewGuid(), "G-TEST", "Test grant", Guid.NewGuid(),
+                0m, "USD", new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+                10m, "{}", true));
+        Assert.Contains("positive award amount", error.Message);
+    }
+
     private static PayrollService CreateService(ApexErpDbContext ctx)
     {
         var audit = new AuditService(ctx);
