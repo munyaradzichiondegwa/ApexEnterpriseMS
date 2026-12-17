@@ -1144,8 +1144,6 @@ namespace ApexERP.Tests
                 ["wht"] = new() { CompanyId = company, Code = "2230", Name = "WHT Payable", Type = GlAccountType.Liability }
             };
             var customerId = Guid.NewGuid();
-            var wrongCustomerId = Guid.NewGuid();
-            var otherCustomerId = Guid.NewGuid();
             var supplierId = Guid.NewGuid();
             var taxCodeId = Guid.NewGuid();
             await using (var seed = db.NewContext(company))
@@ -1175,16 +1173,6 @@ namespace ApexERP.Tests
                     accounts["vatOut"].Id);
                 arInvoiceId = invoice.Id;
                 await ar.PostInvoiceAsync(company, invoice.Id, accounts["ar"].Id, accounts["vatOut"].Id);
-                var second = await ar.CreateInvoiceAsync(company, customerId, Oct15.AddDays(1), "USD", 1m,
-                    new[]
-                    {
-                        new ArInvoiceLineRequest("Revenue one second", 1m, 100m, taxCodeId, accounts["income1"].Id),
-                        new ArInvoiceLineRequest("Revenue two second", 1m, 100m, taxCodeId, accounts["income2"].Id)
-                    }, accounts["vatOut"].Id);
-                arInvoiceId2 = second.Id;
-                arLine1Id2 = second.Lines.First(x => x.GlAccountId == accounts["income1"].Id).Id;
-                arLine2Id2 = second.Lines.First(x => x.GlAccountId == accounts["income2"].Id).Id;
-                await ar.PostInvoiceAsync(company, second.Id, accounts["ar"].Id, accounts["vatOut"].Id);
             }
 
             Guid apInvoiceId;
@@ -1224,6 +1212,8 @@ namespace ApexERP.Tests
             var company = Guid.NewGuid();
             var otherCompany = Guid.NewGuid();
             var customerId = Guid.NewGuid();
+            var wrongCustomerId = Guid.NewGuid();
+            var otherCustomerId = Guid.NewGuid();
             var supplierId = Guid.NewGuid();
             var taxCodeId = Guid.NewGuid();
             var otherTaxCodeId = Guid.NewGuid();
@@ -1356,6 +1346,16 @@ namespace ApexERP.Tests
                 arLine1Id = invoice.Lines.First(x => x.GlAccountId == accounts["income1"].Id).Id;
                 arLine2Id = invoice.Lines.First(x => x.GlAccountId == accounts["income2"].Id).Id;
                 await ar.PostInvoiceAsync(company, invoice.Id, accounts["ar"].Id, accounts["vatOut"].Id);
+                var second = await ar.CreateInvoiceAsync(company, customerId, Oct15.AddDays(1), "USD", 1m,
+                    new[]
+                    {
+                        new ArInvoiceLineRequest("Revenue one second", 1m, 100m, taxCodeId, accounts["income1"].Id),
+                        new ArInvoiceLineRequest("Revenue two second", 1m, 100m, taxCodeId, accounts["income2"].Id)
+                    }, accounts["vatOut"].Id);
+                arInvoiceId2 = second.Id;
+                arLine1Id2 = second.Lines.First(x => x.GlAccountId == accounts["income1"].Id).Id;
+                arLine2Id2 = second.Lines.First(x => x.GlAccountId == accounts["income2"].Id).Id;
+                await ar.PostInvoiceAsync(company, second.Id, accounts["ar"].Id, accounts["vatOut"].Id);
             }
 
             Guid apInvoiceId;
@@ -1512,7 +1512,8 @@ namespace ApexERP.Tests
                 Assert.Equal(115m, arComponents.Sum(x => x.AmountApplied));
                 Assert.Equal(2, arComponents.Count(x => x.ComponentKind == SettlementComponentKind.InvoiceLine));
                 Assert.Equal(2, arComponents.Count(x => x.ComponentKind == SettlementComponentKind.TaxComponent));
-                Assert.Equal(2, await verify.ArReceiptAllocations.CountAsync(x => x.ArReceiptId == (await verify.ArReceiptAllocations.Where(a => a.ArInvoiceId == arInvoiceId).Select(a => a.ArReceiptId).SingleAsync())));
+                var receiptId = await verify.ArReceiptAllocations.Where(a => a.ArInvoiceId == arInvoiceId).Select(a => a.ArReceiptId).SingleAsync();
+                Assert.Equal(2, await verify.ArReceiptAllocations.CountAsync(x => x.ArReceiptId == receiptId));
 
                 var apAllocation = await verify.ApPaymentAllocations.SingleAsync(x => x.ApInvoiceId == apInvoiceId);
                 apAllocationId = apAllocation.Id;
@@ -1522,7 +1523,8 @@ namespace ApexERP.Tests
                 Assert.Equal(105m, apComponents.Sum(x => x.AmountApplied));
                 Assert.Equal(2, apComponents.Count(x => x.ComponentKind == SettlementComponentKind.InvoiceLine));
                 Assert.Equal(2, apComponents.Count(x => x.ComponentKind == SettlementComponentKind.TaxComponent));
-                Assert.Equal(2, await verify.ApPaymentAllocations.CountAsync(x => x.ApPaymentId == (await verify.ApPaymentAllocations.Where(a => a.ApInvoiceId == apInvoiceId).Select(a => a.ApPaymentId).SingleAsync())));
+                var paymentId = await verify.ApPaymentAllocations.Where(a => a.ApInvoiceId == apInvoiceId).Select(a => a.ApPaymentId).SingleAsync();
+                Assert.Equal(2, await verify.ApPaymentAllocations.CountAsync(x => x.ApPaymentId == paymentId));
                 Assert.DoesNotContain(apComponents, x => x.TaxComponentId == apWht);
             }
 
