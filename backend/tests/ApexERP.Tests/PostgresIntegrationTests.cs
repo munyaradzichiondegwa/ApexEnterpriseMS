@@ -2270,5 +2270,60 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.All(await companyAContext.LeaveRequests.ToListAsync(), x => Assert.Equal(companyA, x.CompanyId));
         }
 
+        [PostgresFact]
+        public async Task Payroll_runs_and_included_lines_are_scoped_to_the_selected_company()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyA = Guid.NewGuid();
+            var companyB = Guid.NewGuid();
+            await using (var companies = db.NewContext(null))
+            {
+                companies.Companies.AddRange(
+                    new Company { Id = companyA, Name = "Payroll run tenant A" },
+                    new Company { Id = companyB, Name = "Payroll run tenant B" });
+                await companies.SaveChangesAsync();
+            }
+
+            var employeeAId = Guid.NewGuid();
+            var employeeBId = Guid.NewGuid();
+            foreach (var (companyId, employeeId, employeeNo, basicPay) in new[]
+            {
+                (companyA, employeeAId, "RUN-A-001", 1000m),
+                (companyB, employeeBId, "RUN-B-001", 2000m)
+            })
+            {
+                await using var tenant = db.NewContext(companyId, Guid.NewGuid());
+                var employee = new Employee
+                {
+                    Id = employeeId, CompanyId = companyId, EmployeeNo = employeeNo,
+                    FirstName = "Payroll", LastName = "Employee",
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc),
+                    BasicSalary = basicPay, Currency = "USD", IsActive = true
+                };
+                var run = new PayrollRun
+                {
+                    Id = Guid.NewGuid(), CompanyId = companyId, PeriodMonth = 12, PeriodYear = 2026,
+                    Currency = "USD", Status = PayrollRunStatus.Draft
+                };
+                run.Lines.Add(new PayrollLine
+                {
+                    Id = Guid.NewGuid(), EmployeeId = employeeId, BasicPay = basicPay,
+                    Allowances = 0m, GrossPay = basicPay, Paye = 100m, NssaEmployee = 45m,
+                    NssaEmployer = 45m, AidsLevy = 3m, OtherDeductions = 0m, NetPay = basicPay - 148m
+                });
+                tenant.Employees.Add(employee);
+                tenant.PayrollRuns.Add(run);
+                await tenant.SaveChangesAsync();
+            }
+
+            await using var companyAContext = db.NewContext(companyA);
+            var visibleRuns = await companyAContext.PayrollRuns.Include(x => x.Lines).ToListAsync();
+            Assert.Single(visibleRuns);
+            Assert.Equal(companyA, visibleRuns[0].CompanyId);
+            Assert.Single(visibleRuns[0].Lines);
+            Assert.Equal(employeeAId, visibleRuns[0].Lines.Single().EmployeeId);
+            Assert.DoesNotContain(visibleRuns.SelectMany(x => x.Lines), x => x.EmployeeId == employeeBId);
+        }
+
     }
 }
