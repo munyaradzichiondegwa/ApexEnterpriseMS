@@ -48,11 +48,12 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
     if (path === "/payroll/statutory-returns" && request.method() === "GET") return route.fulfill({ json: statutoryReturns });
     if (path === "/payroll/statutory-returns/prepare" && request.method() === "POST") {
       const filingId = "b9fcaef2-6c4c-4d80-8c84-4dfbc49b0005";
+      // Match ASP.NET's camelCase JSON contract used by the real API.
       const snapshot = {
-        FilingId: filingId, CompanyId: companyId, TaxpayerTin: "TIN-TEST", Year: 2026, Month: 12,
-        Currency: "USD", EmployeeCount: 1, GrossPayroll: 1000, Paye: 100, NssaEmployee: 45,
-        NssaEmployer: 45, AidsLevy: 3, TotalLiability: 193, PayrollRunIds: [],
-        PreparedAtUtc: new Date().toISOString(), SnapshotHash: "a".repeat(64),
+        filingId, companyId, taxpayerTin: "TIN-TEST", year: 2026, month: 12,
+        currency: "USD", employeeCount: 1, grossPayroll: 1000, paye: 100, nssaEmployee: 45,
+        nssaEmployer: 45, aidsLevy: 3, totalLiability: 193, payrollRunIds: [],
+        preparedAtUtc: new Date().toISOString(), snapshotHash: "a".repeat(64),
       };
       statutoryReturns.push({ filingId, preparedAt: snapshot.PreparedAtUtc, snapshot: JSON.stringify(snapshot) });
       statutoryEvents.push({ id: "audit-prepare", action: "PayrollStatutoryReturn.Prepared", timestamp: snapshot.PreparedAtUtc, afterValueJson: JSON.stringify(snapshot) });
