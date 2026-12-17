@@ -42,7 +42,12 @@ This branch is intentionally based on current main. It does not import the diver
 
 ### Tax
 - VAT and withholding-tax reports now treat the selected end date as a full calendar day using a half-open date range, and reject reversed reporting periods.
+- Tax-code creation uses a narrow request DTO; company scope, identity and active state are server-controlled, with code/name/rate/type/effective-date validation and duplicate-code rejection.
+- Invalid reporting periods are returned as client validation errors rather than unhandled server errors.
 - Added a PostgreSQL regression test covering end-of-day invoices, next-day exclusion, and draft/cancelled invoice exclusion.
+
+### Public Sector
+- Original/revised budget-version creation now executes inside a database transaction and acquires a company/year/version-kind advisory lock before checking the original budget and allocating the next version number. Concurrent submissions therefore cannot pass the same existence check or allocate the same version number.
 
 ## Remaining module families
 
