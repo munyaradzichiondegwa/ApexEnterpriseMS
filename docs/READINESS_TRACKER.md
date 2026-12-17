@@ -1113,3 +1113,14 @@ The API routes continue to derive company scope from the authenticated `CompanyI
 3. Complete the outstanding policy-driven leave accrual/working-day configuration and employee-level payroll exception workbench/variance thresholds if those are required for the first production customer configuration.
 4. Validate the management schedules against the current official ZIMRA/NSSA formats before representing them as official filing exports; portal transmission remains a separate integration.
 5. Merge and deploy only after the exact-head acceptance checks pass and the existing free-tier production constraints are verified. No paid plan, database migration, production data change, merge or deployment is introduced by this implementation update.
+
+## Payroll & HR verification record — 17 December 2026
+
+**Verified code commit:** `bc633db8729a807347f462a65651192672b96fc3`  
+**GitHub Actions run:** [#50045393129](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50045393129)  
+**Result:** Backend build and unit/PostgreSQL integration tests passed; frontend typecheck, unit tests, production build and Playwright acceptance passed; migration drift, clean-install, rollback/reapply, RLS runtime-role, backup/PITR and release-hardening checks passed.  
+**No schema migration was generated.** The next documentation-only commit requires the same workflow to pass on its updated PR head before merge.
+
+The requested Payroll & HR implementation scope is delivered on PR #127. The remaining items in the prior section are future capability extensions or external regulatory-format integrations, not silently treated as completed: policy-driven leave accrual/working-day calendars, a dedicated employee-level exception queue and variance thresholds, posted-payroll reversal, and certified agency filing templates/direct transmission. The current ZIMRA/NSSA outputs are explicitly management schedules; uploaded evidence files are stored and SHA-256 verified through the existing evidence service.
+
+**Deployment status:** Not yet merged or deployed. Merge and production deployment remain conditional on the fresh exact-head checks, confirmation of the existing free-tier service configuration, and the repository's existing release controls.

@@ -142,7 +142,7 @@ To explore the API, run the stack locally (see [Getting Started](#getting-starte
 - Gross-to-net payroll runs using approved effective-dated PAYE and statutory-rate configuration, with arithmetic/employee-integrity review and GL posting
 - Draft payroll recalculation with audit history, persisted fingerprint-bound exception snapshots and correction checks against employee salary/currency changes
 - Fingerprint-bound independent payroll review; posting requires a different authorised preparer, reviewer and poster
-- Monthly statutory snapshots with year-to-date reconciliation and separate ZIMRA/NSSA employee schedules, submissions, acknowledgements/rejections and agency-capped payment evidence; official filing templates, document uploads and external transmission remain provider/workflow gates
+- Monthly statutory snapshots with year-to-date reconciliation and separate ZIMRA/NSSA employee schedules, submissions, acknowledgements/rejections and agency-capped payment evidence; evidence files use the existing tenant-scoped SHA-256 evidence store, while official filing-template exports and direct external transmission remain separate integration gates
 
 ### CRM and Sales
 - Lead pipeline and opportunity tracking
