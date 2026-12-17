@@ -249,6 +249,8 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A non-negative surplus amount is required; any positive surplus must have a documented disposition.");
             var checklist = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c => c.Id == checklistId && c.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Closeout checklist not found.");
+            if (checklist.AcknowledgedAt.HasValue)
+                throw new InvalidOperationException("An acknowledged grant closeout is immutable. Reopening requires a separately governed process.");
 
             checklist.AllExpendituresPosted = allExpendituresPosted;
             checklist.SubAwardsClosed = subAwardsClosed;
