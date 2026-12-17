@@ -65,14 +65,22 @@ The Period Close workspace links to the Fiscal-year close workspace. The new wor
 
 Configuration requires `gl.accounts.manage`; fiscal-year preparation and close require `accounting.period.close`; opening-balance reads require `gl.accounts.read`. All operations enforce the authenticated company context and company-scoped records.
 
-## Acceptance gates still required
+## Acceptance evidence — passed on the exact PR head
 
-1. Run the exact latest PR-head backend build, unit tests and real PostgreSQL integration tests; confirm the fiscal-year close, prior-year P&L, posting-source, empty/partial mandatory checklist, opening continuity and final-lock tests execute rather than skip.
-2. Run frontend typecheck, unit tests, production build and Playwright tests, including both period-close and fiscal-year-close browser specs.
-3. Run migration drift, clean migration install, hardening and API boot checks. The current change is intended to require no database migration; CI must confirm no model drift.
-4. Review the full GL account hierarchy/posting-source controls against the existing journal lifecycle and company filters. Existing PostgreSQL coverage exercises manual Draft → Submitted → Approved → Posted, separation of duties, one-time reversal, account/company isolation and immutable posted history; the new year-end test additionally exercises prior-year P&L blocking and posting-source restriction. Exact-head CI must execute these tests.
-5. Verify the final year-end month remains Open after the transfer, then complete its close checklist, close it and permanently lock it. Verify no posting is accepted after the year-end transfer or final lock, and standard monthly reopening/reversal cannot undo a completed fiscal-year close.
-6. Update this record and the readiness tracker with the exact commit SHA and completed CI run IDs before merging.
+**Commit:** `22d849951027545ec0a625254df2a08c94d3b065`  
+**GitHub Actions:** [run #50147698907](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50147698907) — all three jobs succeeded.
+
+1. **Backend and PostgreSQL:** build succeeded; **697 passed, 0 failed, 0 skipped**. The run executed the non-January fiscal-year close, prior-year P&L blocking, configured retained-earnings transfer, YearEnd posting-source restrictions, idempotent retry, posting/reversal protection, opening-balance continuity, exact-date six-subledger sign-off, mandatory checklist, final-month close and permanent lock tests.
+2. **Frontend and browser:** typecheck, production build and dependency audits succeeded; **65 unit tests passed across 6 files**; **10 Playwright browser tests passed**, including the period-close and fiscal-year-close workspaces.
+3. **Migrations and runtime hardening:** no model/migration drift; clean migration install, rollback/reapply, hardening idempotency, RLS prerequisite guards, non-owner API boot and recovery fixtures all passed. No schema migration was introduced.
+4. **GL chart and journal lifecycle:** account hierarchy, company scope, postability and posting-source rules were reviewed against the existing journal lifecycle. Existing PostgreSQL coverage for Draft → Submitted → Approved → Posted, maker-checker approval, one-time reversal, immutable history and account/company isolation passed in the same backend test run.
+5. **Fiscal-year continuity and final lock:** tests verify the final month remains Open for the transfer, the final close checklist requires all mandatory evidence, the final period is closed then permanently locked, and a locked/completed year cannot be reopened or receive ordinary postings/reversals.
+6. **Documentation:** this acceptance record and `docs/READINESS_TRACKER.md` record the exact commit and CI evidence. The documentation-only follow-up commits will trigger a fresh exact-head workflow before merge.
+
+## Remaining release steps
+
+- Review and merge PR #130 after the documentation follow-up commit's exact-head CI passes, then verify the post-merge mainline run.
+- Production fiscal-year close, period certification/lock and deployment are separate controlled operations and have **not** been performed by this engineering cycle. No production account mapping or accounting policy has been inferred.
 
 ## Release boundary
 
