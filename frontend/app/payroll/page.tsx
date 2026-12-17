@@ -10,6 +10,7 @@ export default function PayrollPage() {
   const [leaveRequests, setLeaveRequests] = useState<any[]>([]);
   const [leaveForm, setLeaveForm] = useState({ employeeId: "", startDate: "", endDate: "", leaveType: "Annual", reason: "" });
   const [departments, setDepartments] = useState<any[]>([]);
+  const [departmentName, setDepartmentName] = useState("");
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selectedRun, setSelectedRun] = useState<any>(null);
   const [payslip, setPayslip] = useState<any>(null);
@@ -22,10 +23,39 @@ export default function PayrollPage() {
   function load() {
     api.get("/payroll/employees").then((r) => setEmployees(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/payroll/runs").then((r) => setRuns(r.data)).catch((e) => setError(extractErrorMessage(e)));
-    api.get("/payroll/departments").then((r) => setDepartments(r.data)).catch(() => {});
+    api.get("/payroll/departments").then((r) => setDepartments(r.data)).catch((e) => setError(extractErrorMessage(e)));
+    api.get("/payroll/leave-requests").then((r) => setLeaveRequests(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x: any) => x.isActive))).catch(() => {});
   }
   useEffect(load, []);
+
+  async function createDepartment(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await api.post("/payroll/departments", { name: departmentName.trim() });
+      setDepartmentName("");
+      setMsg("Department created.");
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function setEmployeeActive(employee: any) {
+    try {
+      await api.post(`/payroll/employees/${employee.id}/status`, { isActive: !employee.isActive });
+      setMsg(employee.isActive ? "Employee deactivated." : "Employee reactivated.");
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function cancelLeave(id: string) {
+    const reason = window.prompt("Reason for cancelling this leave request:");
+    if (!reason?.trim()) return;
+    try {
+      await api.post(`/payroll/leave-requests/${id}/cancel`, { reason });
+      setMsg("Leave request cancelled; approved annual leave balance was restored where applicable.");
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
 
   async function createEmployee(e: React.FormEvent) {
     e.preventDefault();
@@ -94,13 +124,27 @@ export default function PayrollPage() {
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
       {msg && <div className="text-sm text-brand-700 bg-brand-50 border border-brand-200 rounded-lg px-3 py-2 mb-4">{msg}</div>}
 
+      <section className="card mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <h2 className="font-semibold">Departments</h2>
+          <form onSubmit={createDepartment} className="flex gap-2">
+            <input className="input" aria-label="Department name" placeholder="New department name" required maxLength={120} value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} />
+            <button className="btn-primary">Add department</button>
+          </form>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {departments.map((d) => <span key={d.id} className="rounded border px-3 py-1 text-sm">{d.name} · {d.isActive ? "Active" : "Inactive"}</span>)}
+          {departments.length === 0 && <p className="text-sm text-slate-500">No departments configured.</p>}
+        </div>
+      </section>
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
         <div className="lg:col-span-2 card overflow-x-auto">
           <table className="table-base">
-            <thead><tr><th>Employee No</th><th>Name</th><th>Position</th><th>Department</th><th>Basic Salary</th><th>Status</th></tr></thead>
+            <thead><tr><th>Employee No</th><th>Name</th><th>Position</th><th>Department</th><th>Basic Salary</th><th>Status</th><th>Lifecycle</th></tr></thead>
             <tbody>
               {employees.map((e) => (
-                <tr key={e.id}><td className="font-mono">{e.employeeNo}</td><td>{e.firstName} {e.lastName}</td><td>{e.position || "—"}</td><td>{departments.find(d=>d.id===e.departmentId)?.name || "—"}</td><td className="text-right">{Number(e.basicSalary).toFixed(2)} {e.currency}</td><td>{e.isActive ? "Active" : "Inactive"}</td></tr>
+                <tr key={e.id}><td className="font-mono">{e.employeeNo}</td><td>{e.firstName} {e.lastName}</td><td>{e.position || "—"}</td><td>{departments.find(d=>d.id===e.departmentId)?.name || "—"}</td><td className="text-right">{Number(e.basicSalary).toFixed(2)} {e.currency}</td><td>{e.isActive ? "Active" : "Inactive"}</td><td><button type="button" className="btn-secondary text-xs" onClick={() => setEmployeeActive(e)}>{e.isActive ? "Deactivate" : "Reactivate"}</button></td></tr>
               ))}
             </tbody>
           </table>
@@ -161,7 +205,7 @@ export default function PayrollPage() {
         <div className="lg:col-span-2 card overflow-x-auto">
           <h2 className="font-semibold mb-3">Leave Requests</h2>
           <table className="table-base">
-            <thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th>Decision</th></tr></thead>
+            <thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th>Decision / Reversal</th></tr></thead>
             <tbody>
               {leaveRequests.map((r) => {
                 const employee = employees.find((e) => e.id === r.employeeId);
@@ -169,11 +213,11 @@ export default function PayrollPage() {
                   <td>{employee ? `${employee.firstName} ${employee.lastName}` : r.employeeId}</td>
                   <td>{r.leaveType}</td>
                   <td>{String(r.startDate).slice(0, 10)} – {String(r.endDate).slice(0, 10)}</td>
-                  <td>{r.days}</td><td>{String(r.status)}</td>
-                  <td>{(r.status === 0 || String(r.status).toLowerCase() === "pending") ? <div className="flex gap-2"><button type="button" className="btn-primary" onClick={() => decideLeave(r.id, true)}>Approve</button><button type="button" className="btn-secondary" onClick={() => decideLeave(r.id, false)}>Reject</button></div> : "—"}</td>
+                  <td>{r.days}</td><td>{(["Pending", "Approved", "Rejected", "Cancelled"][Number(r.status)] ?? String(r.status))}</td>
+                  <td>{(r.status === 0 || String(r.status).toLowerCase() === "pending") ? <div className="flex gap-2"><button type="button" className="btn-primary" onClick={() => decideLeave(r.id, true)}>Approve</button><button type="button" className="btn-secondary" onClick={() => decideLeave(r.id, false)}>Reject</button><button type="button" className="btn-secondary" onClick={() => cancelLeave(r.id)}>Cancel</button></div> : (r.status === 1 || String(r.status).toLowerCase() === "approved") ? <button type="button" className="btn-secondary" onClick={() => cancelLeave(r.id)}>Reverse approval</button> : "—"}</td>
                 </tr>;
               })}
-              {leaveRequests.length === 0 && <tr><td colSpan={6} className="text-slate-500">No leave requests recorded.</td></tr>}
+              {leaveRequests.length === 0 && <tr><td colSpan={7} className="text-slate-500">No leave requests recorded.</td></tr>}
             </tbody>
           </table>
         </div>
