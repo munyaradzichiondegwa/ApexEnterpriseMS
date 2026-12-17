@@ -74,6 +74,10 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
       statutoryEvents.push({ id: "audit-prepare", action: "PayrollStatutoryReturn.Prepared", timestamp: snapshot.preparedAtUtc, afterValueJson: JSON.stringify(snapshot) });
       return route.fulfill({ json: snapshot });
     }
+    if (/\/payroll\/statutory-returns\/[^/]+\/evidence$/.test(path) && request.method() === "GET")
+      return route.fulfill({ json: [{ id: "evidence-001", fileName: "zimra-return.pdf", contentType: "application/pdf", sizeBytes: 128, sha256: "a".repeat(64), description: "Submission receipt" }] });
+    if (/\/payroll\/statutory-returns\/[^/]+\/evidence$/.test(path) && request.method() === "POST")
+      return route.fulfill({ json: { id: "evidence-001", fileName: "zimra-return.pdf", contentType: "application/pdf", sizeBytes: 128, sha256: "a".repeat(64) } });
     if (path.endsWith("/schedule/ZIMRA") && request.method() === "GET") return route.fulfill({ json: { agency: "ZIMRA", scheduleType: "Management schedule", year: 2026, month: 12, rows: [], yearToDate: { paye: 100 } } });
     if (path.endsWith("/schedule/NSSA") && request.method() === "GET") return route.fulfill({ json: { agency: "NSSA", scheduleType: "Management schedule", year: 2026, month: 12, rows: [], yearToDate: { employeeContribution: 45 } } });
     if (path === "/payroll/statutory-returns/" + statutoryReturns[0]?.filingId && request.method() === "GET") {
@@ -136,6 +140,10 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
 
   await page.getByRole("button", { name: "Prepare return snapshot" }).click();
   await expect(page.getByRole("heading", { name: /Filing evidence/ })).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles({ name: "zimra-return.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 test filing evidence") });
+  await page.getByPlaceholder("Submission receipt, acknowledgement or payment proof").fill("ZIMRA submission receipt");
+  await page.getByRole("button", { name: "Upload evidence" }).click();
+  await expect(page.getByText("zimra-return.pdf")).toBeVisible();
   await page.getByRole("button", { name: "ZIMRA schedule" }).click();
   await expect(page.getByText(/ZIMRA management schedule/)).toBeVisible();
   await page.getByRole("button", { name: "NSSA schedule" }).click();

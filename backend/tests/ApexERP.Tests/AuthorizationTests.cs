@@ -310,10 +310,10 @@ namespace ApexERP.Tests
             var controller = Model(typeof(PayrollController));
             foreach (var actionName in new[] { "CreateDepartment", "UpdateDepartment", "CreateEmployee", "UpdateEmployee",
                          "SetEmployeeStatus", "RecordEmployeeLifecycle", "RecalculatePayrollRun", "RecordPayrollRunExceptions", "ConfirmPayrollRunReview", "CreateLeaveRequest", "DecideLeaveRequest", "CancelLeaveRequest", "PrepareStatutoryReturn",
-                         "RecordStatutoryReturnSubmission", "RecordStatutoryReturnAcknowledgement", "RecordStatutoryReturnPayment" })
+                         "RecordStatutoryReturnSubmission", "RecordStatutoryReturnAcknowledgement", "RecordStatutoryReturnPayment", "UploadStatutoryEvidence" })
                 Assert.Equal(new[] { "perm:payroll.write" },
                     Required(controller.Actions.Single(a => a.ActionName == actionName)));
-            foreach (var actionName in new[] { "GetLeaveRequests", "GetEmployeeHistory", "ReviewPayrollRun", "GetStatutoryReturns", "GetStatutoryReturn", "GetStatutoryReturnSchedule" })
+            foreach (var actionName in new[] { "GetLeaveRequests", "GetEmployeeHistory", "ReviewPayrollRun", "GetStatutoryReturns", "GetStatutoryReturn", "GetStatutoryReturnSchedule", "ListStatutoryEvidence", "DownloadStatutoryEvidence" })
                 Assert.Equal(new[] { "perm:payroll.read" },
                     Required(controller.Actions.Single(a => a.ActionName == actionName)));
             var posting = typeof(PayrollController).GetMethod("ApproveAndPost")!;

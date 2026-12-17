@@ -12,6 +12,9 @@ export default function PayrollPage() {
   const [selectedFilingId, setSelectedFilingId] = useState("");
   const [filingEvents, setFilingEvents] = useState<any[]>([]);
   const [statutorySchedule, setStatutorySchedule] = useState<any>(null);
+  const [statutoryEvidence, setStatutoryEvidence] = useState<any[]>([]);
+  const [selectedEvidenceFile, setSelectedEvidenceFile] = useState<File | null>(null);
+  const [evidenceDescription, setEvidenceDescription] = useState("");
   const [statutoryForm, setStatutoryForm] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1, currency: "USD" });
   const [submissionForm, setSubmissionForm] = useState({ agency: "ZIMRA", submissionReference: "", evidenceReference: "" });
   const [ackForm, setAckForm] = useState({ agency: "ZIMRA", accepted: true, acknowledgementReference: "", evidenceReference: "" });
@@ -176,10 +179,40 @@ export default function PayrollPage() {
 
   async function openStatutoryFiling(id: string) {
     try {
-      const { data } = await api.get(`/payroll/statutory-returns/${id}`);
+      const [events, evidence] = await Promise.all([
+        api.get(`/payroll/statutory-returns/${id}`),
+        api.get(`/payroll/statutory-returns/${id}/evidence`),
+      ]);
       setSelectedFilingId(id);
-      setFilingEvents(data);
+      setFilingEvents(events.data);
+      setStatutoryEvidence(evidence.data);
       setStatutorySchedule(null);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function uploadStatutoryEvidence(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedFilingId || !selectedEvidenceFile) return;
+    try {
+      const form = new FormData();
+      form.append("file", selectedEvidenceFile);
+      form.append("description", evidenceDescription);
+      const { data } = await api.post(`/payroll/statutory-returns/${selectedFilingId}/evidence`, form, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      setMsg(`Evidence uploaded and SHA-256 recorded: ${data.sha256}`);
+      setSelectedEvidenceFile(null); setEvidenceDescription("");
+      await openStatutoryFiling(selectedFilingId);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function downloadStatutoryEvidence(item: any) {
+    try {
+      const { data } = await api.get(`/payroll/statutory-returns/evidence/${item.id}`, { responseType: "blob" });
+      const url = URL.createObjectURL(data);
+      const anchor = document.createElement("a");
+      anchor.href = url; anchor.download = item.fileName; document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      URL.revokeObjectURL(url);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -441,6 +474,12 @@ export default function PayrollPage() {
         {selectedFilingId && <div className="border-t pt-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">Filing evidence · {selectedFilingId}</h3><div className="flex gap-2"><button type="button" className="btn-secondary text-xs" onClick={() => viewStatutorySchedule("ZIMRA")}>ZIMRA schedule</button><button type="button" className="btn-secondary text-xs" onClick={() => viewStatutorySchedule("NSSA")}>NSSA schedule</button></div></div>
           <div className="flex flex-wrap gap-2 text-xs">{filingEvents.map((event) => <span key={event.id} className="rounded border px-2 py-1">{event.action.replace("PayrollStatutoryReturn.", "")} · {new Date(event.timestamp).toLocaleString()}</span>)}</div>
+          <form onSubmit={uploadStatutoryEvidence} className="rounded border p-3 grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
+            <div><label className="label">Upload filing evidence (PDF, image, CSV, TXT, XLSX or DOCX; max 5 MB)</label><input className="input" type="file" accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,.xlsx,.docx" required onChange={e=>setSelectedEvidenceFile(e.target.files?.[0] || null)}/></div>
+            <div><label className="label">Description</label><input className="input" value={evidenceDescription} maxLength={500} onChange={e=>setEvidenceDescription(e.target.value)} placeholder="Submission receipt, acknowledgement or payment proof"/></div>
+            <button className="btn-secondary" disabled={!selectedEvidenceFile}>Upload evidence</button>
+          </form>
+          <div className="space-y-2">{statutoryEvidence.map(item=><div key={item.id} className="rounded border p-3 text-xs flex flex-wrap items-center justify-between gap-2"><div><strong>{item.fileName}</strong><p className="text-slate-500">{item.contentType} · {item.sizeBytes} bytes · SHA-256 {item.sha256}</p><p>{item.description}</p></div><button type="button" className="btn-secondary text-xs" onClick={()=>downloadStatutoryEvidence(item)}>Download and verify</button></div>)}{statutoryEvidence.length===0&&<p className="text-xs text-slate-500">No evidence files uploaded for this filing snapshot.</p>}</div>
           {statutorySchedule && <details open className="rounded border p-3 text-xs"><summary className="cursor-pointer font-semibold">{statutorySchedule.agency} management schedule · {statutorySchedule.year}/{statutorySchedule.month}</summary><p className="mt-2 text-slate-500">{statutorySchedule.scheduleType}</p><pre className="mt-2 overflow-x-auto whitespace-pre-wrap">{JSON.stringify(statutorySchedule, null, 2)}</pre></details>}
           {filingEvents[0]?.afterValueJson && <details className="rounded border p-3 text-xs"><summary className="cursor-pointer font-semibold">View immutable return snapshot and totals</summary><pre className="mt-2 overflow-x-auto whitespace-pre-wrap">{JSON.stringify(JSON.parse(filingEvents[0].afterValueJson), null, 2)}</pre></details>}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
