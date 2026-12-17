@@ -18,6 +18,12 @@ export default function PayrollPage() {
   const [leaveForm, setLeaveForm] = useState({ employeeId: "", startDate: "", endDate: "", leaveType: "Annual", reason: "" });
   const [departments, setDepartments] = useState<any[]>([]);
   const [departmentName, setDepartmentName] = useState("");
+  const [editingDepartment, setEditingDepartment] = useState<any>(null);
+  const [editingEmployee, setEditingEmployee] = useState<any>(null);
+  const [employeeHistory, setEmployeeHistory] = useState<any[]>([]);
+  const [historyEmployee, setHistoryEmployee] = useState<any>(null);
+  const [employeeEditForm, setEmployeeEditForm] = useState<any>({});
+  const [lifecycleForm, setLifecycleForm] = useState({ eventType: "Transfer", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: "", position: "", basicSalary: "", currency: "USD" });
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selectedRun, setSelectedRun] = useState<any>(null);
   const [payslip, setPayslip] = useState<any>(null);
@@ -45,6 +51,55 @@ export default function PayrollPage() {
       setDepartmentName("");
       setMsg("Department created.");
       load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function updateDepartment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingDepartment) return;
+    try {
+      await api.put(`/payroll/departments/${editingDepartment.id}`, {
+        name: editingDepartment.name, managerId: editingDepartment.managerId || null,
+        costCentreId: editingDepartment.costCentreId || null, branchId: editingDepartment.branchId || null,
+        fundCentreId: editingDepartment.fundCentreId || null, grantId: editingDepartment.grantId || null,
+        isActive: editingDepartment.isActive,
+      });
+      setEditingDepartment(null); setMsg("Department updated."); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function updateEmployee(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingEmployee) return;
+    try {
+      await api.put(`/payroll/employees/${editingEmployee.id}`, {
+        ...employeeEditForm, departmentId: employeeEditForm.departmentId || null,
+        basicSalary: Number(employeeEditForm.basicSalary), leaveDaysBalance: Number(employeeEditForm.leaveDaysBalance),
+      });
+      setEditingEmployee(null); setMsg("Employee profile updated and recorded in the audit history."); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function openEmployeeHistory(employee: any) {
+    try {
+      const { data } = await api.get(`/payroll/employees/${employee.id}/history`);
+      setHistoryEmployee(employee); setEmployeeHistory(data);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function recordEmployeeLifecycle(e: React.FormEvent) {
+    e.preventDefault();
+    if (!historyEmployee) return;
+    try {
+      await api.post(`/payroll/employees/${historyEmployee.id}/lifecycle`, {
+        ...lifecycleForm,
+        departmentId: lifecycleForm.departmentId || null,
+        basicSalary: lifecycleForm.basicSalary === "" ? null : Number(lifecycleForm.basicSalary),
+        currency: lifecycleForm.currency || null,
+      });
+      setMsg(`Employee ${lifecycleForm.eventType.toLowerCase()} event recorded with effective date and audit history.`);
+      setLifecycleForm({ ...lifecycleForm, reason: "", position: "", basicSalary: "" });
+      await openEmployeeHistory(historyEmployee); load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -199,10 +254,19 @@ export default function PayrollPage() {
             <button className="btn-primary">Add department</button>
           </form>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {departments.map((d) => <span key={d.id} className="rounded border px-3 py-1 text-sm">{d.name} · {d.isActive ? "Active" : "Inactive"}</span>)}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+          {departments.map((d) => <div key={d.id} className="rounded border p-3 text-sm flex items-center justify-between gap-2">
+            <div><p className="font-medium">{d.name}</p><p className="text-xs text-slate-500">{d.isActive ? "Active" : "Inactive"} · {employees.find(e => e.id === d.managerId)?.firstName || "No manager"}</p></div>
+            <button type="button" className="btn-secondary text-xs" onClick={() => setEditingDepartment({ ...d })}>Edit</button>
+          </div>)}
           {departments.length === 0 && <p className="text-sm text-slate-500">No departments configured.</p>}
         </div>
+        {editingDepartment && <form onSubmit={updateDepartment} className="mt-4 border-t pt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div><label className="label">Department name</label><input className="input" required maxLength={120} value={editingDepartment.name} onChange={e => setEditingDepartment({ ...editingDepartment, name: e.target.value })} /></div>
+          <div><label className="label">Manager</label><select className="input" value={editingDepartment.managerId || ""} onChange={e => setEditingDepartment({ ...editingDepartment, managerId: e.target.value || null })}><option value="">No manager</option>{employees.filter(e => e.isActive).map(e => <option key={e.id} value={e.id}>{e.firstName} {e.lastName}</option>)}</select></div>
+          <div><label className="label">Status</label><select className="input" value={editingDepartment.isActive ? "true" : "false"} onChange={e => setEditingDepartment({ ...editingDepartment, isActive: e.target.value === "true" })}><option value="true">Active</option><option value="false">Inactive</option></select></div>
+          <div className="md:col-span-3 flex gap-2"><button className="btn-primary">Save department</button><button type="button" className="btn-secondary" onClick={() => setEditingDepartment(null)}>Cancel</button></div>
+        </form>}
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
@@ -211,7 +275,7 @@ export default function PayrollPage() {
             <thead><tr><th>Employee No</th><th>Name</th><th>Position</th><th>Department</th><th>Basic Salary</th><th>Status</th><th>Lifecycle</th></tr></thead>
             <tbody>
               {employees.map((e) => (
-                <tr key={e.id}><td className="font-mono">{e.employeeNo}</td><td>{e.firstName} {e.lastName}</td><td>{e.position || "—"}</td><td>{departments.find(d=>d.id===e.departmentId)?.name || "—"}</td><td className="text-right">{Number(e.basicSalary).toFixed(2)} {e.currency}</td><td>{e.isActive ? "Active" : "Inactive"}</td><td><button type="button" className="btn-secondary text-xs" onClick={() => setEmployeeActive(e)}>{e.isActive ? "Deactivate" : "Reactivate"}</button></td></tr>
+                <tr key={e.id}><td className="font-mono">{e.employeeNo}</td><td>{e.firstName} {e.lastName}</td><td>{e.position || "—"}</td><td>{departments.find(d=>d.id===e.departmentId)?.name || "—"}</td><td className="text-right">{Number(e.basicSalary).toFixed(2)} {e.currency}</td><td>{e.isActive ? "Active" : "Inactive"}</td><td className="space-x-1 whitespace-nowrap"><button type="button" className="btn-secondary text-xs" onClick={() => { setEditingEmployee(e); setEmployeeEditForm({ employeeNo:e.employeeNo, firstName:e.firstName, lastName:e.lastName, idNo:e.idNo||"", nssaNo:e.nssaNo||"", tin:e.tin||"", departmentId:e.departmentId||"", position:e.position||"", startDate:String(e.startDate).slice(0,10), basicSalary:e.basicSalary, currency:e.currency, bankAccountNo:e.bankAccountNo||"", leaveDaysBalance:e.leaveDaysBalance ?? 22 }); }}>Edit</button><button type="button" className="btn-secondary text-xs" onClick={() => openEmployeeHistory(e)}>History</button><button type="button" className="btn-secondary text-xs" onClick={() => setEmployeeActive(e)}>{e.isActive ? "Deactivate" : "Reactivate"}</button></td></tr>
               ))}
             </tbody>
           </table>
@@ -231,6 +295,30 @@ export default function PayrollPage() {
           <button className="btn-primary w-full">Add Employee</button>
         </form>
       </div>
+
+      {editingEmployee && <section className="card mb-6 space-y-3">
+        <div className="flex items-center justify-between"><h2 className="font-semibold">Edit employee · {editingEmployee.employeeNo}</h2><button type="button" className="btn-secondary text-xs" onClick={() => setEditingEmployee(null)}>Close</button></div>
+        <form onSubmit={updateEmployee} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {([["employeeNo","Employee number"],["firstName","First name"],["lastName","Last name"],["idNo","National ID"],["nssaNo","NSSA number"],["tin","Taxpayer number"],["position","Position"],["bankAccountNo","Bank account"],["startDate","Employment start date"],["basicSalary","Basic salary"],["leaveDaysBalance","Annual leave balance"]] as const).map(([key,label]) => <div key={key}><label className="label">{label}</label><input className="input" required={["employeeNo","firstName","lastName","startDate","basicSalary","leaveDaysBalance"].includes(key)} type={key==="startDate"?"date":key==="basicSalary"||key==="leaveDaysBalance"?"number":"text"} min={key==="basicSalary"||key==="leaveDaysBalance"?0:undefined} value={employeeEditForm[key] ?? ""} onChange={e=>setEmployeeEditForm({...employeeEditForm,[key]:e.target.value})}/></div>)}
+          <div><label className="label">Department</label><select className="input" value={employeeEditForm.departmentId} onChange={e=>setEmployeeEditForm({...employeeEditForm,departmentId:e.target.value})}><option value="">No department</option>{departments.filter(d=>d.isActive).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
+          <div><label className="label">Currency</label><select className="input" value={employeeEditForm.currency} onChange={e=>setEmployeeEditForm({...employeeEditForm,currency:e.target.value})}><option>USD</option><option>ZWL</option><option>ZWG</option></select></div>
+          <div className="md:col-span-3"><button className="btn-primary">Save employee profile</button></div>
+        </form>
+      </section>}
+
+      {historyEmployee && <section className="card mb-6 space-y-4">
+        <div className="flex items-center justify-between"><div><h2 className="font-semibold">Employment history · {historyEmployee.firstName} {historyEmployee.lastName}</h2><p className="text-xs text-slate-500">Effective-dated changes are retained as immutable audit events.</p></div><button type="button" className="btn-secondary text-xs" onClick={() => { setHistoryEmployee(null); setEmployeeHistory([]); }}>Close</button></div>
+        <form onSubmit={recordEmployeeLifecycle} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div><label className="label">Lifecycle event</label><select className="input" value={lifecycleForm.eventType} onChange={e=>setLifecycleForm({...lifecycleForm,eventType:e.target.value})}><option>Transfer</option><option>Promotion</option><option>SalaryChange</option><option>Suspension</option><option>Termination</option><option>Rehire</option></select></div>
+          <div><label className="label">Effective date</label><input className="input" type="date" required value={lifecycleForm.effectiveDate} onChange={e=>setLifecycleForm({...lifecycleForm,effectiveDate:e.target.value})}/></div>
+          <div><label className="label">Reason / reference</label><input className="input" required maxLength={1000} value={lifecycleForm.reason} onChange={e=>setLifecycleForm({...lifecycleForm,reason:e.target.value})}/></div>
+          {["Transfer","Promotion","Rehire"].includes(lifecycleForm.eventType) && <div><label className="label">Department</label><select className="input" value={lifecycleForm.departmentId} onChange={e=>setLifecycleForm({...lifecycleForm,departmentId:e.target.value})}><option value="">Keep current department</option>{departments.filter(d=>d.isActive).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></div>}
+          {["Promotion"].includes(lifecycleForm.eventType) && <div><label className="label">New position</label><input className="input" value={lifecycleForm.position} onChange={e=>setLifecycleForm({...lifecycleForm,position:e.target.value})}/></div>}
+          {["Promotion","SalaryChange"].includes(lifecycleForm.eventType) && <><div><label className="label">New basic salary</label><input className="input" type="number" min={0} step="0.01" value={lifecycleForm.basicSalary} onChange={e=>setLifecycleForm({...lifecycleForm,basicSalary:e.target.value})}/></div><div><label className="label">Currency</label><select className="input" value={lifecycleForm.currency} onChange={e=>setLifecycleForm({...lifecycleForm,currency:e.target.value})}><option>USD</option><option>ZWL</option><option>ZWG</option></select></div></>}
+          <div className="md:col-span-3"><button className="btn-primary">Record lifecycle event</button></div>
+        </form>
+        <div className="space-y-2">{employeeHistory.map(event=><div key={event.id} className="rounded border p-3 text-sm"><div className="flex flex-wrap justify-between gap-2"><strong>{event.action.replace("Payroll.EmployeeLifecycle.","").replace("Payroll.EmployeeProfile.","")}</strong><span className="text-xs text-slate-500">{new Date(event.timestamp).toLocaleString()} · {event.userId || "System"}</span></div><details className="mt-2"><summary className="cursor-pointer text-xs">Before / after details</summary><pre className="mt-2 whitespace-pre-wrap overflow-x-auto text-xs">{JSON.stringify({before:event.beforeValueJson?JSON.parse(event.beforeValueJson):null,after:event.afterValueJson?JSON.parse(event.afterValueJson):null},null,2)}</pre></details></div>)}{employeeHistory.length===0&&<p className="text-sm text-slate-500">No lifecycle events recorded yet.</p>}</div>
+      </section>}
 
       {selectedRun && (
         <section className="card mt-6 space-y-4">
