@@ -37,7 +37,27 @@ export default function PayrollPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
-  async function createLeaveRequest(e: React.FormEvent) {\n    e.preventDefault();\n    setError(null); setMsg(null);\n    try {\n      await api.post("/payroll/leave-requests", leaveForm);\n      setLeaveForm({ employeeId: "", startDate: "", endDate: "", leaveType: "Annual", reason: "" });\n      setMsg("Leave request submitted for approval."); load();\n    } catch (err) { setError(extractErrorMessage(err)); }\n  }\n\n  async function decideLeave(id: string, approve: boolean) {\n    setError(null);\n    try { await api.post(`/payroll/leave-requests/${id}/decision`, { approve }); load(); }\n    catch (err) { setError(extractErrorMessage(err)); }\n  }\n\n  async function runPayroll(e: React.FormEvent) {
+  async function createLeaveRequest(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null); setMsg(null);
+    try {
+      await api.post("/payroll/leave-requests", leaveForm);
+      setLeaveForm({ employeeId: "", startDate: "", endDate: "", leaveType: "Annual", reason: "" });
+      setMsg("Leave request submitted for approval.");
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function decideLeave(id: string, approve: boolean) {
+    setError(null);
+    try {
+      await api.post(`/payroll/leave-requests/${id}/decision`, { approve });
+      setMsg(approve ? "Leave request approved." : "Leave request rejected.");
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function runPayroll(e: React.FormEvent) {
     e.preventDefault();
     try {
       const { data } = await api.post("/payroll/run", { month: runForm.month, year: runForm.year, allowances: {}, currency: "USD" });
@@ -70,7 +90,7 @@ export default function PayrollPage() {
   return (
     <AppShell>
       <h1 className="text-2xl font-bold mb-1">Payroll & HR</h1>
-      <p className="text-slate-500 mb-6">PAYE via ZIMRA tax bands, NSSA 3%/3%, AIDS Levy 3% of PAYE.</p>
+      <p className="text-slate-500 mb-6">PAYE and statutory deductions use approved, effective-dated company and currency configurations.</p>
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
       {msg && <div className="text-sm text-brand-700 bg-brand-50 border border-brand-200 rounded-lg px-3 py-2 mb-4">{msg}</div>}
 
@@ -96,7 +116,7 @@ export default function PayrollPage() {
           <div><label className="label">Department</label><select className="input" value={newEmployee.departmentId} onChange={e=>setNewEmployee({...newEmployee,departmentId:e.target.value})}><option value="">No department</option>{departments.filter(d=>d.isActive).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
           <div><label className="label">Payroll currency</label><select className="input" value={newEmployee.currency} onChange={e=>setNewEmployee({...newEmployee,currency:e.target.value})}><option>USD</option><option>ZWL</option><option>ZWG</option></select></div>
           <div><label className="label">Start Date</label><input className="input" type="date" required value={newEmployee.startDate} onChange={(e) => setNewEmployee({ ...newEmployee, startDate: e.target.value })} /></div>
-          <div><label className="label">Basic Salary (USD)</label><input className="input" type="number" required value={newEmployee.basicSalary} onChange={(e) => setNewEmployee({ ...newEmployee, basicSalary: Number(e.target.value) })} /></div>
+          <div><label className="label">Basic Salary</label><input className="input" type="number" required value={newEmployee.basicSalary} onChange={(e) => setNewEmployee({ ...newEmployee, basicSalary: Number(e.target.value) })} /></div>
           <button className="btn-primary w-full">Add Employee</button>
         </form>
       </div>
@@ -150,7 +170,7 @@ export default function PayrollPage() {
                   <td>{r.leaveType}</td>
                   <td>{String(r.startDate).slice(0, 10)} – {String(r.endDate).slice(0, 10)}</td>
                   <td>{r.days}</td><td>{String(r.status)}</td>
-                  <td>{String(r.status).toLowerCase() === "pending" ? <div className="flex gap-2"><button type="button" className="btn-primary" onClick={() => decideLeave(r.id, true)}>Approve</button><button type="button" className="btn-secondary" onClick={() => decideLeave(r.id, false)}>Reject</button></div> : "—"}</td>
+                  <td>{(r.status === 0 || String(r.status).toLowerCase() === "pending") ? <div className="flex gap-2"><button type="button" className="btn-primary" onClick={() => decideLeave(r.id, true)}>Approve</button><button type="button" className="btn-secondary" onClick={() => decideLeave(r.id, false)}>Reject</button></div> : "—"}</td>
                 </tr>;
               })}
               {leaveRequests.length === 0 && <tr><td colSpan={6} className="text-slate-500">No leave requests recorded.</td></tr>}
