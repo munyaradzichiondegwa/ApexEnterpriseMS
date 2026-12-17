@@ -55,8 +55,8 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
         nssaEmployer: 45, aidsLevy: 3, totalLiability: 193, payrollRunIds: [],
         preparedAtUtc: new Date().toISOString(), snapshotHash: "a".repeat(64),
       };
-      statutoryReturns.push({ filingId, preparedAt: snapshot.PreparedAtUtc, snapshot: JSON.stringify(snapshot) });
-      statutoryEvents.push({ id: "audit-prepare", action: "PayrollStatutoryReturn.Prepared", timestamp: snapshot.PreparedAtUtc, afterValueJson: JSON.stringify(snapshot) });
+      statutoryReturns.push({ filingId, preparedAt: snapshot.preparedAtUtc, snapshot: JSON.stringify(snapshot) });
+      statutoryEvents.push({ id: "audit-prepare", action: "PayrollStatutoryReturn.Prepared", timestamp: snapshot.preparedAtUtc, afterValueJson: JSON.stringify(snapshot) });
       return route.fulfill({ json: snapshot });
     }
     if (path === "/payroll/statutory-returns/" + statutoryReturns[0]?.filingId && request.method() === "GET") {
