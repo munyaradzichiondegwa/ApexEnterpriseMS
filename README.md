@@ -140,8 +140,9 @@ To explore the API, run the stack locally (see [Getting Started](#getting-starte
 - Audited employee lifecycle history for transfers, promotions, salary changes, suspension, termination and rehire
 - Leave request submission, independent approval/rejection, overlap and balance checks, cancellation and annual-balance restoration
 - Gross-to-net payroll runs using approved effective-dated PAYE and statutory-rate configuration, with arithmetic/employee-integrity review and GL posting
-- Fingerprint-bound independent payroll review and separate-user posting control
-- Monthly statutory payroll snapshots with manual submission, acknowledgement/rejection and payment evidence registers; external agency transmission and document upload remain provider/workflow gates
+- Draft payroll recalculation with audit history, persisted fingerprint-bound exception snapshots and correction checks against employee salary/currency changes
+- Fingerprint-bound independent payroll review; posting requires a different authorised preparer, reviewer and poster
+- Monthly statutory snapshots with year-to-date reconciliation and separate ZIMRA/NSSA employee schedules, submissions, acknowledgements/rejections and agency-capped payment evidence; official filing templates, document uploads and external transmission remain provider/workflow gates
 
 ### CRM and Sales
 - Lead pipeline and opportunity tracking
