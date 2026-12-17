@@ -49,7 +49,8 @@ export function BankStatementImportWorkspace() {
       data.append("SourceAccountReference",form.sourceAccountReference);
       data.append("StatementReference",form.statementReference);
       data.append("PeriodStart",new Date(form.periodStart+"T00:00:00Z").toISOString());
-      data.append("PeriodEnd",new Date(form.periodEnd+"T00:00:00Z").toISOString());
+      const exclusiveEnd=new Date(form.periodEnd+"T00:00:00Z"); exclusiveEnd.setUTCDate(exclusiveEnd.getUTCDate()+1);
+      data.append("PeriodEnd",exclusiveEnd.toISOString());
       data.append("OpeningBalance",String(form.openingBalance));
       data.append("ClosingBalance",String(form.closingBalance));
       data.append("TotalDebits",String(form.totalDebits));
@@ -81,7 +82,7 @@ export function BankStatementImportWorkspace() {
         <p className="text-xs text-slate-500">CSV only, maximum 10 MB. Original bytes and SHA-256 are retained. Upload alone does not prove bank origin.</p>
         <div><label className="label">Registered bank account</label><select className="input" required value={form.bankAccountId} onChange={e=>setForm({...form,bankAccountId:e.target.value})}><option value="">Select account</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.bankName} · {a.accountNo} · {a.currency}</option>)}</select></div>
         <div><label className="label">Statement reference</label><input className="input" required value={form.statementReference} onChange={e=>setForm({...form,statementReference:e.target.value})}/></div>
-        <div className="grid grid-cols-2 gap-2"><div><label className="label">Period start (UTC)</label><input className="input" type="date" required value={form.periodStart} onChange={e=>setForm({...form,periodStart:e.target.value})}/></div><div><label className="label">Period end (exclusive UTC)</label><input className="input" type="date" required value={form.periodEnd} onChange={e=>setForm({...form,periodEnd:e.target.value})}/></div></div>
+        <div className="grid grid-cols-2 gap-2"><div><label className="label">Period start (UTC)</label><input className="input" type="date" required value={form.periodStart} onChange={e=>setForm({...form,periodStart:e.target.value})}/></div><div><label className="label">Statement end date (inclusive)</label><input className="input" type="date" required value={form.periodEnd} onChange={e=>setForm({...form,periodEnd:e.target.value})}/></div></div>
         <div className="grid grid-cols-2 gap-2"><div><label className="label">Opening balance</label><input className="input" type="number" step="0.01" value={form.openingBalance} onChange={e=>setForm({...form,openingBalance:Number(e.target.value)})}/></div><div><label className="label">Closing balance</label><input className="input" type="number" step="0.01" value={form.closingBalance} onChange={e=>setForm({...form,closingBalance:Number(e.target.value)})}/></div></div>
         <div className="grid grid-cols-3 gap-2"><div><label className="label">Debits</label><input className="input" type="number" min="0" step="0.01" value={form.totalDebits} onChange={e=>setForm({...form,totalDebits:Number(e.target.value)})}/></div><div><label className="label">Credits</label><input className="input" type="number" min="0" step="0.01" value={form.totalCredits} onChange={e=>setForm({...form,totalCredits:Number(e.target.value)})}/></div><div><label className="label">Rows</label><input className="input" type="number" min="0" step="1" value={form.transactionCount} onChange={e=>setForm({...form,transactionCount:Number(e.target.value)})}/></div></div>
         <div><label className="label">Original CSV file</label><input className="input" type="file" accept=".csv,text/csv" required onChange={e=>setFile(e.target.files?.[0]||null)}/></div>
