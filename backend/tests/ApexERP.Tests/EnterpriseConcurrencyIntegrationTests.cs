@@ -46,8 +46,13 @@ public sealed class EnterpriseConcurrencyIntegrationTests
                 if (problem != null) return false;
 
                 var company = await context.Companies.SingleAsync(x => x.Id == targetCompanyId, token);
+                var previousParent = company.ParentCompanyId;
                 company.ParentCompanyId = newParentId;
                 company.OwnershipPercentage = 100m;
+                new AuditService(context).Record(callerCompanyId, Guid.NewGuid(),
+                    "Group.StructureChanged", "Group", nameof(Company), company.Id,
+                    new { ParentCompanyId = previousParent },
+                    new { company.ParentCompanyId, company.OwnershipPercentage });
                 await context.SaveChangesAsync(token);
                 return true;
             });
@@ -64,6 +69,8 @@ public sealed class EnterpriseConcurrencyIntegrationTests
         var companies = await verify.Companies.OrderBy(x => x.Id).ToListAsync();
         Assert.Equal(2, companies.Count);
         Assert.Single(companies.Where(x => x.ParentCompanyId.HasValue));
+        Assert.Single(await verify.AuditLogs.Where(x => x.Module == "Group" &&
+            x.Action == "Group.StructureChanged").ToListAsync());
         var parentById = companies.ToDictionary(x => x.Id, x => x.ParentCompanyId);
         foreach (var start in parentById.Keys)
         {
@@ -211,5 +218,56 @@ public sealed class EnterpriseConcurrencyIntegrationTests
         var version = Assert.Single(versions);
         Assert.Equal(1, version.VersionNumber);
         Assert.Single(version.Lines);
+        Assert.Single(await verify.AuditLogs.Where(x =>
+            x.CompanyId == companyId && x.EntityId == version.Id &&
+            x.Action == "PublicSectorBudgetVersion.Created").ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Concurrent_failures_for_the_same_source_refresh_one_open_exception_instead_of_duplicating_it()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var sourceId = Guid.NewGuid();
+        var actorA = Guid.NewGuid();
+        var actorB = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Exception source-lock company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        async Task RaiseAsync(Guid actor, string message)
+        {
+            await using var context = db.NewContext(companyId, actor);
+            await context.InTransactionAsync(async token =>
+            {
+                var service = new ExceptionQueueService(context, new AuditService(context));
+                await service.RaiseAsync(companyId, ExceptionCategory.InterCompanyMirror,
+                    "ConcurrentSource", sourceId, message, actor, token);
+                await context.SaveChangesAsync(token);
+            });
+        }
+
+        await Task.WhenAll(
+            RaiseAsync(actorA, "First concurrent failure"),
+            RaiseAsync(actorB, "Second concurrent failure"));
+
+        await using var verify = db.NewContext(companyId);
+        var items = await verify.ExceptionItems.Where(x =>
+            x.CompanyId == companyId && x.SourceType == "ConcurrentSource" &&
+            x.SourceId == sourceId && x.Status == ExceptionStatus.Open).ToListAsync();
+        var item = Assert.Single(items);
+        Assert.Equal(1, item.RetryCount);
+        Assert.Contains(item.Message, new[] { "First concurrent failure", "Second concurrent failure" });
+        var sourceAudit = await verify.AuditLogs.Where(x => x.CompanyId == companyId &&
+            x.EntityId == item.Id && (x.Action == "Exception.Raised" ||
+                x.Action == "Exception.RetryFailed")).ToListAsync();
+        Assert.Equal(2, sourceAudit.Count);
     }
 }
