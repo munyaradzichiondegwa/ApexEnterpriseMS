@@ -65,7 +65,9 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
       const snapshot = {
         filingId, companyId, taxpayerTin: "TIN-TEST", year: 2026, month: 12,
         currency: "USD", employeeCount: 1, grossPayroll: 1000, paye: 100, nssaEmployee: 45,
-        nssaEmployer: 45, aidsLevy: 3, totalLiability: 193, payrollRunIds: [],
+        nssaEmployer: 45, aidsLevy: 3, totalLiability: 193,
+        ytdGrossPayroll: 12000, ytdPaye: 1200, ytdNssaEmployee: 540, ytdNssaEmployer: 540,
+        ytdAidsLevy: 36, ytdTotalLiability: 2316, payrollRunIds: [],
         preparedAtUtc: new Date().toISOString(), snapshotHash: "a".repeat(64),
       };
       statutoryReturns.push({ filingId, preparedAt: snapshot.preparedAtUtc, snapshot: JSON.stringify(snapshot) });
