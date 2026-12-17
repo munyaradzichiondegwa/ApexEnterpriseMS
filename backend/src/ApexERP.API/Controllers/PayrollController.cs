@@ -74,6 +74,8 @@ namespace ApexERP.API.Controllers
                         throw new InvalidOperationException("A department with this name already exists.");
                     d.Id = Guid.NewGuid(); d.CompanyId = CompanyId; d.Name = name;
                     _db.Departments.Add(d);
+                    _audit.Record(CompanyId, UserId, "Payroll.Department.Created", "Payroll", "Department", d.Id, null,
+                        new { d.Name, d.ManagerId, d.CostCentreId, d.BranchId, d.FundCentreId, d.GrantId, d.IsActive });
                     await _db.SaveChangesAsync(token);
                 }, ct);
                 return Ok(d);
