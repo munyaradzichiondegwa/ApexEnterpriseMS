@@ -54,3 +54,18 @@ PostgreSQL integration tests exercise two-invoice AP and AR tax-bearing settleme
 ## Release status
 
 This record documents verified branch acceptance only. It does not claim that PR #129 has been merged or that this AP/AR increment has been deployed. Production release follows the merge and the resulting mainline verification.
+
+
+## Post-merge AP/AR closure and mainline verification — 17 December 2026
+
+**Supersedes the earlier branch-only release-status statements above.** PR #129 was merged to `main` at 2026-12-17 19:11:17 UTC. Merge commit: `4c2734fe8a93d86de7f8a61be286e4bb2973fc02`.
+
+- Exact PR-head workflow [#50133959216](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50133959216): all three jobs passed. Backend/PostgreSQL, migration/hardening and frontend/browser acceptance all succeeded.
+- The frontend Playwright log explicitly records the AP/AR test `e2e/ap-ar-settlement.spec.ts` passing: multi-invoice AP and AR settlement with explicit tax-component evidence. The same browser run reports 5/5 tests passed.
+- Post-merge mainline workflow [#50135036779](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50135036779): backend, frontend and migration jobs all passed. The mainline browser suite again reports the AP/AR settlement test passing and 5/5 tests overall.
+- Managed Neon guarded release workflow [#50135036681](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50135036681): encrypted preflight logical backup and integrity sidecars were created and uploaded (artifact ID `17153369111`). The guarded migration check confirmed all 66 existing migrations are present, PostGIS is installed and the four authoritative tenant assignments remain intact. No new EF migration was applied; `APPLY_RLS=false` and RLS activation remained separate. The workflow's production readiness endpoint check passed.
+- Vercel commit status for the merge commit is still failed due to the Free-plan deployment rate limit (retry in 24 hours). This is a hosting deployment gate, not an AP/AR application test failure. No paid plan was selected.
+
+**AP/AR acceptance decision:** implementation, exact-head CI, AP/AR browser acceptance, PostgreSQL integration acceptance, migration checks and post-merge mainline verification are complete. PR #129 is merged. AP/AR is closed for this settlement scope. The Vercel deployment quota remains a separate release/deployment blocker and must not be described as an AP/AR engineering defect or as a completed frontend deployment.
+
+No AP/AR-specific production data or schema mutation was performed by PR #129. The managed Neon workflow above performed its documented backup and guarded migration inventory/reconciliation checks; it found no pending migration to apply.
