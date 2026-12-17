@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using ApexERP.Application.Security;
 using ApexERP.API.Authorization;
 using ApexERP.Application.Services;
@@ -18,17 +21,27 @@ namespace ApexERP.API.Controllers
         Guid? DepartmentId, string? Position, DateTime StartDate, decimal BasicSalary, string Currency, string? BankAccountNo, int LeaveDaysBalance);
     public record SetEmployeeActiveRequest(bool IsActive);
     public record CancelLeaveRequest(string Reason);
+    public record PreparePayrollStatutoryReturnRequest(int Year, int Month, string Currency);
+    public record SubmitPayrollStatutoryReturnRequest(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference);
+    public record AcknowledgePayrollStatutoryReturnRequest(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference);
+    public record ConfirmPayrollStatutoryPaymentRequest(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference);
+    public record PayrollStatutoryReturnSnapshot(Guid FilingId, Guid CompanyId, string TaxpayerTin, int Year, int Month,
+        string Currency, int EmployeeCount, decimal GrossPayroll, decimal Paye, decimal NssaEmployee, decimal NssaEmployer,
+        decimal AidsLevy, decimal TotalLiability, List<Guid> PayrollRunIds, DateTime PreparedAtUtc, string SnapshotHash);
+    public record PayrollStatutoryPaymentEvidence(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference);
 
     [Route("api/v1/payroll")]
     public class PayrollController : ApiControllerBase
     {
         private readonly ApexErpDbContext _db;
         private readonly PayrollService _payroll;
+        private readonly AuditService _audit;
 
-        public PayrollController(ApexErpDbContext db, PayrollService payroll)
+        public PayrollController(ApexErpDbContext db, PayrollService payroll, AuditService audit)
         {
             _db = db;
             _payroll = payroll;
+            _audit = audit;
         }
 
         [HttpGet("departments")]
@@ -161,6 +174,159 @@ namespace ApexERP.API.Controllers
             await _db.SaveChangesAsync(ct);
             return Ok(new { employee.Id, employee.EmployeeNo, employee.IsActive, employee.UpdatedAt });
         }
+
+        [HttpGet("statutory-returns")]
+        public async Task<IActionResult> GetStatutoryReturns(CancellationToken ct)
+        {
+            var prepared = await _db.AuditLogs
+                .Where(x => x.CompanyId == CompanyId && x.Module == "Payroll" &&
+                    x.EntityType == "PayrollStatutoryReturn" && x.Action == "PayrollStatutoryReturn.Prepared")
+                .OrderByDescending(x => x.Timestamp)
+                .Select(x => new { filingId = x.EntityId, preparedAt = x.Timestamp, snapshot = x.AfterValueJson })
+                .ToListAsync(ct);
+            return Ok(prepared);
+        }
+
+        [HttpGet("statutory-returns/{id:guid}")]
+        public async Task<IActionResult> GetStatutoryReturn(Guid id, CancellationToken ct)
+        {
+            var events = await _db.AuditLogs
+                .Where(x => x.CompanyId == CompanyId && x.Module == "Payroll" &&
+                    x.EntityType == "PayrollStatutoryReturn" && x.EntityId == id)
+                .OrderBy(x => x.Timestamp)
+                .Select(x => new { x.Id, x.Action, x.Timestamp, x.BeforeValueJson, x.AfterValueJson })
+                .ToListAsync(ct);
+            return events.Count == 0 ? NotFound() : Ok(events);
+        }
+
+        /// <summary>Creates an immutable payroll statutory-return snapshot. It prepares figures and does not transmit to ZIMRA or NSSA.</summary>
+        [HttpPost("statutory-returns/prepare")]
+        public async Task<IActionResult> PrepareStatutoryReturn([FromBody] PreparePayrollStatutoryReturnRequest request, CancellationToken ct)
+        {
+            if (request.Year is < 2000 or > 2200 || request.Month is < 1 or > 12 ||
+                string.IsNullOrWhiteSpace(request.Currency) || request.Currency.Trim().Length != 3)
+                return BadRequest(new { error = "A valid payroll tax period and three-letter currency are required." });
+            var currency = request.Currency.Trim().ToUpperInvariant();
+            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == CompanyId, ct);
+            if (company == null || string.IsNullOrWhiteSpace(company.ZimbabweTaxpayerTin))
+                return Conflict(new { error = "Configure the company's Zimbabwe taxpayer TIN before preparing a payroll statutory return." });
+            var runs = await _db.PayrollRuns.Include(x => x.Lines)
+                .Where(x => x.CompanyId == CompanyId && x.PeriodYear == request.Year && x.PeriodMonth == request.Month &&
+                    x.Currency == currency && x.Status == PayrollRunStatus.Posted)
+                .OrderBy(x => x.CreatedAt).ToListAsync(ct);
+            if (runs.Count == 0)
+                return Conflict(new { error = "No posted payroll runs exist for the selected period and currency." });
+            if (runs.Any(x => !x.JournalEntryId.HasValue))
+                return Conflict(new { error = "Every included posted payroll run must have a linked general-ledger journal." });
+            var employeeIds = runs.SelectMany(x => x.Lines).Select(x => x.EmployeeId).Distinct().ToList();
+            var employees = await _db.Employees.Where(x => x.CompanyId == CompanyId && employeeIds.Contains(x.Id)).ToListAsync(ct);
+            if (employees.Count != employeeIds.Count)
+                return Conflict(new { error = "A payroll line references an employee outside this company or a missing employee." });
+            var missingNssa = employees.Where(x => string.IsNullOrWhiteSpace(x.NssaNo)).Select(x => x.EmployeeNo).ToList();
+            if (missingNssa.Count > 0)
+                return Conflict(new { error = "NSSA numbers are missing for: " + string.Join(", ", missingNssa) });
+            var lines = runs.SelectMany(x => x.Lines).ToList();
+            var filingId = Guid.NewGuid();
+            var preparedAt = DateTime.UtcNow;
+            var payload = new
+            {
+                FilingId = filingId, CompanyId, TaxpayerTin = company.ZimbabweTaxpayerTin.Trim(),
+                Year = request.Year, Month = request.Month, Currency = currency,
+                EmployeeCount = employeeIds.Count, GrossPayroll = lines.Sum(x => x.GrossPay),
+                Paye = lines.Sum(x => x.Paye), NssaEmployee = lines.Sum(x => x.NssaEmployee),
+                NssaEmployer = lines.Sum(x => x.NssaEmployer), AidsLevy = lines.Sum(x => x.AidsLevy),
+                TotalLiability = lines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy),
+                PayrollRunIds = runs.Select(x => x.Id).OrderBy(x => x).ToList(), PreparedAtUtc = preparedAt
+            };
+            var canonical = JsonSerializer.Serialize(payload);
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+            var snapshot = new PayrollStatutoryReturnSnapshot(payload.FilingId, payload.CompanyId, payload.TaxpayerTin,
+                payload.Year, payload.Month, payload.Currency, payload.EmployeeCount, payload.GrossPayroll, payload.Paye,
+                payload.NssaEmployee, payload.NssaEmployer, payload.AidsLevy, payload.TotalLiability,
+                payload.PayrollRunIds, payload.PreparedAtUtc, hash);
+            _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.Prepared", "Payroll",
+                "PayrollStatutoryReturn", filingId, null, snapshot);
+            await _db.SaveChangesAsync(ct);
+            return Ok(snapshot);
+        }
+
+        [HttpPost("statutory-returns/{id:guid}/submission")]
+        public async Task<IActionResult> RecordStatutoryReturnSubmission(Guid id, [FromBody] SubmitPayrollStatutoryReturnRequest request, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(request.SubmissionReference) || string.IsNullOrWhiteSpace(request.EvidenceReference) ||
+                request.SubmissionReference.Trim().Length > 200 || request.EvidenceReference.Trim().Length > 1000 ||
+                request.SubmittedAt == default)
+                return BadRequest(new { error = "Submission date, reference and evidence reference are required." });
+            var prepared = await GetPayrollStatutoryPreparedEventAsync(id, ct);
+            if (prepared == null) return NotFound();
+            var prior = await GetPayrollStatutoryEventsAsync(id, ct);
+            if (prior.Any(x => x.Action == "PayrollStatutoryReturn.Submitted"))
+                return Conflict(new { error = "A submission event already exists for this immutable return snapshot." });
+            _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.Submitted", "Payroll", "PayrollStatutoryReturn", id,
+                new { Status = "Prepared" }, new { Status = "Submitted", request.SubmittedAt, SubmissionReference = request.SubmissionReference.Trim(), EvidenceReference = request.EvidenceReference.Trim() });
+            await _db.SaveChangesAsync(ct);
+            return Ok(new { filingId = id, status = "Submitted" });
+        }
+
+        [HttpPost("statutory-returns/{id:guid}/acknowledgement")]
+        public async Task<IActionResult> RecordStatutoryReturnAcknowledgement(Guid id, [FromBody] AcknowledgePayrollStatutoryReturnRequest request, CancellationToken ct)
+        {
+            if (request.AcknowledgedAt == default || string.IsNullOrWhiteSpace(request.AcknowledgementReference) ||
+                string.IsNullOrWhiteSpace(request.EvidenceReference) || request.AcknowledgementReference.Trim().Length > 200 ||
+                request.EvidenceReference.Trim().Length > 1000)
+                return BadRequest(new { error = "Acknowledgement date, reference and evidence reference are required." });
+            if (await GetPayrollStatutoryPreparedEventAsync(id, ct) == null) return NotFound();
+            var prior = await GetPayrollStatutoryEventsAsync(id, ct);
+            if (!prior.Any(x => x.Action == "PayrollStatutoryReturn.Submitted"))
+                return Conflict(new { error = "The return must be marked submitted before an acknowledgement can be recorded." });
+            if (prior.Any(x => x.Action == "PayrollStatutoryReturn.Acknowledged" || x.Action == "PayrollStatutoryReturn.Rejected"))
+                return Conflict(new { error = "An acknowledgement or rejection has already been recorded for this return snapshot." });
+            var action = request.Accepted ? "PayrollStatutoryReturn.Acknowledged" : "PayrollStatutoryReturn.Rejected";
+            _audit.Record(CompanyId, UserId, action, "Payroll", "PayrollStatutoryReturn", id,
+                new { Status = "Submitted" }, new { Status = request.Accepted ? "Acknowledged" : "Rejected",
+                    request.AcknowledgedAt, AcknowledgementReference = request.AcknowledgementReference.Trim(),
+                    EvidenceReference = request.EvidenceReference.Trim() });
+            await _db.SaveChangesAsync(ct);
+            return Ok(new { filingId = id, status = request.Accepted ? "Acknowledged" : "Rejected" });
+        }
+
+        [HttpPost("statutory-returns/{id:guid}/payment")]
+        public async Task<IActionResult> RecordStatutoryReturnPayment(Guid id, [FromBody] ConfirmPayrollStatutoryPaymentRequest request, CancellationToken ct)
+        {
+            if (request.PaidAt == default || request.Amount <= 0m || string.IsNullOrWhiteSpace(request.PaymentReference) ||
+                string.IsNullOrWhiteSpace(request.EvidenceReference) || request.PaymentReference.Trim().Length > 200 ||
+                request.EvidenceReference.Trim().Length > 1000)
+                return BadRequest(new { error = "Payment date, positive amount, payment reference and evidence reference are required." });
+            var prepared = await GetPayrollStatutoryPreparedEventAsync(id, ct);
+            if (prepared == null) return NotFound();
+            var prior = await GetPayrollStatutoryEventsAsync(id, ct);
+            if (!prior.Any(x => x.Action == "PayrollStatutoryReturn.Acknowledged"))
+                return Conflict(new { error = "Payment evidence can only be recorded after an accepted acknowledgement." });
+            var snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson ?? string.Empty);
+            if (snapshot == null) return Conflict(new { error = "The immutable statutory-return snapshot is unreadable." });
+            var previousPayments = prior.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
+                .Select(x => JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(x.AfterValueJson ?? string.Empty))
+                .Where(x => x != null).Sum(x => x!.Amount);
+            if (previousPayments + request.Amount > snapshot.TotalLiability)
+                return Conflict(new { error = "Recorded payments would exceed the statutory liability in the prepared snapshot." });
+            var payment = new PayrollStatutoryPaymentEvidence(request.PaidAt, request.Amount,
+                request.PaymentReference.Trim(), request.EvidenceReference.Trim());
+            _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.PaymentConfirmed", "Payroll",
+                "PayrollStatutoryReturn", id, new { Outstanding = snapshot.TotalLiability - previousPayments }, payment);
+            await _db.SaveChangesAsync(ct);
+            return Ok(new { filingId = id, recordedPayments = previousPayments + request.Amount,
+                outstanding = snapshot.TotalLiability - previousPayments - request.Amount });
+        }
+
+        private Task<AuditLogEntry?> GetPayrollStatutoryPreparedEventAsync(Guid id, CancellationToken ct) =>
+            _db.AuditLogs.FirstOrDefaultAsync(x => x.CompanyId == CompanyId && x.Module == "Payroll" &&
+                x.EntityType == "PayrollStatutoryReturn" && x.EntityId == id &&
+                x.Action == "PayrollStatutoryReturn.Prepared", ct);
+
+        private Task<List<AuditLogEntry>> GetPayrollStatutoryEventsAsync(Guid id, CancellationToken ct) =>
+            _db.AuditLogs.Where(x => x.CompanyId == CompanyId && x.Module == "Payroll" &&
+                x.EntityType == "PayrollStatutoryReturn" && x.EntityId == id)
+                .OrderBy(x => x.Timestamp).ToListAsync(ct);
 
         [HttpGet("paye-bands")]
         public async Task<IActionResult> GetPayeBands() =>
