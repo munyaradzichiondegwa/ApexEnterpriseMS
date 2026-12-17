@@ -136,8 +136,9 @@ public sealed class FiscalYearCloseService
             {
                 if (existing.Status == JournalStatus.Posted)
                 {
+                    var journalAccountIds = existing.Lines.Select(l => l.GlAccountId).ToArray();
                     var usedAccountId = await _db.GlAccounts.Where(a => a.CompanyId == companyId && a.Type == GlAccountType.Equity &&
-                        existing.Lines.Select(l => l.GlAccountId).Contains(a.Id)).Select(a => a.Id).FirstOrDefaultAsync(token);
+                        journalAccountIds.Contains(a.Id)).Select(a => a.Id).FirstOrDefaultAsync(token);
                     if (usedAccountId == Guid.Empty)
                         throw new InvalidOperationException("The existing year-end journal has no identifiable retained-earnings Equity line.");
                     return new FiscalYearCloseResult(start, end, usedAccountId, existing, true);
