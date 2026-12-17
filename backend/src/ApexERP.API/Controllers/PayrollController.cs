@@ -24,14 +24,16 @@ namespace ApexERP.API.Controllers
     public record EmployeeLifecycleRequest(string EventType, DateTime EffectiveDate, string Reason, Guid? DepartmentId = null, string? Position = null, decimal? BasicSalary = null, string? Currency = null);
     public record CancelLeaveRequest(string Reason);
     public record PreparePayrollStatutoryReturnRequest(int Year, int Month, string Currency);
-    public record SubmitPayrollStatutoryReturnRequest(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference);
-    public record AcknowledgePayrollStatutoryReturnRequest(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference);
-    public record ConfirmPayrollStatutoryPaymentRequest(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference);
+    public record SubmitPayrollStatutoryReturnRequest(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference, string Agency = "ZIMRA");
+    public record AcknowledgePayrollStatutoryReturnRequest(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference, string Agency = "ZIMRA");
+    public record ConfirmPayrollStatutoryPaymentRequest(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, string Agency = "ZIMRA");
     public record PayrollStatutoryReturnSnapshot(Guid FilingId, Guid CompanyId, string TaxpayerTin, int Year, int Month,
         string Currency, int EmployeeCount, decimal GrossPayroll, decimal Paye, decimal NssaEmployee, decimal NssaEmployer,
         decimal AidsLevy, decimal TotalLiability, decimal YtdGrossPayroll, decimal YtdPaye, decimal YtdNssaEmployee,
         decimal YtdNssaEmployer, decimal YtdAidsLevy, decimal YtdTotalLiability, List<Guid> PayrollRunIds, DateTime PreparedAtUtc, string SnapshotHash);
-    public record PayrollStatutoryPaymentEvidence(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference);
+    public record PayrollStatutoryPaymentEvidence(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference, string Agency = "ZIMRA");
+    public record PayrollStatutorySubmissionEvidence(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference, string Agency);
+    public record PayrollStatutoryAcknowledgementEvidence(DateTime AcknowledgedAt, bool Accepted, string AcknowledgementReference, string EvidenceReference, string Agency);
     public record PayrollRunReviewEvidence(Guid RunId, string Fingerprint, int IssueCount, Guid ReviewerId, DateTime ReviewedAtUtc, string Comment);
     public record ConfirmPayrollRunReviewRequest(string? Comment = null);
     public record RecalculatePayrollRunRequest(Dictionary<Guid, decimal>? Allowances = null);
@@ -487,9 +489,11 @@ namespace ApexERP.API.Controllers
         [HttpPost("statutory-returns/{id:guid}/submission")]
         public async Task<IActionResult> RecordStatutoryReturnSubmission(Guid id, [FromBody] SubmitPayrollStatutoryReturnRequest request, CancellationToken ct)
         {
+            var agency = (request.Agency ?? string.Empty).Trim().ToUpperInvariant();
+            if (agency != "ZIMRA" && agency != "NSSA")
+                return BadRequest(new { error = "Submission agency must be ZIMRA or NSSA." });
             if (string.IsNullOrWhiteSpace(request.SubmissionReference) || string.IsNullOrWhiteSpace(request.EvidenceReference) ||
-                request.SubmissionReference.Trim().Length > 200 || request.EvidenceReference.Trim().Length > 1000 ||
-                request.SubmittedAt == default)
+                request.SubmissionReference.Trim().Length > 200 || request.EvidenceReference.Trim().Length > 1000 || request.SubmittedAt == default)
                 return BadRequest(new { error = "Submission date, reference and evidence reference are required." });
             try
             {
@@ -499,12 +503,17 @@ namespace ApexERP.API.Controllers
                     if (await GetPayrollStatutoryPreparedEventAsync(id, token) == null)
                         throw new KeyNotFoundException("Prepared statutory return not found.");
                     var prior = await GetPayrollStatutoryEventsAsync(id, token);
-                    if (prior.Any(x => x.Action == "PayrollStatutoryReturn.Submitted"))
-                        throw new InvalidOperationException("A submission event already exists for this immutable return snapshot.");
+                    var submissions = prior.Where(x => x.Action == "PayrollStatutoryReturn.Submitted")
+                        .Select(x => JsonSerializer.Deserialize<PayrollStatutorySubmissionEvidence>(x.AfterValueJson ?? string.Empty))
+                        .Where(x => x != null && x.Agency == agency).ToList();
+                    if (submissions.Count > 0)
+                        throw new InvalidOperationException($"A {agency} submission event already exists for this immutable return snapshot.");
+                    var evidence = new PayrollStatutorySubmissionEvidence(request.SubmittedAt, request.SubmissionReference.Trim(),
+                        request.EvidenceReference.Trim(), agency);
                     _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.Submitted", "Payroll", "PayrollStatutoryReturn", id,
-                        new { Status = "Prepared" }, new { Status = "Submitted", request.SubmittedAt, SubmissionReference = request.SubmissionReference.Trim(), EvidenceReference = request.EvidenceReference.Trim() });
+                        new { Status = "Prepared", Agency = agency }, evidence);
                     await _db.SaveChangesAsync(token);
-                    return new { filingId = id, status = "Submitted" };
+                    return new { filingId = id, agency, status = "Submitted" };
                 }, ct);
                 return Ok(result);
             }
@@ -515,6 +524,9 @@ namespace ApexERP.API.Controllers
         [HttpPost("statutory-returns/{id:guid}/acknowledgement")]
         public async Task<IActionResult> RecordStatutoryReturnAcknowledgement(Guid id, [FromBody] AcknowledgePayrollStatutoryReturnRequest request, CancellationToken ct)
         {
+            var agency = (request.Agency ?? string.Empty).Trim().ToUpperInvariant();
+            if (agency != "ZIMRA" && agency != "NSSA")
+                return BadRequest(new { error = "Acknowledgement agency must be ZIMRA or NSSA." });
             if (request.AcknowledgedAt == default || string.IsNullOrWhiteSpace(request.AcknowledgementReference) ||
                 string.IsNullOrWhiteSpace(request.EvidenceReference) || request.AcknowledgementReference.Trim().Length > 200 ||
                 request.EvidenceReference.Trim().Length > 1000)
@@ -527,17 +539,23 @@ namespace ApexERP.API.Controllers
                     if (await GetPayrollStatutoryPreparedEventAsync(id, token) == null)
                         throw new KeyNotFoundException("Prepared statutory return not found.");
                     var prior = await GetPayrollStatutoryEventsAsync(id, token);
-                    if (!prior.Any(x => x.Action == "PayrollStatutoryReturn.Submitted"))
-                        throw new InvalidOperationException("The return must be marked submitted before an acknowledgement can be recorded.");
-                    if (prior.Any(x => x.Action == "PayrollStatutoryReturn.Acknowledged" || x.Action == "PayrollStatutoryReturn.Rejected"))
-                        throw new InvalidOperationException("An acknowledgement or rejection has already been recorded for this return snapshot.");
+                    var submissions = prior.Where(x => x.Action == "PayrollStatutoryReturn.Submitted")
+                        .Select(x => JsonSerializer.Deserialize<PayrollStatutorySubmissionEvidence>(x.AfterValueJson ?? string.Empty))
+                        .Where(x => x != null && x.Agency == agency).ToList();
+                    if (submissions.Count == 0)
+                        throw new InvalidOperationException($"The {agency} return must be marked submitted before its acknowledgement can be recorded.");
+                    var acknowledgements = prior.Where(x => x.Action == "PayrollStatutoryReturn.Acknowledged" || x.Action == "PayrollStatutoryReturn.Rejected")
+                        .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
+                        .Where(x => x != null && x.Agency == agency).ToList();
+                    if (acknowledgements.Count > 0)
+                        throw new InvalidOperationException($"An acknowledgement or rejection has already been recorded for the {agency} return.");
+                    var evidence = new PayrollStatutoryAcknowledgementEvidence(request.AcknowledgedAt, request.Accepted,
+                        request.AcknowledgementReference.Trim(), request.EvidenceReference.Trim(), agency);
                     var action = request.Accepted ? "PayrollStatutoryReturn.Acknowledged" : "PayrollStatutoryReturn.Rejected";
                     _audit.Record(CompanyId, UserId, action, "Payroll", "PayrollStatutoryReturn", id,
-                        new { Status = "Submitted" }, new { Status = request.Accepted ? "Acknowledged" : "Rejected",
-                            request.AcknowledgedAt, AcknowledgementReference = request.AcknowledgementReference.Trim(),
-                            EvidenceReference = request.EvidenceReference.Trim() });
+                        new { Status = "Submitted", Agency = agency }, evidence);
                     await _db.SaveChangesAsync(token);
-                    return new { filingId = id, status = request.Accepted ? "Acknowledged" : "Rejected" };
+                    return new { filingId = id, agency, status = request.Accepted ? "Acknowledged" : "Rejected" };
                 }, ct);
                 return Ok(result);
             }
@@ -548,6 +566,9 @@ namespace ApexERP.API.Controllers
         [HttpPost("statutory-returns/{id:guid}/payment")]
         public async Task<IActionResult> RecordStatutoryReturnPayment(Guid id, [FromBody] ConfirmPayrollStatutoryPaymentRequest request, CancellationToken ct)
         {
+            var agency = (request.Agency ?? string.Empty).Trim().ToUpperInvariant();
+            if (agency != "ZIMRA" && agency != "NSSA")
+                return BadRequest(new { error = "Payment agency must be ZIMRA or NSSA." });
             if (request.PaidAt == default || request.Amount <= 0m || string.IsNullOrWhiteSpace(request.PaymentReference) ||
                 string.IsNullOrWhiteSpace(request.EvidenceReference) || request.PaymentReference.Trim().Length > 200 ||
                 request.EvidenceReference.Trim().Length > 1000)
@@ -560,22 +581,26 @@ namespace ApexERP.API.Controllers
                     var prepared = await GetPayrollStatutoryPreparedEventAsync(id, token);
                     if (prepared == null) throw new KeyNotFoundException("Prepared statutory return not found.");
                     var prior = await GetPayrollStatutoryEventsAsync(id, token);
-                    if (!prior.Any(x => x.Action == "PayrollStatutoryReturn.Acknowledged"))
-                        throw new InvalidOperationException("Payment evidence can only be recorded after an accepted acknowledgement.");
+                    var acknowledgements = prior.Where(x => x.Action == "PayrollStatutoryReturn.Acknowledged")
+                        .Select(x => JsonSerializer.Deserialize<PayrollStatutoryAcknowledgementEvidence>(x.AfterValueJson ?? string.Empty))
+                        .Where(x => x != null && x.Agency == agency && x.Accepted).ToList();
+                    if (acknowledgements.Count == 0)
+                        throw new InvalidOperationException($"Payment evidence can only be recorded after an accepted {agency} acknowledgement.");
                     var snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson ?? string.Empty);
                     if (snapshot == null) throw new InvalidOperationException("The immutable statutory-return snapshot is unreadable.");
                     var previousPayments = prior.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
                         .Select(x => JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(x.AfterValueJson ?? string.Empty))
-                        .Where(x => x != null).Sum(x => x!.Amount);
-                    if (previousPayments + request.Amount > snapshot.TotalLiability)
-                        throw new InvalidOperationException("Recorded payments would exceed the statutory liability in the prepared snapshot.");
+                        .Where(x => x != null && x.Agency == agency).Sum(x => x!.Amount);
+                    var agencyLiability = agency == "ZIMRA" ? snapshot.Paye + snapshot.AidsLevy : snapshot.NssaEmployee + snapshot.NssaEmployer;
+                    if (previousPayments + request.Amount > agencyLiability)
+                        throw new InvalidOperationException($"Recorded {agency} payments would exceed the agency liability in the prepared snapshot.");
                     var payment = new PayrollStatutoryPaymentEvidence(request.PaidAt, request.Amount,
-                        request.PaymentReference.Trim(), request.EvidenceReference.Trim());
+                        request.PaymentReference.Trim(), request.EvidenceReference.Trim(), agency);
                     _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.PaymentConfirmed", "Payroll",
-                        "PayrollStatutoryReturn", id, new { Outstanding = snapshot.TotalLiability - previousPayments }, payment);
+                        "PayrollStatutoryReturn", id, new { Agency = agency, Outstanding = agencyLiability - previousPayments }, payment);
                     await _db.SaveChangesAsync(token);
-                    return new { filingId = id, recordedPayments = previousPayments + request.Amount,
-                        outstanding = snapshot.TotalLiability - previousPayments - request.Amount };
+                    return new { filingId = id, agency, recordedPayments = previousPayments + request.Amount,
+                        outstanding = agencyLiability - previousPayments - request.Amount };
                 }, ct);
                 return Ok(result);
             }
