@@ -29,7 +29,7 @@ This work extends the existing accounting engine. It does not introduce a parall
 - The close checklist requires exact period-end reconciliation evidence for AP, AR, Inventory, Fixed Assets, Payroll and Bank, independently signed off by someone other than the preparer.
 - Bank reconciliation certification must be dated exactly on the period end.
 - Trial-balance integrity now includes the full period-end day, not only entries at midnight.
-- Trial-balance, outstanding-journal, sub-ledger reconciliation, bank certification, critical-exception and year-end journal gates cannot be waived. The complete close checklist is now mandatory for every monthly period even when the legacy `period.close.requireChecklist` setting is unset or false; direct API close calls cannot bypass evidence creation or evaluation.
+- Trial-balance, outstanding-journal, sub-ledger reconciliation, bank certification, critical-exception and year-end journal gates cannot be waived. The complete close checklist is now mandatory for every monthly period even when the legacy `period.close.requireChecklist` setting is unset or false; direct API close calls cannot bypass evidence creation or evaluation. Existing partial checklists are backfilled with every missing standard task without overwriting existing completion evidence.
 - Fiscal-year-end periods automatically receive a non-waivable `YEAR_END_CLOSE_JOURNAL` checklist task. Closing a fiscal-year-end period requires either a posted year-end journal or an audited no-P&amp;L-activity close record.
 
 ### 3. Configured fiscal-year close
@@ -67,7 +67,7 @@ Configuration requires `gl.accounts.manage`; fiscal-year preparation and close r
 
 ## Acceptance gates still required
 
-1. Run the exact latest PR-head backend build, unit tests and real PostgreSQL integration tests; confirm the fiscal-year close, prior-year P&L, posting-source, mandatory checklist, opening continuity and final-lock tests execute rather than skip.
+1. Run the exact latest PR-head backend build, unit tests and real PostgreSQL integration tests; confirm the fiscal-year close, prior-year P&L, posting-source, empty/partial mandatory checklist, opening continuity and final-lock tests execute rather than skip.
 2. Run frontend typecheck, unit tests, production build and Playwright tests, including both period-close and fiscal-year-close browser specs.
 3. Run migration drift, clean migration install, hardening and API boot checks. The current change is intended to require no database migration; CI must confirm no model drift.
 4. Review the full GL account hierarchy/posting-source controls against the existing journal lifecycle and company filters. Existing PostgreSQL coverage exercises manual Draft → Submitted → Approved → Posted, separation of duties, one-time reversal, account/company isolation and immutable posted history; the new year-end test additionally exercises prior-year P&L blocking and posting-source restriction. Exact-head CI must execute these tests.
