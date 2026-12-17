@@ -1,8 +1,8 @@
 name: Apply managed Neon production schema migrations
 
+# Production schema changes are deliberately manual-only. A merge to main must never
+# apply database changes before the separately authorised production release.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
