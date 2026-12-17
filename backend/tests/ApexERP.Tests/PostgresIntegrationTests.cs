@@ -2858,5 +2858,8 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.NotNull(persisted.ResolvedAt);
             Assert.NotNull(persisted.ResolvedBy);
             Assert.Equal("Accepted after concurrent close test.", persisted.ResolutionNote);
+            Assert.Single(await verify.AuditLogs.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.EntityId == exceptionId &&
+                    x.Action == "Exception.Resolved").ToListAsync());
         }
     }
