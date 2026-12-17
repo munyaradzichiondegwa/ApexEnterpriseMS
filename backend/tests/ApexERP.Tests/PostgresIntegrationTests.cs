@@ -2581,6 +2581,15 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.Contains(opening.Accounts, a => a.AccountId == cashId && a.NetDebitBalance == 70m);
             Assert.Contains(opening.Accounts, a => a.AccountId == retainedId && a.NetDebitBalance == -70m);
             Assert.DoesNotContain(opening.Accounts, a => a.AccountId == incomeId || a.AccountId == expenseId);
+
+            var closeChecklist = new PeriodCloseService(context, new SettingsService(context), audit);
+            var tasks = await closeChecklist.EnsureChecklistAsync(companyId, prepared.Periods[11].Id);
+            var yearEndTask = tasks.Single(t => t.Code == "YEAR_END_CLOSE_JOURNAL");
+            Assert.Equal("Done", yearEndTask.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                closeChecklist.WaiveAsync(companyId, yearEndTask.Id, userId, "The year-end transfer should be bypassed."));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                closeChecklist.AssertReadyAsync(companyId, prepared.Periods[11].Id));
         }
 
         [PostgresFact]
