@@ -1144,6 +1144,7 @@ namespace ApexERP.Tests
                 ["wht"] = new() { CompanyId = company, Code = "2230", Name = "WHT Payable", Type = GlAccountType.Liability }
             };
             var customerId = Guid.NewGuid();
+            var wrongCustomerId = Guid.NewGuid();
             var otherCustomerId = Guid.NewGuid();
             var supplierId = Guid.NewGuid();
             var taxCodeId = Guid.NewGuid();
@@ -1261,7 +1262,9 @@ namespace ApexERP.Tests
                     AccountNo = "BANK-001", BankName = "Test Bank", Currency = "USD",
                     GlAccountId = accounts["bank"].Id, CurrentBalance = 1000m
                 });
-                seed.Customers.Add(new Customer { Id = customerId, CompanyId = company, Code = "C-TAX", Name = "Tax customer" });
+                seed.Customers.AddRange(
+                    new Customer { Id = customerId, CompanyId = company, Code = "C-TAX", Name = "Tax customer" },
+                    new Customer { Id = wrongCustomerId, CompanyId = company, Code = "C-WRONG", Name = "Different customer" });
                 seed.Suppliers.Add(new Supplier
                 {
                     Id = supplierId, CompanyId = company, Code = "S-TAX", Name = "Tax supplier",
@@ -1422,7 +1425,7 @@ namespace ApexERP.Tests
             {
                 var ar = new ArService(ctx, Gl(ctx));
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                    ar.ReceiveAndAllocateAsync(company, otherCustomerId, Oct15, "USD", 1m,
+                    ar.ReceiveAndAllocateAsync(company, wrongCustomerId, Oct15, "USD", 1m,
                         PaymentMethod.BankTransfer, "AR-WRONG-CUSTOMER", accounts["bank"].Id,
                         accounts["ar"].Id, new Dictionary<Guid, decimal> { [arInvoiceId] = 1m }));
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
