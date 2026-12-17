@@ -23,6 +23,19 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   const statutoryReturns: any[] = [];
   const statutoryEvents: any[] = [];
   const lifecycleEvents: any[] = [];
+  const payrollRunId = "c9fcaef2-6c4c-4d80-8c84-4dfbc49b0006";
+  const payrollRun: any = {
+    id: payrollRunId, periodMonth: 12, periodYear: 2026, currency: "USD", status: "Draft",
+    createdBy: "preparer-user",
+    lines: [{ id: "line-001", employeeId, basicPay: 1000, allowances: 50, grossPay: 1050,
+      paye: 100, nssaEmployee: 45, nssaEmployer: 45, aidsLevy: 3, otherDeductions: 0, netPay: 902 }],
+  };
+  let payrollReview: any = {
+    id: payrollRunId, status: "Draft", issueCount: 1,
+    issues: ["Employee EMP-001 salary changed after calculation; recalculate the draft before review."],
+    fingerprint: "draft-fingerprint", canRecordExceptions: true, exceptionRecorded: false,
+    canReview: false, canPost: false, reviewed: false,
+  };
   const leaveRequests: any[] = [{
     id: "a9fcaef2-6c4c-4d80-8c84-4dfbc49b0003",
     employeeId, startDate: "2026-12-21T00:00:00", endDate: "2026-12-23T00:00:00",
@@ -43,7 +56,28 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
     }
     if (path === "/auth/companies") return route.fulfill({ json: [{ id: companyId, name: "Payroll test company", isActive: true }] });
     if (path === "/payroll/employees" && request.method() === "GET") return route.fulfill({ json: employees });
-    if (path === "/payroll/runs" && request.method() === "GET") return route.fulfill({ json: [] });
+    if (path === "/payroll/runs" && request.method() === "GET") return route.fulfill({ json: [payrollRun] });
+    if (path === `/payroll/runs/${payrollRunId}` && request.method() === "GET") return route.fulfill({ json: payrollRun });
+    if (path === `/payroll/runs/${payrollRunId}/review` && request.method() === "GET") return route.fulfill({ json: payrollReview });
+    if (path === `/payroll/runs/${payrollRunId}/review/exceptions` && request.method() === "POST") {
+      payrollReview = { ...payrollReview, canRecordExceptions: false, exceptionRecorded: true,
+        exceptionEvidence: { runId: payrollRunId, fingerprint: payrollReview.fingerprint, issueCount: 1,
+          issues: payrollReview.issues, observedBy: "reviewer", observedAtUtc: new Date().toISOString() } };
+      return route.fulfill({ json: payrollReview.exceptionEvidence });
+    }
+    if (path === `/payroll/runs/${payrollRunId}/recalculate` && request.method() === "POST") {
+      const allowances = request.postDataJSON().allowances;
+      payrollRun.lines[0].allowances = allowances[employeeId];
+      payrollRun.lines[0].grossPay = payrollRun.lines[0].basicPay + payrollRun.lines[0].allowances;
+      payrollRun.lines[0].netPay = payrollRun.lines[0].grossPay - payrollRun.lines[0].paye - payrollRun.lines[0].nssaEmployee - payrollRun.lines[0].aidsLevy;
+      payrollReview = { id: payrollRunId, status: "Draft", issueCount: 0, issues: [], fingerprint: "recalculated-fingerprint",
+        canRecordExceptions: false, exceptionRecorded: false, canReview: true, canPost: false, reviewed: false };
+      return route.fulfill({ json: { run: payrollRun, lines: payrollRun.lines, fingerprint: payrollReview.fingerprint } });
+    }
+    if (path === `/payroll/runs/${payrollRunId}/review/confirm` && request.method() === "POST") {
+      payrollReview = { ...payrollReview, canReview: false, reviewed: false };
+      return route.fulfill({ json: { runId: payrollRunId, fingerprint: payrollReview.fingerprint, issueCount: 0, reviewerId: "reviewer" } });
+    }
     if (path === "/payroll/departments" && request.method() === "GET") return route.fulfill({ json: departments });
     if (path.startsWith("/payroll/departments/") && request.method() === "PUT") {
       const department = departments.find(d => path.endsWith(d.id));
@@ -137,6 +171,15 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   await expect(page.getByText("Approved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reverse approval" }).click();
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.getByText(/1 exception\(s\)/)).toBeVisible();
+  await page.getByRole("button", { name: "Record payroll exceptions" }).click();
+  await expect(page.getByText(/Recorded exception evidence/)).toBeVisible();
+  await page.getByRole("button", { name: "Recalculate draft" }).click();
+  await expect(page.getByText(/Payroll review · 0 exception\(s\)/)).toBeVisible();
+  await page.getByRole("button", { name: "Confirm independent review" }).click();
+  await expect(page.getByText(/Independent payroll review recorded/)).toBeVisible();
 
   await page.getByRole("button", { name: "Prepare return snapshot" }).click();
   await expect(page.getByRole("heading", { name: /Filing evidence/ })).toBeVisible();
