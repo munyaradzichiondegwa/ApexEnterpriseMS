@@ -1,3 +1,18 @@
+# Mainline and production release verification — 18 December 2026
+
+**Current verified state (supersedes older release-status statements below where they conflict):**
+
+- Mainline HEAD: `a9af85ea04306ef48c64190a33993b8dc84a366a` — manual approval gate added for managed Neon production migration execution.
+- Mainline GitHub Actions run [#50151186176](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50151186176) completed successfully. Backend/PostgreSQL, frontend typecheck/tests/build/dependency audits/IFRS 18 browser acceptance, and migration drift/clean-install/hardening/RLS-prerequisite/recovery jobs all passed.
+- Render API service `ApexEnterpriseMS` is on the existing Free plan, branch `main`, and deployment `dep-dci4dds0916s73964u20` for GL implementation commit `b297b5b98a72d8bf5b2580ce5ccdaa7f05ccbc5e` reports **live**. Service health check path is `/health/ready`; an independent external HTTP smoke check could not be completed in this session.
+- Vercel check on mainline commit `a9af85ea04306ef48c64190a33993b8dc84a366a` remains **failure**, with the check linking to the Vercel build-rate-limit page. The frontend production deployment is therefore not confirmed. No paid-plan change was made.
+- The earlier managed Neon migration workflow reported successful completion after encrypted preflight backup and guarded migration checks. The latest code commit only adds a manual-approval gate; it does not itself activate production RLS.
+- No production fiscal-year close, permanent period lock, retained-earnings account selection, or production RLS activation has been performed. These require separately controlled accounting/operational authorization and evidence.
+
+**Remaining release gates:** restore the Vercel deployment path within the existing Free-plan limits; verify the frontend against the live API with authenticated browser smoke tests; independently confirm production readiness and tenant isolation; then complete production accounting close/lock only with the company's actual fiscal-year data, approved retained-earnings mapping and required independent sign-offs. Keep production RLS activation as a separately approved change with rollback evidence.
+
+---
+
 # GL and Financial Period Close engineering — 17 December 2026
 
 **Status: GL and Financial Period Close engineering acceptance passed.** Implementation commit: `22d849951027545ec0a625254df2a08c94d3b065`. Latest documentation-inclusive PR #130 head: `baa31434b3f08d9eb85b594911636a66eec54f33`. Exact-head CI run [#50149039663](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50149039663) passed backend build and **697/697** unit/PostgreSQL integration tests (0 failed, 0 skipped), frontend typecheck/build and **65/65** unit tests, **10/10** Playwright browser tests, and migration drift/clean install/hardening/RLS prerequisite/API boot checks. No model drift or database migration was introduced. PR #130 is ready for review/merge; post-merge mainline verification remains required. No production fiscal-year close, period lock, production data/schema change or deployment was performed. The existing GL engine, journal workflow, period-close checklist and chart of accounts were extended, not replaced.
