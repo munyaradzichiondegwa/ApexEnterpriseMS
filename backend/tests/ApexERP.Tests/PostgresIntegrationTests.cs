@@ -1461,7 +1461,14 @@ namespace ApexERP.Tests
 
             await using (var ctx = db.NewContext(company))
             {
+                var audit = new AuditService(ctx);
+                var settings = new SettingsService(ctx);
+                var governance = new GovernanceService(ctx, audit, settings);
                 var ap = new ApService(ctx, Gl(ctx));
+                var controls = new ApControlsService(ctx, ap, governance, settings, audit);
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    controls.CreateRunAsync(company, Oct15, "USD", accounts["bank"].Id, accounts["ap"].Id,
+                        new[] { (apInvoiceId, 105m) }, Guid.NewGuid()));
                 await Assert.ThrowsAsync<InvalidOperationException>(() =>
                     ap.PayAndAllocateAsync(company, supplierId, Oct15, "USD", 106m,
                         PaymentMethod.BankTransfer, accounts["bank"].Id, accounts["ap"].Id,
