@@ -172,19 +172,33 @@ namespace ApexERP.API.Controllers
         [HttpPost("employees/{id:guid}/status")]
         public async Task<IActionResult> SetEmployeeStatus(Guid id, [FromBody] SetEmployeeActiveRequest request, CancellationToken ct)
         {
-            var employee = await _db.Employees.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, ct);
-            if (employee == null) return NotFound();
-            if (employee.IsActive == request.IsActive) return Conflict(new { error = "The employee already has the requested status." });
-            if (!request.IsActive && await _db.LeaveRequests.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeId == id && x.Status == WorkflowStatus.Pending, ct))
-                return Conflict(new { error = "Pending leave requests must be decided or cancelled before the employee is deactivated." });
-            if (!request.IsActive && await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.ManagerId == id && x.IsActive, ct))
-                return Conflict(new { error = "Reassign active department manager responsibilities before deactivating this employee." });
-            if (request.IsActive && employee.DepartmentId.HasValue &&
-                !await _db.Departments.AnyAsync(x => x.Id == employee.DepartmentId && x.CompanyId == CompanyId && x.IsActive, ct))
-                return Conflict(new { error = "Reassign the employee to an active department before reactivation." });
-            employee.IsActive = request.IsActive; employee.UpdatedBy = UserId;
-            await _db.SaveChangesAsync(ct);
-            return Ok(new { employee.Id, employee.EmployeeNo, employee.IsActive, employee.UpdatedAt });
+            try
+            {
+                var employee = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"employee-lifecycle:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.Employees.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
+                        ?? throw new KeyNotFoundException("Employee not found.");
+                    if (current.IsActive == request.IsActive)
+                        throw new InvalidOperationException("The employee already has the requested status.");
+                    if (!request.IsActive && await _db.LeaveRequests.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeId == id && x.Status == WorkflowStatus.Pending, token))
+                        throw new InvalidOperationException("Pending leave requests must be decided or cancelled before the employee is deactivated.");
+                    if (!request.IsActive && await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.ManagerId == id && x.IsActive, token))
+                        throw new InvalidOperationException("Reassign active department manager responsibilities before deactivating this employee.");
+                    if (request.IsActive && current.DepartmentId.HasValue &&
+                        !await _db.Departments.AnyAsync(x => x.Id == current.DepartmentId && x.CompanyId == CompanyId && x.IsActive, token))
+                        throw new InvalidOperationException("Reassign the employee to an active department before reactivation.");
+                    var before = new { current.IsActive, current.DepartmentId };
+                    current.IsActive = request.IsActive; current.UpdatedBy = UserId;
+                    _audit.Record(CompanyId, UserId, "Payroll.EmployeeLifecycle.StatusChanged", "Payroll", "Employee", id,
+                        before, new { current.IsActive, current.DepartmentId, EffectiveDate = DateTime.UtcNow.Date, Reason = "Employee register status action" });
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+                return Ok(new { employee.Id, employee.EmployeeNo, employee.IsActive, employee.UpdatedAt });
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("employees/{id:guid}/history")]
