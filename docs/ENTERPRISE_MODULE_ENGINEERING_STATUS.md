@@ -32,6 +32,18 @@ This branch is intentionally based on current main. It does not import the diver
 - This branch is not approved or merged. No production records or settings were changed.
 - A passing build alone is not sufficient: the PostgreSQL tests must execute (not merely be skipped), and the final PR head must pass migration, backend, frontend and applicable browser acceptance.
 
+### Organisation
+- Legal-company creation validates and normalises company name, base/functional currency format, time-zone identifier, fiscal-year month, registration/sector lengths and ownership-parent consistency before creating the entity.
+- Existing tenant/company limit checks and tenant-scoped parent validation remain in place.
+
+### Platform Administration
+- Tenant provisioning validates organisation/company name lengths, administrator email syntax, three-letter currency format, time-zone identifier and safe trial duration before creating the tenant, subscription and invitation.
+- Subscription-plan create/update validates code/name lengths, positive seat/company limits, non-negative price, currency format and a bounded, non-duplicated module catalogue.
+
+### Tax
+- VAT and withholding-tax reports now treat the selected end date as a full calendar day using a half-open date range, and reject reversed reporting periods.
+- Added a PostgreSQL regression test covering end-of-day invoices, next-day exclusion, and draft/cancelled invoice exclusion.
+
 ## Remaining module families
 
 No family below is marked complete by this branch. Each needs an API/service/UI/permission/audit/tenant-scope/database/browser acceptance audit, including positive and negative cases.
