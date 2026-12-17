@@ -19,6 +19,9 @@ namespace ApexERP.API.Controllers
     public record CreateJournalRequest(DateTime EntryDate, string? Description, string? Reference, List<CreateJournalLineRequest> Lines);
     public record JournalCommentRequest(string? Comment);
     public record JournalReasonRequest(string? Reason);
+    public record RetainedEarningsAccountRequest(Guid AccountId);
+    public record FiscalYearDateRequest(DateTime AsOfDate);
+    public record FiscalYearCloseRequest(DateTime FiscalYearEnd);
 
     [Route("api/v1/gl")]
     public class GlController : ApiControllerBase
@@ -28,15 +31,17 @@ namespace ApexERP.API.Controllers
         private readonly PeriodCloseService _close;
         private readonly GovernanceService _gov;
         private readonly AuditService _audit;
+        private readonly FiscalYearCloseService _fiscalYearClose;
 
         public GlController(ApexErpDbContext db, GlPostingService gl, PeriodCloseService close,
-            GovernanceService gov, AuditService audit)
+            GovernanceService gov, AuditService audit, FiscalYearCloseService fiscalYearClose)
         {
             _db = db;
             _gl = gl;
             _close = close;
             _gov = gov;
             _audit = audit;
+            _fiscalYearClose = fiscalYearClose;
         }
 
         // ---------------------------------------------------------------------------------------------
@@ -145,6 +150,28 @@ namespace ApexERP.API.Controllers
         [HttpGet("periods")]
         public async Task<IActionResult> GetPeriods() =>
             Ok(await _db.AccountingPeriods.Where(p => p.CompanyId == CompanyId).OrderByDescending(p => p.Year).ThenBy(p => p.PeriodNo).ToListAsync());
+
+        [HttpGet("fiscal-year/retained-earnings-account")]
+        [HasPermission(Permissions.GlAccountsRead)]
+        public async Task<IActionResult> GetRetainedEarningsAccount() =>
+            Ok(await _fiscalYearClose.GetRetainedEarningsAccountAsync(CompanyId));
+
+        [HttpPut("fiscal-year/retained-earnings-account")]
+        [HasPermission(Permissions.GlAccountsManage)]
+        public Task<IActionResult> ConfigureRetainedEarningsAccount(RetainedEarningsAccountRequest req) =>
+            Run(async () => Ok(await _fiscalYearClose.ConfigureRetainedEarningsAccountAsync(CompanyId, UserId, req.AccountId)));
+
+        /// <summary>Creates missing monthly period rows for the company fiscal year; it does not close or lock any period.</summary>
+        [HttpPost("fiscal-year/periods/ensure")]
+        [HasPermission(Permissions.AccountingPeriodClose)]
+        public Task<IActionResult> EnsureFiscalYearPeriods(FiscalYearDateRequest req) =>
+            Run(async () => Ok(await _fiscalYearClose.EnsureFiscalYearPeriodsAsync(CompanyId, UserId, req.AsOfDate)));
+
+        /// <summary>Posts the configured retained-earnings transfer into the final open month. The final month is closed separately.</summary>
+        [HttpPost("fiscal-year/close")]
+        [HasPermission(Permissions.AccountingPeriodClose)]
+        public Task<IActionResult> CloseFiscalYear(FiscalYearCloseRequest req) =>
+            Run(async () => Ok(await _fiscalYearClose.CloseFiscalYearAsync(CompanyId, UserId, req.FiscalYearEnd)));
 
         /// <summary>Closes a period. Refused while the period still holds unposted (draft / submitted / approved)
         /// journals; serialised against posting so nothing can slip in while it closes.</summary>
