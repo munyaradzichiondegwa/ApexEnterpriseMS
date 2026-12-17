@@ -20,6 +20,8 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
     position: "Analyst", departmentId: null, basicSalary: 1000, currency: "USD", isActive: true,
   }];
   const departments: any[] = [];
+  const statutoryReturns: any[] = [];
+  const statutoryEvents: any[] = [];
   const leaveRequests: any[] = [{
     id: "a9fcaef2-6c4c-4d80-8c84-4dfbc49b0003",
     employeeId, startDate: "2026-12-21T00:00:00", endDate: "2026-12-23T00:00:00",
@@ -43,6 +45,34 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
     if (path === "/payroll/runs" && request.method() === "GET") return route.fulfill({ json: [] });
     if (path === "/payroll/departments" && request.method() === "GET") return route.fulfill({ json: departments });
     if (path === "/payroll/leave-requests" && request.method() === "GET") return route.fulfill({ json: leaveRequests });
+    if (path === "/payroll/statutory-returns" && request.method() === "GET") return route.fulfill({ json: statutoryReturns });
+    if (path === "/payroll/statutory-returns/prepare" && request.method() === "POST") {
+      const filingId = "b9fcaef2-6c4c-4d80-8c84-4dfbc49b0005";
+      const snapshot = {
+        FilingId: filingId, CompanyId: companyId, TaxpayerTin: "TIN-TEST", Year: 2026, Month: 12,
+        Currency: "USD", EmployeeCount: 1, GrossPayroll: 1000, Paye: 100, NssaEmployee: 45,
+        NssaEmployer: 45, AidsLevy: 3, TotalLiability: 193, PayrollRunIds: [],
+        PreparedAtUtc: new Date().toISOString(), SnapshotHash: "a".repeat(64),
+      };
+      statutoryReturns.push({ filingId, preparedAt: snapshot.PreparedAtUtc, snapshot: JSON.stringify(snapshot) });
+      statutoryEvents.push({ id: "audit-prepare", action: "PayrollStatutoryReturn.Prepared", timestamp: snapshot.PreparedAtUtc, afterValueJson: JSON.stringify(snapshot) });
+      return route.fulfill({ json: snapshot });
+    }
+    if (path === "/payroll/statutory-returns/" + statutoryReturns[0]?.filingId && request.method() === "GET") {
+      return route.fulfill({ json: statutoryEvents });
+    }
+    if (path.endsWith("/submission") && request.method() === "POST") {
+      statutoryEvents.push({ id: "audit-submit", action: "PayrollStatutoryReturn.Submitted", timestamp: new Date().toISOString(), afterValueJson: JSON.stringify(request.postDataJSON()) });
+      return route.fulfill({ json: { status: "Submitted" } });
+    }
+    if (path.endsWith("/acknowledgement") && request.method() === "POST") {
+      statutoryEvents.push({ id: "audit-ack", action: request.postDataJSON().accepted ? "PayrollStatutoryReturn.Acknowledged" : "PayrollStatutoryReturn.Rejected", timestamp: new Date().toISOString(), afterValueJson: JSON.stringify(request.postDataJSON()) });
+      return route.fulfill({ json: { status: request.postDataJSON().accepted ? "Acknowledged" : "Rejected" } });
+    }
+    if (path.endsWith("/payment") && request.method() === "POST") {
+      statutoryEvents.push({ id: "audit-payment", action: "PayrollStatutoryReturn.PaymentConfirmed", timestamp: new Date().toISOString(), afterValueJson: JSON.stringify(request.postDataJSON()) });
+      return route.fulfill({ json: { outstanding: 0 } });
+    }
     if (path === "/gl/accounts") return route.fulfill({ json: [] });
     if (path === "/payroll/departments" && request.method() === "POST") {
       departments.push({ id: "d9fcaef2-6c4c-4d80-8c84-4dfbc49b0004", name: request.postDataJSON().name, isActive: true });
@@ -74,4 +104,22 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   await expect(page.getByText("Approved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reverse approval" }).click();
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Prepare return snapshot" }).click();
+  await expect(page.getByRole("heading", { name: /Filing evidence/ })).toBeVisible();
+  await page.getByPlaceholder("Submission reference").fill("ZIMRA-SUB-001");
+  await page.getByPlaceholder("Evidence reference / URI").nth(0).fill("evidence://zimra/submission/001");
+  await page.getByRole("button", { name: "Record submission" }).click();
+  await expect(page.getByText(/Submitted ·/)).toBeVisible();
+
+  await page.getByPlaceholder("Acknowledgement reference").fill("ZIMRA-ACK-001");
+  await page.getByPlaceholder("Evidence reference / URI").nth(1).fill("evidence://zimra/ack/001");
+  await page.getByRole("button", { name: "Record acknowledgement" }).click();
+  await expect(page.getByText(/Acknowledged ·/)).toBeVisible();
+
+  await page.getByPlaceholder("Amount").fill("193");
+  await page.getByPlaceholder("Payment reference").fill("BANK-PAY-001");
+  await page.getByPlaceholder("Evidence reference / URI").nth(2).fill("evidence://bank/payment/001");
+  await page.getByRole("button", { name: "Record payment" }).click();
+  await expect(page.getByText(/PaymentConfirmed ·/)).toBeVisible();
 });
