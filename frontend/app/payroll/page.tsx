@@ -14,6 +14,7 @@ export default function PayrollPage() {
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selectedRun, setSelectedRun] = useState<any>(null);
   const [payslip, setPayslip] = useState<any>(null);
+  const [runReview, setRunReview] = useState<any>(null);
   const [postingAccounts, setPostingAccounts] = useState({ salariesExpenseAccountId: "", nssaEmployerExpenseAccountId: "", payeControlAccountId: "", nssaControlAccountId: "", aidsLevyControlAccountId: "", netPayControlAccountId: "" });
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -97,8 +98,10 @@ export default function PayrollPage() {
   }
 
   async function viewRun(id: string) {
-    try { setSelectedRun((await api.get(`/payroll/runs/${id}`)).data); setPayslip(null); }
-    catch (err) { setError(extractErrorMessage(err)); }
+    try {
+      const [run, review] = await Promise.all([api.get(`/payroll/runs/${id}`), api.get(`/payroll/runs/${id}/review`)]);
+      setSelectedRun(run.data); setRunReview(review.data); setPayslip(null);
+    } catch (err) { setError(extractErrorMessage(err)); }
   }
 
   async function viewPayslip(employeeId: string) {
@@ -113,7 +116,7 @@ export default function PayrollPage() {
     try {
       await api.post(`/payroll/runs/${selectedRun.id}/approve-and-post`, postingAccounts);
       setMsg("Payroll approved and posted to the General Ledger.");
-      setSelectedRun(null); load();
+      setSelectedRun(null); setRunReview(null); load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -167,7 +170,11 @@ export default function PayrollPage() {
 
       {selectedRun && (
         <section className="card mt-6 space-y-4">
-          <div className="flex items-center justify-between"><h2 className="font-semibold">Payroll run {selectedRun.periodMonth}/{selectedRun.periodYear} — {selectedRun.status}</h2><button className="btn-secondary text-xs" onClick={()=>{setSelectedRun(null);setPayslip(null)}}>Close</button></div>
+          <div className="flex items-center justify-between"><h2 className="font-semibold">Payroll run {selectedRun.periodMonth}/{selectedRun.periodYear} — {selectedRun.status}</h2><button className="btn-secondary text-xs" onClick={()=>{setSelectedRun(null);setRunReview(null);setPayslip(null)}}>Close</button></div>
+          {runReview && <div className={runReview.canPost ? "rounded border p-3 text-sm" : "rounded border border-red-300 bg-red-50 p-3 text-sm"}>
+            <h3 className="font-semibold">Payroll review · {runReview.issueCount} exception(s)</h3>
+            {runReview.issues?.length ? <ul className="list-disc pl-5 mt-2">{runReview.issues.map((issue: string, index: number) => <li key={index}>{issue}</li>)}</ul> : <p className="mt-1">Arithmetic, employee references and posting prerequisites passed the current review checks.</p>}
+          </div>}
           <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Employee</th><th>Gross</th><th>PAYE</th><th>NSSA (employee)</th><th>NSSA (employer)</th><th>AIDS Levy</th><th>Net</th><th></th></tr></thead><tbody>{(selectedRun.lines||[]).map((line:any)=><tr key={line.id}><td>{employees.find(e=>e.id===line.employeeId)?.firstName} {employees.find(e=>e.id===line.employeeId)?.lastName}</td><td>{Number(line.grossPay).toFixed(2)}</td><td>{Number(line.paye).toFixed(2)}</td><td>{Number(line.nssaEmployee).toFixed(2)}</td><td>{Number(line.nssaEmployer).toFixed(2)}</td><td>{Number(line.aidsLevy).toFixed(2)}</td><td>{Number(line.netPay).toFixed(2)}</td><td><button className="btn-secondary text-xs" onClick={()=>viewPayslip(line.employeeId)}>Payslip</button></td></tr>)}</tbody></table></div>
           {payslip && <div className="rounded-lg border p-3 text-sm"><h3 className="font-semibold mb-2">Payslip — {payslip.employee?.firstName} {payslip.employee?.lastName}</h3><p>Period: {payslip.run?.periodMonth}/{payslip.run?.periodYear} · Currency: {payslip.run?.currency}</p><p>Gross: {Number(payslip.payslip?.grossPay).toFixed(2)} · PAYE: {Number(payslip.payslip?.paye).toFixed(2)} · NSSA: {Number(payslip.payslip?.nssaEmployee).toFixed(2)} · AIDS Levy: {Number(payslip.payslip?.aidsLevy).toFixed(2)} · Net: {Number(payslip.payslip?.netPay).toFixed(2)}</p></div>}
           {selectedRun.status === "Draft" && <div className="border-t pt-4"><h3 className="font-semibold mb-3">Approve and post — General Ledger mappings</h3><div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -179,7 +186,7 @@ export default function PayrollPage() {
               ["aidsLevyControlAccountId","AIDS Levy payable","Liability"],
               ["netPayControlAccountId","Net salaries payable","Liability"]
             ] as const).map(([key,label,type])=><div key={key}><label className="label">{label}</label><select className="input" value={postingAccounts[key]} onChange={e=>setPostingAccounts({...postingAccounts,[key]:e.target.value})}><option value="">Select {type} account</option>{accounts.filter(a=>a.type===type).map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>)}
-          </div><button className="btn-primary mt-4" onClick={approveAndPost}>Approve and post payroll</button><p className="text-xs text-slate-500 mt-2">Posting requires the PayrollRunsPost permission. Draft calculations do not affect the ledger.</p></div>}
+          </div><button className="btn-primary mt-4" disabled={!runReview?.canPost} onClick={approveAndPost}>Approve and post payroll</button><p className="text-xs text-slate-500 mt-2">Posting requires the PayrollRunsPost permission. Draft calculations do not affect the ledger.</p></div>}
         </section>
       )}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
