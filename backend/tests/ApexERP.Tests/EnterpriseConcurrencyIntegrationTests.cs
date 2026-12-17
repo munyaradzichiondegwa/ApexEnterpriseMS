@@ -133,6 +133,10 @@ public sealed class EnterpriseConcurrencyIntegrationTests
         Assert.NotNull(item.ResolvedAt);
         Assert.NotNull(item.ResolvedBy);
         Assert.False(string.IsNullOrWhiteSpace(item.ResolutionNote));
+        var closureAudit = await verify.AuditLogs.Where(x =>
+            x.CompanyId == companyId && x.EntityId == exceptionId &&
+            (x.Action == "Exception.Resolved" || x.Action == "Exception.Dismissed")).ToListAsync();
+        Assert.Single(closureAudit);
     }
 
     [PostgresFact]
