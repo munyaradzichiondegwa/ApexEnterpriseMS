@@ -120,7 +120,7 @@ test("AP and AR settle multiple invoices and require explicit tax-component evid
   await page.getByLabel("Receipt allocation for AR-001").fill("100");
   await page.getByLabel("Receipt allocation for AR-002").fill("50");
   await page.locator("select").nth(2).selectOption(accounts[0].id);
-  await page.locator("select").nth(3).selectOption(accounts[1].id);
+  await page.locator("select").nth(2).selectOption(accounts[1].id);
   await page.getByRole("button", { name: "Record bank receipt" }).click();
   await expect.poll(() => arReceipt?.amount).toBe(150);
   expect(arReceipt.allocations).toEqual({ [arOne]: 100, [arTwo]: 50 });
