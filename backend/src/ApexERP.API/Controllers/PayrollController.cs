@@ -84,30 +84,44 @@ namespace ApexERP.API.Controllers
         [HttpPut("departments/{id:guid}")]
         public async Task<IActionResult> UpdateDepartment(Guid id, [FromBody] UpdatePayrollDepartmentRequest request, CancellationToken ct)
         {
-            var department = await _db.Departments.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, ct);
-            if (department == null) return NotFound();
             if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 120)
                 return BadRequest(new { error = "Department name is required and cannot exceed 120 characters." });
             var name = request.Name.Trim();
-            if (await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.Id != id && x.Name == name, ct))
-                return Conflict(new { error = "A department with this name already exists." });
-            if (request.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x => x.Id == request.CostCentreId && x.CompanyId == CompanyId, ct))
-                return BadRequest(new { error = "The cost centre must belong to this company." });
-            if (request.ManagerId.HasValue && !await _db.Employees.AnyAsync(x => x.Id == request.ManagerId && x.CompanyId == CompanyId && x.IsActive, ct))
-                return BadRequest(new { error = "The department manager must be an active employee in this company." });
-            if (request.BranchId.HasValue && !await _db.OrganisationalBranches.AnyAsync(x => x.Id == request.BranchId && x.CompanyId == CompanyId, ct))
-                return BadRequest(new { error = "The branch must belong to this company." });
-            if (request.FundCentreId.HasValue && !await _db.FundCentres.AnyAsync(x => x.Id == request.FundCentreId && x.CompanyId == CompanyId, ct))
-                return BadRequest(new { error = "The fund centre must belong to this company." });
-            if (request.GrantId.HasValue && !await _db.Grants.AnyAsync(x => x.Id == request.GrantId && x.CompanyId == CompanyId, ct))
-                return BadRequest(new { error = "The grant must belong to this company." });
-            if (!request.IsActive && await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.DepartmentId == id && x.IsActive, ct))
-                return Conflict(new { error = "Reassign or deactivate active employees before deactivating this department." });
-            department.Name = name; department.ManagerId = request.ManagerId; department.CostCentreId = request.CostCentreId;
-            department.BranchId = request.BranchId; department.FundCentreId = request.FundCentreId;
-            department.GrantId = request.GrantId; department.IsActive = request.IsActive; department.UpdatedBy = UserId;
-            await _db.SaveChangesAsync(ct);
-            return Ok(department);
+            try
+            {
+                var department = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"department:{CompanyId:N}:{id:N}", token);
+                    await _db.AcquireTransactionLockAsync($"department-name:{CompanyId:N}:{name.ToUpperInvariant()}", token);
+                    var current = await _db.Departments.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
+                        ?? throw new KeyNotFoundException("Department not found.");
+                    if (await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.Id != id && x.Name == name, token))
+                        throw new InvalidOperationException("A department with this name already exists.");
+                    if (request.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x => x.Id == request.CostCentreId && x.CompanyId == CompanyId, token))
+                        throw new InvalidOperationException("The cost centre must belong to this company.");
+                    if (request.ManagerId.HasValue && !await _db.Employees.AnyAsync(x => x.Id == request.ManagerId && x.CompanyId == CompanyId && x.IsActive, token))
+                        throw new InvalidOperationException("The department manager must be an active employee in this company.");
+                    if (request.BranchId.HasValue && !await _db.OrganisationalBranches.AnyAsync(x => x.Id == request.BranchId && x.CompanyId == CompanyId, token))
+                        throw new InvalidOperationException("The branch must belong to this company.");
+                    if (request.FundCentreId.HasValue && !await _db.FundCentres.AnyAsync(x => x.Id == request.FundCentreId && x.CompanyId == CompanyId, token))
+                        throw new InvalidOperationException("The fund centre must belong to this company.");
+                    if (request.GrantId.HasValue && !await _db.Grants.AnyAsync(x => x.Id == request.GrantId && x.CompanyId == CompanyId, token))
+                        throw new InvalidOperationException("The grant must belong to this company.");
+                    if (!request.IsActive && await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.DepartmentId == id && x.IsActive, token))
+                        throw new InvalidOperationException("Reassign or deactivate active employees before deactivating this department.");
+                    var before = new { current.Name, current.ManagerId, current.CostCentreId, current.BranchId, current.FundCentreId, current.GrantId, current.IsActive };
+                    current.Name = name; current.ManagerId = request.ManagerId; current.CostCentreId = request.CostCentreId;
+                    current.BranchId = request.BranchId; current.FundCentreId = request.FundCentreId;
+                    current.GrantId = request.GrantId; current.IsActive = request.IsActive; current.UpdatedBy = UserId;
+                    var after = new { current.Name, current.ManagerId, current.CostCentreId, current.BranchId, current.FundCentreId, current.GrantId, current.IsActive };
+                    _audit.Record(CompanyId, UserId, "Payroll.Department.Updated", "Payroll", "Department", id, before, after);
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+                return Ok(department);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("employees")]
