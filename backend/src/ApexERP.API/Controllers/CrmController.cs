@@ -54,6 +54,8 @@ namespace ApexERP.API.Controllers
         {
             try
             {
+                if (req.CustomerId == Guid.Empty || req.OrderDate == default || req.Lines == null || req.Lines.Count == 0)
+                    return BadRequest(new { error = "A customer, order date and at least one order line are required." });
                 var order = await _db.InTransactionAsync(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"sales-order-create:{CompanyId:N}", token);
