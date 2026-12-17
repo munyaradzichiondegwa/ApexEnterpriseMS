@@ -102,6 +102,6 @@ test("users without period-reopen permission cannot reopen a closed period", asy
   await page.goto("/period-close");
   await page.getByLabel("Accounting period").selectOption(closedPeriodId);
   await expect(page.getByRole("heading", { name: "Closed period" })).toBeVisible();
-  await expect(page.getByText("You do not have permission to reopen accounting periods.")).toBeVisible();
+  await expect(page.getByText("You do not have permission to reopen or permanently lock accounting periods.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Reopen period" })).toHaveCount(0);
 });
