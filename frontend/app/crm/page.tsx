@@ -9,13 +9,21 @@ const STAGES = ["New", "Contacted", "Qualified", "Won", "Lost"];
 export default function CrmPage() {
   const [leads, setLeads] = useState<any[]>([]);
   const [orders, setOrders] = useState<any[]>([]);
+  const [customers, setCustomers] = useState<any[]>([]);
+  const [items, setItems] = useState<any[]>([]);
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [orderForm, setOrderForm] = useState({ customerId: "", orderDate: new Date().toISOString().slice(0, 10), inventoryItemId: "", quantity: 1, unitPrice: 0 });
+  const [invoiceAccounts, setInvoiceAccounts] = useState({ incomeAccountId: "", vatControlAccountId: "" });
   const [tab, setTab] = useState<"leads" | "orders">("leads");
   const [error, setError] = useState<string | null>(null);
   const [newLead, setNewLead] = useState({ name: "", email: "", phone: "", companyName: "", source: "", valueEstimate: 0 });
 
   function load() {
     api.get("/crm/leads").then((r) => setLeads(r.data)).catch((e) => setError(extractErrorMessage(e)));
-    api.get("/crm/sales-orders").then((r) => setOrders(r.data)).catch(() => {});
+    api.get("/crm/sales-orders").then((r) => setOrders(r.data)).catch((e) => setError(extractErrorMessage(e)));
+    api.get("/ar/customers").then((r) => setCustomers(r.data)).catch(() => {});
+    api.get("/inventory/items").then((r) => setItems(r.data.filter((x: any) => x.isActive))).catch(() => {});
+    api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x: any) => x.isActive))).catch(() => {});
   }
   useEffect(load, []);
 
@@ -27,6 +35,33 @@ export default function CrmPage() {
   async function updateStatus(id: string, status: string) {
     try { await api.post(`/crm/leads/${id}/status`, JSON.stringify(status), { headers: { "Content-Type": "application/json" } }); load(); }
     catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function createSalesOrder(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await api.post("/crm/sales-orders", {
+        customerId: orderForm.customerId, orderDate: orderForm.orderDate,
+        lines: [{ inventoryItemId: orderForm.inventoryItemId, quantity: orderForm.quantity, unitPrice: orderForm.unitPrice }]
+      });
+      setOrderForm({ ...orderForm, inventoryItemId: "", quantity: 1, unitPrice: 0 });
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function confirmOrder(id: string) {
+    try { await api.post(`/crm/sales-orders/${id}/confirm`); load(); }
+    catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function invoiceOrder(id: string) {
+    if (!invoiceAccounts.incomeAccountId || !invoiceAccounts.vatControlAccountId) {
+      setError("Select an Income account and VAT control account before invoicing."); return;
+    }
+    try {
+      await api.post(`/crm/sales-orders/${id}/invoice`, invoiceAccounts);
+      setError(null); load();
+    } catch (err) { setError(extractErrorMessage(err)); }
   }
 
   return (
@@ -68,11 +103,40 @@ export default function CrmPage() {
       )}
 
       {tab === "orders" && (
-        <div className="card overflow-x-auto">
-          <table className="table-base">
-            <thead><tr><th>Order #</th><th>Date</th><th>Status</th><th>Total</th></tr></thead>
-            <tbody>{orders.map((o) => (<tr key={o.id}><td className="font-mono">{o.orderNo}</td><td>{new Date(o.orderDate).toLocaleDateString()}</td><td>{o.status}</td><td className="text-right">{Number(o.total).toFixed(2)}</td></tr>))}</tbody>
-          </table>
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+          <div className="xl:col-span-2 card overflow-x-auto">
+            <table className="table-base">
+              <thead><tr><th>Order #</th><th>Date</th><th>Status</th><th>Total</th><th>Workflow</th></tr></thead>
+              <tbody>{orders.map((o) => (
+                <tr key={o.id}>
+                  <td className="font-mono">{o.orderNo}</td><td>{new Date(o.orderDate).toLocaleDateString()}</td>
+                  <td>{o.status}</td><td className="text-right">{Number(o.total).toFixed(2)}</td>
+                  <td className="space-x-2">
+                    {o.status === "Draft" && <button className="btn-secondary text-xs" onClick={() => confirmOrder(o.id)}>Confirm</button>}
+                    {o.status === "Confirmed" && <button className="btn-primary text-xs" onClick={() => invoiceOrder(o.id)}>Create AR invoice</button>}
+                    {o.status === "Invoiced" && <span className="text-xs text-green-700">Invoice linked</span>}
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+            {!orders.length && <p className="text-sm text-slate-500 py-4">No sales orders have been created.</p>}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-5 border-t pt-4">
+              <div><label className="label">Sales income account</label><select className="input" value={invoiceAccounts.incomeAccountId} onChange={e => setInvoiceAccounts({...invoiceAccounts,incomeAccountId:e.target.value})}><option value="">Select Income account</option>{accounts.filter(a=>a.type==="Income").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+              <div><label className="label">VAT output control account</label><select className="input" value={invoiceAccounts.vatControlAccountId} onChange={e => setInvoiceAccounts({...invoiceAccounts,vatControlAccountId:e.target.value})}><option value="">Select Liability account</option>{accounts.filter(a=>a.type==="Liability").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
+            </div>
+            <p className="text-xs text-slate-500 mt-2">Confirm a draft order before converting it to an AR invoice. Account mappings are selected at invoicing.</p>
+          </div>
+          <form onSubmit={createSalesOrder} className="card space-y-3 h-fit">
+            <h2 className="font-semibold">Create sales order</h2>
+            <div><label className="label">Customer</label><select className="input" required value={orderForm.customerId} onChange={e=>setOrderForm({...orderForm,customerId:e.target.value})}><option value="">Select customer</option>{customers.filter(x=>x.isActive).map(x=><option key={x.id} value={x.id}>{x.code} — {x.name}</option>)}</select></div>
+            <div><label className="label">Order date</label><input className="input" type="date" required value={orderForm.orderDate} onChange={e=>setOrderForm({...orderForm,orderDate:e.target.value})}/></div>
+            <div><label className="label">Inventory item</label><select className="input" required value={orderForm.inventoryItemId} onChange={e=>{const item=items.find(x=>x.id===e.target.value);setOrderForm({...orderForm,inventoryItemId:e.target.value,unitPrice:Number(item?.standardSalesPrice||0)})}}><option value="">Select item</option>{items.map(x=><option key={x.id} value={x.id}>{x.sku} — {x.name}</option>)}</select></div>
+            <div className="grid grid-cols-2 gap-2"><div><label className="label">Quantity</label><input className="input" type="number" min="0.000001" step="0.000001" required value={orderForm.quantity} onChange={e=>setOrderForm({...orderForm,quantity:Number(e.target.value)})}/></div><div><label className="label">Unit price</label><input className="input" type="number" min="0" step="0.01" required value={orderForm.unitPrice} onChange={e=>setOrderForm({...orderForm,unitPrice:Number(e.target.value)})}/></div></div>
+            <p className="text-sm text-slate-600">Line total: {(orderForm.quantity*orderForm.unitPrice).toFixed(2)}</p>
+            <button className="btn-primary w-full" disabled={!customers.length||!items.length}>Create draft order</button>
+            {!customers.length&&<p className="text-xs text-amber-700">Create an active customer before raising a sales order.</p>}
+            {!items.length&&<p className="text-xs text-amber-700">Create an active inventory item before raising a sales order.</p>}
+          </form>
         </div>
       )}
     </AppShell>
