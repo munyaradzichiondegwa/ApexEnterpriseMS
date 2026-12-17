@@ -49,7 +49,7 @@ public sealed class PlatformAdministrationController : ControllerBase
             .Select(x => x?.Trim() ?? string.Empty).ToArray();
         if (string.IsNullOrWhiteSpace(code) || code.Length > 80 || name is null || name.Length is < 2 or > 200 ||
             request.MaxSeats < 1 || request.MaxCompanies < 1 ||
-            request.MonthlyPrice < 0 || currency.Length != 3 || currency.Any(ch => ch is < 'A' or > 'Z') ||
+            request.MonthlyPrice.HasValue && request.MonthlyPrice.Value < 0 || currency.Length != 3 || currency.Any(ch => ch is < 'A' or > 'Z') ||
             moduleCodes.Length > 100 || moduleCodes.Any(x => x.Length is < 1 or > 80) ||
             moduleCodes.Distinct(StringComparer.OrdinalIgnoreCase).Count() != moduleCodes.Length)
             return BadRequest(new { error = "Plan code/name, limits, non-negative price, currency or module catalogue values are invalid." });
