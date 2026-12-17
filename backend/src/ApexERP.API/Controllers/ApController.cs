@@ -53,7 +53,7 @@ namespace ApexERP.API.Controllers
             if (string.IsNullOrWhiteSpace(r.Code) || string.IsNullOrWhiteSpace(r.Name)) return BadRequest(new { error = "A supplier code and name are required." });
             if (r.WhtRate < 0 || r.WhtRate > 1) return BadRequest(new { error = "The withholding rate must be between 0 and 1 (for example 0.10 for 10%)." });
             var currency = string.IsNullOrWhiteSpace(r.Currency) ? "USD" : r.Currency.Trim().ToUpperInvariant();
-            if (currency.Length != 3 || !currency.All(char.IsLetter) || r.PaymentTermsDays < 0)
+            if (currency.Length != 3 || currency.Any(ch => ch < 'A' || ch > 'Z') || r.PaymentTermsDays < 0)
                 return BadRequest(new { error = "Supplier currency must be a three-letter ISO code and payment terms cannot be negative." });
             if (await _db.Suppliers.AnyAsync(x => x.CompanyId == CompanyId && x.Code == r.Code.Trim())) return Conflict(new { error = $"Supplier code {r.Code.Trim()} already exists." });
             var s = new Supplier
