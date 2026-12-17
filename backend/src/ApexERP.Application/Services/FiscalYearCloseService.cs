@@ -7,6 +7,8 @@ namespace ApexERP.Application.Services;
 
 public sealed record FiscalYearPeriodsResult(DateTime FiscalYearStart, DateTime FiscalYearEnd, IReadOnlyList<AccountingPeriod> Periods);
 public sealed record FiscalYearCloseResult(DateTime FiscalYearStart, DateTime FiscalYearEnd, Guid RetainedEarningsAccountId, JournalEntry? ClosingJournal, bool AlreadyClosed);
+public sealed record FiscalYearOpeningBalanceLine(Guid AccountId, string Code, string Name, GlAccountType Type, decimal Debit, decimal Credit, decimal NetDebitBalance);
+public sealed record FiscalYearOpeningBalanceResult(DateTime FiscalYearStart, DateTime OpeningBalanceAsOf, IReadOnlyList<FiscalYearOpeningBalanceLine> Accounts, decimal NetDebitDifference, bool IsBalanced);
 
 /// <summary>
 /// Company-scoped fiscal-year preparation and P&amp;L close. The retained-earnings destination is explicit company
@@ -221,5 +223,27 @@ public sealed class FiscalYearCloseService
             await _db.SaveChangesAsync(token);
             return new FiscalYearCloseResult(start, end, configuredAccount.Id, journal, false);
         }, ct);
+    }
+    /// <summary>Reconstructs the opening balance-sheet balances from posted ledger history immediately before fiscal-year start.</summary>
+    public async Task<FiscalYearOpeningBalanceResult> GetOpeningBalanceContinuityAsync(Guid companyId, DateTime asOfDate, CancellationToken ct = default)
+    {
+        var company = await GetCompanyAsync(companyId, ct);
+        var fiscalStart = FiscalCalendar.FiscalYearStart(asOfDate, company.FiscalYearStartMonth);
+        if (asOfDate.Date != fiscalStart.Date)
+            throw new InvalidOperationException($"Opening-balance verification requires the first day of the fiscal year ({fiscalStart:yyyy-MM-dd}).");
+
+        var rows = await (from line in _db.JournalLines
+                          join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                          join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                          where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                                journal.EntryDate < fiscalStart &&
+                                (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                                (account.Type == GlAccountType.Asset || account.Type == GlAccountType.Liability || account.Type == GlAccountType.Equity)
+                          group line by new { account.Id, account.Code, account.Name, account.Type } into g
+                          orderby g.Key.Code
+                          select new FiscalYearOpeningBalanceLine(g.Key.Id, g.Key.Code, g.Key.Name, g.Key.Type,
+                              g.Sum(x => x.BaseDebit), g.Sum(x => x.BaseCredit), g.Sum(x => x.BaseDebit - x.BaseCredit))).ToListAsync(ct);
+        var difference = rows.Sum(x => x.NetDebitBalance);
+        return new FiscalYearOpeningBalanceResult(fiscalStart, fiscalStart.AddDays(-1), rows, difference, difference == 0m);
     }
 }
