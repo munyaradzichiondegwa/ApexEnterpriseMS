@@ -120,9 +120,17 @@ namespace ApexERP.Application.Services
             if (items.Count == 0) throw new InvalidOperationException("Select at least one invoice.");
             var ids = items.Select(i => i.InvoiceId).ToList();
             if (ids.Distinct().Count() != ids.Count) throw new InvalidOperationException("An invoice can appear only once in a run.");
-            var invoices = await _db.ApInvoices.Where(i => i.CompanyId == companyId && ids.Contains(i.Id)).ToListAsync(ct);
+            var invoices = await _db.ApInvoices.Include(i => i.Lines).Where(i => i.CompanyId == companyId && ids.Contains(i.Id)).ToListAsync(ct);
             if (invoices.Count != ids.Count) throw new InvalidOperationException("One or more invoices were not found.");
             if (invoices.Any(i => i.Currency != currency)) throw new InvalidOperationException($"Every invoice in the run must be in {currency}.");
+            foreach (var item in items)
+            {
+                var invoice = invoices.Single(i => i.Id == item.InvoiceId);
+                if (invoice.VatAmount != 0m || invoice.WhtAmount != 0m)
+                    throw new InvalidOperationException($"Tax-bearing invoice {invoice.InvoiceNo} requires explicit settlement-component allocation and cannot be placed in a payment run. Use a direct payment with component evidence.");
+                if (item.Amount < invoice.Outstanding && invoice.Lines.Count > 1)
+                    throw new InvalidOperationException($"Partial payment-run allocation for multi-line invoice {invoice.InvoiceNo} requires explicit settlement-component allocation. Use a direct payment with component evidence.");
+            }
             var alreadyInRun = await _db.ApPaymentRunItems.Where(i => ids.Contains(i.ApInvoiceId)).Join(_db.ApPaymentRuns.Where(r => r.Status == "Draft" || r.Status == "Authorised"), i => i.ApPaymentRunId, r => r.Id, (i, r) => i.ApInvoiceId).ToListAsync(ct);
             if (alreadyInRun.Count > 0) throw new InvalidOperationException("Some invoices are already in an open payment run.");
 
