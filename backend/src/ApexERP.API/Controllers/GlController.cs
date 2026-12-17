@@ -59,10 +59,21 @@ namespace ApexERP.API.Controllers
         {
             if (string.IsNullOrWhiteSpace(req.Code) || string.IsNullOrWhiteSpace(req.Name))
                 return BadRequest(new { error = "An account code and name are required." });
+            if (!Enum.IsDefined(typeof(GlAccountType), req.Type))
+                return BadRequest(new { error = "Select a valid chart-of-accounts type." });
+            var currency = JournalValidator.NormaliseCurrency(req.Currency);
+            if (currency == null) return BadRequest(new { error = "Account currency must be a valid three-letter currency code." });
 
             var code = req.Code.Trim();
             if (await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.Code == code))
                 return Conflict(new { error = $"Account code {code} already exists." });
+            if (req.ParentId.HasValue)
+            {
+                var parent = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == req.ParentId.Value && a.CompanyId == CompanyId);
+                if (parent == null) return BadRequest(new { error = "The parent account must belong to the selected company." });
+                if (parent.Type != req.Type) return BadRequest(new { error = "A child account must use the same account type as its parent." });
+                if (!parent.IsActive || parent.IsPostable) return BadRequest(new { error = "A child account must be grouped beneath an active, non-postable header account." });
+            }
 
             var account = new GlAccount
             {
@@ -72,7 +83,7 @@ namespace ApexERP.API.Controllers
                 Type = req.Type,
                 SubType = req.SubType,
                 ParentId = req.ParentId,
-                Currency = req.Currency,
+                Currency = currency,
                 IsBankAccount = req.IsBankAccount,
                 IsControlAccount = req.IsControlAccount,
                 IsMonetary = req.IsMonetary
@@ -103,6 +114,8 @@ namespace ApexERP.API.Controllers
         {
             var account = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == id && a.CompanyId == CompanyId);
             if (account == null) return NotFound();
+            if (!req.IsActive && await _db.CompanySettings.AnyAsync(s => s.CompanyId == CompanyId && s.Key == FiscalYearCloseService.RetainedEarningsAccountSetting && s.Value == id.ToString()))
+                return BadRequest(new { error = "The configured retained-earnings account cannot be deactivated until a different active Equity account is configured." });
             account.IsActive = req.IsActive;
             await _db.SaveChangesAsync();
             return Ok(account);
@@ -272,6 +285,8 @@ namespace ApexERP.API.Controllers
             {
                 var account = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == id && a.CompanyId == CompanyId);
                 if (account == null) return NotFound();
+                if (!req.IsPostable && await _db.CompanySettings.AnyAsync(s => s.CompanyId == CompanyId && s.Key == FiscalYearCloseService.RetainedEarningsAccountSetting && s.Value == id.ToString()))
+                    return BadRequest(new { error = "The configured retained-earnings account must remain postable." });
                 var sources = (req.AllowedSources ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
                 var bad = sources.Where(x => !Enum.TryParse<JournalSource>(x, true, out _)).ToList();
                 if (bad.Count > 0) return BadRequest(new { error = "Unknown source(s): " + string.Join(", ", bad) + ". Valid: " + string.Join(", ", Enum.GetNames<JournalSource>()) });
