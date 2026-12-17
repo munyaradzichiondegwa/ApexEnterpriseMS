@@ -227,6 +227,8 @@ namespace ApexERP.API.Controllers
             if (missingNssa.Count > 0)
                 return Conflict(new { error = "NSSA numbers are missing for: " + string.Join(", ", missingNssa) });
             var lines = runs.SelectMany(x => x.Lines).ToList();
+            if (lines.Count == 0)
+                return Conflict(new { error = "The selected period has no payroll lines to report." });
             var filingId = Guid.NewGuid();
             var preparedAt = DateTime.UtcNow;
             var payload = new
