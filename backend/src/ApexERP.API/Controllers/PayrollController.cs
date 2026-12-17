@@ -16,7 +16,7 @@ namespace ApexERP.API.Controllers
     public record UpdateDepartmentRequest(string Name, Guid? ManagerId, Guid? CostCentreId, Guid? BranchId, Guid? FundCentreId, Guid? GrantId, bool IsActive);
     public record UpdateEmployeeRequest(string EmployeeNo, string FirstName, string LastName, string? IdNo, string? NssaNo, string? Tin,
         Guid? DepartmentId, string? Position, DateTime StartDate, decimal BasicSalary, string Currency, string? BankAccountNo, int LeaveDaysBalance);
-    public record SetEmployeeActiveRequest(bool IsActive, string? Reason = null);
+    public record SetEmployeeActiveRequest(bool IsActive);
     public record CancelLeaveRequest(string Reason);
 
     [Route("api/v1/payroll")]
@@ -128,8 +128,6 @@ namespace ApexERP.API.Controllers
             if (!request.IsActive && await _db.LeaveRequests.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeId == id && x.Status == WorkflowStatus.Pending, ct))
                 return Conflict(new { error = "Pending leave requests must be decided or cancelled before the employee is deactivated." });
             employee.IsActive = request.IsActive; employee.UpdatedBy = UserId;
-            if (!string.IsNullOrWhiteSpace(request.Reason))
-                employee.Position = string.IsNullOrWhiteSpace(employee.Position) ? null : employee.Position;
             await _db.SaveChangesAsync(ct);
             return Ok(new { employee.Id, employee.EmployeeNo, employee.IsActive, employee.UpdatedAt });
         }
