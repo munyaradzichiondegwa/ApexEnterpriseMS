@@ -116,6 +116,8 @@ namespace ApexERP.API.Controllers
             if (account == null) return NotFound();
             if (!req.IsActive && await _db.CompanySettings.AnyAsync(s => s.CompanyId == CompanyId && s.Key == FiscalYearCloseService.RetainedEarningsAccountSetting && s.Value == id.ToString()))
                 return BadRequest(new { error = "The configured retained-earnings account cannot be deactivated until a different active Equity account is configured." });
+            if (!req.IsActive && await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.ParentId == id && a.IsActive))
+                return BadRequest(new { error = "An account with active child accounts cannot be deactivated. Reassign or deactivate its children first." });
             account.IsActive = req.IsActive;
             await _db.SaveChangesAsync();
             return Ok(account);
@@ -296,6 +298,8 @@ namespace ApexERP.API.Controllers
                 if (account == null) return NotFound();
                 if (!req.IsPostable && await _db.CompanySettings.AnyAsync(s => s.CompanyId == CompanyId && s.Key == FiscalYearCloseService.RetainedEarningsAccountSetting && s.Value == id.ToString()))
                     return BadRequest(new { error = "The configured retained-earnings account must remain postable." });
+                if (req.IsPostable && await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.ParentId == id))
+                    return BadRequest(new { error = "A chart-of-accounts header with child accounts cannot accept direct postings. Move or remove its children first." });
                 var sources = (req.AllowedSources ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
                 var bad = sources.Where(x => !Enum.TryParse<JournalSource>(x, true, out _)).ToList();
                 if (bad.Count > 0) return BadRequest(new { error = "Unknown source(s): " + string.Join(", ", bad) + ". Valid: " + string.Join(", ", Enum.GetNames<JournalSource>()) });
