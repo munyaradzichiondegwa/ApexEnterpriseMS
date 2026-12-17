@@ -19,7 +19,7 @@ This work extends the existing accounting engine. It does not introduce a parall
 ### 1. Chart of accounts and journal lifecycle controls
 
 - Account creation validates account type and a normalised three-letter currency.
-- A child account's parent must exist in the same company, be active and non-postable, and use the same account type.
+- A child account's parent must exist in the same company, be active and non-postable, and use the same account type. A parent with active children cannot be deactivated, and a header with children cannot be made postable.
 - Company-scoped unique account-code index remains the database backstop.
 - A configured retained-earnings account cannot be deactivated or made non-postable until the mapping is changed.
 - Existing journal workflow and posting rules are retained. The new `YearEnd` source is appended to the enum; existing persisted source values are not renumbered.
@@ -29,7 +29,7 @@ This work extends the existing accounting engine. It does not introduce a parall
 - The close checklist requires exact period-end reconciliation evidence for AP, AR, Inventory, Fixed Assets, Payroll and Bank, independently signed off by someone other than the preparer.
 - Bank reconciliation certification must be dated exactly on the period end.
 - Trial-balance integrity now includes the full period-end day, not only entries at midnight.
-- Trial-balance, outstanding-journal, sub-ledger reconciliation, bank certification, critical-exception and year-end journal gates cannot be waived.
+- Trial-balance, outstanding-journal, sub-ledger reconciliation, bank certification, critical-exception and year-end journal gates cannot be waived. The complete close checklist is now mandatory for every monthly period even when the legacy `period.close.requireChecklist` setting is unset or false; direct API close calls cannot bypass evidence creation or evaluation.
 - Fiscal-year-end periods automatically receive a non-waivable `YEAR_END_CLOSE_JOURNAL` checklist task. Closing a fiscal-year-end period requires either a posted year-end journal or an audited no-P&amp;L-activity close record.
 
 ### 3. Configured fiscal-year close
@@ -37,7 +37,7 @@ This work extends the existing accounting engine. It does not introduce a parall
 - Company fiscal-year start month drives the 12-month calendar. The service prepares missing monthly period rows without changing existing period dates or statuses.
 - Retained earnings is an explicit company setting, selected from an existing active, postable Equity account. The system does not infer an account from its code or name.
 - Year-end processing requires all 12 months to exist, exact calendar-month dates, the first 11 months Closed or Locked, the final month Open, and no unposted journals in the fiscal year.
-- The close journal is built from posted/reversed Income and Expense ledger activity for the fiscal year, clears those account balances and transfers the net profit or loss to the configured retained-earnings account.
+- The close journal is built from posted/reversed Income and Expense ledger activity for the fiscal year, clears those account balances and transfers the net profit or loss to the configured retained-earnings account. Closing is blocked if any earlier fiscal-year Income/Expense balance remains uncleared or if an active account's posting-source policy does not permit `YearEnd`.
 - The journal is posted through the existing `GlPostingService`, with the idempotent reference `FY-CLOSE:{start}:{end}`. Repeated requests return the existing posted journal; a reversed or otherwise non-posted close journal fails closed.
 - The year-end journal is posted before the final monthly close. Once posted (or an audited no-P&L-activity close is recorded), all further postings, standard reversals and monthly reopen actions in that fiscal year are blocked; a controlled fiscal-year reopening workflow is required for corrections. The final month still requires its normal checklist, close and separate reason-required permanent lock.
 
@@ -67,10 +67,10 @@ Configuration requires `gl.accounts.manage`; fiscal-year preparation and close r
 
 ## Acceptance gates still required
 
-1. Run the exact latest PR-head backend build, unit tests and real PostgreSQL integration tests; confirm the new year-end tests execute rather than skip.
+1. Run the exact latest PR-head backend build, unit tests and real PostgreSQL integration tests; confirm the fiscal-year close, prior-year P&L, posting-source, mandatory checklist, opening continuity and final-lock tests execute rather than skip.
 2. Run frontend typecheck, unit tests, production build and Playwright tests, including both period-close and fiscal-year-close browser specs.
 3. Run migration drift, clean migration install, hardening and API boot checks. The current change is intended to require no database migration; CI must confirm no model drift.
-4. Complete the full GL account hierarchy/posting-source audit, manual journal approval/rejection/posting/reversal acceptance, tenant/company isolation and role-permission tests.
+4. Review the full GL account hierarchy/posting-source controls against the existing journal lifecycle and company filters. Existing PostgreSQL coverage exercises manual Draft → Submitted → Approved → Posted, separation of duties, one-time reversal, account/company isolation and immutable posted history; the new year-end test additionally exercises prior-year P&L blocking and posting-source restriction. Exact-head CI must execute these tests.
 5. Verify the final year-end month remains Open after the transfer, then complete its close checklist, close it and permanently lock it. Verify no posting is accepted after the year-end transfer or final lock, and standard monthly reopening/reversal cannot undo a completed fiscal-year close.
 6. Update this record and the readiness tracker with the exact commit SHA and completed CI run IDs before merging.
 
