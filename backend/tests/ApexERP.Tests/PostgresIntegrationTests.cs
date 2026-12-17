@@ -2491,7 +2491,12 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             var company = Guid.NewGuid();
             var user = Guid.NewGuid();
             var periodId = Guid.NewGuid();
+            var cashId = Guid.NewGuid();
+            var incomeId = Guid.NewGuid();
             await using var context = db.NewContext(company, user);
+            context.GlAccounts.AddRange(
+                new GlAccount { Id = cashId, CompanyId = company, Code = "1000", Name = "Cash", Type = GlAccountType.Asset },
+                new GlAccount { Id = incomeId, CompanyId = company, Code = "4000", Name = "Income", Type = GlAccountType.Income });
             context.AccountingPeriods.Add(new AccountingPeriod
             {
                 Id = periodId, CompanyId = company, Year = 2026, PeriodNo = 10,
@@ -2517,6 +2522,10 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             var audit = await context.AuditLogs.Where(a => a.CompanyId == company && a.EntityId == periodId).ToListAsync();
             Assert.Contains(audit, a => a.Action == "Period.Closed");
             Assert.Contains(audit, a => a.Action == "Period.Locked");
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() => gl.PostAsync(company,
+                new DateTime(2026, 10, 31, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Late posting", "LOCKED-PERIOD-TEST",
+                new[] { new GlLineRequest(cashId, 10m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 10m, "USD", 1m) }, postedBy: user));
         }
         [PostgresFact]
         public async Task Fiscal_year_close_transfers_profit_to_configured_retained_earnings_and_preserves_opening_balances()
