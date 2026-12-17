@@ -2518,5 +2518,98 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.Contains(audit, a => a.Action == "Period.Closed");
             Assert.Contains(audit, a => a.Action == "Period.Locked");
         }
+        [PostgresFact]
+        public async Task Fiscal_year_close_transfers_profit_to_configured_retained_earnings_and_preserves_opening_balances()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var tenantId = Guid.NewGuid();
+            var companyId = Guid.NewGuid();
+            var userId = Guid.NewGuid();
+            var cashId = Guid.NewGuid();
+            var incomeId = Guid.NewGuid();
+            var expenseId = Guid.NewGuid();
+            var retainedId = Guid.NewGuid();
+            await using var context = db.NewContext(companyId, userId, tenantId);
+            context.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Fiscal Close Test Tenant" });
+            context.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Fiscal Close Test Company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", FiscalYearStartMonth = 4 });
+            await context.SaveChangesAsync();
+
+            var audit = new AuditService(context);
+            var gl = new GlPostingService(context, audit, new JournalControlOptions());
+            var fiscal = new FiscalYearCloseService(context, gl, audit);
+            var prepared = await fiscal.EnsureFiscalYearPeriodsAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc));
+            Assert.Equal(new DateTime(2026, 4, 1), prepared.FiscalYearStart.Date);
+            Assert.Equal(new DateTime(2027, 3, 31), prepared.FiscalYearEnd.Date);
+            Assert.Equal(12, prepared.Periods.Count);
+            Assert.Equal(Enumerable.Range(0, 12).Select(i => new DateTime(2026, 4, 1).AddMonths(i).Month), prepared.Periods.Select(p => p.PeriodNo));
+
+            context.GlAccounts.AddRange(
+                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = incomeId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income, Currency = "USD" },
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5000", Name = "Rent", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = retainedId, CompanyId = companyId, Code = "3000", Name = "Retained Earnings", Type = GlAccountType.Equity, Currency = "USD" });
+            await context.SaveChangesAsync();
+
+            await gl.PostAsync(companyId, new DateTime(2026, 4, 15, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Sales receipt", "FY-TEST-SALES",
+                new[] { new GlLineRequest(cashId, 100m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 100m, "USD", 1m) }, userId: userId);
+            await gl.PostAsync(companyId, new DateTime(2026, 4, 16, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Rent payment", "FY-TEST-RENT",
+                new[] { new GlLineRequest(expenseId, 30m, 0m, "USD", 1m), new GlLineRequest(cashId, 0m, 30m, "USD", 1m) }, userId: userId);
+
+            foreach (var period in prepared.Periods.Take(11)) period.Status = PeriodStatus.Locked;
+            await context.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc)));
+
+            await fiscal.ConfigureRetainedEarningsAccountAsync(companyId, userId, retainedId);
+            var result = await fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc));
+            Assert.False(result.AlreadyClosed);
+            Assert.NotNull(result.ClosingJournal);
+            Assert.Equal(JournalSource.YearEnd, result.ClosingJournal!.Source);
+            Assert.Equal("FY-CLOSE:20260401:20270331", result.ClosingJournal.Reference);
+            Assert.Equal(3, result.ClosingJournal.Lines.Count);
+            Assert.Contains(result.ClosingJournal.Lines, l => l.GlAccountId == incomeId && l.Debit == 100m && l.Credit == 0m);
+            Assert.Contains(result.ClosingJournal.Lines, l => l.GlAccountId == expenseId && l.Credit == 30m && l.Debit == 0m);
+            Assert.Contains(result.ClosingJournal.Lines, l => l.GlAccountId == retainedId && l.Credit == 70m && l.Debit == 0m);
+
+            var repeat = await fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc));
+            Assert.True(repeat.AlreadyClosed);
+            Assert.Equal(result.ClosingJournal.Id, repeat.ClosingJournal!.Id);
+
+            var opening = await fiscal.GetOpeningBalanceContinuityAsync(companyId, new DateTime(2027, 4, 1, 0, 0, 0, DateTimeKind.Utc));
+            Assert.True(opening.IsBalanced);
+            Assert.Equal(0m, opening.NetDebitDifference);
+            Assert.Contains(opening.Accounts, a => a.AccountId == cashId && a.NetDebitBalance == 70m);
+            Assert.Contains(opening.Accounts, a => a.AccountId == retainedId && a.NetDebitBalance == -70m);
+            Assert.DoesNotContain(opening.Accounts, a => a.AccountId == incomeId || a.AccountId == expenseId);
+        }
+
+        [PostgresFact]
+        public async Task Fiscal_year_close_and_retained_earnings_configuration_are_company_scoped()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var tenantA = Guid.NewGuid(); var tenantB = Guid.NewGuid();
+            var companyA = Guid.NewGuid(); var companyB = Guid.NewGuid();
+            var user = Guid.NewGuid(); var accountA = Guid.NewGuid();
+            await using (var a = db.NewContext(companyA, user, tenantA))
+            {
+                a.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantA, Name = "Tenant A" });
+                a.Companies.Add(new Company { Id = companyA, TenantId = tenantA, Name = "Company A", FiscalYearStartMonth = 1 });
+                a.GlAccounts.Add(new GlAccount { Id = accountA, CompanyId = companyA, Code = "3000", Name = "Retained Earnings", Type = GlAccountType.Equity });
+                await a.SaveChangesAsync();
+                var audit = new AuditService(a);
+                var service = new FiscalYearCloseService(a, new GlPostingService(a, audit, new JournalControlOptions()), audit);
+                await service.ConfigureRetainedEarningsAccountAsync(companyA, user, accountA);
+            }
+            await using (var b = db.NewContext(companyB, user, tenantB))
+            {
+                b.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantB, Name = "Tenant B" });
+                b.Companies.Add(new Company { Id = companyB, TenantId = tenantB, Name = "Company B", FiscalYearStartMonth = 1 });
+                await b.SaveChangesAsync();
+                var audit = new AuditService(b);
+                var service = new FiscalYearCloseService(b, new GlPostingService(b, audit, new JournalControlOptions()), audit);
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.GetRetainedEarningsAccountAsync(companyA));
+                Assert.Null(await service.GetRetainedEarningsAccountAsync(companyB));
+            }
+        }
     }
 }
