@@ -7,21 +7,30 @@ import { api, extractErrorMessage } from "@/lib/api";
 export default function PayrollPage() {
   const [employees, setEmployees] = useState<any[]>([]);
   const [runs, setRuns] = useState<any[]>([]);
+  const [departments, setDepartments] = useState<any[]>([]);
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [selectedRun, setSelectedRun] = useState<any>(null);
+  const [payslip, setPayslip] = useState<any>(null);
+  const [postingAccounts, setPostingAccounts] = useState({ salariesExpenseAccountId: "", nssaEmployerExpenseAccountId: "", payeControlAccountId: "", nssaControlAccountId: "", aidsLevyControlAccountId: "", netPayControlAccountId: "" });
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [newEmployee, setNewEmployee] = useState({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0 });
+  const [newEmployee, setNewEmployee] = useState({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "USD", departmentId: "" });
   const [runForm, setRunForm] = useState({ month: new Date().getMonth() + 1, year: new Date().getFullYear() });
 
   function load() {
     api.get("/payroll/employees").then((r) => setEmployees(r.data)).catch((e) => setError(extractErrorMessage(e)));
-    api.get("/payroll/runs").then((r) => setRuns(r.data)).catch(() => {});
+    api.get("/payroll/runs").then((r) => setRuns(r.data)).catch((e) => setError(extractErrorMessage(e)));
+    api.get("/payroll/departments").then((r) => setDepartments(r.data)).catch(() => {});
+    api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x: any) => x.isActive))).catch(() => {});
   }
   useEffect(load, []);
 
   async function createEmployee(e: React.FormEvent) {
     e.preventDefault();
     try {
-      await api.post("/payroll/employees", newEmployee);
+      await api.post("/payroll/employees", { ...newEmployee, departmentId: newEmployee.departmentId || null });
+      setNewEmployee({ employeeNo: "", firstName: "", lastName: "", position: "", startDate: "", basicSalary: 0, currency: "USD", departmentId: "" });
+      setMsg("Employee created.");
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
@@ -29,9 +38,30 @@ export default function PayrollPage() {
   async function runPayroll(e: React.FormEvent) {
     e.preventDefault();
     try {
-      const { data } = await api.post("/payroll/run", { month: runForm.month, year: runForm.year, allowances: {} });
-      setMsg(`Payroll run created with ${data.lines.length} employee lines. Total net pay: ${data.lines.reduce((s: number, l: any) => s + l.netPay, 0).toFixed(2)}`);
+      const { data } = await api.post("/payroll/run", { month: runForm.month, year: runForm.year, allowances: {}, currency: "USD" });
+      setMsg(`Draft payroll run created with ${data.lines.length} employee lines. Total net pay: ${data.lines.reduce((s: number, l: any) => s + l.netPay, 0).toFixed(2)}`);
       load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function viewRun(id: string) {
+    try { setSelectedRun((await api.get(`/payroll/runs/${id}`)).data); setPayslip(null); }
+    catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function viewPayslip(employeeId: string) {
+    if (!selectedRun) return;
+    try { setPayslip((await api.get(`/payroll/runs/${selectedRun.id}/payslip/${employeeId}`)).data); }
+    catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function approveAndPost() {
+    if (!selectedRun) return;
+    if (Object.values(postingAccounts).some(x => !x)) { setError("Select all six payroll posting accounts before approval."); return; }
+    try {
+      await api.post(`/payroll/runs/${selectedRun.id}/approve-and-post`, postingAccounts);
+      setMsg("Payroll approved and posted to the General Ledger.");
+      setSelectedRun(null); load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -45,10 +75,10 @@ export default function PayrollPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
         <div className="lg:col-span-2 card overflow-x-auto">
           <table className="table-base">
-            <thead><tr><th>Employee No</th><th>Name</th><th>Position</th><th>Basic Salary</th></tr></thead>
+            <thead><tr><th>Employee No</th><th>Name</th><th>Position</th><th>Department</th><th>Basic Salary</th><th>Status</th></tr></thead>
             <tbody>
               {employees.map((e) => (
-                <tr key={e.id}><td className="font-mono">{e.employeeNo}</td><td>{e.firstName} {e.lastName}</td><td>{e.position}</td><td className="text-right">{Number(e.basicSalary).toFixed(2)}</td></tr>
+                <tr key={e.id}><td className="font-mono">{e.employeeNo}</td><td>{e.firstName} {e.lastName}</td><td>{e.position || "—"}</td><td>{departments.find(d=>d.id===e.departmentId)?.name || "—"}</td><td className="text-right">{Number(e.basicSalary).toFixed(2)} {e.currency}</td><td>{e.isActive ? "Active" : "Inactive"}</td></tr>
               ))}
             </tbody>
           </table>
@@ -61,19 +91,38 @@ export default function PayrollPage() {
             <div><label className="label">Last Name</label><input className="input" required value={newEmployee.lastName} onChange={(e) => setNewEmployee({ ...newEmployee, lastName: e.target.value })} /></div>
           </div>
           <div><label className="label">Position</label><input className="input" value={newEmployee.position} onChange={(e) => setNewEmployee({ ...newEmployee, position: e.target.value })} /></div>
+          <div><label className="label">Department</label><select className="input" value={newEmployee.departmentId} onChange={e=>setNewEmployee({...newEmployee,departmentId:e.target.value})}><option value="">No department</option>{departments.filter(d=>d.isActive).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
+          <div><label className="label">Payroll currency</label><select className="input" value={newEmployee.currency} onChange={e=>setNewEmployee({...newEmployee,currency:e.target.value})}><option>USD</option><option>ZWL</option><option>ZWG</option></select></div>
           <div><label className="label">Start Date</label><input className="input" type="date" required value={newEmployee.startDate} onChange={(e) => setNewEmployee({ ...newEmployee, startDate: e.target.value })} /></div>
           <div><label className="label">Basic Salary (USD)</label><input className="input" type="number" required value={newEmployee.basicSalary} onChange={(e) => setNewEmployee({ ...newEmployee, basicSalary: Number(e.target.value) })} /></div>
           <button className="btn-primary w-full">Add Employee</button>
         </form>
       </div>
 
+      {selectedRun && (
+        <section className="card mt-6 space-y-4">
+          <div className="flex items-center justify-between"><h2 className="font-semibold">Payroll run {selectedRun.periodMonth}/{selectedRun.periodYear} — {selectedRun.status}</h2><button className="btn-secondary text-xs" onClick={()=>{setSelectedRun(null);setPayslip(null)}}>Close</button></div>
+          <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Employee</th><th>Gross</th><th>PAYE</th><th>NSSA (employee)</th><th>NSSA (employer)</th><th>AIDS Levy</th><th>Net</th><th></th></tr></thead><tbody>{(selectedRun.lines||[]).map((line:any)=><tr key={line.id}><td>{employees.find(e=>e.id===line.employeeId)?.firstName} {employees.find(e=>e.id===line.employeeId)?.lastName}</td><td>{Number(line.grossPay).toFixed(2)}</td><td>{Number(line.paye).toFixed(2)}</td><td>{Number(line.nssaEmployee).toFixed(2)}</td><td>{Number(line.nssaEmployer).toFixed(2)}</td><td>{Number(line.aidsLevy).toFixed(2)}</td><td>{Number(line.netPay).toFixed(2)}</td><td><button className="btn-secondary text-xs" onClick={()=>viewPayslip(line.employeeId)}>Payslip</button></td></tr>)}</tbody></table></div>
+          {payslip && <div className="rounded-lg border p-3 text-sm"><h3 className="font-semibold mb-2">Payslip — {payslip.employee?.firstName} {payslip.employee?.lastName}</h3><p>Period: {payslip.run?.periodMonth}/{payslip.run?.periodYear} · Currency: {payslip.run?.currency}</p><p>Gross: {Number(payslip.payslip?.grossPay).toFixed(2)} · PAYE: {Number(payslip.payslip?.paye).toFixed(2)} · NSSA: {Number(payslip.payslip?.nssaEmployee).toFixed(2)} · AIDS Levy: {Number(payslip.payslip?.aidsLevy).toFixed(2)} · Net: {Number(payslip.payslip?.netPay).toFixed(2)}</p></div>}
+          {selectedRun.status === "Draft" && <div className="border-t pt-4"><h3 className="font-semibold mb-3">Approve and post — General Ledger mappings</h3><div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+            {([
+              ["salariesExpenseAccountId","Salaries expense","Expense"],
+              ["nssaEmployerExpenseAccountId","NSSA employer expense","Expense"],
+              ["payeControlAccountId","PAYE payable","Liability"],
+              ["nssaControlAccountId","NSSA payable","Liability"],
+              ["aidsLevyControlAccountId","AIDS Levy payable","Liability"],
+              ["netPayControlAccountId","Net salaries payable","Liability"]
+            ] as const).map(([key,label,type])=><div key={key}><label className="label">{label}</label><select className="input" value={postingAccounts[key]} onChange={e=>setPostingAccounts({...postingAccounts,[key]:e.target.value})}><option value="">Select {type} account</option>{accounts.filter(a=>a.type===type).map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>)}
+          </div><button className="btn-primary mt-4" onClick={approveAndPost}>Approve and post payroll</button><p className="text-xs text-slate-500 mt-2">Posting requires the PayrollRunsPost permission. Draft calculations do not affect the ledger.</p></div>}
+        </section>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 card overflow-x-auto">
           <h2 className="font-semibold mb-3">Payroll Runs</h2>
           <table className="table-base">
-            <thead><tr><th>Period</th><th>Status</th></tr></thead>
+            <thead><tr><th>Period</th><th>Currency</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
-              {runs.map((r) => (<tr key={r.id}><td>{r.periodMonth}/{r.periodYear}</td><td>{r.status}</td></tr>))}
+              {runs.map((r) => (<tr key={r.id}><td>{r.periodMonth}/{r.periodYear}</td><td>{r.currency}</td><td>{r.status}</td><td><button className="btn-secondary text-xs" onClick={()=>viewRun(r.id)}>Open</button></td></tr>))}
             </tbody>
           </table>
         </div>
