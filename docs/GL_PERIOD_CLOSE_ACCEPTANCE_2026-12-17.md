@@ -75,7 +75,7 @@ Configuration requires `gl.accounts.manage`; fiscal-year preparation and close r
 3. **Migrations and runtime hardening:** no model/migration drift; clean migration install, rollback/reapply, hardening idempotency, RLS prerequisite guards, non-owner API boot and recovery fixtures all passed. No schema migration was introduced.
 4. **GL chart and journal lifecycle:** account hierarchy, company scope, postability and posting-source rules were reviewed against the existing journal lifecycle. Existing PostgreSQL coverage for Draft → Submitted → Approved → Posted, maker-checker approval, one-time reversal, immutable history and account/company isolation passed in the same backend test run.
 5. **Fiscal-year continuity and final lock:** tests verify the final month remains Open for the transfer, the final close checklist requires all mandatory evidence, the final period is closed then permanently locked, and a locked/completed year cannot be reopened or receive ordinary postings/reversals.
-6. **Documentation:** this acceptance record and `docs/READINESS_TRACKER.md` record the exact commit and CI evidence. The documentation-only follow-up commits will trigger a fresh exact-head workflow before merge.
+6. **Documentation:** this acceptance record and `docs/READINESS_TRACKER.md` record implementation commit `22d849951027545ec0a625254df2a08c94d3b065`, final documentation-inclusive PR head `baa31434b3f08d9eb85b594911636a66eec54f33`, and passing exact-head CI run [#50149039663](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50149039663).
 
 ## Remaining release steps
 
