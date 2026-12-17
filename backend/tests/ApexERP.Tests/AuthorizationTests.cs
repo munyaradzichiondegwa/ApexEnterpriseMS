@@ -305,6 +305,20 @@ namespace ApexERP.Tests
         }
 
         [Fact]
+        public void Payroll_leave_and_employee_mutations_require_payroll_write_while_run_posting_keeps_its_specific_permission()
+        {
+            var controller = Model(typeof(PayrollController));
+            foreach (var actionName in new[] { "CreateDepartment", "UpdateDepartment", "CreateEmployee", "UpdateEmployee",
+                         "SetEmployeeStatus", "CreateLeaveRequest", "DecideLeaveRequest", "CancelLeaveRequest" })
+                Assert.Equal(new[] { "perm:payroll.write" },
+                    Required(controller.Actions.Single(a => a.ActionName == actionName)));
+            Assert.Equal(new[] { "perm:payroll.read" },
+                Required(controller.Actions.Single(a => a.ActionName == "GetLeaveRequests")));
+            var posting = typeof(PayrollController).GetMethod("ApproveAndPost")!;
+            Assert.Equal("payroll.runs.post", posting.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+        }
+
+        [Fact]
         public void An_action_mixing_reads_and_writes_needs_the_stricter_write_permission()
         {
             var controller = Model(typeof(FakePayrollController));
