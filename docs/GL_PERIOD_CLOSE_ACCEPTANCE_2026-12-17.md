@@ -20,11 +20,11 @@ The workstream extends the existing ledger rather than introducing a parallel ac
 2. Each required area (AP, AR, Inventory, Fixed Assets, Payroll and Bank) must have a run dated exactly on the accounting period end.
 3. Each run must be in `SignedOff` state with a reviewer, timestamp and reviewer distinct from the run preparer. An unexplained or merely explained run is not treated as independently accepted until signed off.
 4. The period-close workspace now lists Open, Closed and Locked periods. Closed periods expose the existing reason-required, permission-controlled, audited reopen action; Locked periods remain non-reopenable through this workflow.
-5. A PostgreSQL integration regression covers later-date evidence rejection, unsigned period-end evidence rejection and successful independent sign-off acceptance.
+5. PostgreSQL integration regressions cover later-date evidence rejection, unsigned period-end evidence rejection, successful independent sign-off acceptance, reason-required permanent locking, audit history and rejection of reopening a locked period.
 
 ## Acceptance gates still to complete
 
-- Run the new regression and the full backend/PostgreSQL suite against the workflow's real PostgreSQL test database.
+- Run the new regressions and the full backend/PostgreSQL suite against the workflow's real PostgreSQL test database.
 - Run frontend typecheck, unit tests, production build and browser acceptance for the period-close workspace and closed-period reopen flow.
 - Audit the full GL lifecycle and all posting sources against the existing chart of accounts, permissions, tenant/company boundaries and journal audit history.
 - Verify monthly period creation, close/reopen/lock semantics, year-end retained-earnings transfer and opening-balance carry-forward. Do not invent a retained-earnings account or accounting policy; use approved company configuration and fail closed when absent.
