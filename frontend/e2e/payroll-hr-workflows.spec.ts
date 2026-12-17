@@ -115,7 +115,7 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   await expect(page.getByRole("heading", { name: "Payroll & HR" })).toBeVisible();
   await page.getByRole("textbox", { name: "Department name" }).fill("Finance");
   await page.getByRole("button", { name: "Add department" }).click();
-  await expect(page.getByText("Finance", { exact: true })).toBeVisible();
+  await expect(page.getByText("Finance", { exact: true }).first()).toBeVisible();
   await page.getByRole("button", { name: "Edit", exact: true }).first().click();
   await page.getByLabel("Edit department name").fill("Finance & Administration");
   await page.getByRole("button", { name: "Save department" }).click();
