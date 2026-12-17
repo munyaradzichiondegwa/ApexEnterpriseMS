@@ -1,7 +1,7 @@
 # Enterprise module engineering — active branch
 
-**Branch:** `feature/enterprise-module-completion-final-verification-20261218`  
-**Pull request:** [#134 — Complete integrated enterprise module engineering batch](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/134)  
+**Branch:** `feature/enterprise-module-final-verified-20261218`  
+**Pull request:** [#138 — Enterprise module engineering final verification](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/138)  
 **Base:** `main` at `48a4a4c2a64b93ce9ddd9a52e2015114a2c30f46`
 
 This branch is intentionally based on current main. It does not import the divergent Inventory/Manufacturing candidate or rewrite accepted Payroll, AP/AR, or GL work.
