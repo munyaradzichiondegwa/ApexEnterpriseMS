@@ -217,7 +217,7 @@ public sealed class FiscalYearCloseService
             {
                 var amount = Math.Abs(account.NetDebit);
                 lines.Add(account.NetDebit > 0m
-                    ? new GlLineRequest(account.Id, 0m, amount, company.BaseCurrency, 1m, null, $"Year-end close {start:yyyy-MM-dd} to {end:yyyy-MM-dd}")
+                    ? new GlLineRequest(account.Id, 0m, amount, company.FunctionalCurrency, 1m, null, $"Year-end close {start:yyyy-MM-dd} to {end:yyyy-MM-dd}")
                     : new GlLineRequest(account.Id, amount, 0m, company.FunctionalCurrency, 1m, null, $"Year-end close {start:yyyy-MM-dd} to {end:yyyy-MM-dd}"));
             }
 
