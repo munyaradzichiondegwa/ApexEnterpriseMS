@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { CashBankReconciliationWorkspace } from "@/components/CashBankReconciliationWorkspace";
+import { BankStatementImportWorkspace } from "@/components/BankStatementImportWorkspace";
 import { api, extractErrorMessage } from "@/lib/api";
 
 export default function CashBankPage() {
-  const [tab, setTab] = useState<"accounts" | "reconciliation">("accounts");
+  const [tab, setTab] = useState<"accounts" | "reconciliation" | "statements">("accounts");
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<any[]>([]);
@@ -38,8 +39,10 @@ export default function CashBankPage() {
       <div className="flex flex-wrap gap-2 mb-6">
         <button className={tab === "accounts" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("accounts")}>Bank Accounts &amp; Transactions</button>
         <button className={tab === "reconciliation" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("reconciliation")}>Reconciliation &amp; Cash Controls</button>
+        <button className={tab === "statements" ? "btn-primary" : "btn-secondary"} onClick={() => setTab("statements")}>Bank Statement Evidence</button>
       </div>
       {tab === "reconciliation" && <CashBankReconciliationWorkspace />}
+      {tab === "statements" && <BankStatementImportWorkspace />}
       {tab === "accounts" && (
       <>
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
