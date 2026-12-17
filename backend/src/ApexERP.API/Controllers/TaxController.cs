@@ -62,7 +62,7 @@ namespace ApexERP.API.Controllers
             };
             _db.TaxCodes.Add(taxCode);
             await _db.SaveChangesAsync(ct);
-            return Created($"/api/v1/tax/codes/{taxCode.Id}", taxCode);
+            return Ok(taxCode);
         }
 
         /// <summary>ZIMRA VAT return: Output VAT (from AR sales) minus Input VAT (from AP purchases)
