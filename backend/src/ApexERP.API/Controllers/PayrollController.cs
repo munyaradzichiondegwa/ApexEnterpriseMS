@@ -214,6 +214,8 @@ namespace ApexERP.API.Controllers
                         ?? throw new KeyNotFoundException("Employee not found.");
                     if (current.IsActive == request.IsActive)
                         throw new InvalidOperationException("The employee already has the requested status.");
+                    if (request.IsActive)
+                        throw new InvalidOperationException("Use the effective-dated Rehire lifecycle event to reactivate an employee.");
                     if (!request.IsActive && await _db.LeaveRequests.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeId == id && x.Status == WorkflowStatus.Pending, token))
                         throw new InvalidOperationException("Pending leave requests must be decided or cancelled before the employee is deactivated.");
                     if (!request.IsActive && await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.ManagerId == id && x.IsActive, token))

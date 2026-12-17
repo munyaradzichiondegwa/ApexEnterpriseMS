@@ -81,6 +81,11 @@ export default function PayrollPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function startEmployeeRehire(employee: any) {
+    setLifecycleForm({ eventType: "Rehire", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: "", position: "", basicSalary: "", currency: employee.currency || "USD" });
+    await openEmployeeHistory(employee);
+  }
+
   async function openEmployeeHistory(employee: any) {
     try {
       const { data } = await api.get(`/payroll/employees/${employee.id}/history`);
@@ -313,7 +318,7 @@ export default function PayrollPage() {
             <thead><tr><th>Employee No</th><th>Name</th><th>Position</th><th>Department</th><th>Basic Salary</th><th>Status</th><th>Lifecycle</th></tr></thead>
             <tbody>
               {employees.map((e) => (
-                <tr key={e.id}><td className="font-mono">{e.employeeNo}</td><td>{e.firstName} {e.lastName}</td><td>{e.position || "—"}</td><td>{departments.find(d=>d.id===e.departmentId)?.name || "—"}</td><td className="text-right">{Number(e.basicSalary).toFixed(2)} {e.currency}</td><td>{e.isActive ? "Active" : "Inactive"}</td><td className="space-x-1 whitespace-nowrap"><button type="button" className="btn-secondary text-xs" onClick={() => { setEditingEmployee(e); setEmployeeEditForm({ employeeNo:e.employeeNo, firstName:e.firstName, lastName:e.lastName, idNo:e.idNo||"", nssaNo:e.nssaNo||"", tin:e.tin||"", departmentId:e.departmentId||"", position:e.position||"", startDate:String(e.startDate).slice(0,10), basicSalary:e.basicSalary, currency:e.currency, bankAccountNo:e.bankAccountNo||"", leaveDaysBalance:e.leaveDaysBalance ?? 22 }); }}>Edit</button><button type="button" className="btn-secondary text-xs" onClick={() => openEmployeeHistory(e)}>History</button><button type="button" className="btn-secondary text-xs" onClick={() => setEmployeeActive(e)}>{e.isActive ? "Deactivate" : "Reactivate"}</button></td></tr>
+                <tr key={e.id}><td className="font-mono">{e.employeeNo}</td><td>{e.firstName} {e.lastName}</td><td>{e.position || "—"}</td><td>{departments.find(d=>d.id===e.departmentId)?.name || "—"}</td><td className="text-right">{Number(e.basicSalary).toFixed(2)} {e.currency}</td><td>{e.isActive ? "Active" : "Inactive"}</td><td className="space-x-1 whitespace-nowrap"><button type="button" className="btn-secondary text-xs" onClick={() => { setEditingEmployee(e); setEmployeeEditForm({ employeeNo:e.employeeNo, firstName:e.firstName, lastName:e.lastName, idNo:e.idNo||"", nssaNo:e.nssaNo||"", tin:e.tin||"", departmentId:e.departmentId||"", position:e.position||"", startDate:String(e.startDate).slice(0,10), basicSalary:e.basicSalary, currency:e.currency, bankAccountNo:e.bankAccountNo||"", leaveDaysBalance:e.leaveDaysBalance ?? 22 }); }}>Edit</button><button type="button" className="btn-secondary text-xs" onClick={() => openEmployeeHistory(e)}>History</button>{e.isActive ? <button type="button" className="btn-secondary text-xs" onClick={() => setEmployeeActive(e)}>Deactivate</button> : <button type="button" className="btn-secondary text-xs" onClick={() => startEmployeeRehire(e)}>Rehire</button>}</td></tr>
               ))}
             </tbody>
           </table>
