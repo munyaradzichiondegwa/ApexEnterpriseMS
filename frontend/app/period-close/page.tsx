@@ -47,7 +47,7 @@ export default function PeriodClosePage() {
               if (!reason?.trim()) return;
               act.run(async () => { await api.post(`/gl/periods/${periodId}/lock`, { reason: reason.trim() }); await periods.reload(); setPeriodId(""); }, "Period permanently locked; the action was recorded in the audit trail.");
             }}>Permanently lock period</button>}
-            {!can("accounting.period.reopen") && !can("accounting.period.close") && <p className="text-xs text-slate-500">You do not have permission to change this period status.</p>}
+            {!can("accounting.period.reopen") && !can("accounting.period.close") && <p className="text-xs text-slate-500">You do not have permission to reopen or permanently lock accounting periods.</p>}
           </div>
         </Section>
       )}
