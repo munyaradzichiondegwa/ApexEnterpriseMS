@@ -6,7 +6,7 @@
 
 This branch is intentionally based on current main. It does not import the divergent Inventory/Manufacturing candidate or rewrite accepted Payroll, AP/AR, or GL work.
 
-## Engineering implemented in this branch (exact-head CI passed)
+## Engineering implemented in this branch (latest exact-head CI pending)
 
 ### CRM & Sales
 - Sales-order conversion uses the order's date as the AR invoice date.
@@ -24,7 +24,7 @@ This branch is intentionally based on current main. It does not import the diver
 - Group-structure updates now acquire a tenant-wide transaction advisory lock before loading and validating the hierarchy. The validation and write occur in the same transaction, preventing concurrent individually-valid moves from combining into a cycle.
 
 ### Exceptions
-- Assignment and closure transitions now serialize on the exception record inside a transaction, re-read state after acquiring the lock, and reject a second transition once the item is closed.
+- Assignment and closure transitions now serialize on the exception record inside a transaction, re-read state after acquiring the lock, and reject a second transition once the item is closed.\n- Raising or refreshing an exception now takes a source-scoped transaction lock before the open-item lookup, preventing concurrent failures for the same source from creating duplicate open items.
 
 ## Verification state
 - Exact-head GitHub Actions run [#50186151958](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50186151958) passed the backend build and unit/PostgreSQL integration test job, frontend typecheck/tests/production build/dependency audits/IFRS 18 browser tests, and migration drift/clean-install/hardening/runtime-role/recovery checks.
@@ -77,8 +77,8 @@ No family below is marked complete by this branch. Each needs an API/service/UI/
 
 ## Engineering sequence
 1. Complete and verify the CRM/Grants regression batch on the exact PR head.
-2. Continue with Group and Exceptions concurrency/tenant-boundary acceptance.
-3. Complete Organisation and Platform Administration control-plane acceptance.
+2. Run the new PostgreSQL concurrency acceptance and add direct service/controller race tests for Group and Public Sector; complete exception raise/assignment/closure audit and isolation tests.
+3. Complete authenticated API and browser acceptance for Organisation and Platform Administration, including platform-only identity claims and tenant boundary denial cases.
 4. Complete Tax, Reporting, Governance and Public Sector cross-module accounting/evidence acceptance.
 5. Reconcile remaining module UI/API workflows and perform authenticated browser acceptance.
 6. Update the main readiness tracker and README only with exact-head evidence. Keep provider-dependent integrations and live-production gates separate from application-code acceptance.
