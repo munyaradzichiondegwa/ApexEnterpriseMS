@@ -1116,11 +1116,15 @@ The API routes continue to derive company scope from the authenticated `CompanyI
 
 ## Payroll & HR verification record — 17 December 2026
 
-**Verified code commit:** `bc633db8729a807347f462a65651192672b96fc3`  
-**GitHub Actions run:** [#50045393129](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50045393129)  
-**Result:** Backend build and unit/PostgreSQL integration tests passed; frontend typecheck, unit tests, production build and Playwright acceptance passed; migration drift, clean-install, rollback/reapply, RLS runtime-role, backup/PITR and release-hardening checks passed.  
-**No schema migration was generated.** The next documentation-only commit requires the same workflow to pass on its updated PR head before merge.
+**Verified PR head:** `4c534966412a9ec99b03aa149ea11ee99e3bab4c`  
+**GitHub Actions run:** [#50046442464](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50046442464)  
+**Result:** All three jobs succeeded on this exact PR head:
+- Backend build, unit tests and PostgreSQL integration tests.
+- Frontend typecheck, unit tests, production build and Playwright browser acceptance.
+- Migration drift, clean-install, rollback/reapply, RLS runtime-role, backup/PITR and release-hardening checks.
+  
+The PostgreSQL suite includes company isolation for employees, departments, leave requests, payroll runs and included payroll lines, plus tenant-scoped statutory evidence upload/download and SHA-256 verification. The browser suite covers department maintenance, employee lifecycle/rehire, leave reversal, payroll exception recording/recalculation/independent review and ZIMRA/NSSA schedules/evidence upload. **No schema migration was generated.**
 
 The requested Payroll & HR implementation scope is delivered on PR #127. The remaining items in the prior section are future capability extensions or external regulatory-format integrations, not silently treated as completed: policy-driven leave accrual/working-day calendars, a dedicated employee-level exception queue and variance thresholds, posted-payroll reversal, and certified agency filing templates/direct transmission. The current ZIMRA/NSSA outputs are explicitly management schedules; uploaded evidence files are stored and SHA-256 verified through the existing evidence service.
 
-**Deployment status:** Not yet merged or deployed. Merge and production deployment remain conditional on the fresh exact-head checks, confirmation of the existing free-tier service configuration, and the repository's existing release controls.
+**Deployment status:** Not yet merged or deployed. The current PR head is verified. Merge and production deployment remain conditional on the updated documentation commit passing the same exact-head checks and confirmation of the existing free-tier production service configuration.
