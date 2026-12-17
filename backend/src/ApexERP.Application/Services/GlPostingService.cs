@@ -85,7 +85,7 @@ namespace ApexERP.Application.Services
             if (reversalOfId == null) lines = await ApplyFxControlsAsync(companyId, entryDate, lines, ct);
             var validated = JournalValidator.ValidateLines(lines, allowZeroLines: true);
 
-            // Lock order is always: period -> entry number. Keeping one order avoids deadlocks.
+            // Lock order: fiscal year -> period -> journal number. Posting and year-end close share this order.
             var period = await GetPeriodUnderLockAsync(companyId, entryDate, ct);
             EnsurePeriodOpen(period);
 
@@ -385,6 +385,14 @@ namespace ApexERP.Application.Services
 
             return _db.InTransactionAsync(async token =>
             {
+                var periodMeta = await _db.AccountingPeriods.IgnoreQueryFilters().Where(p => p.Id == periodId && p.CompanyId == companyId)
+                    .Select(p => new { p.EndDate }).FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("Accounting period not found.");
+                var startMonth = await _db.Companies.IgnoreQueryFilters().Where(c => c.Id == companyId)
+                    .Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(token);
+                if (startMonth == 0) startMonth = 1;
+                var fiscalStart = FiscalCalendar.FiscalYearStart(periodMeta.EndDate, startMonth);
+                await _db.AcquireTransactionLockAsync($"fiscal-year-close:{companyId:N}:{fiscalStart:yyyyMMdd}", token);
                 var period = await LockPeriodByIdAsync(companyId, periodId, token);
                 if (period.Status == PeriodStatus.Open) return period;
                 if (period.Status == PeriodStatus.Locked)
