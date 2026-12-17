@@ -8,6 +8,7 @@ using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
@@ -45,12 +46,14 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly PayrollService _payroll;
         private readonly AuditService _audit;
+        private readonly EvidenceService _evidence;
 
-        public PayrollController(ApexErpDbContext db, PayrollService payroll, AuditService audit)
+        public PayrollController(ApexErpDbContext db, PayrollService payroll, AuditService audit, EvidenceService evidence)
         {
             _db = db;
             _payroll = payroll;
             _audit = audit;
+            _evidence = evidence;
         }
 
         [HttpGet("departments")]
@@ -358,6 +361,47 @@ namespace ApexERP.API.Controllers
                 .Select(x => new { x.Id, x.Action, x.Timestamp, x.BeforeValueJson, x.AfterValueJson })
                 .ToListAsync(ct);
             return events.Count == 0 ? NotFound() : Ok(events);
+        }
+
+        [HttpGet("statutory-returns/{id:guid}/evidence")]
+        public async Task<IActionResult> ListStatutoryEvidence(Guid id, CancellationToken ct)
+        {
+            if (await GetPayrollStatutoryPreparedEventAsync(id, ct) == null) return NotFound();
+            return Ok(await _evidence.ListAsync(CompanyId, "PayrollStatutoryReturn", id, ct));
+        }
+
+        [HttpPost("statutory-returns/{id:guid}/evidence")]
+        [RequestSizeLimit(EvidenceService.MaxBytes + 4096)]
+        public async Task<IActionResult> UploadStatutoryEvidence(Guid id, IFormFile file, [FromForm] string? description, CancellationToken ct)
+        {
+            if (file == null || file.Length == 0) return BadRequest(new { error = "Choose a filing evidence file." });
+            if (await GetPayrollStatutoryPreparedEventAsync(id, ct) == null) return NotFound();
+            try
+            {
+                await using var stream = new MemoryStream();
+                await file.CopyToAsync(stream, ct);
+                var evidence = await _evidence.AttachAsync(CompanyId, "PayrollStatutoryReturn", id,
+                    file.FileName, file.ContentType, stream.ToArray(), description, UserId, ct);
+                return Ok(new { evidence.Id, evidence.FileName, evidence.ContentType, evidence.SizeBytes, evidence.Sha256, evidence.CreatedAt });
+            }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("statutory-returns/evidence/{evidenceId:guid}")]
+        public async Task<IActionResult> DownloadStatutoryEvidence(Guid evidenceId, CancellationToken ct)
+        {
+            if (!await _db.AuditEvidenceReferences.AnyAsync(x => x.Id == evidenceId && x.CompanyId == CompanyId &&
+                    x.EntityType == "PayrollStatutoryReturn", ct)) return NotFound();
+            try
+            {
+                var (file, integrityOk) = await _evidence.DownloadAsync(CompanyId, evidenceId, UserId, ct);
+                Response.Headers["X-Content-Integrity"] = integrityOk ? "verified" : "MISMATCH";
+                Response.Headers["X-Content-Type-Options"] = "nosniff";
+                return File(file.Content, file.ContentType, file.FileName);
+            }
+            catch (EvidenceDisposedException ex) { return StatusCode(410, new { error = ex.Message, code = "EVIDENCE_DISPOSED" }); }
+            catch (InvalidOperationException) { return NotFound(); }
         }
 
         [HttpGet("statutory-returns/{id:guid}/schedule/{agency}")]
