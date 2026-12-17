@@ -39,11 +39,11 @@ This work extends the existing accounting engine. It does not introduce a parall
 - Year-end processing requires all 12 months to exist, exact calendar-month dates, the first 11 months Closed or Locked, the final month Open, and no unposted journals in the fiscal year.
 - The close journal is built from posted/reversed Income and Expense ledger activity for the fiscal year, clears those account balances and transfers the net profit or loss to the configured retained-earnings account.
 - The journal is posted through the existing `GlPostingService`, with the idempotent reference `FY-CLOSE:{start}:{end}`. Repeated requests return the existing posted journal; a reversed or otherwise non-posted close journal fails closed.
-- The year-end journal is posted before the final monthly close. The final month still requires its normal checklist, close and separate reason-required permanent lock.
+- The year-end journal is posted before the final monthly close. Once posted (or an audited no-P&L-activity close is recorded), all further postings, standard reversals and monthly reopen actions in that fiscal year are blocked; a controlled fiscal-year reopening workflow is required for corrections. The final month still requires its normal checklist, close and separate reason-required permanent lock.
 
 ### 4. Opening-balance continuity
 
-- The opening-balance endpoint reconstructs Asset, Liability and Equity balances from posted/reversed journal history up to the day before the configured fiscal-year start.
+- The opening-balance endpoint reconstructs Asset, Liability and Equity balances from posted/reversed journal history up to the day before the configured fiscal-year start. Year-end transfer journals remain in the trial balance and balance sheet, but are excluded from income statement, financial trend, IFRS 18 profit-or-loss, segment and cash-flow operating activity so the closed year's results remain visible.
 - It reports account-level debit/credit/net-debit balances and the aggregate net-debit difference. It does not manufacture a second opening journal or overwrite account balances; it verifies continuity from the existing ledger.
 - PostgreSQL regression coverage exercises a non-January fiscal year, profit transfer, idempotent retry and next-year opening balance-sheet continuity.
 
@@ -71,7 +71,7 @@ Configuration requires `gl.accounts.manage`; fiscal-year preparation and close r
 2. Run frontend typecheck, unit tests, production build and Playwright tests, including both period-close and fiscal-year-close browser specs.
 3. Run migration drift, clean migration install, hardening and API boot checks. The current change is intended to require no database migration; CI must confirm no model drift.
 4. Complete the full GL account hierarchy/posting-source audit, manual journal approval/rejection/posting/reversal acceptance, tenant/company isolation and role-permission tests.
-5. Verify the final year-end month remains Open after the transfer, then complete its close checklist, close it and permanently lock it. Verify no posting is accepted after lock.
+5. Verify the final year-end month remains Open after the transfer, then complete its close checklist, close it and permanently lock it. Verify no posting is accepted after the year-end transfer or final lock, and standard monthly reopening/reversal cannot undo a completed fiscal-year close.
 6. Update this record and the readiness tracker with the exact commit SHA and completed CI run IDs before merging.
 
 ## Release boundary
