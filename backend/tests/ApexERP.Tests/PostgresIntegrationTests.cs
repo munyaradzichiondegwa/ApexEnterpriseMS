@@ -2774,6 +2774,41 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
         }
 
         [PostgresFact]
+        public async Task Concurrent_exception_raises_refresh_one_open_source_record_instead_of_duplicating_it()
+        {
+            await using var database = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var sourceId = Guid.NewGuid();
+
+            await using (var seed = database.NewContext(null))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Exception raise concurrency acceptance" });
+                await seed.SaveChangesAsync();
+            }
+
+            async Task RaiseAsync(string message)
+            {
+                await using var context = database.NewContext(companyId, Guid.NewGuid());
+                await using var transaction = await context.Database.BeginTransactionAsync();
+                var service = new ExceptionQueueService(context, new AuditService(context));
+                await service.RaiseAsync(companyId, ExceptionCategory.Other, "ConcurrentSource", sourceId,
+                    message, Guid.NewGuid());
+                await context.SaveChangesAsync();
+                await transaction.CommitAsync();
+            }
+
+            await Task.WhenAll(RaiseAsync("First concurrent failure"), RaiseAsync("Second concurrent failure"));
+
+            await using var verify = database.NewContext(companyId);
+            var open = await verify.ExceptionItems.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.SourceType == "ConcurrentSource" &&
+                    x.SourceId == sourceId && x.Status == ExceptionStatus.Open).ToListAsync();
+            var item = Assert.Single(open);
+            Assert.Equal(1, item.RetryCount);
+            Assert.Contains(item.Message, new[] { "First concurrent failure", "Second concurrent failure" });
+        }
+
+        [PostgresFact]
         public async Task Concurrent_exception_closure_commits_exactly_one_terminal_transition_and_audit_event()
         {
             await using var database = await TestDb.CreateAsync();
