@@ -2560,6 +2560,13 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 new GlAccount { Id = retainedId, CompanyId = companyId, Code = "3000", Name = "Retained Earnings", Type = GlAccountType.Equity, Currency = "USD" });
             await context.SaveChangesAsync();
 
+            // A prior-year P&L balance must be cleared before this fiscal year can close.
+            context.AccountingPeriods.Add(new AccountingPeriod { CompanyId = companyId, Year = 2026, PeriodNo = 3,
+                StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31), Status = PeriodStatus.Open });
+            await context.SaveChangesAsync();
+            var priorYearJournal = await gl.PostAsync(companyId, new DateTime(2026, 3, 15, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Prior-year sales", "FY-PRIOR-SALES",
+                new[] { new GlLineRequest(cashId, 20m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 20m, "USD", 1m) }, postedBy: userId);
+
             await gl.PostAsync(companyId, new DateTime(2026, 4, 15, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Sales receipt", "FY-TEST-SALES",
                 new[] { new GlLineRequest(cashId, 100m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 100m, "USD", 1m) }, postedBy: userId);
             await gl.PostAsync(companyId, new DateTime(2026, 4, 16, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Rent payment", "FY-TEST-RENT",
@@ -2570,6 +2577,14 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             await Assert.ThrowsAsync<InvalidOperationException>(() => fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc)));
 
             await fiscal.ConfigureRetainedEarningsAccountAsync(companyId, userId, retainedId);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc)));
+            await gl.ReverseAsync(companyId, priorYearJournal.Id, new DateTime(2026, 3, 16, 12, 0, 0, DateTimeKind.Utc), "Clear prior-year P&L balance", userId: userId);
+            var incomeAccount = await context.GlAccounts.SingleAsync(a => a.Id == incomeId);
+            incomeAccount.AllowedSourcesCsv = "Manual";
+            await context.SaveChangesAsync();
+            await Assert.ThrowsAsync<InvalidOperationException>(() => fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc)));
+            incomeAccount.AllowedSourcesCsv = null;
+            await context.SaveChangesAsync();
             var result = await fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc));
             Assert.False(result.AlreadyClosed);
             Assert.NotNull(result.ClosingJournal);
