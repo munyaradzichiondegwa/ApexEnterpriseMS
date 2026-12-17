@@ -69,7 +69,7 @@ public sealed class EnterpriseConcurrencyIntegrationTests
         var companies = await verify.Companies.OrderBy(x => x.Id).ToListAsync();
         Assert.Equal(2, companies.Count);
         Assert.Single(companies.Where(x => x.ParentCompanyId.HasValue));
-        Assert.Single(await verify.AuditLogs.Where(x => x.Module == "Group" &&
+        Assert.Single(await verify.AuditLogs.IgnoreQueryFilters().Where(x => x.Module == "Group" &&
             x.Action == "Group.StructureChanged").ToListAsync());
         var parentById = companies.ToDictionary(x => x.Id, x => x.ParentCompanyId);
         foreach (var start in parentById.Keys)
