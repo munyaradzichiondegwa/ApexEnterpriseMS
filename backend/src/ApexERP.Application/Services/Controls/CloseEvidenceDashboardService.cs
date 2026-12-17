@@ -35,11 +35,16 @@ namespace ApexERP.Application.Services
             var period = await _db.AccountingPeriods.FirstOrDefaultAsync(p => p.Id == periodId && p.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Period not found.");
             var existing = await _db.PeriodCloseTasks.Where(t => t.CompanyId == companyId && t.PeriodId == periodId).ToListAsync(ct);
-            if (existing.Count == 0)
+            var nextSortOrder = existing.Count == 0 ? 0 : existing.Max(t => t.SortOrder);
+            var addedStandardTasks = false;
+            foreach (var (code, desc, auto) in Standard)
             {
-                var i = 0;
-                foreach (var (code, desc, auto) in Standard)
-                    _db.PeriodCloseTasks.Add(new PeriodCloseTask { CompanyId = companyId, PeriodId = periodId, Code = code, Description = desc, IsAutomatic = auto, SortOrder = ++i });
+                if (existing.Any(t => t.Code == code)) continue;
+                _db.PeriodCloseTasks.Add(new PeriodCloseTask { CompanyId = companyId, PeriodId = periodId, Code = code, Description = desc, IsAutomatic = auto, SortOrder = ++nextSortOrder });
+                addedStandardTasks = true;
+            }
+            if (addedStandardTasks)
+            {
                 await _db.SaveChangesAsync(ct);
                 existing = await _db.PeriodCloseTasks.Where(t => t.CompanyId == companyId && t.PeriodId == periodId).ToListAsync(ct);
             }
