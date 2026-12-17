@@ -13,6 +13,23 @@
 - **Accounting boundary:** GL, chart-of-accounts/journal lifecycle, monthly close, fiscal-year close logic and opening-balance continuity passed the recorded acceptance suite. No production fiscal-year close, retained-earnings mapping selection, final-period permanent lock, or production financial-data mutation has been performed. Those actions require the actual company's fiscal-year settings, approved active/postable retained-earnings account, complete close evidence and independent sign-offs. Production RLS policy changes, if needed, remain separately controlled; the recorded baseline already has RLS enabled.
 - **Provider-dependent scope:** the external tenant-lifecycle worker, PRAZ/e-GP, statutory identity/signatures, performance-security issuer verification, external DMS/notifications, payment-provider disbursement, provider-specific payment rails, authoritative FX and independent retention/erasure remain provider-dependent gates. Keep them explicitly deferred; their absence must not disable unrelated core ERP workflows.
 
+## Integrated module engineering batch — 18 December 2026
+
+**Status: implementation candidate identified; exact source-head CI passed; integration is blocked by branch divergence and merge conflicts. No module is marked complete by this record.**
+
+- Opened draft PR [#131](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/131) for the existing Inventory, Manufacturing, Supply Chain, Fixed Assets and Projects implementation branch.
+- Exact source head: `a705d52206ec2cfd308d7b76b1255a5f32349882`.
+- Source branch: `feature/inventory-manufacturing-procurement-workflows-20261216`.
+- The recorded GitHub Actions run [#49700433497](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/49700433497) passed all three jobs on that exact source head: backend build/unit/PostgreSQL integration tests; migration drift/clean install/hardening/boot; frontend typecheck/tests/build.
+- The source branch is materially stale and diverged from current mainline. The comparison showed 94 commits ahead and 119 behind at the integration review; PR #131 currently reports `mergeable=false` and `mergeable_state=dirty`. The source branch therefore must be rebased/reconciled before its tests can count as current-mainline acceptance. Do not force-merge or replace current files from the stale branch.
+- Vercel status on the source head reports a Free-plan build-rate-limit failure. This does not invalidate the three successful GitHub Actions jobs, but frontend provider deployment and authenticated browser acceptance remain unproven.
+- The implementation candidate includes changes to Inventory, Manufacturing, Supply Chain, Fixed Assets and Projects controllers/services/UI, plus manufacturing, projects/fixed-assets and supply-chain tests. Its previous audit identified the following gaps that remain outside the accepted scope: warehouse-specific balances and transfers; stock counts, adjustments, returns, reservations and lot/serial/expiry controls; manufacturing work centres/routings, capacity/scheduling, WIP, absorption policy, scrap/rework, quality and variance analysis; supplier performance/qualification, sourcing-to-PO, GRN register/reversal, supplier returns and complete three-way-match exceptions; fixed-asset component accounting, impairment, physical verification and complete subledger reconciliation; project resource planning, milestone billing, project-cost journals, task dependencies and closeout.
+- The PR remains draft and unmerged. The current integration environment has no connected local development device, so a safe Git rebase/conflict-resolution and full local exact-mainline test run could not be performed in this pass. The next engineering action is to reconcile the branch against current mainline, preserve the accepted Payroll/AP/AR/GL/procurement implementations, then rerun the complete CI and authenticated browser acceptance on the rebased head.
+
+**Completion rule:** this batch is not complete until PR #131 is reconciled, all merge conflicts are resolved without losing accepted mainline work, and backend/PostgreSQL, migrations, frontend and browser tests pass on the final rebased commit. The remaining module gaps above must be tracked as separate implementation increments and must not be marked complete from the current candidate.
+
+---
+
 ## Consolidated outstanding work from the investigation
 
 ### Immediate production acceptance and release controls
