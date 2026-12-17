@@ -189,8 +189,9 @@ namespace ApexERP.Application.Services
                 new { version.FinancialYear, version.Kind, version.VersionNumber, version.Currency,
                     version.AccountingBasis, version.ClassificationBasis, version.EntityScope,
                     version.AuthorityReference, LineCount = version.Lines.Count });
-            await _db.SaveChangesAsync(token);
-            return version;
+                await _db.SaveChangesAsync(token);
+                return version;
+            }, ct);
         }
 
         public async Task MarkBudgetVersionPendingAsync(Guid companyId, Guid versionId, Guid workflowId,
