@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import AppShell from "@/components/AppShell";
 import { Badge, DataTable, Loading, Notice, PageHeader, Section, SelectField, Stat } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -26,6 +27,7 @@ export default function PeriodClosePage() {
   return (
     <AppShell>
       <PageHeader title="Period close" subtitle="A checklist that must be complete before a period is locked. Automatic checks read live data; manual steps need a named person and a note. The final certification can only be given once everything else is done." />
+      <div className="mb-5"><Link href="/period-close/year-end" className="text-sm underline">Fiscal-year close and opening-balance verification</Link></div>
       <Notice error={act.error ?? periods.error ?? tasks.error} notice={act.notice} />
       <Section title="Choose a period">
         <div className="max-w-sm">
