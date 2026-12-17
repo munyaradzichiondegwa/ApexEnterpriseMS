@@ -157,6 +157,42 @@ namespace ApexERP.API.Controllers
             return run == null ? NotFound() : Ok(run);
         }
 
+        [HttpGet("runs/{id:guid}/review")]
+        public async Task<IActionResult> ReviewPayrollRun(Guid id, CancellationToken ct)
+        {
+            var run = await _db.PayrollRuns.Include(r => r.Lines)
+                .FirstOrDefaultAsync(r => r.Id == id && r.CompanyId == CompanyId, ct);
+            if (run == null) return NotFound();
+            var issues = await GetPayrollReviewIssuesAsync(run, ct);
+            return Ok(new { run.Id, run.Status, issueCount = issues.Count, canPost = run.Status == PayrollRunStatus.Draft && issues.Count == 0, issues });
+        }
+
+        private async Task<List<string>> GetPayrollReviewIssuesAsync(PayrollRun run, CancellationToken ct)
+        {
+            var issues = new List<string>();
+            if (run.Lines.Count == 0) issues.Add("The payroll run has no employee lines.");
+            var duplicateEmployees = run.Lines.GroupBy(x => x.EmployeeId).Where(x => x.Count() > 1).Select(x => x.Key).ToList();
+            if (duplicateEmployees.Count > 0) issues.Add($"Duplicate payroll lines exist for {duplicateEmployees.Count} employee(s).");
+            var employeeIds = run.Lines.Select(x => x.EmployeeId).Distinct().ToList();
+            var validEmployeeIds = await _db.Employees.Where(x => x.CompanyId == CompanyId && employeeIds.Contains(x.Id))
+                .Select(x => x.Id).ToListAsync(ct);
+            if (validEmployeeIds.Count != employeeIds.Count) issues.Add("One or more payroll lines reference an employee outside this company or a missing employee.");
+            foreach (var line in run.Lines)
+            {
+                if (line.BasicPay < 0m || line.Allowances < 0m || line.GrossPay < 0m || line.Paye < 0m ||
+                    line.NssaEmployee < 0m || line.NssaEmployer < 0m || line.AidsLevy < 0m || line.OtherDeductions < 0m || line.NetPay < 0m)
+                    issues.Add($"Employee {line.EmployeeId}: payroll amounts must not be negative.");
+                if (Math.Abs(line.GrossPay - (line.BasicPay + line.Allowances)) > 0.000001m)
+                    issues.Add($"Employee {line.EmployeeId}: gross pay does not reconcile to basic pay plus allowances.");
+                var expectedNet = line.GrossPay - line.Paye - line.NssaEmployee - line.AidsLevy - line.OtherDeductions;
+                if (Math.Abs(line.NetPay - expectedNet) > 0.000001m)
+                    issues.Add($"Employee {line.EmployeeId}: net pay does not reconcile to gross pay and deductions.");
+            }
+            if (run.Status == PayrollRunStatus.Posted && !run.JournalEntryId.HasValue)
+                issues.Add("The posted payroll run has no linked general-ledger journal.");
+            return issues;
+        }
+
         /// <summary>Runs payroll using company-configured PAYE bands and approved, effective-dated statutory rates.</summary>
         [HttpPost("run")]
         public async Task<IActionResult> RunPayroll(RunPayrollRequest req)
@@ -187,6 +223,12 @@ namespace ApexERP.API.Controllers
                 var run = await _db.InTransactionAsync(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"payroll-approval:{CompanyId:N}:{id:N}", token);
+                    var draft = await _db.PayrollRuns.Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
+                        ?? throw new InvalidOperationException("Payroll run not found.");
+                    var issues = await GetPayrollReviewIssuesAsync(draft, token);
+                    if (issues.Count > 0)
+                        throw new InvalidOperationException("Payroll run review failed: " + string.Join(" ", issues));
                     return await _payroll.ApproveAndPostAsync(CompanyId, id, UserId, req.SalariesExpenseAccountId,
                         req.NssaEmployerExpenseAccountId, req.PayeControlAccountId, req.NssaControlAccountId,
                         req.AidsLevyControlAccountId, req.NetPayControlAccountId, token);
