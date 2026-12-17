@@ -13,6 +13,11 @@ namespace ApexERP.API.Controllers
         Guid PayeControlAccountId, Guid NssaControlAccountId, Guid AidsLevyControlAccountId, Guid NetPayControlAccountId);
     public record CreateLeaveRequest(Guid EmployeeId, DateTime StartDate, DateTime EndDate, string LeaveType = "Annual", string? Reason = null);
     public record DecideLeaveRequest(bool Approve, string? Reason = null);
+    public record UpdateDepartmentRequest(string Name, Guid? ManagerId, Guid? CostCentreId, Guid? BranchId, Guid? FundCentreId, Guid? GrantId, bool IsActive);
+    public record UpdateEmployeeRequest(string EmployeeNo, string FirstName, string LastName, string? IdNo, string? NssaNo, string? Tin,
+        Guid? DepartmentId, string? Position, DateTime StartDate, decimal BasicSalary, string Currency, string? BankAccountNo, int LeaveDaysBalance);
+    public record SetEmployeeActiveRequest(bool IsActive, string? Reason = null);
+    public record CancelLeaveRequest(string Reason);
 
     [Route("api/v1/payroll")]
     public class PayrollController : ApiControllerBase
@@ -42,6 +47,29 @@ namespace ApexERP.API.Controllers
             _db.Departments.Add(d); await _db.SaveChangesAsync(ct); return Ok(d);
         }
 
+        [HttpPut("departments/{id:guid}")]
+        public async Task<IActionResult> UpdateDepartment(Guid id, [FromBody] UpdateDepartmentRequest request, CancellationToken ct)
+        {
+            var department = await _db.Departments.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, ct);
+            if (department == null) return NotFound();
+            if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 120)
+                return BadRequest(new { error = "Department name is required and cannot exceed 120 characters." });
+            var name = request.Name.Trim();
+            if (await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.Id != id && x.Name == name, ct))
+                return Conflict(new { error = "A department with this name already exists." });
+            if (request.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x => x.Id == request.CostCentreId && x.CompanyId == CompanyId, ct))
+                return BadRequest(new { error = "The cost centre must belong to this company." });
+            if (request.ManagerId.HasValue && !await _db.Employees.AnyAsync(x => x.Id == request.ManagerId && x.CompanyId == CompanyId && x.IsActive, ct))
+                return BadRequest(new { error = "The department manager must be an active employee in this company." });
+            if (!request.IsActive && await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.DepartmentId == id && x.IsActive, ct))
+                return Conflict(new { error = "Reassign or deactivate active employees before deactivating this department." });
+            department.Name = name; department.ManagerId = request.ManagerId; department.CostCentreId = request.CostCentreId;
+            department.BranchId = request.BranchId; department.FundCentreId = request.FundCentreId;
+            department.GrantId = request.GrantId; department.IsActive = request.IsActive; department.UpdatedBy = UserId;
+            await _db.SaveChangesAsync(ct);
+            return Ok(department);
+        }
+
         [HttpGet("employees")]
         public async Task<IActionResult> GetEmployees() => Ok(await _db.Employees.Where(e => e.CompanyId == CompanyId).ToListAsync());
 
@@ -61,6 +89,49 @@ namespace ApexERP.API.Controllers
             e.Id = Guid.NewGuid(); e.CompanyId = CompanyId; e.EmployeeNo = employeeNo; e.Currency = currency;
             e.FirstName = e.FirstName.Trim(); e.LastName = e.LastName.Trim(); e.Position = e.Position?.Trim();
             _db.Employees.Add(e); await _db.SaveChangesAsync(ct); return Ok(e);
+        }
+
+        [HttpPut("employees/{id:guid}")]
+        public async Task<IActionResult> UpdateEmployee(Guid id, [FromBody] UpdateEmployeeRequest request, CancellationToken ct)
+        {
+            var employee = await _db.Employees.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, ct);
+            if (employee == null) return NotFound();
+            if (string.IsNullOrWhiteSpace(request.EmployeeNo) || string.IsNullOrWhiteSpace(request.FirstName) ||
+                string.IsNullOrWhiteSpace(request.LastName) || request.StartDate == default || request.BasicSalary < 0m ||
+                request.LeaveDaysBalance < 0 || string.IsNullOrWhiteSpace(request.Currency))
+                return BadRequest(new { error = "Employee number, names, start date, currency, non-negative salary and leave balance are required." });
+            var employeeNo = request.EmployeeNo.Trim();
+            var currency = request.Currency.Trim().ToUpperInvariant();
+            if (employeeNo.Length > 40 || request.FirstName.Trim().Length > 100 || request.LastName.Trim().Length > 100 ||
+                currency.Length != 3 || request.BasicSalary > 999999999999m)
+                return BadRequest(new { error = "One or more employee fields exceed their permitted range." });
+            if (await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.Id != id && x.EmployeeNo == employeeNo, ct))
+                return Conflict(new { error = "The employee number already exists in this company." });
+            if (request.DepartmentId.HasValue && !await _db.Departments.AnyAsync(x => x.Id == request.DepartmentId && x.CompanyId == CompanyId && x.IsActive, ct))
+                return BadRequest(new { error = "The department must be active and belong to this company." });
+            employee.EmployeeNo = employeeNo; employee.FirstName = request.FirstName.Trim(); employee.LastName = request.LastName.Trim();
+            employee.IdNo = request.IdNo?.Trim(); employee.NssaNo = request.NssaNo?.Trim(); employee.Tin = request.Tin?.Trim();
+            employee.DepartmentId = request.DepartmentId; employee.Position = request.Position?.Trim();
+            employee.StartDate = request.StartDate.Date; employee.BasicSalary = request.BasicSalary;
+            employee.Currency = currency; employee.BankAccountNo = request.BankAccountNo?.Trim();
+            employee.LeaveDaysBalance = request.LeaveDaysBalance; employee.UpdatedBy = UserId;
+            await _db.SaveChangesAsync(ct);
+            return Ok(employee);
+        }
+
+        [HttpPost("employees/{id:guid}/status")]
+        public async Task<IActionResult> SetEmployeeStatus(Guid id, [FromBody] SetEmployeeActiveRequest request, CancellationToken ct)
+        {
+            var employee = await _db.Employees.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, ct);
+            if (employee == null) return NotFound();
+            if (employee.IsActive == request.IsActive) return Conflict(new { error = "The employee already has the requested status." });
+            if (!request.IsActive && await _db.LeaveRequests.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeId == id && x.Status == WorkflowStatus.Pending, ct))
+                return Conflict(new { error = "Pending leave requests must be decided or cancelled before the employee is deactivated." });
+            employee.IsActive = request.IsActive; employee.UpdatedBy = UserId;
+            if (!string.IsNullOrWhiteSpace(request.Reason))
+                employee.Position = string.IsNullOrWhiteSpace(employee.Position) ? null : employee.Position;
+            await _db.SaveChangesAsync(ct);
+            return Ok(new { employee.Id, employee.EmployeeNo, employee.IsActive, employee.UpdatedAt });
         }
 
         [HttpGet("paye-bands")]
@@ -152,65 +223,109 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPost("leave-requests")]
-        public async Task<IActionResult> CreateLeaveRequest([FromBody] CreateLeaveRequest request)
+        public async Task<IActionResult> CreateLeaveRequest([FromBody] CreateLeaveRequest request, CancellationToken ct)
         {
             if (request.EmployeeId == Guid.Empty || request.StartDate.Date == default ||
                 request.EndDate.Date < request.StartDate.Date)
                 return BadRequest(new { error = "A valid employee and leave date range are required." });
-
-            var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == request.EmployeeId && e.CompanyId == CompanyId && e.IsActive);
-            if (employee == null) return NotFound(new { error = "Active employee not found in the current company." });
-
             var start = request.StartDate.Date;
             var end = request.EndDate.Date;
             var days = checked((end - start).Days + 1);
             if (days <= 0 || days > 366) return BadRequest(new { error = "Leave duration must be between 1 and 366 calendar days." });
-
             var leaveType = string.IsNullOrWhiteSpace(request.LeaveType) ? "Annual" : request.LeaveType.Trim();
-            if (leaveType.Length > 40) return BadRequest(new { error = "Leave type cannot exceed 40 characters." });
-            if (string.Equals(leaveType, "Annual", StringComparison.OrdinalIgnoreCase) && days > employee.LeaveDaysBalance)
-                return BadRequest(new { error = "The requested annual leave exceeds the employee's available balance." });
+            if (leaveType.Length > 40 || (request.Reason?.Length ?? 0) > 2000)
+                return BadRequest(new { error = "Leave type or reason exceeds its permitted length." });
 
-            var overlaps = await _db.LeaveRequests.AnyAsync(r => r.CompanyId == CompanyId && r.EmployeeId == employee.Id &&
-                r.Status != WorkflowStatus.Rejected && r.StartDate <= end && r.EndDate >= start);
-            if (overlaps) return Conflict(new { error = "This employee already has a pending or approved leave request overlapping these dates." });
-
-            var leave = new LeaveRequest
+            try
             {
-                CompanyId = CompanyId, CreatedBy = UserId, EmployeeId = employee.Id, StartDate = start, EndDate = end,
-                Days = days, LeaveType = leaveType, Reason = request.Reason?.Trim()
-            };
-            _db.LeaveRequests.Add(leave);
-            await _db.SaveChangesAsync();
-            return Ok(leave);
+                var leave = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"leave-employee:{CompanyId:N}:{request.EmployeeId:N}", token);
+                    var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == request.EmployeeId && e.CompanyId == CompanyId && e.IsActive, token);
+                    if (employee == null) throw new InvalidOperationException("Active employee not found in the current company.");
+                    if (string.Equals(leaveType, "Annual", StringComparison.OrdinalIgnoreCase) && days > employee.LeaveDaysBalance)
+                        throw new InvalidOperationException("The requested annual leave exceeds the employee's available balance.");
+                    var overlaps = await _db.LeaveRequests.AnyAsync(r => r.CompanyId == CompanyId && r.EmployeeId == employee.Id &&
+                        r.Status != WorkflowStatus.Rejected && r.Status != WorkflowStatus.Cancelled && r.StartDate <= end && r.EndDate >= start, token);
+                    if (overlaps) throw new InvalidOperationException("This employee already has a pending or approved leave request overlapping these dates.");
+                    var entity = new LeaveRequest
+                    {
+                        CompanyId = CompanyId, CreatedBy = UserId, EmployeeId = employee.Id, StartDate = start, EndDate = end,
+                        Days = days, LeaveType = leaveType, Reason = request.Reason?.Trim()
+                    };
+                    _db.LeaveRequests.Add(entity);
+                    await _db.SaveChangesAsync(token);
+                    return entity;
+                }, ct);
+                return Ok(leave);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("leave-requests/{id:guid}/decision")]
-        public async Task<IActionResult> DecideLeaveRequest(Guid id, [FromBody] DecideLeaveRequest decision)
+        public async Task<IActionResult> DecideLeaveRequest(Guid id, [FromBody] DecideLeaveRequest decision, CancellationToken ct)
         {
-            var leave = await _db.LeaveRequests.FirstOrDefaultAsync(r => r.Id == id && r.CompanyId == CompanyId);
-            if (leave == null) return NotFound();
-            if (leave.Status != WorkflowStatus.Pending)
-                return Conflict(new { error = "Only pending leave requests can be decided." });
-            if (leave.CreatedBy == UserId)
-                return StatusCode(403, new { error = "A requester cannot approve or reject their own leave request." });
-
-            var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == leave.EmployeeId && e.CompanyId == CompanyId);
-            if (employee == null) return Conflict(new { error = "The employee record for this leave request no longer exists." });
-
-            if (decision.Approve && string.Equals(leave.LeaveType, "Annual", StringComparison.OrdinalIgnoreCase))
+            try
             {
-                if (employee.LeaveDaysBalance < leave.Days)
-                    return Conflict(new { error = "The employee's available annual leave balance has changed and is now insufficient." });
-                employee.LeaveDaysBalance -= leave.Days;
+                var result = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"leave-request:{CompanyId:N}:{id:N}", token);
+                    var leave = await _db.LeaveRequests.FirstOrDefaultAsync(r => r.Id == id && r.CompanyId == CompanyId, token);
+                    if (leave == null) throw new KeyNotFoundException("Leave request not found.");
+                    if (leave.Status != WorkflowStatus.Pending) throw new InvalidOperationException("Only pending leave requests can be decided.");
+                    if (leave.CreatedBy == UserId) throw new UnauthorizedAccessException("A requester cannot approve or reject their own leave request.");
+                    await _db.AcquireTransactionLockAsync($"leave-employee:{CompanyId:N}:{leave.EmployeeId:N}", token);
+                    var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == leave.EmployeeId && e.CompanyId == CompanyId, token);
+                    if (employee == null) throw new InvalidOperationException("The employee record for this leave request no longer exists.");
+                    if (decision.Approve && string.Equals(leave.LeaveType, "Annual", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (employee.LeaveDaysBalance < leave.Days)
+                            throw new InvalidOperationException("The employee's available annual leave balance has changed and is now insufficient.");
+                        employee.LeaveDaysBalance -= leave.Days;
+                    }
+                    leave.Status = decision.Approve ? WorkflowStatus.Approved : WorkflowStatus.Rejected;
+                    leave.UpdatedBy = UserId;
+                    if (!string.IsNullOrWhiteSpace(decision.Reason))
+                        leave.Reason = string.IsNullOrWhiteSpace(leave.Reason) ? decision.Reason.Trim() : $"{leave.Reason}\nDecision: {decision.Reason.Trim()}";
+                    await _db.SaveChangesAsync(token);
+                    return new { leave, employee.LeaveDaysBalance };
+                }, ct);
+                return Ok(result);
             }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (UnauthorizedAccessException ex) { return StatusCode(403, new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
-            leave.Status = decision.Approve ? WorkflowStatus.Approved : WorkflowStatus.Rejected;
-            leave.UpdatedBy = UserId;
-            if (!string.IsNullOrWhiteSpace(decision.Reason))
-                leave.Reason = string.IsNullOrWhiteSpace(leave.Reason) ? decision.Reason.Trim() : $"{leave.Reason}\nDecision: {decision.Reason.Trim()}";
-            await _db.SaveChangesAsync();
-            return Ok(new { leave, employee.LeaveDaysBalance });
+        [HttpPost("leave-requests/{id:guid}/cancel")]
+        public async Task<IActionResult> CancelLeaveRequest(Guid id, [FromBody] CancelLeaveRequest request, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 1000)
+                return BadRequest(new { error = "A cancellation reason of no more than 1,000 characters is required." });
+            try
+            {
+                var result = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"leave-request:{CompanyId:N}:{id:N}", token);
+                    var leave = await _db.LeaveRequests.FirstOrDefaultAsync(r => r.Id == id && r.CompanyId == CompanyId, token);
+                    if (leave == null) throw new KeyNotFoundException("Leave request not found.");
+                    if (leave.Status != WorkflowStatus.Pending && leave.Status != WorkflowStatus.Approved)
+                        throw new InvalidOperationException("Only pending or approved leave requests can be cancelled.");
+                    await _db.AcquireTransactionLockAsync($"leave-employee:{CompanyId:N}:{leave.EmployeeId:N}", token);
+                    var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == leave.EmployeeId && e.CompanyId == CompanyId, token);
+                    if (employee == null) throw new InvalidOperationException("The employee record for this leave request no longer exists.");
+                    if (leave.Status == WorkflowStatus.Approved && string.Equals(leave.LeaveType, "Annual", StringComparison.OrdinalIgnoreCase))
+                        employee.LeaveDaysBalance = checked(employee.LeaveDaysBalance + leave.Days);
+                    leave.Status = WorkflowStatus.Cancelled;
+                    leave.UpdatedBy = UserId;
+                    leave.Reason = string.IsNullOrWhiteSpace(leave.Reason) ? $"Cancelled: {request.Reason.Trim()}" : $"{leave.Reason}\nCancelled: {request.Reason.Trim()}";
+                    await _db.SaveChangesAsync(token);
+                    return new { leave, employee.LeaveDaysBalance };
+                }, ct);
+                return Ok(result);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
     }
 }
