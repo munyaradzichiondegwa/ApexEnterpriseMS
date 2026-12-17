@@ -104,7 +104,7 @@ The verified application-code baseline is `b012914c413c0c0d12f4c6924be09b012664b
 
 ### Integrated operational workflow expansion — 17 December 2026
 
-A multi-module engineering increment is under review in [PR #128](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/128). It extends the operational screens and validation paths for Payroll & HR, CRM & Sales, Grants & Donors, and Cash & Bank. It also adds payroll period-validation tests and exposes the existing original-bank-statement evidence workflow. The changes are **not described as production-deployed or module-complete** until the exact PR head passes backend/PostgreSQL integration, frontend, migration and deployment verification. The [readiness tracker](docs/READINESS_TRACKER.md) records both delivered scope and the remaining acceptance gaps.
+A multi-module engineering increment is under review in [PR #128](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/128). It extends the operational screens and validation paths for Accounts Payable, Accounts Receivable, Payroll & HR, CRM & Sales, Grants & Donors, and Cash & Bank. It also adds payroll period-validation tests and exposes the existing original-bank-statement evidence workflow. The changes are **not described as production-deployed or module-complete** until the exact PR head passes backend/PostgreSQL integration, frontend, migration and deployment verification. The [readiness tracker](docs/READINESS_TRACKER.md) records both delivered scope and the remaining acceptance gaps.
 
 To explore the API, run the stack locally (see [Getting Started](#getting-started)) and open Swagger at `http://localhost:8080/swagger`.
 
