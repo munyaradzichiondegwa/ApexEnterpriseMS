@@ -88,6 +88,10 @@ namespace ApexERP.Application.Services
         {
             currency = (currency ?? string.Empty).Trim().ToUpperInvariant();
             if (string.IsNullOrWhiteSpace(currency)) throw new InvalidOperationException("A payroll currency is required.");
+            if (month is < 1 or > 12 || year is < 2000 or > 2200)
+                throw new InvalidOperationException("A valid payroll month and year are required.");
+            if (allowancesByEmployee?.Any(x => x.Value < 0m) == true)
+                throw new InvalidOperationException("Employee allowances cannot be negative.");
             var already = await _db.PayrollRuns.AnyAsync(
                 p => p.CompanyId == companyId && p.PeriodMonth == month && p.PeriodYear == year && p.Currency == currency, ct);
             if (already)
@@ -109,12 +113,16 @@ namespace ApexERP.Application.Services
             foreach (var emp in employees)
             {
                 var allowances = allowancesByEmployee != null && allowancesByEmployee.TryGetValue(emp.Id, out var a) ? a : 0m;
+                if (emp.BasicSalary < 0m || (emp.BasicSalary + allowances < 0m))
+                    throw new InvalidOperationException($"Employee {emp.EmployeeNo} has an invalid payroll amount.");
                 var gross = emp.BasicSalary + allowances;
                 var paye = await CalculatePayeAsync(companyId, gross, asOf, currency, ct);
                 var nssaEmp = CalculateNssaEmployee(gross, rates, currency);
                 var nssaEmployer = CalculateNssaEmployer(gross, rates, currency);
                 var aidsLevy = CalculateAidsLevy(paye, rates, currency);
                 var net = gross - paye - nssaEmp - aidsLevy;
+                if (net < 0m)
+                    throw new InvalidOperationException($"Statutory deductions exceed gross pay for employee {emp.EmployeeNo}.");
 
                 lines.Add(new PayrollLine
                 {
@@ -130,6 +138,9 @@ namespace ApexERP.Application.Services
                     NetPay = Math.Round(net, 6)
                 });
             }
+
+            if (allowancesByEmployee != null && allowancesByEmployee.Keys.Any(id => employees.All(e => e.Id != id)))
+                throw new InvalidOperationException("Allowances may only be supplied for active employees in this company and payroll currency.");
 
             run.Lines = lines;
             _db.PayrollRuns.Add(run);
@@ -151,6 +162,8 @@ namespace ApexERP.Application.Services
 
             if (run.Status != PayrollRunStatus.Draft)
                 throw new InvalidOperationException("Only draft payroll runs can be approved and posted.");
+            if (approvedByUserId == Guid.Empty)
+                throw new InvalidOperationException("An approving user is required.");
 
             var totalGross = run.Lines.Sum(l => l.GrossPay);
             var totalPaye = run.Lines.Sum(l => l.Paye);
