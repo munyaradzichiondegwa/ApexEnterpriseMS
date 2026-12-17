@@ -2484,5 +2484,39 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.Equal("All areas reconciled and independently signed off.", reconciliationTask.Note);
         }
 
+        [PostgresFact]
+        public async Task A_closed_period_can_be_permanently_locked_with_reason_and_cannot_then_be_reopened()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var company = Guid.NewGuid();
+            var user = Guid.NewGuid();
+            var periodId = Guid.NewGuid();
+            await using var context = db.NewContext(company, user);
+            context.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = company, Year = 2026, PeriodNo = 10,
+                StartDate = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc),
+                EndDate = new DateTime(2026, 10, 31, 0, 0, 0, DateTimeKind.Utc),
+                Status = PeriodStatus.Open
+            });
+            await context.SaveChangesAsync();
+
+            var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+            var closed = await gl.ClosePeriodAsync(company, periodId, user);
+            Assert.Equal(PeriodStatus.Closed, closed.Status);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                gl.LockPeriodAsync(company, periodId, user, " "));
+            var locked = await gl.LockPeriodAsync(company, periodId, user, "Year-end review approved; period is final.");
+            Assert.Equal(PeriodStatus.Locked, locked.Status);
+
+            var reopen = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                gl.ReopenPeriodAsync(company, periodId, user, "Late correction requested."));
+            Assert.Contains("locked period cannot be reopened", reopen.Message);
+
+            var audit = await context.AuditLogs.Where(a => a.CompanyId == company && a.EntityId == periodId).ToListAsync();
+            Assert.Contains(audit, a => a.Action == "Period.Closed");
+            Assert.Contains(audit, a => a.Action == "Period.Locked");
+        }
     }
 }
