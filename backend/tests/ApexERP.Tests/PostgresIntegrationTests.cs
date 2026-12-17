@@ -1085,6 +1085,22 @@ namespace ApexERP.Tests
             await PostAsync(db, company, Oct15, Dr(cash, 1m), Cr(revenue, 1m));   // accepted again
         }
 
+        [PostgresFact]
+        public async Task Period_close_cannot_bypass_mandatory_checklist_when_legacy_setting_is_disabled_or_unset()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var company = Guid.NewGuid();
+            var (cash, revenue) = await SeedAccountsAsync(db, company);
+            await PostAsync(db, company, Oct15, Dr(cash, 25m), Cr(revenue, 25m));
+
+            await using var ctx = db.NewContext(company);
+            var period = await ctx.AccountingPeriods.SingleAsync(p => p.Year == 2026 && p.PeriodNo == 10);
+            var close = new PeriodCloseService(ctx, new SettingsService(ctx), new AuditService(ctx));
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => close.AssertReadyAsync(company, period.Id));
+            Assert.Contains("mandatory period-close controls are incomplete", error.Message);
+            Assert.NotEmpty(await ctx.PeriodCloseTasks.Where(t => t.CompanyId == company && t.PeriodId == period.Id).ToListAsync());
+        }
+
         // ---- immutability and database safeguards -------------------------------------------------------------------------
 
         [PostgresFact]
