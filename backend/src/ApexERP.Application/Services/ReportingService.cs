@@ -31,6 +31,8 @@ namespace ApexERP.Application.Services
     ///     offset by its (posted) reversal entry, so excluding it would show the reversal without what it offsets.
     ///   * Inactive accounts are never dropped: a deactivated account keeps its historical balances.
     ///   * "As of" / period-end dates include the whole day, not just midnight.
+    ///   * Trial balance and balance-sheet history include year-end closing journals; income statements and
+    ///     operating performance trends exclude the YearEnd transfer source so historical P&L remains visible.
     ///   * The balance sheet carries ALL unclosed profit (prior periods and current fiscal year), so it balances
     ///     whether or not year-end closing entries have been posted.</summary>
     public class ReportingService
