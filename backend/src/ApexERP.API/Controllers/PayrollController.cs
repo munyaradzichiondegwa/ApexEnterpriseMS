@@ -152,6 +152,11 @@ namespace ApexERP.API.Controllers
             if (employee.IsActive == request.IsActive) return Conflict(new { error = "The employee already has the requested status." });
             if (!request.IsActive && await _db.LeaveRequests.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeId == id && x.Status == WorkflowStatus.Pending, ct))
                 return Conflict(new { error = "Pending leave requests must be decided or cancelled before the employee is deactivated." });
+            if (!request.IsActive && await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.ManagerId == id && x.IsActive, ct))
+                return Conflict(new { error = "Reassign active department manager responsibilities before deactivating this employee." });
+            if (request.IsActive && employee.DepartmentId.HasValue &&
+                !await _db.Departments.AnyAsync(x => x.Id == employee.DepartmentId && x.CompanyId == CompanyId && x.IsActive, ct))
+                return Conflict(new { error = "Reassign the employee to an active department before reactivation." });
             employee.IsActive = request.IsActive; employee.UpdatedBy = UserId;
             await _db.SaveChangesAsync(ct);
             return Ok(new { employee.Id, employee.EmployeeNo, employee.IsActive, employee.UpdatedAt });
