@@ -170,15 +170,16 @@ namespace ApexERP.Application.Services
         public async Task AssertReadyAsync(Guid companyId, Guid periodId, CancellationToken ct = default)
         {
             var required = await _settings.GetBoolAsync(companyId, "period.close.requireChecklist", false, ct);
+            // The legacy setting may request stricter checklist handling, but it can no longer disable the core close controls.
             var period = await _db.AccountingPeriods.FirstOrDefaultAsync(p => p.CompanyId == companyId && p.Id == periodId, ct)
                 ?? throw new InvalidOperationException("Period not found.");
-            var startMonth = await _db.Companies.Where(c => c.Id == companyId).Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
-            var fiscalEnd = FiscalCalendar.FiscalYearStart(period.EndDate, startMonth).AddYears(1).AddDays(-1);
-            var hasTasks = await _db.PeriodCloseTasks.AnyAsync(t => t.CompanyId == companyId && t.PeriodId == periodId, ct);
-            if (!hasTasks && !required && period.EndDate.Date != fiscalEnd.Date) return;
             var tasks = await EnsureChecklistAsync(companyId, periodId, ct);
             var open = tasks.Where(t => t.Status is not ("Done" or "Waived")).ToList();
-            if (open.Count > 0) throw new InvalidOperationException("The period cannot be closed yet: " + string.Join("; ", open.Select(t => $"{t.Description} ({t.Note ?? t.Status})")));
+            if (open.Count > 0)
+            {
+                var requirement = required ? "The required period-close checklist is incomplete: " : "The mandatory period-close controls are incomplete: ";
+                throw new InvalidOperationException(requirement + string.Join("; ", open.Select(t => $"{t.Description} ({t.Note ?? t.Status})")));
+            }
         }
 
         public Task<List<PeriodCloseTask>> GetAsync(Guid companyId, Guid periodId, CancellationToken ct = default) =>
