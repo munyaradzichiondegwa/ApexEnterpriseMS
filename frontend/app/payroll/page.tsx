@@ -13,9 +13,9 @@ export default function PayrollPage() {
   const [filingEvents, setFilingEvents] = useState<any[]>([]);
   const [statutorySchedule, setStatutorySchedule] = useState<any>(null);
   const [statutoryForm, setStatutoryForm] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1, currency: "USD" });
-  const [submissionForm, setSubmissionForm] = useState({ submissionReference: "", evidenceReference: "" });
-  const [ackForm, setAckForm] = useState({ accepted: true, acknowledgementReference: "", evidenceReference: "" });
-  const [paymentForm, setPaymentForm] = useState({ amount: 0, paymentReference: "", evidenceReference: "" });
+  const [submissionForm, setSubmissionForm] = useState({ agency: "ZIMRA", submissionReference: "", evidenceReference: "" });
+  const [ackForm, setAckForm] = useState({ agency: "ZIMRA", accepted: true, acknowledgementReference: "", evidenceReference: "" });
+  const [paymentForm, setPaymentForm] = useState({ agency: "ZIMRA", amount: 0, paymentReference: "", evidenceReference: "" });
   const [leaveForm, setLeaveForm] = useState({ employeeId: "", startDate: "", endDate: "", leaveType: "Annual", reason: "" });
   const [departments, setDepartments] = useState<any[]>([]);
   const [departmentName, setDepartmentName] = useState("");
@@ -187,7 +187,7 @@ export default function PayrollPage() {
       await api.post(`/payroll/statutory-returns/${selectedFilingId}/submission`, {
         submittedAt: new Date().toISOString(), ...submissionForm,
       });
-      setSubmissionForm({ submissionReference: "", evidenceReference: "" });
+      setSubmissionForm({ agency: "ZIMRA", submissionReference: "", evidenceReference: "" });
       setMsg("Manual statutory submission evidence recorded.");
       await openStatutoryFiling(selectedFilingId);
     } catch (err) { setError(extractErrorMessage(err)); }
@@ -421,12 +421,14 @@ export default function PayrollPage() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <form onSubmit={recordStatutorySubmission} className="space-y-2">
               <h4 className="text-sm font-semibold">Manual submission</h4>
+              <select className="input" aria-label="Submission agency" value={submissionForm.agency} onChange={e=>setSubmissionForm({...submissionForm,agency:e.target.value})}><option value="ZIMRA">ZIMRA</option><option value="NSSA">NSSA</option></select>
               <input className="input" required placeholder="Submission reference" value={submissionForm.submissionReference} onChange={(e) => setSubmissionForm({ ...submissionForm, submissionReference: e.target.value })} />
               <input className="input" required placeholder="Evidence reference / URI" value={submissionForm.evidenceReference} onChange={(e) => setSubmissionForm({ ...submissionForm, evidenceReference: e.target.value })} />
               <button className="btn-secondary w-full">Record submission</button>
             </form>
             <form onSubmit={recordStatutoryAcknowledgement} className="space-y-2">
               <h4 className="text-sm font-semibold">Acknowledgement / rejection</h4>
+              <select className="input" aria-label="Acknowledgement agency" value={ackForm.agency} onChange={e=>setAckForm({...ackForm,agency:e.target.value})}><option value="ZIMRA">ZIMRA</option><option value="NSSA">NSSA</option></select>
               <select className="input" value={ackForm.accepted ? "true" : "false"} onChange={(e) => setAckForm({ ...ackForm, accepted: e.target.value === "true" })}><option value="true">Accepted</option><option value="false">Rejected</option></select>
               <input className="input" required placeholder="Acknowledgement reference" value={ackForm.acknowledgementReference} onChange={(e) => setAckForm({ ...ackForm, acknowledgementReference: e.target.value })} />
               <input className="input" required placeholder="Evidence reference / URI" value={ackForm.evidenceReference} onChange={(e) => setAckForm({ ...ackForm, evidenceReference: e.target.value })} />
@@ -434,6 +436,7 @@ export default function PayrollPage() {
             </form>
             <form onSubmit={recordStatutoryPayment} className="space-y-2">
               <h4 className="text-sm font-semibold">Payment evidence</h4>
+              <select className="input" aria-label="Payment agency" value={paymentForm.agency} onChange={e=>setPaymentForm({...paymentForm,agency:e.target.value})}><option value="ZIMRA">ZIMRA</option><option value="NSSA">NSSA</option></select>
               <input className="input" type="number" min="0.01" step="0.01" required placeholder="Amount" value={paymentForm.amount || ""} onChange={(e) => setPaymentForm({ ...paymentForm, amount: Number(e.target.value) })} />
               <input className="input" required placeholder="Payment reference" value={paymentForm.paymentReference} onChange={(e) => setPaymentForm({ ...paymentForm, paymentReference: e.target.value })} />
               <input className="input" required placeholder="Evidence reference / URI" value={paymentForm.evidenceReference} onChange={(e) => setPaymentForm({ ...paymentForm, evidenceReference: e.target.value })} />
