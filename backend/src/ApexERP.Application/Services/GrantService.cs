@@ -30,14 +30,23 @@ namespace ApexERP.Application.Services
             decimal awardAmount, string currency, DateTime startDate, DateTime endDate, decimal indirectCostRatePct,
             string restrictionsJson, bool enforceRestriction, CancellationToken ct = default)
         {
+            if (string.IsNullOrWhiteSpace(grantNo) || string.IsNullOrWhiteSpace(title) ||
+                awardAmount <= 0m || string.IsNullOrWhiteSpace(currency) ||
+                startDate == default || endDate < startDate || indirectCostRatePct < 0m || indirectCostRatePct > 100m)
+                throw new InvalidOperationException("Grant number, title, positive award amount, valid currency and date range, and an indirect-cost rate from 0 to 100% are required.");
+            if (!await _db.Customers.AnyAsync(c => c.Id == donorCustomerId && c.CompanyId == companyId && c.IsActive, ct))
+                throw new InvalidOperationException("The donor must be an active customer in this company.");
+            var grantNoNormalized = grantNo.Trim();
+            if (await _db.Grants.AnyAsync(g => g.CompanyId == companyId && g.GrantNo == grantNoNormalized, ct))
+                throw new InvalidOperationException("The grant number already exists in this company.");
             var grant = new Grant
             {
                 CompanyId = companyId,
-                GrantNo = grantNo,
-                Title = title,
+                GrantNo = grantNoNormalized,
+                Title = title.Trim(),
                 DonorCustomerId = donorCustomerId,
                 AwardAmount = awardAmount,
-                Currency = currency,
+                Currency = currency.Trim().ToUpperInvariant(),
                 StartDate = startDate,
                 EndDate = endDate,
                 IndirectCostRatePct = indirectCostRatePct,
@@ -52,8 +61,14 @@ namespace ApexERP.Application.Services
 
         public async Task<GrantBudgetLine> SetBudgetLineAsync(Guid companyId, Guid grantId, Guid glAccountId, int year, int? month, decimal amount, CancellationToken ct = default)
         {
+            if (year is < 2000 or > 2200 || month is < 1 or > 12 || amount < 0m)
+                throw new InvalidOperationException("A valid budget year, optional month and non-negative amount are required.");
             var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Grant not found.");
+            if (!await _db.GlAccounts.AnyAsync(a => a.Id == glAccountId && a.CompanyId == companyId && a.IsActive, ct))
+                throw new InvalidOperationException("The budget account must be active and belong to this company.");
+            if (await _db.GrantBudgetLines.AnyAsync(l => l.GrantId == grantId && l.GlAccountId == glAccountId && l.PeriodYear == year && l.PeriodMonth == month, ct))
+                throw new InvalidOperationException("A budget line already exists for this grant, account and period.");
             var line = new GrantBudgetLine { GrantId = grantId, GlAccountId = glAccountId, PeriodYear = year, PeriodMonth = month, BudgetAmount = amount };
             _db.GrantBudgetLines.Add(line);
             await _db.SaveChangesAsync(ct);
@@ -83,6 +98,8 @@ namespace ApexERP.Application.Services
 
         public async Task<List<GrantBudgetVsActualLine>> GetBudgetVsActualAsync(Guid companyId, Guid grantId, CancellationToken ct = default)
         {
+            if (!await _db.Grants.AnyAsync(g => g.Id == grantId && g.CompanyId == companyId, ct))
+                throw new InvalidOperationException("Grant not found.");
             var budgetLines = await _db.GrantBudgetLines.Where(l => l.GrantId == grantId).ToListAsync(ct);
             var glAccountIds = budgetLines.Select(l => l.GlAccountId).Distinct().ToList();
             var accounts = await _db.GlAccounts.Where(a => glAccountIds.Contains(a.Id)).ToDictionaryAsync(a => a.Id, ct);
@@ -129,6 +146,13 @@ namespace ApexERP.Application.Services
         public async Task<SubAward> CreateSubAwardAsync(Guid companyId, Guid grantId, string subAwardeeName, Guid? vendorId,
             decimal amount, string currency, DateTime startDate, DateTime endDate, string? reportingRequirements, CancellationToken ct = default)
         {
+            if (string.IsNullOrWhiteSpace(subAwardeeName) || amount <= 0m || string.IsNullOrWhiteSpace(currency) ||
+                startDate == default || endDate < startDate)
+                throw new InvalidOperationException("Sub-awardee, positive amount, currency and a valid date range are required.");
+            if (!await _db.Grants.AnyAsync(g => g.Id == grantId && g.CompanyId == companyId && g.Status == GrantStatus.Active, ct))
+                throw new InvalidOperationException("The grant must be active and belong to this company.");
+            if (vendorId.HasValue && !await _db.Vendors.AnyAsync(v => v.Id == vendorId.Value && v.CompanyId == companyId, ct))
+                throw new InvalidOperationException("The selected vendor must belong to this company.");
             var subAward = new SubAward
             {
                 CompanyId = companyId,
@@ -149,8 +173,11 @@ namespace ApexERP.Application.Services
 
         public async Task<SubAwardDisbursement> RecordDisbursementAsync(Guid companyId, Guid subAwardId, decimal amount, DateTime date, Guid? apPaymentId, CancellationToken ct = default)
         {
+            if (amount <= 0m || date == default) throw new InvalidOperationException("A positive disbursement amount and valid date are required.");
             var subAward = await _db.SubAwards.FirstOrDefaultAsync(s => s.Id == subAwardId && s.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Sub-award not found.");
+            if (subAward.Status != SubAwardStatus.Active)
+                throw new InvalidOperationException("Only active sub-awards can receive disbursements.");
             if (subAward.TotalDisbursed + amount > subAward.Amount)
                 throw new InvalidOperationException("Disbursement would exceed the sub-award's total amount.");
 
@@ -212,6 +239,8 @@ namespace ApexERP.Application.Services
             bool allExpendituresPosted, bool subAwardsClosed, bool indirectCostCalculated, bool finalReportGenerated,
             decimal? surplusAmount, string? surplusDisposition, Guid acknowledgedBy, CancellationToken ct = default)
         {
+            if (surplusAmount < 0m || (surplusAmount > 0m && string.IsNullOrWhiteSpace(surplusDisposition)))
+                throw new InvalidOperationException("A non-negative surplus amount is required; any positive surplus must have a documented disposition.");
             var checklist = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c => c.Id == checklistId && c.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Closeout checklist not found.");
 
