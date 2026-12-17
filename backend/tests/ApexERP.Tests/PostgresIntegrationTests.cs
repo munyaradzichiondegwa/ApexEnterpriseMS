@@ -2143,7 +2143,7 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 seed.Employees.Add(new Employee
                 {
                     Id = employeeId, CompanyId = companyId, EmployeeNo = "LEAVE-001",
-                    FirstName = "Test", LastName = "Employee", StartDate = new DateTime(2026, 1, 1, DateTimeKind.Utc),
+                    FirstName = "Test", LastName = "Employee", StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc),
                     BasicSalary = 1000m, Currency = "USD", LeaveDaysBalance = 22
                 });
                 await seed.SaveChangesAsync();
@@ -2156,7 +2156,7 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             first.LeaveRequests.Add(new LeaveRequest
             {
                 CompanyId = companyId, EmployeeId = employeeId,
-                StartDate = new DateTime(2026, 12, 21, DateTimeKind.Utc), EndDate = new DateTime(2026, 12, 23, DateTimeKind.Utc),
+                StartDate = DateTime.SpecifyKind(new DateTime(2026, 12, 21), DateTimeKind.Utc), EndDate = DateTime.SpecifyKind(new DateTime(2026, 12, 23), DateTimeKind.Utc),
                 Days = 3, LeaveType = "Annual", Status = WorkflowStatus.Pending, CreatedBy = userId
             });
             await first.SaveChangesAsync();
@@ -2168,8 +2168,8 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 await second.AcquireTransactionLockAsync(lockKey);
                 var overlap = await second.LeaveRequests.AnyAsync(x => x.CompanyId == companyId &&
                     x.EmployeeId == employeeId && x.Status != WorkflowStatus.Rejected &&
-                    x.Status != WorkflowStatus.Cancelled && x.StartDate <= new DateTime(2026, 12, 23, DateTimeKind.Utc) &&
-                    x.EndDate >= new DateTime(2026, 12, 21, DateTimeKind.Utc));
+                    x.Status != WorkflowStatus.Cancelled && x.StartDate <= DateTime.SpecifyKind(new DateTime(2026, 12, 23), DateTimeKind.Utc) &&
+                    x.EndDate >= DateTime.SpecifyKind(new DateTime(2026, 12, 21), DateTimeKind.Utc));
                 await secondTransaction.RollbackAsync();
                 return overlap;
             });
@@ -2195,13 +2195,13 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             await using (var tenantA = db.NewContext(companyA))
             {
                 tenantA.Employees.Add(new Employee { CompanyId = companyA, EmployeeNo = "A-001", FirstName = "Tenant", LastName = "A",
-                    StartDate = new DateTime(2026, 1, 1, DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" });
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" });
                 await tenantA.SaveChangesAsync();
             }
             await using (var tenantB = db.NewContext(companyB))
             {
                 tenantB.Employees.Add(new Employee { CompanyId = companyB, EmployeeNo = "B-001", FirstName = "Tenant", LastName = "B",
-                    StartDate = new DateTime(2026, 1, 1, DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" });
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" });
                 await tenantB.SaveChangesAsync();
             }
 
