@@ -110,9 +110,15 @@ export default function PayrollPage() {
   }
 
   async function setEmployeeActive(employee: any) {
+    if (!employee.isActive) {
+      setLifecycleForm({ eventType: "Rehire", effectiveDate: new Date().toISOString().slice(0, 10), reason: "", departmentId: employee.departmentId || "", position: "", basicSalary: "", currency: employee.currency || "USD" });
+      await openEmployeeHistory(employee);
+      setMsg("Record a dated rehire event with its reason before restoring this employee to active status.");
+      return;
+    }
     try {
-      await api.post(`/payroll/employees/${employee.id}/status`, { isActive: !employee.isActive });
-      setMsg(employee.isActive ? "Employee deactivated." : "Employee reactivated.");
+      await api.post(`/payroll/employees/${employee.id}/status`, { isActive: false });
+      setMsg("Employee deactivated.");
       load();
     } catch (err) { setError(extractErrorMessage(err)); }
   }
