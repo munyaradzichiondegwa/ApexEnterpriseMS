@@ -46,6 +46,13 @@ public sealed class FiscalYearCloseService
         return (start, start.AddYears(1).AddDays(-1));
     }
 
+    private static bool AllowsSource(GlAccount account, JournalSource source)
+    {
+        if (string.IsNullOrWhiteSpace(account.AllowedSourcesCsv)) return true;
+        return account.AllowedSourcesCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(value => Enum.TryParse<JournalSource>(value, true, out var allowed) && allowed == source);
+    }
+
     public async Task<GlAccount?> GetRetainedEarningsAccountAsync(Guid companyId, CancellationToken ct = default)
     {
         await GetCompanyAsync(companyId, ct);
@@ -63,6 +70,8 @@ public sealed class FiscalYearCloseService
             ?? throw new InvalidOperationException("The selected account does not belong to this company.");
         if (account.Type != GlAccountType.Equity || !account.IsActive || !account.IsPostable)
             throw new InvalidOperationException("The retained-earnings destination must be an active, postable Equity account.");
+        if (!AllowsSource(account, JournalSource.YearEnd))
+            throw new InvalidOperationException("The retained-earnings account posting-source rules must permit YearEnd journals.");
         var existing = await _db.CompanySettings.FirstOrDefaultAsync(s =>
             s.CompanyId == companyId && s.Key == RetainedEarningsAccountSetting, ct);
         var before = existing?.Value;
@@ -150,6 +159,8 @@ public sealed class FiscalYearCloseService
                 ?? throw new InvalidOperationException("Configure the company's retained-earnings Equity account before year-end processing.");
             if (configuredAccount.Type != GlAccountType.Equity || !configuredAccount.IsActive || !configuredAccount.IsPostable)
                 throw new InvalidOperationException("The configured retained-earnings account must remain active, postable and classified as Equity.");
+            if (!AllowsSource(configuredAccount, JournalSource.YearEnd))
+                throw new InvalidOperationException("The configured retained-earnings account posting-source rules must permit YearEnd journals.");
 
             var periods = new List<AccountingPeriod>(12);
             for (var i = 0; i < 12; i++)
@@ -201,16 +212,19 @@ public sealed class FiscalYearCloseService
                                         periodIds.Contains(activityJournal.PeriodId) && activityJournal.EntryDate >= start && activityJournal.EntryDate < end.AddDays(1) &&
                                         (activityJournal.Status == JournalStatus.Posted || activityJournal.Status == JournalStatus.Reversed) &&
                                         (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
-                                  group line by new { account.Id, account.Code, account.Name, account.Type, account.IsActive, account.IsPostable } into g
+                                  group line by new { account.Id, account.Code, account.Name, account.Type, account.IsActive, account.IsPostable, account.AllowedSourcesCsv } into g
                                   select new
                                   {
-                                      g.Key.Id, g.Key.Code, g.Key.Name, g.Key.Type, g.Key.IsActive, g.Key.IsPostable,
+                                      g.Key.Id, g.Key.Code, g.Key.Name, g.Key.Type, g.Key.IsActive, g.Key.IsPostable, g.Key.AllowedSourcesCsv,
                                       NetDebit = g.Sum(x => x.BaseDebit - x.BaseCredit)
                                   }).ToListAsync(token);
 
             var activeActivity = activity.Where(x => x.NetDebit != 0m).ToList();
             if (activeActivity.Any(x => !x.IsActive || !x.IsPostable))
                 throw new InvalidOperationException("An Income or Expense account with year activity is inactive or non-postable. Review the chart of accounts before closing the fiscal year.");
+            var restrictedActivity = activeActivity.Where(x => !AllowsSource(new GlAccount { CompanyId = companyId, Id = x.Id, AllowedSourcesCsv = x.AllowedSourcesCsv }, JournalSource.YearEnd)).ToList();
+            if (restrictedActivity.Count > 0)
+                throw new InvalidOperationException("Year-end closing is blocked by account posting-source restrictions: " + string.Join(", ", restrictedActivity.Select(x => x.Code)) + ". Review the chart of accounts before closing the fiscal year.");
 
             var lines = new List<GlLineRequest>();
             foreach (var account in activeActivity)
