@@ -136,9 +136,11 @@ public sealed class FiscalYearCloseService
             {
                 if (existing.Status == JournalStatus.Posted)
                 {
-                    var configured = await GetRetainedEarningsAccountAsync(companyId, token)
-                        ?? throw new InvalidOperationException("The retained-earnings account configuration is missing.");
-                    return new FiscalYearCloseResult(start, end, configured.Id, existing, true);
+                    var usedAccountId = await _db.GlAccounts.Where(a => a.CompanyId == companyId && a.Type == GlAccountType.Equity &&
+                        existing.Lines.Select(l => l.GlAccountId).Contains(a.Id)).Select(a => a.Id).FirstOrDefaultAsync(token);
+                    if (usedAccountId == Guid.Empty)
+                        throw new InvalidOperationException("The existing year-end journal has no identifiable retained-earnings Equity line.");
+                    return new FiscalYearCloseResult(start, end, usedAccountId, existing, true);
                 }
                 throw new InvalidOperationException("A year-end closing journal exists but is not in Posted status. Resolve its reversal or status history before retrying.");
             }
@@ -167,6 +169,11 @@ public sealed class FiscalYearCloseService
                     throw new InvalidOperationException($"Close the earlier fiscal-year period {periods[i].Year}-{periods[i].PeriodNo:D2} before posting the year-end journal.");
             if (periods[11].Status != PeriodStatus.Open)
                 throw new InvalidOperationException("The final fiscal-year month must remain Open until the year-end journal is posted and the final close checklist is completed.");
+
+            var noActivityClose = await _db.AuditLogs.IgnoreQueryFilters().AnyAsync(a => a.CompanyId == companyId &&
+                a.Action == "FiscalYear.CloseNoPnlActivity" && a.EntityId == periods[11].Id, token);
+            if (noActivityClose)
+                return new FiscalYearCloseResult(start, end, configuredAccount.Id, null, true);
 
             var periodIds = periods.Select(p => p.Id).ToArray();
             var pending = await _db.JournalEntries.CountAsync(j => j.CompanyId == companyId && periodIds.Contains(j.PeriodId) &&
