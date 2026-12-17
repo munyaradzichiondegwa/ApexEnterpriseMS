@@ -21,6 +21,7 @@ namespace ApexERP.API.Controllers
     public record UpdateEmployeeRequest(string EmployeeNo, string FirstName, string LastName, string? IdNo, string? NssaNo, string? Tin,
         Guid? DepartmentId, string? Position, DateTime StartDate, decimal BasicSalary, string Currency, string? BankAccountNo, int LeaveDaysBalance);
     public record SetEmployeeActiveRequest(bool IsActive);
+    public record EmployeeLifecycleRequest(string EventType, DateTime EffectiveDate, string Reason, Guid? DepartmentId = null, string? Position = null, decimal? BasicSalary = null, string? Currency = null);
     public record CancelLeaveRequest(string Reason);
     public record PreparePayrollStatutoryReturnRequest(int Year, int Month, string Currency);
     public record SubmitPayrollStatutoryReturnRequest(DateTime SubmittedAt, string SubmissionReference, string EvidenceReference);
@@ -128,7 +129,11 @@ namespace ApexERP.API.Controllers
             e.Id = Guid.NewGuid(); e.CompanyId = CompanyId; e.EmployeeNo = employeeNo; e.Currency = currency;
             e.FirstName = e.FirstName.Trim(); e.LastName = e.LastName.Trim(); e.Position = e.Position?.Trim();
             e.StartDate = DateTime.SpecifyKind(e.StartDate.Date, DateTimeKind.Utc);
-            _db.Employees.Add(e); await _db.SaveChangesAsync(ct); return Ok(e);
+            _db.Employees.Add(e);
+            _audit.Record(CompanyId, UserId, "Payroll.EmployeeLifecycle.Hired", "Payroll", "Employee", e.Id, null,
+                new { EventType = "Hire", EffectiveDate = e.StartDate, Reason = "Initial employee record created", e.EmployeeNo, e.DepartmentId, e.Position, e.BasicSalary, e.Currency, e.IsActive });
+            await _db.SaveChangesAsync(ct);
+            return Ok(e);
         }
 
         [HttpPut("employees/{id:guid}")]
@@ -149,12 +154,17 @@ namespace ApexERP.API.Controllers
                 return Conflict(new { error = "The employee number already exists in this company." });
             if (request.DepartmentId.HasValue && !await _db.Departments.AnyAsync(x => x.Id == request.DepartmentId && x.CompanyId == CompanyId && x.IsActive, ct))
                 return BadRequest(new { error = "The department must be active and belong to this company." });
+            var before = new { employee.EmployeeNo, employee.FirstName, employee.LastName, employee.IdNo, employee.NssaNo, employee.Tin,
+                employee.DepartmentId, employee.Position, employee.StartDate, employee.BasicSalary, employee.Currency, employee.BankAccountNo, employee.LeaveDaysBalance };
             employee.EmployeeNo = employeeNo; employee.FirstName = request.FirstName.Trim(); employee.LastName = request.LastName.Trim();
             employee.IdNo = request.IdNo?.Trim(); employee.NssaNo = request.NssaNo?.Trim(); employee.Tin = request.Tin?.Trim();
             employee.DepartmentId = request.DepartmentId; employee.Position = request.Position?.Trim();
             employee.StartDate = DateTime.SpecifyKind(request.StartDate.Date, DateTimeKind.Utc); employee.BasicSalary = request.BasicSalary;
             employee.Currency = currency; employee.BankAccountNo = request.BankAccountNo?.Trim();
             employee.LeaveDaysBalance = request.LeaveDaysBalance; employee.UpdatedBy = UserId;
+            var after = new { employee.EmployeeNo, employee.FirstName, employee.LastName, employee.IdNo, employee.NssaNo, employee.Tin,
+                employee.DepartmentId, employee.Position, employee.StartDate, employee.BasicSalary, employee.Currency, employee.BankAccountNo, employee.LeaveDaysBalance };
+            _audit.Record(CompanyId, UserId, "Payroll.EmployeeProfile.Updated", "Payroll", "Employee", id, before, after);
             await _db.SaveChangesAsync(ct);
             return Ok(employee);
         }
@@ -175,6 +185,101 @@ namespace ApexERP.API.Controllers
             employee.IsActive = request.IsActive; employee.UpdatedBy = UserId;
             await _db.SaveChangesAsync(ct);
             return Ok(new { employee.Id, employee.EmployeeNo, employee.IsActive, employee.UpdatedAt });
+        }
+
+        [HttpGet("employees/{id:guid}/history")]
+        public async Task<IActionResult> GetEmployeeHistory(Guid id, CancellationToken ct)
+        {
+            if (!await _db.Employees.AnyAsync(x => x.Id == id && x.CompanyId == CompanyId, ct)) return NotFound();
+            var history = await _db.AuditLogs
+                .Where(x => x.CompanyId == CompanyId && x.Module == "Payroll" && x.EntityType == "Employee" &&
+                    x.EntityId == id && (x.Action.StartsWith("Payroll.EmployeeLifecycle.") || x.Action == "Payroll.EmployeeProfile.Updated"))
+                .OrderByDescending(x => x.Timestamp)
+                .Select(x => new { x.Id, x.UserId, x.Timestamp, x.Action, x.BeforeValueJson, x.AfterValueJson })
+                .ToListAsync(ct);
+            return Ok(history);
+        }
+
+        [HttpPost("employees/{id:guid}/lifecycle")]
+        public async Task<IActionResult> RecordEmployeeLifecycle(Guid id, [FromBody] EmployeeLifecycleRequest request, CancellationToken ct)
+        {
+            var eventType = request.EventType?.Trim();
+            var allowed = new[] { "Transfer", "Promotion", "SalaryChange", "Suspension", "Termination", "Rehire" };
+            if (string.IsNullOrWhiteSpace(eventType) || !allowed.Contains(eventType, StringComparer.OrdinalIgnoreCase) ||
+                request.EffectiveDate == default || string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 1000)
+                return BadRequest(new { error = "Choose a supported employee event, effective date and reason of no more than 1,000 characters." });
+            eventType = allowed.First(x => string.Equals(x, eventType, StringComparison.OrdinalIgnoreCase));
+            if (eventType == "SalaryChange" && (!request.BasicSalary.HasValue || request.BasicSalary.Value < 0m))
+                return BadRequest(new { error = "A non-negative new salary is required for a salary change." });
+            if (request.BasicSalary.HasValue && request.BasicSalary.Value < 0m)
+                return BadRequest(new { error = "Salary cannot be negative." });
+            var currency = (request.Currency ?? string.Empty).Trim().ToUpperInvariant();
+            if (!string.IsNullOrEmpty(currency) && currency.Length != 3)
+                return BadRequest(new { error = "Currency must be a three-letter code." });
+            try
+            {
+                var result = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"employee-lifecycle:{CompanyId:N}:{id:N}", token);
+                    var employee = await _db.Employees.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
+                        ?? throw new KeyNotFoundException("Employee not found.");
+                    if (request.DepartmentId.HasValue &&
+                        !await _db.Departments.AnyAsync(x => x.Id == request.DepartmentId && x.CompanyId == CompanyId && x.IsActive, token))
+                        throw new InvalidOperationException("The destination department must be active and belong to this company.");
+                    if (eventType == "Transfer" && (!request.DepartmentId.HasValue || request.DepartmentId == employee.DepartmentId))
+                        throw new InvalidOperationException("A transfer requires a different active department in this company.");
+                    if (eventType == "Promotion" && string.IsNullOrWhiteSpace(request.Position))
+                        throw new InvalidOperationException("A promotion requires the new position title.");
+                    if (eventType == "SalaryChange" && !request.BasicSalary.HasValue)
+                        throw new InvalidOperationException("A salary change requires the new salary.");
+                    if ((eventType == "Suspension" || eventType == "Termination") && !employee.IsActive)
+                        throw new InvalidOperationException("Only an active employee can be suspended or terminated.");
+                    if (eventType == "Rehire" && employee.IsActive)
+                        throw new InvalidOperationException("Only an inactive employee can be rehired.");
+                    if (eventType == "Suspension" || eventType == "Termination")
+                    {
+                        if (await _db.LeaveRequests.AnyAsync(x => x.CompanyId == CompanyId && x.EmployeeId == id && x.Status == WorkflowStatus.Pending, token))
+                            throw new InvalidOperationException("Pending leave requests must be decided or cancelled before suspension or termination.");
+                        if (await _db.Departments.AnyAsync(x => x.CompanyId == CompanyId && x.ManagerId == id && x.IsActive, token))
+                            throw new InvalidOperationException("Reassign active department manager responsibilities before suspension or termination.");
+                    }
+                    var before = new { employee.DepartmentId, employee.Position, employee.BasicSalary, employee.Currency, employee.StartDate, employee.IsActive };
+                    switch (eventType)
+                    {
+                        case "Transfer": employee.DepartmentId = request.DepartmentId; break;
+                        case "Promotion":
+                            employee.Position = request.Position!.Trim();
+                            if (request.DepartmentId.HasValue) employee.DepartmentId = request.DepartmentId;
+                            if (request.BasicSalary.HasValue) employee.BasicSalary = request.BasicSalary.Value;
+                            if (!string.IsNullOrEmpty(currency)) employee.Currency = currency;
+                            break;
+                        case "SalaryChange":
+                            employee.BasicSalary = request.BasicSalary!.Value;
+                            if (!string.IsNullOrEmpty(currency)) employee.Currency = currency;
+                            break;
+                        case "Suspension":
+                        case "Termination": employee.IsActive = false; break;
+                        case "Rehire":
+                            if (request.DepartmentId.HasValue) employee.DepartmentId = request.DepartmentId;
+                            if (employee.DepartmentId.HasValue &&
+                                !await _db.Departments.AnyAsync(x => x.Id == employee.DepartmentId && x.CompanyId == CompanyId && x.IsActive, token))
+                                throw new InvalidOperationException("Assign the employee to an active department before rehire.");
+                            employee.IsActive = true;
+                            employee.StartDate = DateTime.SpecifyKind(request.EffectiveDate.Date, DateTimeKind.Utc);
+                            break;
+                    }
+                    employee.UpdatedBy = UserId;
+                    var after = new { employee.DepartmentId, employee.Position, employee.BasicSalary, employee.Currency, employee.StartDate, employee.IsActive,
+                        EventType = eventType, EffectiveDate = request.EffectiveDate.Date, Reason = request.Reason.Trim() };
+                    _audit.Record(CompanyId, UserId, $"Payroll.EmployeeLifecycle.{eventType}", "Payroll", "Employee", id, before, after);
+                    await _db.SaveChangesAsync(token);
+                    return new { employee.Id, employee.EmployeeNo, employee.DepartmentId, employee.Position, employee.BasicSalary, employee.Currency,
+                        employee.StartDate, employee.IsActive, EventType = eventType, EffectiveDate = request.EffectiveDate.Date };
+                }, ct);
+                return Ok(result);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("statutory-returns")]
