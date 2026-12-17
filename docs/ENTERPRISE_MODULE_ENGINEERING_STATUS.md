@@ -24,13 +24,16 @@ This branch is intentionally based on current main. It does not import the diver
 - Group-structure updates now acquire a tenant-wide transaction advisory lock before loading and validating the hierarchy. The validation and write occur in the same transaction, preventing concurrent individually-valid moves from combining into a cycle.
 
 ### Exceptions
-- Assignment and closure transitions now serialize on the exception record inside a transaction, re-read state after acquiring the lock, and reject a second transition once the item is closed.\n- Raising or refreshing an exception now takes a source-scoped transaction lock before the open-item lookup, preventing concurrent failures for the same source from creating duplicate open items.
+- Assignment and closure transitions now serialize on the exception record inside a transaction, re-read state after acquiring the lock, and reject a second transition once the item is closed.
+- Raising or refreshing an exception now takes a source-scoped transaction lock before the open-item lookup, preventing concurrent failures for the same source from creating duplicate open items.
 
 ## Verification state
-- Exact-head GitHub Actions run [#50186151958](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50186151958) passed the backend build and unit/PostgreSQL integration test job, frontend typecheck/tests/production build/dependency audits/IFRS 18 browser tests, and migration drift/clean-install/hardening/runtime-role/recovery checks.
-- Group, Exceptions and Public Sector concurrency controls are implemented; dedicated concurrent PostgreSQL acceptance tests remain outstanding.
+- Historical exact-head checkpoint [#50186151958](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50186151958) passed before the new acceptance-test additions. It is not evidence for the current branch head.
+- Added `EnterpriseConcurrencyIntegrationTests.cs` with three real-PostgreSQL race tests: opposing group re-parenting, competing exception closure with a single audit event, and concurrent original-budget creation. These tests are awaiting execution on the current head.
+- Added `PlatformAdministrationIntegrationTests.cs` covering platform-only bearer/policy metadata, plan validation/duplicate rejection and platform audit, tenant provisioning records and tenant-boundary isolation, and invalid-provisioning fail-closed behavior. Execution is pending.
+- Added Playwright browser acceptance for the platform control plane (dedicated token gate, plan creation and tenant provisioning) and Organisation (authenticated branch creation scoped to the selected legal company). Execution is pending.
 - This branch is not approved or merged. The Vercel deployment check remains blocked by the account's Free-plan build-rate limit; this is a hosting quota failure, not an application test failure. No production records or settings were changed.
-- The exact-head backend, PostgreSQL, migration and frontend jobs passed. Dedicated concurrent PostgreSQL acceptance and authenticated browser acceptance for the remaining module workflows are still required before module-family completion.
+- Latest exact-head CI is pending. Do not mark these acceptance additions passed until the backend PostgreSQL suite and full Playwright suite complete successfully.
 
 ### Organisation
 - Legal-company creation validates and normalises company name, base/functional currency format, time-zone identifier, fiscal-year month, registration/sector lengths and ownership-parent consistency before creating the entity.
@@ -77,8 +80,8 @@ No family below is marked complete by this branch. Each needs an API/service/UI/
 
 ## Engineering sequence
 1. Complete and verify the CRM/Grants regression batch on the exact PR head.
-2. Run the new PostgreSQL concurrency acceptance and add direct service/controller race tests for Group and Public Sector; complete exception raise/assignment/closure audit and isolation tests.
-3. Complete authenticated API and browser acceptance for Organisation and Platform Administration, including platform-only identity claims and tenant boundary denial cases.
+2. Run the new PostgreSQL concurrency acceptance and extend exception raise/assignment/closure audit and tenant-isolation coverage.
+3. Run authenticated API and Playwright acceptance for Organisation and Platform Administration, including platform-only identity claims and tenant-boundary denial cases.
 4. Complete Tax, Reporting, Governance and Public Sector cross-module accounting/evidence acceptance.
 5. Reconcile remaining module UI/API workflows and perform authenticated browser acceptance.
 6. Update the main readiness tracker and README only with exact-head evidence. Keep provider-dependent integrations and live-production gates separate from application-code acceptance.
