@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Net.Mail;
 using System.Text;
 using ApexERP.Domain.Entities;
 using ApexERP.Application.Security;
@@ -73,6 +74,29 @@ public sealed class PlatformAdministrationController : ControllerBase
         if (request.FiscalYearStartMonth is < 1 or > 12)
             return BadRequest(new { error = "Fiscal year start month must be between 1 and 12." });
 
+        var organisationName = request.OrganisationName.Trim();
+        var legalName = request.LegalName?.Trim();
+        var companyName = request.InitialCompanyName.Trim();
+        var email = request.AdministratorEmail.Trim().ToLowerInvariant();
+        var currency = (request.Currency ?? "USD").Trim().ToUpperInvariant();
+        var timeZone = (request.TimeZone ?? "UTC").Trim();
+        if (organisationName.Length is < 2 or > 200 || companyName.Length is < 2 or > 250 ||
+            (legalName is not null && legalName.Length > 250))
+            return BadRequest(new { error = "Organisation and company names must be between 2 and 250 characters; legal name cannot exceed 250 characters." });
+        if (email.Length > 254 || !MailAddress.TryCreate(email, out var parsedEmail) ||
+            !string.Equals(parsedEmail.Address, email, StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new { error = "A valid administrator email address is required." });
+        if (currency.Length != 3 || currency.Any(ch => ch is < 'A' or > 'Z'))
+            return BadRequest(new { error = "Enter a three-letter ISO 4217 currency code." });
+        if (timeZone.Length is < 1 or > 100)
+            return BadRequest(new { error = "A valid IANA time-zone identifier is required." });
+        try { _ = TimeZoneInfo.FindSystemTimeZoneById(timeZone); }
+        catch (TimeZoneNotFoundException) { return BadRequest(new { error = "The time-zone identifier is not recognised." }); }
+        catch (InvalidTimeZoneException) { return BadRequest(new { error = "The time-zone identifier is invalid." }); }
+        if (request.TrialDays < 0 || request.TrialDays > (DateTime.MaxValue - DateTime.UtcNow).TotalDays)
+            return BadRequest(new { error = "Trial days must be zero or a valid positive duration." });
+        var trialEndsAt = request.TrialDays > 0 ? DateTime.UtcNow.AddDays(request.TrialDays) : (DateTime?)null;
+
         using var scope = _db.SystemAccessScope("platform admin: provision customer tenant");
         var plan = await _db.SubscriptionPlans.SingleOrDefaultAsync(x => x.Id == request.PlanId && x.IsActive, ct);
         if (plan is null) return BadRequest(new { error = "An active subscription plan is required." });
@@ -81,15 +105,15 @@ public sealed class PlatformAdministrationController : ControllerBase
             ? await _db.Database.BeginTransactionAsync(ct) : null;
         var tenant = new CustomerOrganisation
         {
-            Name = request.OrganisationName.Trim(), LegalName = request.LegalName?.Trim(), IsActive = true
+            Name = organisationName, LegalName = legalName, IsActive = true
         };
         var company = new Company
         {
             TenantId = tenant.Id, Tenant = tenant, Name = request.InitialCompanyName.Trim(),
-            BaseCurrency = (request.Currency ?? "USD").ToUpperInvariant(),
-            FunctionalCurrency = (request.Currency ?? "USD").ToUpperInvariant(),
+            BaseCurrency = currency,
+            FunctionalCurrency = currency,
             FiscalYearStartMonth = request.FiscalYearStartMonth,
-            Timezone = request.TimeZone ?? "UTC", Sector = request.Sector
+            Timezone = timeZone, Sector = string.IsNullOrWhiteSpace(request.Sector) ? null : request.Sector.Trim()
         };
         _db.CustomerOrganisations.Add(tenant);
         _db.Companies.Add(company);
@@ -100,15 +124,15 @@ public sealed class PlatformAdministrationController : ControllerBase
         _db.TenantSubscriptions.Add(new TenantSubscription
         {
             TenantId = tenant.Id, PlanId = plan.Id, Status = request.TrialDays > 0 ? "Trial" : "Active",
-            StartsAt = DateTime.UtcNow, TrialEndsAt = request.TrialDays > 0 ? DateTime.UtcNow.AddDays(request.TrialDays) : null,
-            CurrentPeriodEndsAt = request.TrialDays > 0 ? DateTime.UtcNow.AddDays(request.TrialDays) : null
+            StartsAt = DateTime.UtcNow, TrialEndsAt = trialEndsAt,
+            CurrentPeriodEndsAt = trialEndsAt
         });
         _db.TenantOnboardings.Add(new TenantOnboarding { TenantId = tenant.Id, Status = "Provisioned" });
         var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         var tokenHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawToken)));
         var adminInvitation = new TenantAdministratorInvitation
         {
-            TenantId = tenant.Id, CompanyId = company.Id, Email = request.AdministratorEmail.Trim().ToLowerInvariant(),
+            TenantId = tenant.Id, CompanyId = company.Id, Email = email,
             TokenHash = tokenHash, ExpiresAt = DateTime.UtcNow.AddHours(48)
         };
         _db.TenantAdministratorInvitations.Add(adminInvitation);
