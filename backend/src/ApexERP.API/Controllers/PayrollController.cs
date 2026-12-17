@@ -11,6 +11,8 @@ namespace ApexERP.API.Controllers
     public record RunPayrollRequest(int Month, int Year, Dictionary<Guid, decimal>? Allowances, string Currency = "USD");
     public record ApprovePayrollRequest(Guid SalariesExpenseAccountId, Guid NssaEmployerExpenseAccountId,
         Guid PayeControlAccountId, Guid NssaControlAccountId, Guid AidsLevyControlAccountId, Guid NetPayControlAccountId);
+    public record CreateLeaveRequest(Guid EmployeeId, DateTime StartDate, DateTime EndDate, string LeaveType = "Annual", string? Reason = null);
+    public record DecideLeaveRequest(bool Approve, string? Reason = null);
 
     [Route("api/v1/payroll")]
     public class PayrollController : ApiControllerBase
@@ -136,6 +138,79 @@ namespace ApexERP.API.Controllers
             var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == employeeId && e.CompanyId == CompanyId);
             if (line == null || employee == null) return NotFound();
             return Ok(new { employee, run, payslip = line });
+        }
+
+        // Leave management remains part of HR; dates and employee ownership are validated server-side.
+        [HttpGet("leave-requests")]
+        public async Task<IActionResult> GetLeaveRequests()
+        {
+            var requests = await _db.LeaveRequests
+                .Where(r => r.CompanyId == CompanyId)
+                .OrderByDescending(r => r.CreatedAt)
+                .Select(r => new { r.Id, r.EmployeeId, r.StartDate, r.EndDate, r.Days, r.LeaveType, r.Status, r.Reason, r.CreatedAt, r.UpdatedAt })
+                .ToListAsync();
+            return Ok(requests);
+        }
+
+        [HttpPost("leave-requests")]
+        public async Task<IActionResult> CreateLeaveRequest([FromBody] CreateLeaveRequest request)
+        {
+            if (request.EmployeeId == Guid.Empty || request.StartDate.Date == default ||
+                request.EndDate.Date < request.StartDate.Date)
+                return BadRequest(new { error = "A valid employee and leave date range are required." });
+
+            var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == request.EmployeeId && e.CompanyId == CompanyId && e.IsActive);
+            if (employee == null) return NotFound(new { error = "Active employee not found in the current company." });
+
+            var start = request.StartDate.Date;
+            var end = request.EndDate.Date;
+            var days = checked((end - start).Days + 1);
+            if (days <= 0 || days > 366) return BadRequest(new { error = "Leave duration must be between 1 and 366 calendar days." });
+
+            var leaveType = string.IsNullOrWhiteSpace(request.LeaveType) ? "Annual" : request.LeaveType.Trim();
+            if (leaveType.Length > 40) return BadRequest(new { error = "Leave type cannot exceed 40 characters." });
+            if (string.Equals(leaveType, "Annual", StringComparison.OrdinalIgnoreCase) && days > employee.LeaveDaysBalance)
+                return BadRequest(new { error = "The requested annual leave exceeds the employee's available balance." });
+
+            var overlaps = await _db.LeaveRequests.AnyAsync(r => r.CompanyId == CompanyId && r.EmployeeId == employee.Id &&
+                r.Status != WorkflowStatus.Rejected && r.StartDate <= end && r.EndDate >= start);
+            if (overlaps) return Conflict(new { error = "This employee already has a pending or approved leave request overlapping these dates." });
+
+            var leave = new LeaveRequest
+            {
+                CompanyId = CompanyId, EmployeeId = employee.Id, StartDate = start, EndDate = end,
+                Days = days, LeaveType = leaveType, Reason = request.Reason?.Trim()
+            };
+            _db.LeaveRequests.Add(leave);
+            await _db.SaveChangesAsync();
+            return CreatedAtAction(nameof(GetLeaveRequests), new { id = leave.Id }, leave);
+        }
+
+        [HttpPost("leave-requests/{id:guid}/decision")]
+        public async Task<IActionResult> DecideLeaveRequest(Guid id, [FromBody] DecideLeaveRequest decision)
+        {
+            var leave = await _db.LeaveRequests.FirstOrDefaultAsync(r => r.Id == id && r.CompanyId == CompanyId);
+            if (leave == null) return NotFound();
+            if (leave.Status != WorkflowStatus.Pending)
+                return Conflict(new { error = "Only pending leave requests can be decided." });
+            if (leave.CreatedBy == UserId)
+                return Forbid("A requester cannot approve or reject their own leave request.");
+
+            var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == leave.EmployeeId && e.CompanyId == CompanyId);
+            if (employee == null) return Conflict(new { error = "The employee record for this leave request no longer exists." });
+
+            if (decision.Approve && string.Equals(leave.LeaveType, "Annual", StringComparison.OrdinalIgnoreCase))
+            {
+                if (employee.LeaveDaysBalance < leave.Days)
+                    return Conflict(new { error = "The employee's available annual leave balance has changed and is now insufficient." });
+                employee.LeaveDaysBalance -= leave.Days;
+            }
+
+            leave.Status = decision.Approve ? WorkflowStatus.Approved : WorkflowStatus.Rejected;
+            if (!string.IsNullOrWhiteSpace(decision.Reason))
+                leave.Reason = string.IsNullOrWhiteSpace(leave.Reason) ? decision.Reason.Trim() : $"{leave.Reason}\nDecision: {decision.Reason.Trim()}";
+            await _db.SaveChangesAsync();
+            return Ok(new { leave, employee.LeaveDaysBalance });
         }
     }
 }
