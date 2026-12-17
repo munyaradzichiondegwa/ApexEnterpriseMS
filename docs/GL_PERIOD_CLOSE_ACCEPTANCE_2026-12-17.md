@@ -2,7 +2,7 @@
 
 **Workstream:** GL and Financial Period Close  
 **Branch:** `feature/gl-period-close-acceptance-20261217`  
-**Status:** Engineering implemented; exact-head backend/PostgreSQL, frontend/browser and migration CI are pending after the latest year-end additions. Keep PR #130 in draft until all gates pass.
+**Status:** Engineering and controlled acceptance passed on exact PR head `22d849951027545ec0a625254df2a08c94d3b065`. PR #130 is ready for review/merge; post-merge mainline verification remains required. No production close, lock, schema/data mutation or deployment was performed.
 
 ## Existing foundation retained
 
