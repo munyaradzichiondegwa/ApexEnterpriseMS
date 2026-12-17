@@ -33,15 +33,15 @@ function Runs() {
   const [currency, setCurrency] = useState("USD");
   const [picked, setPicked] = useState<Record<string, string>>({});
   const openRunInvoiceIds = new Set(runs.data.filter((r) => r.status === "Draft" || r.status === "Authorised").flatMap((r) => (r.items ?? []).map((i: Row) => i.apInvoiceId)));
-  const payable = invoices.data.filter((i) => i.outstanding > 0 && i.status !== "Draft" && i.status !== "Cancelled" && i.currency === currency && i.matchStatus !== "Discrepancy" && !openRunInvoiceIds.has(i.id));
-  const chosen = payable.filter((i) => Number(picked[i.id] ?? 0) > 0 && Number(picked[i.id]) <= Number(i.outstanding));
+  const payable = invoices.data.filter((i) => i.outstanding > 0 && i.status !== "Draft" && i.status !== "Cancelled" && i.currency === currency && i.matchStatus !== "Discrepancy" && !openRunInvoiceIds.has(i.id) && Number(i.vatAmount || 0) === 0 && Number(i.whtAmount || 0) === 0);
+  const chosen = payable.filter((i) => Number(picked[i.id] ?? 0) > 0 && Number(picked[i.id]) <= Number(i.outstanding) && ((i.lines ?? []).length <= 1 || Number(picked[i.id]) === Number(i.outstanding)));
   const total = chosen.reduce((s, i) => s + Number(picked[i.id]), 0);
   const currencies = Array.from(new Set(invoices.data.filter((i) => i.outstanding > 0 && i.status !== "Draft" && i.status !== "Cancelled").map((i) => i.currency))).sort();
   const call = (id: string, verb: string, msg: string) => act.run(async () => { await api.post(`/ap/controls/payment-runs/${id}/${verb}`); await runs.reload(); await invoices.reload(); }, msg);
   return (
     <>
       <Notice error={act.error ?? runs.error} notice={act.notice} />
-      <Section title="Prepare a payment run" description="Select the invoices to pay. The run then needs authorisation from someone with payment-authorisation rights who did not prepare it, and is checked again when released.">
+      <Section title="Prepare a payment run" description="Select tax-free invoices to pay. VAT/WHT-bearing invoices and partial multi-line settlements require invoice-line/tax-component evidence and must be processed as direct payments. The run needs authorisation from someone with payment-authorisation rights who did not prepare it, and is checked again when released.">
         <div className="grid md:grid-cols-4 gap-4 mb-4">
           <AccountSelect label="Bank account (GL)" required value={bank} onChange={setBank} />
           <AccountSelect label="Trade creditors account (GL)" required value={apAcct} onChange={setApAcct} />
