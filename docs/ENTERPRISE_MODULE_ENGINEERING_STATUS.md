@@ -1,0 +1,52 @@
+# Enterprise module engineering — active branch
+
+**Branch:** `feature/enterprise-module-completion-20261218`  
+**Pull request:** [#132 — Advance CRM and Grants module correctness on current main](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/132)  
+**Base:** `main` at `48a4a4c2a64b93ce9ddd9a52e2015114a2c30f46`
+
+This branch is intentionally based on current main. It does not import the divergent Inventory/Manufacturing candidate or rewrite accepted Payroll, AP/AR, or GL work.
+
+## Engineering completed in this branch (implementation; CI pending)
+
+### CRM & Sales
+- Sales-order conversion uses the order's date as the AR invoice date.
+- Historical FX selection is capped at the sales-order date; a later exchange-rate quote is not applied to an earlier-dated transaction.
+- Lead creation now accepts a narrow request DTO. The API assigns company scope and initial status itself; callers cannot mass-assign the lead ID, pipeline status, or assignee.
+- Added a PostgreSQL integration regression test for historical FX selection, invoice date and sales-order conversion state.
+
+### Grants
+- Indirect-cost recovery now derives direct costs from grant-tagged expense-account ledger lines. It no longer nets expense debits against the cash/payable/income counterpart lines of balanced journals.
+- Recovery journals use the company's configured functional currency because the source cost calculation is based on functional-currency ledger amounts. USD is no longer hard-coded.
+- Added a PostgreSQL integration regression test using a non-USD functional currency and a balanced grant cost journal.
+
+## Verification state
+- The two new integration tests are committed but have not yet been confirmed passing in GitHub Actions.
+- This branch is not approved or merged. No production records or settings were changed.
+- A passing build alone is not sufficient: the PostgreSQL tests must execute (not merely be skipped), and the final PR head must pass migration, backend, frontend and applicable browser acceptance.
+
+## Remaining module families
+
+No family below is marked complete by this branch. Each needs an API/service/UI/permission/audit/tenant-scope/database/browser acceptance audit, including positive and negative cases.
+
+| Module family | Acceptance focus |
+|---|---|
+| CRM & Sales | Lead ownership and lifecycle, customer/contact history, quote/order/fulfilment/invoice traceability, effective-dated pricing and FX, duplicate/concurrent conversion protection. |
+| Grants | Award and donor controls, restriction enforcement, expense eligibility, budget/actual reconciliation, indirect-cost basis, sub-awards, beneficiary distributions, closeout evidence and independent approval. |
+| Group | Tenant-bounded ownership graph, cycle prevention under concurrency, company-switch boundary, intercompany matching/netting, FX evidence, consolidation and NCI reconciliation. |
+| Public Sector | Procurement authority, budget/commitment controls, tender/award/contract/PO/GRN lifecycle, immutable evidence, IPSAS 24 tax allocation, cash-basis controls and statutory reporting. |
+| Tax | Effective-dated tax codes and mappings, AR/AP posting, DSWT/ECOT registers and returns, remittance/filing evidence, reconciliations, jurisdictional review and no fabricated statutory assumptions. |
+| Reporting | Financial-statement tie-outs, framework-specific presentation, disclosures, report snapshots/hashes, exports, period/tenant filters and reproducibility. |
+| Governance | SoD, delegation, approval matrix, recertification, immutable audit evidence, independent approvals and emergency-access expiry/revocation. |
+| Exceptions | Correct source linkage, safe retries, idempotency, assignment, closure reason/evidence, concurrency and tenant isolation. |
+| Organisation | Tenant/company boundary, membership and invitation lifecycle, capacity enforcement, company activation/deactivation, subscription and jurisdiction configuration. |
+| Platform Administration | Separate control plane, platform audit, least-privilege support grants, tenant provisioning/lifecycle, plan enforcement, operational checks and safe recovery. |
+
+## Engineering sequence
+1. Complete and verify the CRM/Grants regression batch on the exact PR head.
+2. Continue with Group and Exceptions concurrency/tenant-boundary acceptance.
+3. Complete Organisation and Platform Administration control-plane acceptance.
+4. Complete Tax, Reporting, Governance and Public Sector cross-module accounting/evidence acceptance.
+5. Reconcile remaining module UI/API workflows and perform authenticated browser acceptance.
+6. Update the main readiness tracker and README only with exact-head evidence. Keep provider-dependent integrations and live-production gates separate from application-code acceptance.
+
+**Production rule:** Do not execute tenant-wide, financial-close, statutory-filing, payment, or irreversible production actions as part of these branch changes. Require explicit configuration and independent approval where the workflow demands it.
