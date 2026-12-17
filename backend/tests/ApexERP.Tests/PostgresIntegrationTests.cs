@@ -2149,7 +2149,7 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 await seed.SaveChangesAsync();
             }
 
-            var lockKey = $"leave-employee:{companyId:N}:{employeeId:N}";
+            var lockKey = $"employee-activity:{companyId:N}:{employeeId:N}";
             await using var first = db.NewContext(companyId, userId);
             await using var firstTransaction = await first.Database.BeginTransactionAsync();
             await first.AcquireTransactionLockAsync(lockKey);
@@ -2202,7 +2202,7 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 await seed.SaveChangesAsync();
             }
 
-            var lockKey = $"employee-lifecycle:{companyId:N}:{employeeId:N}";
+            var lockKey = $"employee-activity:{companyId:N}:{employeeId:N}";
             await using var first = db.NewContext(companyId, Guid.NewGuid());
             await using var firstTransaction = await first.Database.BeginTransactionAsync();
             await first.AcquireTransactionLockAsync(lockKey);

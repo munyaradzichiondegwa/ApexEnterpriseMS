@@ -116,6 +116,8 @@ namespace ApexERP.API.Controllers
                         throw new InvalidOperationException("The fund centre must belong to this company.");
                     if (request.GrantId.HasValue && !await _db.Grants.AnyAsync(x => x.Id == request.GrantId && x.CompanyId == CompanyId, token))
                         throw new InvalidOperationException("The grant must belong to this company.");
+                    if (!request.IsActive && request.ManagerId.HasValue)
+                        throw new InvalidOperationException("Remove or reassign the department manager before deactivating this department.");
                     if (!request.IsActive && await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.DepartmentId == id && x.IsActive, token))
                         throw new InvalidOperationException("Reassign or deactivate active employees before deactivating this department.");
                     var before = new { current.Name, current.ManagerId, current.CostCentreId, current.BranchId, current.FundCentreId, current.GrantId, current.IsActive };
@@ -175,7 +177,7 @@ namespace ApexERP.API.Controllers
             {
                 var employee = await _db.InTransactionAsync(async token =>
                 {
-                    await _db.AcquireTransactionLockAsync($"employee-lifecycle:{CompanyId:N}:{id:N}", token);
+                    await _db.AcquireTransactionLockAsync($"employee-activity:{CompanyId:N}:{id:N}", token);
                     var current = await _db.Employees.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
                         ?? throw new KeyNotFoundException("Employee not found.");
                     if (await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.Id != id && x.EmployeeNo == employeeNo, token))
@@ -209,7 +211,7 @@ namespace ApexERP.API.Controllers
             {
                 var employee = await _db.InTransactionAsync(async token =>
                 {
-                    await _db.AcquireTransactionLockAsync($"employee-lifecycle:{CompanyId:N}:{id:N}", token);
+                    await _db.AcquireTransactionLockAsync($"employee-activity:{CompanyId:N}:{id:N}", token);
                     var current = await _db.Employees.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
                         ?? throw new KeyNotFoundException("Employee not found.");
                     if (current.IsActive == request.IsActive)
@@ -269,7 +271,7 @@ namespace ApexERP.API.Controllers
             {
                 var result = await _db.InTransactionAsync(async token =>
                 {
-                    await _db.AcquireTransactionLockAsync($"employee-lifecycle:{CompanyId:N}:{id:N}", token);
+                    await _db.AcquireTransactionLockAsync($"employee-activity:{CompanyId:N}:{id:N}", token);
                     var employee = await _db.Employees.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
                         ?? throw new KeyNotFoundException("Employee not found.");
                     if (request.DepartmentId.HasValue &&
@@ -929,7 +931,7 @@ namespace ApexERP.API.Controllers
             {
                 var leave = await _db.InTransactionAsync(async token =>
                 {
-                    await _db.AcquireTransactionLockAsync($"leave-employee:{CompanyId:N}:{request.EmployeeId:N}", token);
+                    await _db.AcquireTransactionLockAsync($"employee-activity:{CompanyId:N}:{request.EmployeeId:N}", token);
                     var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == request.EmployeeId && e.CompanyId == CompanyId && e.IsActive, token);
                     if (employee == null) throw new InvalidOperationException("Active employee not found in the current company.");
                     if (string.Equals(leaveType, "Annual", StringComparison.OrdinalIgnoreCase) && days > employee.LeaveDaysBalance)
@@ -963,7 +965,7 @@ namespace ApexERP.API.Controllers
                     if (leave == null) throw new KeyNotFoundException("Leave request not found.");
                     if (leave.Status != WorkflowStatus.Pending) throw new InvalidOperationException("Only pending leave requests can be decided.");
                     if (leave.CreatedBy == UserId) throw new UnauthorizedAccessException("A requester cannot approve or reject their own leave request.");
-                    await _db.AcquireTransactionLockAsync($"leave-employee:{CompanyId:N}:{leave.EmployeeId:N}", token);
+                    await _db.AcquireTransactionLockAsync($"employee-activity:{CompanyId:N}:{leave.EmployeeId:N}", token);
                     var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == leave.EmployeeId && e.CompanyId == CompanyId, token);
                     if (employee == null) throw new InvalidOperationException("The employee record for this leave request no longer exists.");
                     if (decision.Approve && string.Equals(leave.LeaveType, "Annual", StringComparison.OrdinalIgnoreCase))
@@ -1000,9 +1002,9 @@ namespace ApexERP.API.Controllers
                     if (leave == null) throw new KeyNotFoundException("Leave request not found.");
                     if (leave.Status != WorkflowStatus.Pending && leave.Status != WorkflowStatus.Approved)
                         throw new InvalidOperationException("Only pending or approved leave requests can be cancelled.");
-                    if (leave.Status == WorkflowStatus.Approved && leave.UpdatedBy == UserId)
-                        throw new UnauthorizedAccessException("The user who approved this leave request cannot reverse that approval.");
-                    await _db.AcquireTransactionLockAsync($"leave-employee:{CompanyId:N}:{leave.EmployeeId:N}", token);
+                    if (leave.Status == WorkflowStatus.Approved && (leave.UpdatedBy == UserId || leave.CreatedBy == UserId))
+                        throw new UnauthorizedAccessException("Neither the requester nor the approver may unilaterally reverse an approved leave request; an independent reviewer is required.");
+                    await _db.AcquireTransactionLockAsync($"employee-activity:{CompanyId:N}:{leave.EmployeeId:N}", token);
                     var employee = await _db.Employees.FirstOrDefaultAsync(e => e.Id == leave.EmployeeId && e.CompanyId == CompanyId, token);
                     if (employee == null) throw new InvalidOperationException("The employee record for this leave request no longer exists.");
                     if (leave.Status == WorkflowStatus.Approved && string.Equals(leave.LeaveType, "Annual", StringComparison.OrdinalIgnoreCase))
