@@ -2240,14 +2240,24 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             }
             await using (var tenantA = db.NewContext(companyA))
             {
-                tenantA.Employees.Add(new Employee { CompanyId = companyA, EmployeeNo = "A-001", FirstName = "Tenant", LastName = "A",
-                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" });
+                var employeeA = new Employee { CompanyId = companyA, EmployeeNo = "A-001", FirstName = "Tenant", LastName = "A",
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" };
+                tenantA.Employees.Add(employeeA);
+                tenantA.Departments.Add(new Department { CompanyId = companyA, Name = "A Department" });
+                tenantA.LeaveRequests.Add(new LeaveRequest { CompanyId = companyA, EmployeeId = employeeA.Id,
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 12, 21), DateTimeKind.Utc),
+                    EndDate = DateTime.SpecifyKind(new DateTime(2026, 12, 22), DateTimeKind.Utc), Days = 2 });
                 await tenantA.SaveChangesAsync();
             }
             await using (var tenantB = db.NewContext(companyB))
             {
-                tenantB.Employees.Add(new Employee { CompanyId = companyB, EmployeeNo = "B-001", FirstName = "Tenant", LastName = "B",
-                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" });
+                var employeeB = new Employee { CompanyId = companyB, EmployeeNo = "B-001", FirstName = "Tenant", LastName = "B",
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc), BasicSalary = 1000m, Currency = "USD" };
+                tenantB.Employees.Add(employeeB);
+                tenantB.Departments.Add(new Department { CompanyId = companyB, Name = "B Department" });
+                tenantB.LeaveRequests.Add(new LeaveRequest { CompanyId = companyB, EmployeeId = employeeB.Id,
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 12, 21), DateTimeKind.Utc),
+                    EndDate = DateTime.SpecifyKind(new DateTime(2026, 12, 22), DateTimeKind.Utc), Days = 2 });
                 await tenantB.SaveChangesAsync();
             }
 
@@ -2255,6 +2265,9 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             var visible = await companyAContext.Employees.OrderBy(x => x.EmployeeNo).ToListAsync();
             Assert.Single(visible);
             Assert.Equal("A-001", visible[0].EmployeeNo);
+            Assert.Equal(new[] { "A Department" }, await companyAContext.Departments.Select(x => x.Name).ToArrayAsync());
+            Assert.Equal(1, await companyAContext.LeaveRequests.CountAsync());
+            Assert.All(await companyAContext.LeaveRequests.ToListAsync(), x => Assert.Equal(companyA, x.CompanyId));
         }
 
     }
