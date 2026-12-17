@@ -2178,5 +2178,31 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.True(await secondCheck);
         }
 
+
+        [PostgresFact]
+        public async Task Payroll_employee_queries_are_scoped_to_the_selected_company()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyA = Guid.NewGuid();
+            var companyB = Guid.NewGuid();
+            await using (var seed = db.NewContext(companyA))
+            {
+                seed.Companies.AddRange(
+                    new Company { Id = companyA, Name = "Payroll tenant A" },
+                    new Company { Id = companyB, Name = "Payroll tenant B" });
+                seed.Employees.AddRange(
+                    new Employee { CompanyId = companyA, EmployeeNo = "A-001", FirstName = "Tenant", LastName = "A",
+                        StartDate = new DateTime(2026, 1, 1), BasicSalary = 1000m, Currency = "USD" },
+                    new Employee { CompanyId = companyB, EmployeeNo = "B-001", FirstName = "Tenant", LastName = "B",
+                        StartDate = new DateTime(2026, 1, 1), BasicSalary = 1000m, Currency = "USD" });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var companyAContext = db.NewContext(companyA);
+            var visible = await companyAContext.Employees.OrderBy(x => x.EmployeeNo).ToListAsync();
+            Assert.Single(visible);
+            Assert.Equal("A-001", visible[0].EmployeeNo);
+        }
+
     }
 }
