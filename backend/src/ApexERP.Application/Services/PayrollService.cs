@@ -130,11 +130,11 @@ namespace ApexERP.Application.Services
         private async Task<List<PayrollLine>> BuildLinesAsync(Guid companyId, Guid runId, int month, int year,
             Dictionary<Guid, decimal>? allowancesByEmployee, string currency, CancellationToken ct)
         {
+            var asOf = new DateTime(year, month, DateTime.DaysInMonth(year, month), 23, 59, 59, DateTimeKind.Utc);
             var employees = await _db.Employees.Where(e => e.CompanyId == companyId && e.IsActive &&
-                e.Currency.ToUpper() == currency).OrderBy(e => e.EmployeeNo).ToListAsync(ct);
+                e.StartDate <= asOf && e.Currency.ToUpper() == currency).OrderBy(e => e.EmployeeNo).ToListAsync(ct);
             if (employees.Count == 0)
-                throw new InvalidOperationException($"No active employees are configured for payroll currency {currency}.");
-            var asOf = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+                throw new InvalidOperationException($"No active employees with an effective start date are configured for payroll currency {currency}.");
             var rates = await _db.StatutoryRates
                 .Where(r => r.CompanyId == companyId && r.Currency == currency && r.ApprovedBy != null &&
                     r.EffectiveFrom <= asOf && (r.EffectiveTo == null || r.EffectiveTo >= asOf))

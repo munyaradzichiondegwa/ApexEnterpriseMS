@@ -541,10 +541,11 @@ namespace ApexERP.API.Controllers
                     if (current.Status != PayrollRunStatus.Draft)
                         throw new InvalidOperationException("Only a draft payroll run can be recalculated. Posted payroll must be corrected by a reversal and replacement run.");
                     var beforeFingerprint = GetPayrollReviewFingerprint(current);
+                    var beforeLineCount = current.Lines.Count;
                     var recalculated = await _payroll.RecalculateDraftAsync(CompanyId, id, request.Allowances, UserId, token);
                     var afterFingerprint = GetPayrollReviewFingerprint(recalculated.Run);
                     _audit.Record(CompanyId, UserId, "PayrollRun.Recalculated", "Payroll", "PayrollRun", id,
-                        new { Fingerprint = beforeFingerprint, LineCount = current.Lines.Count },
+                        new { Fingerprint = beforeFingerprint, LineCount = beforeLineCount },
                         new { Fingerprint = afterFingerprint, LineCount = recalculated.Lines.Count, RecalculatedAtUtc = DateTime.UtcNow });
                     await _db.SaveChangesAsync(token);
                     return new { run = recalculated.Run, lines = recalculated.Lines, beforeFingerprint, fingerprint = afterFingerprint };
