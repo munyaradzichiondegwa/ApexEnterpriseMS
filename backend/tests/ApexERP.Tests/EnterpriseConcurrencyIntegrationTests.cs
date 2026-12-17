@@ -96,7 +96,7 @@ public sealed class EnterpriseConcurrencyIntegrationTests
             seed.ExceptionItems.Add(new ExceptionItem
             {
                 Id = exceptionId, CompanyId = companyId,
-                Category = ExceptionCategory.Integration,
+                Category = ExceptionCategory.InterCompanyMirror,
                 SourceType = "ConcurrencyAcceptance", SourceId = Guid.NewGuid(),
                 Message = "Concurrent closure acceptance", Status = ExceptionStatus.Open,
                 OwnerUserId = actorA, LastAttemptAt = DateTime.UtcNow
