@@ -126,9 +126,16 @@ namespace ApexERP.Application.Services
             var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Grant not found.");
 
+            var expenseAccountIds = await _db.GlAccounts
+                .Where(a => a.CompanyId == companyId && a.Type == GlAccountType.Expense)
+                .Select(a => a.Id)
+                .ToListAsync(ct);
             var directCosts = await _db.JournalLines
-                .Where(l => l.GrantId == grantId && l.JournalEntry!.CompanyId == companyId && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
-                            && l.JournalEntry.EntryDate.Month == periodDate.Month && l.JournalEntry.EntryDate.Year == periodDate.Year)
+                .Where(l => l.GrantId == grantId && expenseAccountIds.Contains(l.GlAccountId) &&
+                    l.JournalEntry!.CompanyId == companyId &&
+                    (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed) &&
+                    l.JournalEntry.EntryDate.Month == periodDate.Month &&
+                    l.JournalEntry.EntryDate.Year == periodDate.Year)
                 .SumAsync(l => l.BaseDebit - l.BaseCredit, ct);
 
             var recoveryAmount = Math.Round(directCosts * (grant.IndirectCostRatePct / 100m), 6);
