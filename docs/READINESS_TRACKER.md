@@ -1003,3 +1003,18 @@ Production RLS activation remains a separate controlled gate, but prerequisite s
 3. Complete a target-specific isolated backup restore and independently measured RPO/RTO evidence within the Neon Free plan's actual recovery limits.
 4. Verify worker/scheduled-job execution, monitoring and retention behaviour on the existing Free hosting/database configuration.
 5. Complete statutory/external provider acceptance and final business/security/change-authority sign-off. Keep unsupported external integrations explicitly gated rather than simulating success.
+
+---
+
+## Payroll & HR leave workflow increment — 17 December 2026
+
+**Status: implementation on feature branch; acceptance is pending exact-head CI and review. This is not a Payroll & HR completion declaration.**
+
+- Added company-scoped leave-request listing and submission to the existing Payroll API.
+- Server validates active employee membership in the current company, valid date ranges, duration limits, annual leave balance and overlapping pending/approved requests.
+- Added pending-request approval/rejection. A requester cannot decide their own request; annual leave balance is deducted only on approval and is checked again at decision time.
+- Added leave-request submission and review to the existing Payroll & HR page; it reuses existing employee records and does not introduce a separate HR application.
+- Corrected payroll-page statutory-rate wording so it reflects the approved, effective-dated company/currency configuration rather than presenting fixed statutory percentages.
+- No database migration was introduced; the existing LeaveRequests and Employee.LeaveDaysBalance schema is reused.
+
+**Still outstanding in Payroll & HR:** department maintenance beyond current create/list support; employee amendment, transfer, termination and reactivation lifecycle; leave cancellation/reversal and calendar-day versus working-day policy configuration; transactional concurrency acceptance for simultaneous leave submissions/approvals; complete payroll run review/exception handling; statutory returns/filing evidence; employee self-service and payslip access controls; dedicated PostgreSQL integration and browser acceptance tests for the new leave routes/UI. This increment must pass backend build, frontend typecheck/build, PostgreSQL integration, tenant isolation and browser acceptance on the exact PR head before merge or deployment.
