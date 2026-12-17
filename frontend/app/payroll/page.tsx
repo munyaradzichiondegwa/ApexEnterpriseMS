@@ -8,6 +8,13 @@ export default function PayrollPage() {
   const [employees, setEmployees] = useState<any[]>([]);
   const [runs, setRuns] = useState<any[]>([]);
   const [leaveRequests, setLeaveRequests] = useState<any[]>([]);
+  const [statutoryReturns, setStatutoryReturns] = useState<any[]>([]);
+  const [selectedFilingId, setSelectedFilingId] = useState("");
+  const [filingEvents, setFilingEvents] = useState<any[]>([]);
+  const [statutoryForm, setStatutoryForm] = useState({ year: new Date().getFullYear(), month: new Date().getMonth() + 1, currency: "USD" });
+  const [submissionForm, setSubmissionForm] = useState({ submissionReference: "", evidenceReference: "" });
+  const [ackForm, setAckForm] = useState({ accepted: true, acknowledgementReference: "", evidenceReference: "" });
+  const [paymentForm, setPaymentForm] = useState({ amount: 0, paymentReference: "", evidenceReference: "" });
   const [leaveForm, setLeaveForm] = useState({ employeeId: "", startDate: "", endDate: "", leaveType: "Annual", reason: "" });
   const [departments, setDepartments] = useState<any[]>([]);
   const [departmentName, setDepartmentName] = useState("");
@@ -26,6 +33,7 @@ export default function PayrollPage() {
     api.get("/payroll/runs").then((r) => setRuns(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/payroll/departments").then((r) => setDepartments(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/payroll/leave-requests").then((r) => setLeaveRequests(r.data)).catch((e) => setError(extractErrorMessage(e)));
+    api.get("/payroll/statutory-returns").then((r) => setStatutoryReturns(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x: any) => x.isActive))).catch(() => {});
   }
   useEffect(load, []);
@@ -85,6 +93,62 @@ export default function PayrollPage() {
       await api.post(`/payroll/leave-requests/${id}/decision`, { approve });
       setMsg(approve ? "Leave request approved." : "Leave request rejected.");
       load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function prepareStatutoryReturn(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const { data } = await api.post("/payroll/statutory-returns/prepare", statutoryForm);
+      setSelectedFilingId(data.filingId);
+      setMsg(`Statutory return snapshot prepared. SHA-256: ${data.snapshotHash}`);
+      await openStatutoryFiling(data.filingId);
+      load();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function openStatutoryFiling(id: string) {
+    try {
+      const { data } = await api.get(`/payroll/statutory-returns/${id}`);
+      setSelectedFilingId(id);
+      setFilingEvents(data);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function recordStatutorySubmission(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedFilingId) return;
+    try {
+      await api.post(`/payroll/statutory-returns/${selectedFilingId}/submission`, {
+        submittedAt: new Date().toISOString(), ...submissionForm,
+      });
+      setSubmissionForm({ submissionReference: "", evidenceReference: "" });
+      setMsg("Manual statutory submission evidence recorded.");
+      await openStatutoryFiling(selectedFilingId);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function recordStatutoryAcknowledgement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedFilingId) return;
+    try {
+      await api.post(`/payroll/statutory-returns/${selectedFilingId}/acknowledgement`, {
+        acknowledgedAt: new Date().toISOString(), ...ackForm,
+      });
+      setMsg(ackForm.accepted ? "Statutory acknowledgement recorded." : "Statutory rejection recorded.");
+      await openStatutoryFiling(selectedFilingId);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function recordStatutoryPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedFilingId) return;
+    try {
+      const { data } = await api.post(`/payroll/statutory-returns/${selectedFilingId}/payment`, {
+        paidAt: new Date().toISOString(), ...paymentForm,
+      });
+      setMsg(`Payment evidence recorded. Outstanding liability: ${Number(data.outstanding).toFixed(2)}`);
+      await openStatutoryFiling(selectedFilingId);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -207,6 +271,53 @@ export default function PayrollPage() {
           <p className="text-xs text-slate-400">Configure PAYE bands under ZW Tax Compliance before your first run.</p>
         </form>
       </div>
+
+      <section className="card mt-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-semibold">Payroll Statutory Returns & Filing Evidence</h2>
+          <form onSubmit={prepareStatutoryReturn} className="flex flex-wrap gap-2 items-end">
+            <div><label className="label">Year</label><input className="input w-24" type="number" min={2000} max={2200} value={statutoryForm.year} onChange={(e) => setStatutoryForm({ ...statutoryForm, year: Number(e.target.value) })} /></div>
+            <div><label className="label">Month</label><input className="input w-20" type="number" min={1} max={12} value={statutoryForm.month} onChange={(e) => setStatutoryForm({ ...statutoryForm, month: Number(e.target.value) })} /></div>
+            <div><label className="label">Currency</label><select className="input" value={statutoryForm.currency} onChange={(e) => setStatutoryForm({ ...statutoryForm, currency: e.target.value })}><option>USD</option><option>ZWL</option><option>ZWG</option></select></div>
+            <button className="btn-primary">Prepare return snapshot</button>
+          </form>
+        </div>
+        <p className="text-xs text-slate-500">Prepared from posted payroll runs only. Submission, acknowledgement and payment evidence are recorded manually; ApexERP does not transmit these returns to ZIMRA or NSSA.</p>
+        <div className="overflow-x-auto"><table className="table-base">
+          <thead><tr><th>Filing ID</th><th>Prepared</th><th>Snapshot</th><th>Action</th></tr></thead>
+          <tbody>{statutoryReturns.map((r) => <tr key={r.filingId}>
+            <td className="font-mono text-xs">{r.filingId}</td><td>{new Date(r.preparedAt).toLocaleString()}</td>
+            <td className="text-xs">{r.snapshot}</td>
+            <td><button type="button" className="btn-secondary text-xs" onClick={() => openStatutoryFiling(r.filingId)}>Open filing</button></td>
+          </tr>)}{statutoryReturns.length === 0 && <tr><td colSpan={4} className="text-slate-500">No statutory return snapshots prepared.</td></tr>}</tbody>
+        </table></div>
+        {selectedFilingId && <div className="border-t pt-4 space-y-4">
+          <h3 className="font-semibold">Filing evidence · {selectedFilingId}</h3>
+          <div className="flex flex-wrap gap-2 text-xs">{filingEvents.map((event) => <span key={event.id} className="rounded border px-2 py-1">{event.action.replace("PayrollStatutoryReturn.", "")} · {new Date(event.timestamp).toLocaleString()}</span>)}</div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <form onSubmit={recordStatutorySubmission} className="space-y-2">
+              <h4 className="text-sm font-semibold">Manual submission</h4>
+              <input className="input" required placeholder="Submission reference" value={submissionForm.submissionReference} onChange={(e) => setSubmissionForm({ ...submissionForm, submissionReference: e.target.value })} />
+              <input className="input" required placeholder="Evidence reference / URI" value={submissionForm.evidenceReference} onChange={(e) => setSubmissionForm({ ...submissionForm, evidenceReference: e.target.value })} />
+              <button className="btn-secondary w-full">Record submission</button>
+            </form>
+            <form onSubmit={recordStatutoryAcknowledgement} className="space-y-2">
+              <h4 className="text-sm font-semibold">Acknowledgement / rejection</h4>
+              <select className="input" value={ackForm.accepted ? "true" : "false"} onChange={(e) => setAckForm({ ...ackForm, accepted: e.target.value === "true" })}><option value="true">Accepted</option><option value="false">Rejected</option></select>
+              <input className="input" required placeholder="Acknowledgement reference" value={ackForm.acknowledgementReference} onChange={(e) => setAckForm({ ...ackForm, acknowledgementReference: e.target.value })} />
+              <input className="input" required placeholder="Evidence reference / URI" value={ackForm.evidenceReference} onChange={(e) => setAckForm({ ...ackForm, evidenceReference: e.target.value })} />
+              <button className="btn-secondary w-full">Record acknowledgement</button>
+            </form>
+            <form onSubmit={recordStatutoryPayment} className="space-y-2">
+              <h4 className="text-sm font-semibold">Payment evidence</h4>
+              <input className="input" type="number" min="0.01" step="0.01" required placeholder="Amount" value={paymentForm.amount || ""} onChange={(e) => setPaymentForm({ ...paymentForm, amount: Number(e.target.value) })} />
+              <input className="input" required placeholder="Payment reference" value={paymentForm.paymentReference} onChange={(e) => setPaymentForm({ ...paymentForm, paymentReference: e.target.value })} />
+              <input className="input" required placeholder="Evidence reference / URI" value={paymentForm.evidenceReference} onChange={(e) => setPaymentForm({ ...paymentForm, evidenceReference: e.target.value })} />
+              <button className="btn-secondary w-full">Record payment</button>
+            </form>
+          </div>
+        </div>}
+      </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
         <div className="lg:col-span-2 card overflow-x-auto">
