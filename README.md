@@ -64,6 +64,7 @@ The codebase contains business logic and API foundations across 16 core ERP modu
 - [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
 - [Product architecture and consolidation acceptance register](docs/PRODUCT_ARCHITECTURE_ROADMAP.md)
+- [Enterprise module engineering status and acceptance scope](docs/ENTERPRISE_MODULE_ENGINEERING_STATUS.md)
 - [Getting Started](#getting-started)
 - [Configuration and Secrets](#configuration-and-secrets)
 - [Security and Multi-Tenancy](#security-and-multi-tenancy)
@@ -485,6 +486,8 @@ Each integration is isolated behind a service boundary, so a production credenti
 ---
 
 ## Development Status
+
+The enterprise module families (CRM, Grants, Group, Public Sector, Tax, Reporting, Governance, Exceptions, Organisation and Platform Administration) are being completed in current-main-based engineering branches. The active [enterprise module engineering status](docs/ENTERPRISE_MODULE_ENGINEERING_STATUS.md) records exact branch scope, implementation changes, verification boundaries and remaining acceptance work. Existing module code or a successful source-branch build is not treated as proof of production readiness.
 
 Core implementations exist across the 16 ERP modules, but implementation breadth is not the same as complete customer acceptance or production readiness. The current production status and remaining release gates are recorded above; see [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md) for the engineering remediation history.
 
