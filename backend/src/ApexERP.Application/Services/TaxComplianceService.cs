@@ -50,7 +50,9 @@ namespace ApexERP.Application.Services
                 i.Supplier?.Name ?? "Unknown",
                 i.InvoiceNo,
                 i.Subtotal,
-                i.Supplier?.WhtRate ?? 0m,
+                // Supplier rates can change after an invoice is captured. Reconstruct the effective
+                // rate from the immutable invoice WHT amount and VAT-exclusive base, not today's master data.
+                i.Subtotal > 0m ? Math.Round(i.WhtAmount / i.Subtotal, 6) : 0m,
                 i.WhtAmount
             )).ToList();
         }
