@@ -136,7 +136,8 @@ namespace ApexERP.Application.Services
         {
             var t = await _db.PeriodCloseTasks.FirstOrDefaultAsync(x => x.Id == taskId && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Task not found.");
             if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 15) throw new InvalidOperationException("A waiver needs a documented reason (at least 15 characters).");
-            if (t.Code is "TRIAL_BALANCE_BALANCES" or "NO_DRAFT_JOURNALS") throw new InvalidOperationException("This task protects ledger integrity and cannot be waived.");
+            if (t.Code is "TRIAL_BALANCE_BALANCES" or "NO_DRAFT_JOURNALS" or "SUBLEDGERS_RECONCILED" or "BANK_RECS_CERTIFIED" or "NO_CRITICAL_EXCEPTIONS")
+                throw new InvalidOperationException("This task protects core ledger, reconciliation or control integrity and cannot be waived.");
             t.Status = "Waived"; t.CompletedBy = userId; t.CompletedAt = DateTime.UtcNow; t.Note = "Waived: " + reason.Trim();
             _audit.Record(companyId, userId, "PeriodClose.TaskWaived", "GL", nameof(PeriodCloseTask), t.Id, null, new { t.Code, reason });
             await _db.SaveChangesAsync(ct); return t;
