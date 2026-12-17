@@ -2565,7 +2565,7 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             await gl.PostAsync(companyId, new DateTime(2026, 4, 16, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Rent payment", "FY-TEST-RENT",
                 new[] { new GlLineRequest(expenseId, 30m, 0m, "USD", 1m), new GlLineRequest(cashId, 0m, 30m, "USD", 1m) }, postedBy: userId);
 
-            foreach (var period in prepared.Periods.Take(11)) period.Status = PeriodStatus.Locked;
+            for (var i = 0; i < 11; i++) prepared.Periods[i].Status = i == 0 ? PeriodStatus.Closed : PeriodStatus.Locked;
             await context.SaveChangesAsync();
             await Assert.ThrowsAsync<InvalidOperationException>(() => fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc)));
 
@@ -2583,6 +2583,13 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             var repeat = await fiscal.CloseFiscalYearAsync(companyId, userId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc));
             Assert.True(repeat.AlreadyClosed);
             Assert.Equal(result.ClosingJournal.Id, repeat.ClosingJournal!.Id);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => gl.PostAsync(companyId,
+                new DateTime(2027, 3, 30, 12, 0, 0, DateTimeKind.Utc), JournalSource.Manual, "Late year-end posting", "AFTER-FY-CLOSE",
+                new[] { new GlLineRequest(cashId, 1m, 0m, "USD", 1m), new GlLineRequest(incomeId, 0m, 1m, "USD", 1m) }, postedBy: userId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                gl.ReverseAsync(companyId, result.ClosingJournal.Id, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc), "reverse year-end close", userId: userId));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                gl.ReopenPeriodAsync(companyId, prepared.Periods[0].Id, userId, "Reopen completed fiscal year."));
 
             var opening = await fiscal.GetOpeningBalanceContinuityAsync(companyId, new DateTime(2027, 4, 1, 0, 0, 0, DateTimeKind.Utc));
             Assert.True(opening.IsBalanced);
