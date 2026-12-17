@@ -21,6 +21,7 @@ async function preparePeriodClose(page: Page, permissions: string[]) {
     { id: lockedPeriodId, year: 2026, periodNo: 9, startDate: "2026-09-01T00:00:00Z", endDate: "2026-09-30T00:00:00Z", status: "Locked" },
   ];
   const reopenRequests: any[] = [];
+  const lockRequests: any[] = [];
 
   await page.route("**/backend/api/v1/**", async (route) => {
     const request = route.request();
@@ -45,11 +46,17 @@ async function preparePeriodClose(page: Page, permissions: string[]) {
       periods[0].status = "Open";
       return route.fulfill({ json: periods[0] });
     }
+    if (path === `/gl/periods/${closedPeriodId}/lock` && request.method() === "POST") {
+      const body = request.postDataJSON();
+      lockRequests.push(body);
+      periods[0].status = "Locked";
+      return route.fulfill({ json: periods[0] });
+    }
     if (path.startsWith("/controls/ops/period-close/")) return route.fulfill({ json: [] });
     return route.fulfill({ json: [] });
   });
 
-  return { periods, reopenRequests };
+  return { periods, reopenRequests, lockRequests };
 }
 
 test("authorised finance user can reopen a closed period with a recorded reason but cannot reopen a locked period", async ({ page }) => {
@@ -71,6 +78,23 @@ test("authorised finance user can reopen a closed period with a recorded reason 
   await page.getByLabel("Accounting period").selectOption(lockedPeriodId);
   await expect(page.getByRole("heading", { name: "Locked period" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Reopen period" })).toHaveCount(0);
+});
+
+test("authorised finance user can permanently lock a closed period with a recorded reason", async ({ page }) => {
+  const api = await preparePeriodClose(page, ["controls.read", "accounting.period.close"]);
+  page.on("dialog", async (dialog) => {
+    expect(dialog.type()).toBe("prompt");
+    await dialog.accept("Year-end review completed; no further adjustments are authorised.");
+  });
+
+  await page.goto("/period-close");
+  await page.getByLabel("Accounting period").selectOption(closedPeriodId);
+  await expect(page.getByRole("heading", { name: "Closed period" })).toBeVisible();
+  await page.getByRole("button", { name: "Permanently lock period" }).click();
+
+  await expect.poll(() => api.lockRequests.length).toBe(1);
+  expect(api.lockRequests[0]).toEqual({ reason: "Year-end review completed; no further adjustments are authorised." });
+  await expect(page.getByLabel("Accounting period")).toContainText("2026-10 · Locked");
 });
 
 test("users without period-reopen permission cannot reopen a closed period", async ({ page }) => {
