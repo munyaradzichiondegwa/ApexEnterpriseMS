@@ -2,35 +2,78 @@
 
 **Workstream:** GL and Financial Period Close  
 **Branch:** `feature/gl-period-close-acceptance-20261217`  
-**Status:** Engineering in progress; acceptance remains pending exact-head CI, PostgreSQL integration execution, browser acceptance and review.
+**Status:** Engineering implemented; exact-head backend/PostgreSQL, frontend/browser and migration CI are pending after the latest year-end additions. Keep PR #130 in draft until all gates pass.
 
 ## Existing foundation retained
 
-The workstream extends the existing ledger rather than introducing a parallel accounting engine. The current implementation already provides:
+This work extends the existing accounting engine. It does not introduce a parallel ledger:
 
-- Chart of accounts and account posting rules.
-- Centralised balanced journal posting, transaction-scoped period/number locks and atomic account-balance updates.
-- Manual journal Draft → Submitted → Approved → Posted workflow with segregation of duties.
-- Reversal controls, immutable audit events and period open/close/reopen operations.
-- Trial balance, financial statements, sub-ledger reconciliation and a period-close checklist.
+- Company-scoped chart of accounts with unique account codes, account hierarchy, posting controls and account types.
+- One central balanced journal writer used by manual and sub-ledger posting sources.
+- Manual journal lifecycle: Draft → Submitted → Approved → Posted, segregation of duties, immutable audit history and reason-required reversal.
+- Transaction-scoped period and journal-number locks, atomic account-balance updates and one-time reversal constraints.
+- Monthly accounting periods, period close/reopen/lock, trial balance, financial statements and the existing close checklist.
 
-## Engineering changes in this increment
+## Implemented engineering changes
 
-1. **Period-end reconciliation evidence is now exact-date and independently signed off.** A reconciliation run for a later date no longer satisfies the close checklist for an earlier period.
-2. Each required area (AP, AR, Inventory, Fixed Assets, Payroll and Bank) must have a run dated exactly on the accounting period end.
-3. Each run must be in `SignedOff` state with a reviewer, timestamp and reviewer distinct from the run preparer. An unexplained or merely explained run is not treated as independently accepted until signed off.
-4. The period-close workspace now lists Open, Closed and Locked periods. Closed periods expose the existing reason-required, permission-controlled, audited reopen action; Locked periods remain non-reopenable through this workflow.
-5. PostgreSQL integration regressions cover later-date evidence rejection, unsigned period-end evidence rejection, successful independent sign-off acceptance, reason-required permanent locking, audit history and rejection of reopening a locked period.
+### 1. Chart of accounts and journal lifecycle controls
 
-## Acceptance gates still to complete
+- Account creation validates account type and a normalised three-letter currency.
+- A child account's parent must exist in the same company, be active and non-postable, and use the same account type.
+- Company-scoped unique account-code index remains the database backstop.
+- A configured retained-earnings account cannot be deactivated or made non-postable until the mapping is changed.
+- Existing journal workflow and posting rules are retained. The new `YearEnd` source is appended to the enum; existing persisted source values are not renumbered.
 
-- Run the new regressions and the full backend/PostgreSQL suite against the workflow's real PostgreSQL test database.
-- Run frontend typecheck, unit tests, production build and browser acceptance for the period-close workspace and closed-period reopen flow.
-- Audit the full GL lifecycle and all posting sources against the existing chart of accounts, permissions, tenant/company boundaries and journal audit history.
-- Verify monthly period creation, close/reopen/lock semantics, year-end retained-earnings transfer and opening-balance carry-forward. Do not invent a retained-earnings account or accounting policy; use approved company configuration and fail closed when absent.
-- Verify close checklist source completeness and independent evidence for depreciation, schedules, bank reconciliation and all sub-ledger control accounts.
-- Update the release/readiness record with exact commit and test-run evidence after CI completes.
+### 2. Monthly periods and close evidence
+
+- The close checklist requires exact period-end reconciliation evidence for AP, AR, Inventory, Fixed Assets, Payroll and Bank, independently signed off by someone other than the preparer.
+- Bank reconciliation certification must be dated exactly on the period end.
+- Trial-balance integrity now includes the full period-end day, not only entries at midnight.
+- Trial-balance, outstanding-journal, sub-ledger reconciliation, bank certification, critical-exception and year-end journal gates cannot be waived.
+- Fiscal-year-end periods automatically receive a non-waivable `YEAR_END_CLOSE_JOURNAL` checklist task. Closing a fiscal-year-end period requires either a posted year-end journal or an audited no-P&amp;L-activity close record.
+
+### 3. Configured fiscal-year close
+
+- Company fiscal-year start month drives the 12-month calendar. The service prepares missing monthly period rows without changing existing period dates or statuses.
+- Retained earnings is an explicit company setting, selected from an existing active, postable Equity account. The system does not infer an account from its code or name.
+- Year-end processing requires all 12 months to exist, exact calendar-month dates, the first 11 months Closed or Locked, the final month Open, and no unposted journals in the fiscal year.
+- The close journal is built from posted/reversed Income and Expense ledger activity for the fiscal year, clears those account balances and transfers the net profit or loss to the configured retained-earnings account.
+- The journal is posted through the existing `GlPostingService`, with the idempotent reference `FY-CLOSE:{start}:{end}`. Repeated requests return the existing posted journal; a reversed or otherwise non-posted close journal fails closed.
+- The year-end journal is posted before the final monthly close. The final month still requires its normal checklist, close and separate reason-required permanent lock.
+
+### 4. Opening-balance continuity
+
+- The opening-balance endpoint reconstructs Asset, Liability and Equity balances from posted/reversed journal history up to the day before the configured fiscal-year start.
+- It reports account-level debit/credit/net-debit balances and the aggregate net-debit difference. It does not manufacture a second opening journal or overwrite account balances; it verifies continuity from the existing ledger.
+- PostgreSQL regression coverage exercises a non-January fiscal year, profit transfer, idempotent retry and next-year opening balance-sheet continuity.
+
+### 5. User interface
+
+The Period Close workspace links to the Fiscal-year close workspace. The new workspace supports:
+- Explicit retained-earnings account configuration.
+- Preparation and display of the 12 fiscal-year monthly periods.
+- Posting the year-end closing journal.
+- Reconstructing and displaying next-year opening balances.
+
+## API surface added
+
+- `GET /api/v1/gl/fiscal-year/retained-earnings-account`
+- `PUT /api/v1/gl/fiscal-year/retained-earnings-account`
+- `POST /api/v1/gl/fiscal-year/periods/ensure`
+- `POST /api/v1/gl/fiscal-year/close`
+- `GET /api/v1/gl/fiscal-year/opening-balances?asOfDate=YYYY-MM-DD`
+
+Configuration requires `gl.accounts.manage`; fiscal-year preparation and close require `accounting.period.close`; opening-balance reads require `gl.accounts.read`. All operations enforce the authenticated company context and company-scoped records.
+
+## Acceptance gates still required
+
+1. Run the exact latest PR-head backend build, unit tests and real PostgreSQL integration tests; confirm the new year-end tests execute rather than skip.
+2. Run frontend typecheck, unit tests, production build and Playwright tests, including both period-close and fiscal-year-close browser specs.
+3. Run migration drift, clean migration install, hardening and API boot checks. The current change is intended to require no database migration; CI must confirm no model drift.
+4. Complete the full GL account hierarchy/posting-source audit, manual journal approval/rejection/posting/reversal acceptance, tenant/company isolation and role-permission tests.
+5. Verify the final year-end month remains Open after the transfer, then complete its close checklist, close it and permanently lock it. Verify no posting is accepted after lock.
+6. Update this record and the readiness tracker with the exact commit SHA and completed CI run IDs before merging.
 
 ## Release boundary
 
-No production database migration, production data mutation, production RLS change, hosting-plan change or deployment is part of this increment. A passing engineering workflow will not by itself authorise production close actions or a production deployment.
+No production schema/data/RLS mutation, production fiscal-year close, production period lock, hosting-plan change or deployment is part of this engineering work. No production account mapping or accounting policy is inferred. Production execution remains a separately controlled release activity.
