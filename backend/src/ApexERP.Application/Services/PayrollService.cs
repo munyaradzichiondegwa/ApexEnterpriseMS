@@ -97,55 +97,72 @@ namespace ApexERP.Application.Services
             if (already)
                 throw new InvalidOperationException($"A {currency} payroll run for {month}/{year} already exists.");
 
-            var employees = await _db.Employees.Where(e => e.CompanyId == companyId && e.IsActive && e.Currency.ToUpper() == currency).ToListAsync(ct);
-            if (employees.Count == 0)
-                throw new InvalidOperationException($"No active employees are configured for payroll currency {currency}.");
-            var asOf = new DateTime(year, month, DateTime.DaysInMonth(year, month));
-
-            var rates = await _db.StatutoryRates
-                .Where(r => r.CompanyId == companyId && r.Currency == currency && r.ApprovedBy != null &&
-                    r.EffectiveFrom <= asOf && (r.EffectiveTo == null || r.EffectiveTo >= asOf))
-                .ToListAsync(ct);
-
             var run = new PayrollRun { CompanyId = companyId, PeriodMonth = month, PeriodYear = year, Currency = currency, Status = PayrollRunStatus.Draft };
-            var lines = new List<PayrollLine>();
-
-            foreach (var emp in employees)
-            {
-                var allowances = allowancesByEmployee != null && allowancesByEmployee.TryGetValue(emp.Id, out var a) ? a : 0m;
-                if (emp.BasicSalary < 0m || (emp.BasicSalary + allowances < 0m))
-                    throw new InvalidOperationException($"Employee {emp.EmployeeNo} has an invalid payroll amount.");
-                var gross = emp.BasicSalary + allowances;
-                var paye = await CalculatePayeAsync(companyId, gross, asOf, currency, ct);
-                var nssaEmp = CalculateNssaEmployee(gross, rates, currency);
-                var nssaEmployer = CalculateNssaEmployer(gross, rates, currency);
-                var aidsLevy = CalculateAidsLevy(paye, rates, currency);
-                var net = gross - paye - nssaEmp - aidsLevy;
-                if (net < 0m)
-                    throw new InvalidOperationException($"Statutory deductions exceed gross pay for employee {emp.EmployeeNo}.");
-
-                lines.Add(new PayrollLine
-                {
-                    PayrollRunId = run.Id,
-                    EmployeeId = emp.Id,
-                    BasicPay = emp.BasicSalary,
-                    Allowances = allowances,
-                    GrossPay = gross,
-                    Paye = paye,
-                    NssaEmployee = nssaEmp,
-                    NssaEmployer = nssaEmployer,
-                    AidsLevy = aidsLevy,
-                    NetPay = Math.Round(net, 6)
-                });
-            }
-
-            if (allowancesByEmployee != null && allowancesByEmployee.Keys.Any(id => employees.All(e => e.Id != id)))
-                throw new InvalidOperationException("Allowances may only be supplied for active employees in this company and payroll currency.");
-
+            var lines = await BuildLinesAsync(companyId, run.Id, month, year, allowancesByEmployee, currency, ct);
             run.Lines = lines;
             _db.PayrollRuns.Add(run);
             await _db.SaveChangesAsync(ct);
             return new RunPayrollResult(run, lines);
+        }
+
+        /// <summary>Recalculates an existing draft using current approved employee and statutory configuration.
+        /// Posted/approved runs are immutable; recalculation creates new line rows and invalidates any prior review fingerprint.</summary>
+        public async Task<RunPayrollResult> RecalculateDraftAsync(Guid companyId, Guid payrollRunId,
+            Dictionary<Guid, decimal>? allowancesByEmployee, Guid userId, CancellationToken ct = default)
+        {
+            var run = await _db.PayrollRuns.Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.Id == payrollRunId && x.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Payroll run not found.");
+            if (run.Status != PayrollRunStatus.Draft)
+                throw new InvalidOperationException("Only a draft payroll run can be recalculated.");
+            if (allowancesByEmployee?.Any(x => x.Value < 0m) == true)
+                throw new InvalidOperationException("Employee allowances cannot be negative.");
+            var lines = await BuildLinesAsync(companyId, run.Id, run.PeriodMonth, run.PeriodYear,
+                allowancesByEmployee, run.Currency, ct);
+            _db.PayrollLines.RemoveRange(run.Lines);
+            run.Lines = lines;
+            run.UpdatedBy = userId;
+            _db.PayrollLines.AddRange(lines);
+            await _db.SaveChangesAsync(ct);
+            return new RunPayrollResult(run, lines);
+        }
+
+        private async Task<List<PayrollLine>> BuildLinesAsync(Guid companyId, Guid runId, int month, int year,
+            Dictionary<Guid, decimal>? allowancesByEmployee, string currency, CancellationToken ct)
+        {
+            var employees = await _db.Employees.Where(e => e.CompanyId == companyId && e.IsActive &&
+                e.Currency.ToUpper() == currency).OrderBy(e => e.EmployeeNo).ToListAsync(ct);
+            if (employees.Count == 0)
+                throw new InvalidOperationException($"No active employees are configured for payroll currency {currency}.");
+            var asOf = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+            var rates = await _db.StatutoryRates
+                .Where(r => r.CompanyId == companyId && r.Currency == currency && r.ApprovedBy != null &&
+                    r.EffectiveFrom <= asOf && (r.EffectiveTo == null || r.EffectiveTo >= asOf))
+                .ToListAsync(ct);
+            var lines = new List<PayrollLine>();
+            foreach (var employee in employees)
+            {
+                var allowances = allowancesByEmployee != null && allowancesByEmployee.TryGetValue(employee.Id, out var amount) ? amount : 0m;
+                if (employee.BasicSalary < 0m || employee.BasicSalary + allowances < 0m)
+                    throw new InvalidOperationException($"Employee {employee.EmployeeNo} has an invalid payroll amount.");
+                var gross = employee.BasicSalary + allowances;
+                var paye = await CalculatePayeAsync(companyId, gross, asOf, currency, ct);
+                var nssaEmployee = CalculateNssaEmployee(gross, rates, currency);
+                var nssaEmployer = CalculateNssaEmployer(gross, rates, currency);
+                var aidsLevy = CalculateAidsLevy(paye, rates, currency);
+                var net = gross - paye - nssaEmployee - aidsLevy;
+                if (net < 0m)
+                    throw new InvalidOperationException($"Statutory deductions exceed gross pay for employee {employee.EmployeeNo}.");
+                lines.Add(new PayrollLine
+                {
+                    PayrollRunId = runId, EmployeeId = employee.Id, BasicPay = employee.BasicSalary,
+                    Allowances = allowances, GrossPay = gross, Paye = paye, NssaEmployee = nssaEmployee,
+                    NssaEmployer = nssaEmployer, AidsLevy = aidsLevy, NetPay = Math.Round(net, 6)
+                });
+            }
+            if (allowancesByEmployee != null && allowancesByEmployee.Keys.Any(id => employees.All(e => e.Id != id)))
+                throw new InvalidOperationException("Allowances may only be supplied for active employees in this company and payroll currency.");
+            return lines;
         }
 
         /// <summary>Approves the run and posts a single consolidated journal entry:
