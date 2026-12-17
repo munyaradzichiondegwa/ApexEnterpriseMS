@@ -1,0 +1,56 @@
+# AP/AR settlement acceptance record — 17 December 2026
+
+## Verification baseline
+
+- Pull request: [#129 — Complete AP/AR multi-invoice settlement acceptance](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/129)
+- Verified source commit: `bea1f9a22fcfecd4e9a093e86abab0c832d886aa`
+- GitHub Actions: [run #50132666569](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50132666569)
+- Result: all three jobs passed on the same commit.
+
+| Verification area | Result |
+|---|---|
+| Backend build | Passed |
+| Backend unit and PostgreSQL integration tests | 691 passed, 0 failed, 0 skipped |
+| Frontend clean install / lockfile integrity | Passed |
+| Frontend typecheck and unit tests | Passed |
+| Frontend production build | Passed |
+| Playwright browser acceptance | Passed, including the new AP/AR settlement workflow |
+| EF model/migration drift | No drift |
+| Clean database migration install | Passed |
+| Migration rollback and full reapply | Passed |
+| Least-privilege runtime role, signed RLS context and API boot | Passed |
+| PostgreSQL backup/PITR and release hardening checks | Passed |
+
+## Delivered AP workflow
+
+- A direct supplier payment can allocate one bank transaction across multiple posted/partially paid invoices for the same supplier and currency.
+- The bank payment amount must equal the sum of invoice allocations. Unapplied supplier cash is rejected rather than silently posting a subledger/GL mismatch.
+- VAT-bearing, WHT-bearing and partial multi-line settlements expose company-scoped invoice-line/VAT component balances and require explicit component allocation.
+- WHT is excluded from supplier cash allocations and remains a separate remittance obligation.
+- The existing Payables Controls workspace supports payment-run currency selection and partial invoice amounts, excludes invoices already held in an open run, and preserves independent authorisation and release revalidation.
+- Payment-run preparation rejects tax-bearing invoices and partial multi-line allocations because the existing run-item schema does not persist component-allocation evidence. Those settlements must use direct payment with explicit component evidence. This boundary is enforced by the service as well as the UI; no unreleasable run is accepted.
+
+## Delivered AR workflow
+
+- A customer receipt can allocate one bank transaction across multiple posted/partially paid invoices for the same customer and currency.
+- The receipt amount must equal the total invoice allocations; unapplied customer cash is rejected.
+- VAT-bearing and partial multi-line settlements expose company-scoped invoice-line/VAT component balances and require explicit component allocation.
+- The service verifies the customer exists and is active, each invoice belongs to that customer, each invoice is in a posted/partial state, the invoice currency matches the receipt currency, and each allocation is positive and within the outstanding balance.
+
+## Accounting and control boundaries retained
+
+- Existing AP/AR posting and GL journal services are reused.
+- Existing supplier holds, three-way match, procurement payment milestones, payment-run maker-checker, customer credit limits, credit notes, ECL and supplier/customer statement reconciliation workspaces remain in place.
+- New settlement-component read endpoints filter by the authenticated company and invoice identity.
+- No database migration was generated for this cycle; the existing settlement-component ledger is reused.
+- No production data, production schema, hosting plan or external integration was changed by this branch.
+
+## Browser and PostgreSQL acceptance
+
+The Playwright test exercises multi-invoice AP payment, explicit AP VAT/line allocation, multi-invoice AR receipt and explicit AR VAT/line allocation through the existing screens.
+
+PostgreSQL integration tests exercise two-invoice AP and AR tax-bearing settlements, component totals, wrong-customer AR settlement rejection, non-positive/unapplied cash rejection, exact AP cash allocation, and rejection of payment-run preparation for invoices that require component evidence. A separate PostgreSQL control test exercises payment-run draft preparation, self-authorisation denial, independent authorisation, duplicate open-run prevention, release, posting and cancellation denial after release.
+
+## Release status
+
+This record documents verified branch acceptance only. It does not claim that PR #129 has been merged or that this AP/AR increment has been deployed. Production release follows the merge and the resulting mainline verification.
