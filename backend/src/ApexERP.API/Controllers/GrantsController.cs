@@ -32,9 +32,17 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetGrants() => Ok(await _db.Grants.Where(g => g.CompanyId == CompanyId).ToListAsync());
 
         [HttpPost]
-        public async Task<IActionResult> CreateGrant(CreateGrantRequest req) =>
-            Ok(await _grants.CreateGrantAsync(CompanyId, req.GrantNo, req.Title, req.DonorCustomerId, req.AwardAmount, req.Currency,
-                req.StartDate, req.EndDate, req.IndirectCostRatePct, req.RestrictionsJson, req.EnforceRestriction));
+        public async Task<IActionResult> CreateGrant(CreateGrantRequest req)
+        {
+            try
+            {
+                var grant = await _db.InTransactionAsync(token => _grants.CreateGrantAsync(CompanyId, req.GrantNo, req.Title,
+                    req.DonorCustomerId, req.AwardAmount, req.Currency, req.StartDate, req.EndDate, req.IndirectCostRatePct,
+                    req.RestrictionsJson, req.EnforceRestriction, token));
+                return Ok(grant);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
 
         [HttpPost("{id}/budget-lines")]
         public async Task<IActionResult> SetBudgetLine(Guid id, SetBudgetLineRequest req)
@@ -44,7 +52,11 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpGet("{id}/budget-vs-actual")]
-        public async Task<IActionResult> GetBudgetVsActual(Guid id) => Ok(await _grants.GetBudgetVsActualAsync(CompanyId, id));
+        public async Task<IActionResult> GetBudgetVsActual(Guid id)
+        {
+            try { return Ok(await _grants.GetBudgetVsActualAsync(CompanyId, id)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
 
         [HttpPost("{id}/indirect-cost-recovery")]
         public async Task<IActionResult> RecoverIndirectCost(Guid id, IndirectCostRecoveryRequest req)
@@ -69,8 +81,19 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetSubAwards(Guid id) => Ok(await _db.SubAwards.Where(s => s.GrantId == id && s.CompanyId == CompanyId).ToListAsync());
 
         [HttpPost("{id}/sub-awards")]
-        public async Task<IActionResult> CreateSubAward(Guid id, CreateSubAwardRequest req) =>
-            Ok(await _grants.CreateSubAwardAsync(CompanyId, id, req.SubAwardeeName, req.VendorId, req.Amount, req.Currency, req.StartDate, req.EndDate, req.ReportingRequirements));
+        public async Task<IActionResult> CreateSubAward(Guid id, CreateSubAwardRequest req)
+        {
+            try
+            {
+                var result = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"grant-subaward:{CompanyId:N}:{id:N}", token);
+                    return await _grants.CreateSubAwardAsync(CompanyId, id, req.SubAwardeeName, req.VendorId, req.Amount, req.Currency, req.StartDate, req.EndDate, req.ReportingRequirements, token);
+                });
+                return Ok(result);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
 
         [HttpPost("sub-awards/{subAwardId}/disbursements")]
         public async Task<IActionResult> RecordDisbursement(Guid subAwardId, RecordDisbursementRequest req)
@@ -95,6 +118,11 @@ namespace ApexERP.API.Controllers
         [HttpPost("{id}/distributions")]
         public async Task<IActionResult> CreateDistribution(Guid id, CreateDistributionRequest req)
         {
+            if (req.BeneficiaryId == Guid.Empty || string.IsNullOrWhiteSpace(req.ItemsOrServices) || req.Quantity <= 0m)
+                return BadRequest(new { error = "A same-company beneficiary, distribution description and positive quantity are required." });
+            if (!await _db.Grants.AnyAsync(g => g.Id == id && g.CompanyId == CompanyId && g.Status == GrantStatus.Active) ||
+                !await _db.Beneficiaries.AnyAsync(b => b.Id == req.BeneficiaryId && b.CompanyId == CompanyId))
+                return BadRequest(new { error = "The grant and beneficiary must both belong to this company; the grant must be active." });
             var dist = new Distribution
             {
                 CompanyId = CompanyId,
@@ -111,7 +139,11 @@ namespace ApexERP.API.Controllers
 
         // ---- Closeout ----
         [HttpPost("{id}/closeout/initiate")]
-        public async Task<IActionResult> InitiateCloseout(Guid id) => Ok(await _grants.InitiateCloseoutAsync(CompanyId, id));
+        public async Task<IActionResult> InitiateCloseout(Guid id)
+        {
+            try { return Ok(await _db.InTransactionAsync(token => _grants.InitiateCloseoutAsync(CompanyId, id, token))); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
 
         [HttpPut("closeout/{checklistId}")]
         public async Task<IActionResult> UpdateCloseout(Guid checklistId, UpdateCloseoutRequest req)
