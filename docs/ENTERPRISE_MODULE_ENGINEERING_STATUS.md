@@ -13,14 +13,22 @@ This branch is intentionally based on current main. It does not import the diver
 - Historical FX selection is capped at the sales-order date; a later exchange-rate quote is not applied to an earlier-dated transaction.
 - Lead creation now accepts a narrow request DTO. The API assigns company scope and initial status itself; callers cannot mass-assign the lead ID, pipeline status, or assignee.
 - Added a PostgreSQL integration regression test for historical FX selection, invoice date and sales-order conversion state.
+- Lead creation now validates the required name and non-negative estimate, trims optional contact data, and starts every new lead in the server-defined `New` state.
 
 ### Grants
 - Indirect-cost recovery now derives direct costs from grant-tagged expense-account ledger lines. It no longer nets expense debits against the cash/payable/income counterpart lines of balanced journals.
 - Recovery journals use the company's configured functional currency because the source cost calculation is based on functional-currency ledger amounts. USD is no longer hard-coded.
 - Added a PostgreSQL integration regression test using a non-USD functional currency and a balanced grant cost journal.
 
+### Group
+- Group-structure updates now acquire a tenant-wide transaction advisory lock before loading and validating the hierarchy. The validation and write occur in the same transaction, preventing concurrent individually-valid moves from combining into a cycle.
+
+### Exceptions
+- Assignment and closure transitions now serialize on the exception record inside a transaction, re-read state after acquiring the lock, and reject a second transition once the item is closed.
+
 ## Verification state
-- The two new integration tests are committed but have not yet been confirmed passing in GitHub Actions.
+- The CRM and Grants PostgreSQL regression tests are committed but have not yet been confirmed passing in GitHub Actions.
+- The Group and Exceptions concurrency controls are implemented; dedicated concurrent PostgreSQL acceptance tests remain outstanding.
 - This branch is not approved or merged. No production records or settings were changed.
 - A passing build alone is not sufficient: the PostgreSQL tests must execute (not merely be skipped), and the final PR head must pass migration, backend, frontend and applicable browser acceptance.
 
