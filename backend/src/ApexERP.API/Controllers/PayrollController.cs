@@ -370,6 +370,8 @@ namespace ApexERP.API.Controllers
             try { snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson); }
             catch (JsonException) { return Conflict(new { error = "The immutable statutory snapshot is unreadable." }); }
             if (snapshot == null || snapshot.CompanyId != CompanyId) return NotFound();
+            if (!VerifyPayrollStatutorySnapshot(snapshot))
+                return Conflict(new { error = "The statutory-return snapshot hash does not match its immutable contents." });
             var runs = await _db.PayrollRuns.Include(x => x.Lines)
                 .Where(x => x.CompanyId == CompanyId && snapshot.PayrollRunIds.Contains(x.Id) &&
                     x.Status == PayrollRunStatus.Posted && x.JournalEntryId != null)
@@ -609,6 +611,20 @@ namespace ApexERP.API.Controllers
             }
             catch (KeyNotFoundException) { return NotFound(); }
             catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        private static bool VerifyPayrollStatutorySnapshot(PayrollStatutoryReturnSnapshot snapshot)
+        {
+            var canonical = JsonSerializer.Serialize(new
+            {
+                snapshot.FilingId, snapshot.CompanyId, snapshot.TaxpayerTin, snapshot.Year, snapshot.Month, snapshot.Currency,
+                snapshot.EmployeeCount, snapshot.GrossPayroll, snapshot.Paye, snapshot.NssaEmployee, snapshot.NssaEmployer,
+                snapshot.AidsLevy, snapshot.TotalLiability, snapshot.YtdGrossPayroll, snapshot.YtdPaye,
+                snapshot.YtdNssaEmployee, snapshot.YtdNssaEmployer, snapshot.YtdAidsLevy, snapshot.YtdTotalLiability,
+                snapshot.PayrollRunIds, snapshot.PreparedAtUtc
+            });
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+            return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(hash), Encoding.UTF8.GetBytes(snapshot.SnapshotHash));
         }
 
         private Task<AuditLogEntry?> GetPayrollStatutoryPreparedEventAsync(Guid id, CancellationToken ct) =>
