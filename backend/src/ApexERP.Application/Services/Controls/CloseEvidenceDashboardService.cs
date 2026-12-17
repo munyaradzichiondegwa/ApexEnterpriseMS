@@ -82,7 +82,7 @@ namespace ApexERP.Application.Services
                         else if (latest.Status != "SignedOff" || latest.SignedOffBy == null || latest.SignedOffAt == null || latest.SignedOffBy == latest.RunBy)
                             bad.Add($"{area}: independent reviewer sign-off is outstanding (status: {latest.Status})");
                     }
-                    return (bad.Count == 0, bad.Count == 0 ? "All areas reconciled." : string.Join("; ", bad));
+                    return (bad.Count == 0, bad.Count == 0 ? "All areas reconciled and independently signed off." : string.Join("; ", bad));
                 }
                 case "BANK_RECS_CERTIFIED":
                 {
