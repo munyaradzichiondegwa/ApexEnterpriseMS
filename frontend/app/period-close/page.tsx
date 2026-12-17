@@ -6,15 +6,17 @@ import { Badge, DataTable, Loading, Notice, PageHeader, Section, SelectField, St
 import { api } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
+import { useAuth } from "@/lib/auth";
 
 type Row = Record<string, any>;
 
 export default function PeriodClosePage() {
   const periods = useLoad<Row[]>("/gl/periods", []);
+  const { can } = useAuth();
   const [periodId, setPeriodId] = useState("");
-  const tasks = useLoad<Row[]>(periodId ? `/controls/ops/period-close/${periodId}` : null, []);
-  const act = useAction();
   const period = periods.data.find((p) => p.id === periodId);
+  const tasks = useLoad<Row[]>(periodId && period?.status === "Open" ? `/controls/ops/period-close/${periodId}` : null, []);
+  const act = useAction();
   const done = tasks.data.filter((t) => t.status === "Done" || t.status === "Waived").length;
   const ready = tasks.data.length > 0 && done === tasks.data.length;
   const doIt = (taskId: string, verb: "complete" | "certify" | "waive", promptText: string, msg: string) => {
@@ -28,10 +30,25 @@ export default function PeriodClosePage() {
       <Section title="Choose a period">
         <div className="max-w-sm">
           <SelectField label="Accounting period" value={periodId} onChange={(e) => setPeriodId(e.target.value)} placeholder={periods.loading ? "Loading…" : "Select a period"}
-            options={periods.data.filter((p) => p.status === "Open").map((p) => ({ value: p.id, label: `${p.year}-${String(p.periodNo).padStart(2, "0")} (ends ${fmtDate(p.endDate)})` }))} hint="Only open periods are listed." />
+            options={periods.data.map((p) => ({ value: p.id, label: `${p.year}-${String(p.periodNo).padStart(2, "0")} · ${p.status} (ends ${fmtDate(p.endDate)})` }))} hint="Open, closed and locked periods are shown; available actions depend on status and permission." />
         </div>
       </Section>
-      {periodId && (
+      {periodId && period?.status === "Closed" && (
+        <Section title="Closed period">
+          <p className="text-sm text-slate-600 mb-3">This period is closed. Reopening is an exceptional, audited action and requires a documented reason.</p>
+          {can("accounting.period.reopen") ? (
+            <button className="btn-secondary" disabled={act.busy} onClick={() => {
+              const reason = window.prompt("Reason for reopening this accounting period (required):");
+              if (!reason?.trim()) return;
+              act.run(async () => { await api.post(`/gl/periods/${periodId}/reopen`, { reason: reason.trim() }); await periods.reload(); setPeriodId(""); }, "Period reopened; the action was recorded in the audit trail.");
+            }}>Reopen period</button>
+          ) : <p className="text-xs text-slate-500">You do not have permission to reopen accounting periods.</p>}
+        </Section>
+      )}
+      {periodId && period?.status === "Locked" && (
+        <Section title="Locked period"><p className="text-sm text-slate-600">This period is locked and cannot be reopened through the standard period-close workflow.</p></Section>
+      )}
+      {periodId && period?.status === "Open" && (
         <>
           <div className="grid sm:grid-cols-3 gap-4 mb-6">
             <Stat label="Tasks complete" value={`${done} / ${tasks.data.length}`} tone={ready ? "good" : "warn"} />
