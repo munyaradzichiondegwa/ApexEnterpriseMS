@@ -16,7 +16,7 @@ namespace ApexERP.API.Controllers
         Guid PayeControlAccountId, Guid NssaControlAccountId, Guid AidsLevyControlAccountId, Guid NetPayControlAccountId);
     public record CreateLeaveRequest(Guid EmployeeId, DateTime StartDate, DateTime EndDate, string LeaveType = "Annual", string? Reason = null);
     public record DecideLeaveRequest(bool Approve, string? Reason = null);
-    public record UpdateDepartmentRequest(string Name, Guid? ManagerId, Guid? CostCentreId, Guid? BranchId, Guid? FundCentreId, Guid? GrantId, bool IsActive);
+    public record UpdatePayrollDepartmentRequest(string Name, Guid? ManagerId, Guid? CostCentreId, Guid? BranchId, Guid? FundCentreId, Guid? GrantId, bool IsActive);
     public record UpdateEmployeeRequest(string EmployeeNo, string FirstName, string LastName, string? IdNo, string? NssaNo, string? Tin,
         Guid? DepartmentId, string? Position, DateTime StartDate, decimal BasicSalary, string Currency, string? BankAccountNo, int LeaveDaysBalance);
     public record SetEmployeeActiveRequest(bool IsActive);
@@ -80,7 +80,7 @@ namespace ApexERP.API.Controllers
         }
 
         [HttpPut("departments/{id:guid}")]
-        public async Task<IActionResult> UpdateDepartment(Guid id, [FromBody] UpdateDepartmentRequest request, CancellationToken ct)
+        public async Task<IActionResult> UpdateDepartment(Guid id, [FromBody] UpdatePayrollDepartmentRequest request, CancellationToken ct)
         {
             var department = await _db.Departments.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, ct);
             if (department == null) return NotFound();
