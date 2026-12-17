@@ -88,8 +88,7 @@ namespace ApexERP.API.Controllers
             return run == null ? NotFound() : Ok(run);
         }
 
-        /// <summary>Runs payroll for every active employee: PAYE via ZIMRA tax bands, NSSA 3%/3%,
-        /// AIDS Levy 3% of PAYE. Target: completes well within the PRD's 60-second/500-employee SLA.</summary>
+        /// <summary>Runs payroll using company-configured PAYE bands and approved, effective-dated statutory rates.</summary>
         [HttpPost("run")]
         public async Task<IActionResult> RunPayroll(RunPayrollRequest req)
         {
@@ -183,7 +182,7 @@ namespace ApexERP.API.Controllers
             };
             _db.LeaveRequests.Add(leave);
             await _db.SaveChangesAsync();
-            return CreatedAtAction(nameof(GetLeaveRequests), new { id = leave.Id }, leave);
+            return Ok(leave);
         }
 
         [HttpPost("leave-requests/{id:guid}/decision")]
