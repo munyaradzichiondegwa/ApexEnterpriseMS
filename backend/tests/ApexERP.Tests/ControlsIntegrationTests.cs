@@ -135,7 +135,13 @@ namespace ApexERP.Tests
                 ctx.BankAccounts.Add(new BankAccount
                 {
                     CompanyId = company, Name = "Operating bank", AccountNo = "RUN-BANK-001",
-                    BankName = "Test Bank", Currency = "USD", GlAccountId = cash
+                    BankName = "Test Bank", Currency = "USD", GlAccountId = cash, CurrentBalance = 1000m
+                });
+                ctx.AccountingPeriods.Add(new AccountingPeriod
+                {
+                    CompanyId = company, Year = 2026, PeriodNo = 12,
+                    StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                    Status = PeriodStatus.Open
                 });
                 await ctx.SaveChangesAsync();
 
