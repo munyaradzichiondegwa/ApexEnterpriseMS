@@ -6357,3 +6357,75 @@ namespace ApexERP.Tests
 
     }
 }
+
+
+    /// <summary>Direct service-level race acceptance for original public-sector budget version allocation.</summary>
+    public sealed class PublicSectorBudgetVersionConcurrencyAcceptanceTests
+    {
+        [PostgresFact]
+        public async Task Concurrent_original_budget_submissions_create_exactly_one_original_version()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var accountId = Guid.NewGuid();
+
+            await using (var seed = db.NewContext(null))
+            {
+                seed.Companies.Add(new Company
+                {
+                    Id = companyId, Name = "Concurrent budget MDA",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsPublicSectorEntity = true
+                });
+                seed.FundCentres.Add(new FundCentre
+                {
+                    Id = fundCentreId, CompanyId = companyId, Code = "VOTE-CONC",
+                    Name = "Concurrent budget vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 1000m
+                });
+                seed.GlAccounts.Add(new GlAccount
+                {
+                    Id = accountId, CompanyId = companyId, Code = "5100",
+                    Name = "Operating expense", SubType = "EC-01",
+                    Type = GlAccountType.Expense, Currency = "USD", IsActive = true
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            async Task<bool> SubmitOriginalAsync()
+            {
+                await using var context = db.NewContext(companyId, Guid.NewGuid());
+                var service = new PublicSectorService(context, new AuditService(context));
+                try
+                {
+                    await service.CreateBudgetVersionAsync(companyId, 2026,
+                        PublicSectorBudgetVersionKind.Original, "USD", AccountingBasis.Accrual,
+                        "EC-01", "Concurrent budget MDA",
+                        new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                        new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+                        "Appropriation Act 2026", null,
+                        new[]
+                        {
+                            new PublicSectorService.BudgetVersionLineInput(
+                                fundCentreId, accountId, null, "Operating expense", "EC-01", 100m)
+                        }, Guid.NewGuid());
+                    return true;
+                }
+                catch (InvalidOperationException)
+                {
+                    return false;
+                }
+            }
+
+            var outcomes = await Task.WhenAll(SubmitOriginalAsync(), SubmitOriginalAsync());
+            Assert.Single(outcomes.Where(x => x));
+
+            await using var verify = db.NewContext(companyId);
+            var versions = await verify.PublicSectorBudgetVersions.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.FinancialYear == 2026 &&
+                    x.Kind == PublicSectorBudgetVersionKind.Original).ToListAsync();
+            var version = Assert.Single(versions);
+            Assert.Equal(1, version.VersionNumber);
+            Assert.Equal(PublicSectorBudgetVersionStatus.Draft, version.Status);
+        }
+    }
