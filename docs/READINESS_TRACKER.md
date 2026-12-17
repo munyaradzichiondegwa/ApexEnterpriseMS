@@ -1,3 +1,17 @@
+# AP/AR post-merge closure — 17 December 2026
+
+**AP/AR multi-invoice settlement scope: ACCEPTED AND MERGED.** This status supersedes earlier AP/AR entries in this tracker that describe PR #129 as open, unmerged, or awaiting exact-head CI.
+
+- PR [#129](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/129) merged to `main` as `4c2734fe8a93d86de7f8a61be286e4bb2973fc02`.
+- Exact PR-head run [#50133959216](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50133959216): backend/PostgreSQL, frontend/browser and migration/hardening jobs all passed.
+- Post-merge mainline run [#50135036779](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50135036779): all three jobs passed. Playwright explicitly passed `e2e/ap-ar-settlement.spec.ts`; 5/5 browser tests passed.
+- Managed Neon guarded workflow [#50135036681](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50135036681): encrypted preflight backup uploaded (artifact ID `17153369111`); guarded inventory confirmed 66/66 migrations present, PostGIS installed and four authoritative tenant assignments intact. No pending EF migration; `APPLY_RLS=false`, no RLS activation. Production readiness endpoint passed.
+- Vercel remains blocked by the Free-plan deployment rate limit (retry in 24 hours). This is a frontend hosting deployment blocker, not a failed AP/AR test. No paid plan or upgrade was made.
+
+**Closure boundary:** AP/AR settlement engineering and controlled verification are complete for the accepted scope. This does not assert that the frontend merge commit has deployed to Vercel. Production deployment remains a separate release action after the Free-plan quota permits it and the remaining release checks are satisfied. No AP/AR-specific production schema/data migration was applied.
+
+---
+
 ## Multi-module operational workflow expansion — 17 December 2026
 
 **Status: implementation committed on `feature/payroll-crm-grants-operational-workflows-20261217`; CI, browser acceptance and deployment remain pending.** This is a multi-module completion increment, not a declaration that Payroll, CRM, Grants or Cash & Bank are complete.
