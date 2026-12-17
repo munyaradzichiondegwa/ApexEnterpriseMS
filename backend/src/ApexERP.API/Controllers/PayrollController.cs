@@ -33,6 +33,7 @@ namespace ApexERP.API.Controllers
     public record PayrollStatutoryPaymentEvidence(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference);
     public record PayrollRunReviewEvidence(Guid RunId, string Fingerprint, int IssueCount, Guid ReviewerId, DateTime ReviewedAtUtc, string Comment);
     public record ConfirmPayrollRunReviewRequest(string? Comment = null);
+    public record RecalculatePayrollRunRequest(Dictionary<Guid, decimal>? Allowances = null);
 
     [Route("api/v1/payroll")]
     public class PayrollController : ApiControllerBase
@@ -524,6 +525,34 @@ namespace ApexERP.API.Controllers
                 reviewed = currentReview, reviewerId = currentReview ? evidence!.ReviewerId : (Guid?)null,
                 canReview = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && run.CreatedBy != UserId,
                 canPost = run.Status == PayrollRunStatus.Draft && issues.Count == 0 && currentReview && run.CreatedBy != UserId });
+        }
+
+        [HttpPost("runs/{id:guid}/recalculate")]
+        public async Task<IActionResult> RecalculatePayrollRun(Guid id, [FromBody] RecalculatePayrollRunRequest request, CancellationToken ct)
+        {
+            try
+            {
+                var result = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"payroll-approval:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.PayrollRuns.Include(x => x.Lines)
+                        .FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
+                        ?? throw new KeyNotFoundException("Payroll run not found.");
+                    if (current.Status != PayrollRunStatus.Draft)
+                        throw new InvalidOperationException("Only a draft payroll run can be recalculated. Posted payroll must be corrected by a reversal and replacement run.");
+                    var beforeFingerprint = GetPayrollReviewFingerprint(current);
+                    var recalculated = await _payroll.RecalculateDraftAsync(CompanyId, id, request.Allowances, UserId, token);
+                    var afterFingerprint = GetPayrollReviewFingerprint(recalculated.Run);
+                    _audit.Record(CompanyId, UserId, "PayrollRun.Recalculated", "Payroll", "PayrollRun", id,
+                        new { Fingerprint = beforeFingerprint, LineCount = current.Lines.Count },
+                        new { Fingerprint = afterFingerprint, LineCount = recalculated.Lines.Count, RecalculatedAtUtc = DateTime.UtcNow });
+                    await _db.SaveChangesAsync(token);
+                    return new { run = recalculated.Run, lines = recalculated.Lines, beforeFingerprint, fingerprint = afterFingerprint };
+                }, ct);
+                return Ok(result);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("runs/{id:guid}/review/confirm")]
