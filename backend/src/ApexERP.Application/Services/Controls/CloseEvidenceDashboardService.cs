@@ -32,7 +32,8 @@ namespace ApexERP.Application.Services
 
         public async Task<List<PeriodCloseTask>> EnsureChecklistAsync(Guid companyId, Guid periodId, CancellationToken ct = default)
         {
-            if (!await _db.AccountingPeriods.AnyAsync(p => p.Id == periodId && p.CompanyId == companyId, ct)) throw new InvalidOperationException("Period not found.");
+            var period = await _db.AccountingPeriods.FirstOrDefaultAsync(p => p.Id == periodId && p.CompanyId == companyId, ct)
+                ?? throw new InvalidOperationException("Period not found.");
             var existing = await _db.PeriodCloseTasks.Where(t => t.CompanyId == companyId && t.PeriodId == periodId).ToListAsync(ct);
             if (existing.Count == 0)
             {
@@ -40,7 +41,14 @@ namespace ApexERP.Application.Services
                 foreach (var (code, desc, auto) in Standard)
                     _db.PeriodCloseTasks.Add(new PeriodCloseTask { CompanyId = companyId, PeriodId = periodId, Code = code, Description = desc, IsAutomatic = auto, SortOrder = ++i });
                 await _db.SaveChangesAsync(ct);
+                existing = await _db.PeriodCloseTasks.Where(t => t.CompanyId == companyId && t.PeriodId == periodId).ToListAsync(ct);
             }
+            var fiscalYearStartMonth = await _db.Companies.Where(c => c.Id == companyId).Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
+            var fiscalEnd = FiscalCalendar.FiscalYearStart(period.EndDate, fiscalYearStartMonth).AddYears(1).AddDays(-1);
+            if (period.EndDate.Date == fiscalEnd.Date && !existing.Any(t => t.Code == "YEAR_END_CLOSE_JOURNAL"))
+                _db.PeriodCloseTasks.Add(new PeriodCloseTask { CompanyId = companyId, PeriodId = periodId, Code = "YEAR_END_CLOSE_JOURNAL",
+                    Description = "Fiscal-year income and expense balances transferred to the configured retained-earnings account", IsAutomatic = true, SortOrder = existing.Count + 1 });
+            await _db.SaveChangesAsync(ct);
             return await EvaluateAsync(companyId, periodId, ct);
         }
 
@@ -100,6 +108,21 @@ namespace ApexERP.Application.Services
                     var total = acc + pre + rev;
                     return (total == 0, total == 0 ? "All due schedules posted." : $"{acc} accrual(s), {pre} prepayment line(s), {rev} revenue line(s) are due but not posted.");
                 }
+                case "YEAR_END_CLOSE_JOURNAL":
+                {
+                    var startMonth = await _db.Companies.Where(c => c.Id == companyId).Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
+                    var fiscalStart = FiscalCalendar.FiscalYearStart(p.EndDate, startMonth);
+                    var fiscalEnd = fiscalStart.AddYears(1).AddDays(-1);
+                    if (p.EndDate.Date != fiscalEnd.Date) return (true, "Not a fiscal-year-end period.");
+                    var reference = $"FY-CLOSE:{fiscalStart:yyyyMMdd}:{fiscalEnd:yyyyMMdd}";
+                    var posted = await _db.JournalEntries.AnyAsync(j => j.CompanyId == companyId && j.PeriodId == p.Id &&
+                        j.Source == JournalSource.YearEnd && j.Reference == reference && j.Status == JournalStatus.Posted, ct);
+                    if (posted) return (true, "Year-end closing journal is posted.");
+                    var noActivity = await _db.AuditLogs.IgnoreQueryFilters().AnyAsync(a => a.CompanyId == companyId &&
+                        a.Action == "FiscalYear.CloseNoPnlActivity" && a.EntityId == p.Id, ct);
+                    return noActivity ? (true, "No income or expense activity; zero-balance year-end close was audited.")
+                        : (false, "The fiscal-year closing journal has not been posted. Configure retained earnings and complete the year-end transfer.");
+                }
                 case "NO_CRITICAL_EXCEPTIONS":
                 {
                     var n = await _db.ControlExceptions.CountAsync(e => e.CompanyId == companyId && e.Severity == "Critical" && e.Status != "CLOSED", ct);
@@ -136,7 +159,7 @@ namespace ApexERP.Application.Services
         {
             var t = await _db.PeriodCloseTasks.FirstOrDefaultAsync(x => x.Id == taskId && x.CompanyId == companyId, ct) ?? throw new InvalidOperationException("Task not found.");
             if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 15) throw new InvalidOperationException("A waiver needs a documented reason (at least 15 characters).");
-            if (t.Code is "TRIAL_BALANCE_BALANCES" or "NO_DRAFT_JOURNALS" or "SUBLEDGERS_RECONCILED" or "BANK_RECS_CERTIFIED" or "NO_CRITICAL_EXCEPTIONS")
+            if (t.Code is "TRIAL_BALANCE_BALANCES" or "NO_DRAFT_JOURNALS" or "SUBLEDGERS_RECONCILED" or "BANK_RECS_CERTIFIED" or "NO_CRITICAL_EXCEPTIONS" or "YEAR_END_CLOSE_JOURNAL")
                 throw new InvalidOperationException("This task protects core ledger, reconciliation or control integrity and cannot be waived.");
             t.Status = "Waived"; t.CompletedBy = userId; t.CompletedAt = DateTime.UtcNow; t.Note = "Waived: " + reason.Trim();
             _audit.Record(companyId, userId, "PeriodClose.TaskWaived", "GL", nameof(PeriodCloseTask), t.Id, null, new { t.Code, reason });
@@ -147,9 +170,13 @@ namespace ApexERP.Application.Services
         public async Task AssertReadyAsync(Guid companyId, Guid periodId, CancellationToken ct = default)
         {
             var required = await _settings.GetBoolAsync(companyId, "period.close.requireChecklist", false, ct);
+            var period = await _db.AccountingPeriods.FirstOrDefaultAsync(p => p.CompanyId == companyId && p.Id == periodId, ct)
+                ?? throw new InvalidOperationException("Period not found.");
+            var startMonth = await _db.Companies.Where(c => c.Id == companyId).Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
+            var fiscalEnd = FiscalCalendar.FiscalYearStart(period.EndDate, startMonth).AddYears(1).AddDays(-1);
             var hasTasks = await _db.PeriodCloseTasks.AnyAsync(t => t.CompanyId == companyId && t.PeriodId == periodId, ct);
-            if (!hasTasks && !required) return;
-            var tasks = hasTasks ? await EvaluateAsync(companyId, periodId, ct) : await EnsureChecklistAsync(companyId, periodId, ct);
+            if (!hasTasks && !required && period.EndDate.Date != fiscalEnd.Date) return;
+            var tasks = await EnsureChecklistAsync(companyId, periodId, ct);
             var open = tasks.Where(t => t.Status is not ("Done" or "Waived")).ToList();
             if (open.Count > 0) throw new InvalidOperationException("The period cannot be closed yet: " + string.Join("; ", open.Select(t => $"{t.Description} ({t.Note ?? t.Status})")));
         }
