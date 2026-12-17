@@ -15,6 +15,10 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var companyId = Guid.NewGuid();
         var customerId = Guid.NewGuid();
         var supplierId = Guid.NewGuid();
+        var otherTenantId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var otherCustomerId = Guid.NewGuid();
+        var otherSupplierId = Guid.NewGuid();
         var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         var endAtMidnight = new DateTime(2026, 1, 31, 0, 0, 0, DateTimeKind.Utc);
         var endOfDay = new DateTime(2026, 1, 31, 23, 59, 0, DateTimeKind.Utc);
@@ -22,24 +26,40 @@ public sealed class TaxCompliancePeriodIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
-            seed.CustomerOrganisations.Add(new CustomerOrganisation
-            {
-                Id = tenantId, Name = "Tax reporting tenant", IsActive = true
-            });
-            seed.Companies.Add(new Company
-            {
-                Id = companyId, TenantId = tenantId, Name = "Tax reporting company",
-                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
-            });
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantId, Name = "Tax reporting tenant", IsActive = true },
+                new CustomerOrganisation { Id = otherTenantId, Name = "Other tax tenant", IsActive = true });
+            seed.Companies.AddRange(
+                new Company
+                {
+                    Id = companyId, TenantId = tenantId, Name = "Tax reporting company",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                },
+                new Company
+                {
+                    Id = otherCompanyId, TenantId = otherTenantId, Name = "Other tax company",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                });
             seed.Customers.Add(new Customer
             {
                 Id = customerId, CompanyId = companyId, Code = "TAX-CUSTOMER",
                 Name = "Tax customer", Currency = "USD", IsActive = true
             });
-            seed.Suppliers.Add(new Supplier
+            seed.Suppliers.AddRange(
+                new Supplier
+                {
+                    Id = supplierId, CompanyId = companyId, Code = "TAX-SUPPLIER",
+                    Name = "Tax supplier", Currency = "USD", WhtRate = 0.2m, IsActive = true
+                },
+                new Supplier
+                {
+                    Id = otherSupplierId, CompanyId = otherCompanyId, Code = "OTHER-TAX-SUPPLIER",
+                    Name = "Other tax supplier", Currency = "USD", WhtRate = 0.5m, IsActive = true
+                });
+            seed.Customers.Add(new Customer
             {
-                Id = supplierId, CompanyId = companyId, Code = "TAX-SUPPLIER",
-                Name = "Tax supplier", Currency = "USD", WhtRate = 0.2m, IsActive = true
+                Id = otherCustomerId, CompanyId = otherCompanyId, Code = "OTHER-TAX-CUSTOMER",
+                Name = "Other tax customer", Currency = "USD", IsActive = true
             });
             seed.ArInvoices.AddRange(
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 15m, Status = InvoiceStatus.Posted },
@@ -48,7 +68,14 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-CANCELLED", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 55m, Status = InvoiceStatus.Cancelled });
             seed.ApInvoices.AddRange(
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 5m, WhtAmount = 10m, Subtotal = 100m, Status = InvoiceStatus.Posted },
-                new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-NEXT-DAY", InvoiceDate = nextDay, DueDate = nextDay.AddDays(30), VatAmount = 90m, WhtAmount = 9m, Subtotal = 900m, Status = InvoiceStatus.Posted });
+                new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-NEXT-DAY", InvoiceDate = nextDay, DueDate = nextDay.AddDays(30), VatAmount = 90m, WhtAmount = 9m, Subtotal = 900m, Status = InvoiceStatus.Posted },
+                new ApInvoice { CompanyId = otherCompanyId, SupplierId = otherSupplierId, InvoiceNo = "AP-OTHER-TENANT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 500m, WhtAmount = 250m, Subtotal = 500m, Status = InvoiceStatus.Posted });
+            seed.ArInvoices.Add(new ArInvoice
+            {
+                CompanyId = otherCompanyId, CustomerId = otherCustomerId, InvoiceNo = "AR-OTHER-TENANT",
+                InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 700m,
+                Status = InvoiceStatus.Posted
+            });
             await seed.SaveChangesAsync();
         }
 
