@@ -105,19 +105,19 @@ namespace ApexERP.Application.Services
             {
                 var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
                     r.FromCurrency == invoiceCurrency && r.ToCurrency == functionalCurrency &&
-                    r.RateDate <= DateTime.UtcNow.Date && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
+                    r.RateDate <= order.OrderDate.Date && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
                 if (direct != null) fxRate = direct.Rate;
                 else
                 {
                     var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
                         r.FromCurrency == functionalCurrency && r.ToCurrency == invoiceCurrency &&
-                        r.RateDate <= DateTime.UtcNow.Date && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
+                        r.RateDate <= order.OrderDate.Date && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
                     if (inverse == null) throw new InvalidOperationException($"No exchange rate is configured from {invoiceCurrency} to {functionalCurrency} for the invoice date.");
                     fxRate = 1m / inverse.Rate;
                 }
             }
 
-            var invoice = await _ar.CreateInvoiceAsync(companyId, order.CustomerId, DateTime.UtcNow, invoiceCurrency, fxRate, lineRequests, vatControlAccountId, null, ct);
+            var invoice = await _ar.CreateInvoiceAsync(companyId, order.CustomerId, order.OrderDate, invoiceCurrency, fxRate, lineRequests, vatControlAccountId, null, ct);
             order.ArInvoiceId = invoice.Id;
             order.Status = SalesOrderStatus.Invoiced;
             await _db.SaveChangesAsync(ct);
