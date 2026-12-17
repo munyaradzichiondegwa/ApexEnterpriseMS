@@ -134,12 +134,22 @@ namespace ApexERP.Application.Services
             var recoveryAmount = Math.Round(directCosts * (grant.IndirectCostRatePct / 100m), 6);
             if (recoveryAmount <= 0) throw new InvalidOperationException("No eligible direct costs to recover indirect costs against for this period.");
 
+            // Direct-cost totals are accumulated from BaseDebit/BaseCredit, so the recovery
+            // journal must use the company's functional currency, not a hard-coded USD quote.
+            var functionalCurrency = await _db.Companies
+                .Where(c => c.Id == companyId)
+                .Select(c => c.FunctionalCurrency)
+                .SingleOrDefaultAsync(ct);
+            if (string.IsNullOrWhiteSpace(functionalCurrency))
+                throw new InvalidOperationException("The company's functional currency must be configured before grant indirect-cost recovery.");
+
+            functionalCurrency = functionalCurrency.Trim().ToUpperInvariant();
             return await _gl.PostAsync(companyId, periodDate, JournalSource.Manual,
                 $"Indirect cost recovery - {grant.GrantNo}", grant.GrantNo,
                 new[]
                 {
-                    new GlLineRequest(indirectCostExpenseAccountId, recoveryAmount, 0, "USD", 1m, null, "Indirect cost allocation"),
-                    new GlLineRequest(overheadRecoveryIncomeAccountId, 0, recoveryAmount, "USD", 1m, null, "Overhead recovery income")
+                    new GlLineRequest(indirectCostExpenseAccountId, recoveryAmount, 0, functionalCurrency, 1m, null, "Indirect cost allocation"),
+                    new GlLineRequest(overheadRecoveryIncomeAccountId, 0, recoveryAmount, functionalCurrency, 1m, null, "Overhead recovery income")
                 }, ct);
         }
 
