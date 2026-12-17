@@ -2,6 +2,13 @@
 
 **Status: implementation committed on `feature/payroll-crm-grants-operational-workflows-20261217`; CI, browser acceptance and deployment remain pending.** This is a multi-module completion increment, not a declaration that Payroll, CRM, Grants or Cash & Bank are complete.
 
+### Accounts Payable & Accounts Receivable
+- AP UI now creates draft supplier invoices with supplier, currency/FX, expense account and optional tax-code detail; it exposes controlled posting with AP/VAT/WHT GL mappings.
+- AP UI now records and lists bank-transfer payments allocated to a selected open supplier invoice. The existing API continues to enforce supplier holds, unresolved discrepancies, direct-payment limits and payment-run approval thresholds.
+- AR UI now creates draft customer invoices with customer currency/FX, income account, tax code and VAT control mapping; it exposes permission-controlled GL posting and optional FDMS fiscalisation.
+- AR UI now records and lists bank receipts allocated to an open customer invoice. Credit limits, receipt allocation and ledger posting remain enforced by the existing service/controller.
+- Current invoice-entry screens expose one line per draft operation and one invoice allocation per direct payment/receipt; multi-line entry, multi-invoice settlement UX, advanced tax-component allocation and payment-run management remain further acceptance work.
+
 ### Payroll & HR
 - Employee creation now validates unique company employee numbers, required identity/payroll fields, non-negative salary, active same-company department and currency.
 - Department creation validates unique company name and same-company cost-centre assignment.
