@@ -1229,3 +1229,20 @@ The requested Payroll & HR implementation scope is delivered on PR #127. The rem
 **Control boundaries:** the existing payment-run item schema does not persist settlement-component evidence. The service therefore rejects tax-bearing invoices and partial multi-line invoices from payment runs at preparation; those require direct payment with explicit component evidence. No unreleasable payment run is accepted. Existing AP/AR posting, GL, supplier holds, three-way match, procurement milestones, credit limits, credit notes, ECL and statement-reconciliation workspaces are reused.
 
 **Database and deployment:** no schema migration was generated and no production data/schema was changed by this branch. This record is branch acceptance evidence only; PR #129 remains subject to final documentation-commit CI, merge and post-merge verification.
+
+
+## GL and Financial Period Close acceptance — 17 December 2026
+
+**PR #130:** [GL and Financial Period Close](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/130)  
+**Verified implementation commit:** `22d849951027545ec0a625254df2a08c94d3b065`  
+**Implementation verification:** [GitHub Actions run #50147698907](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50147698907) — all three jobs passed.
+
+- Backend build and PostgreSQL integration: **697 passed, 0 failed, 0 skipped**. Coverage includes configured non-January fiscal year, retained-earnings transfer, idempotent close, prior-year posting/reversal/reopen blocking, opening-balance continuity, P&L reporting, mandatory six-subledger reconciliation evidence, independent certification, final-month closure and permanent lock.
+- Frontend: clean install/lockfile integrity, typecheck, unit tests, production build and dependency audits passed; **65 unit tests passed across 6 files**.
+- Playwright: **10 browser tests passed**, including fiscal-year close workspace configuration/preparation/posting/opening-balance verification and permission denial, plus period-close acceptance.
+- Migrations and hardening: no model drift or schema migration; clean install, rollback/reapply, append-only/RLS hardening, least-privilege runtime-role API boot, backup/restore and PITR CI fixtures passed.
+- Chart-of-accounts hierarchy, posting-source restrictions and existing journal lifecycle controls were reviewed; maker-checker, one-time reversal, immutable history and company isolation tests passed.
+
+**Documentation follow-up:** acceptance record updated with exact implementation SHA and CI evidence. The follow-up documentation commit is `15212c0b83b4ddb89655156a7653c57587759c59`; exact-head workflow [#50148940130](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50148940130) is queued and must pass before merge. PR #130 remains draft/open pending this rerun and final review.
+
+**Production boundary:** no production fiscal-year close, period lock, schema/data/RLS change, merge or deployment has occurred. Existing free-tier hosting constraints remain unchanged; no paid plan is authorised. Production execution remains a separate controlled release step.
