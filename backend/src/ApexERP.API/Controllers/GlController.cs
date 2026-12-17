@@ -19,6 +19,9 @@ namespace ApexERP.API.Controllers
     public record CreateJournalRequest(DateTime EntryDate, string? Description, string? Reference, List<CreateJournalLineRequest> Lines);
     public record JournalCommentRequest(string? Comment);
     public record JournalReasonRequest(string? Reason);
+    public record RetainedEarningsAccountRequest(Guid AccountId);
+    public record FiscalYearDateRequest(DateTime AsOfDate);
+    public record FiscalYearCloseRequest(DateTime FiscalYearEnd);
 
     [Route("api/v1/gl")]
     public class GlController : ApiControllerBase
@@ -28,15 +31,17 @@ namespace ApexERP.API.Controllers
         private readonly PeriodCloseService _close;
         private readonly GovernanceService _gov;
         private readonly AuditService _audit;
+        private readonly FiscalYearCloseService _fiscalYearClose;
 
         public GlController(ApexErpDbContext db, GlPostingService gl, PeriodCloseService close,
-            GovernanceService gov, AuditService audit)
+            GovernanceService gov, AuditService audit, FiscalYearCloseService fiscalYearClose)
         {
             _db = db;
             _gl = gl;
             _close = close;
             _gov = gov;
             _audit = audit;
+            _fiscalYearClose = fiscalYearClose;
         }
 
         // ---------------------------------------------------------------------------------------------
@@ -54,10 +59,21 @@ namespace ApexERP.API.Controllers
         {
             if (string.IsNullOrWhiteSpace(req.Code) || string.IsNullOrWhiteSpace(req.Name))
                 return BadRequest(new { error = "An account code and name are required." });
+            if (!Enum.IsDefined(typeof(GlAccountType), req.Type))
+                return BadRequest(new { error = "Select a valid chart-of-accounts type." });
+            var currency = JournalValidator.NormaliseCurrency(req.Currency);
+            if (currency == null) return BadRequest(new { error = "Account currency must be a valid three-letter currency code." });
 
             var code = req.Code.Trim();
             if (await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.Code == code))
                 return Conflict(new { error = $"Account code {code} already exists." });
+            if (req.ParentId.HasValue)
+            {
+                var parent = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == req.ParentId.Value && a.CompanyId == CompanyId);
+                if (parent == null) return BadRequest(new { error = "The parent account must belong to the selected company." });
+                if (parent.Type != req.Type) return BadRequest(new { error = "A child account must use the same account type as its parent." });
+                if (!parent.IsActive || parent.IsPostable) return BadRequest(new { error = "A child account must be grouped beneath an active, non-postable header account." });
+            }
 
             var account = new GlAccount
             {
@@ -67,7 +83,7 @@ namespace ApexERP.API.Controllers
                 Type = req.Type,
                 SubType = req.SubType,
                 ParentId = req.ParentId,
-                Currency = req.Currency,
+                Currency = currency,
                 IsBankAccount = req.IsBankAccount,
                 IsControlAccount = req.IsControlAccount,
                 IsMonetary = req.IsMonetary
@@ -98,6 +114,10 @@ namespace ApexERP.API.Controllers
         {
             var account = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == id && a.CompanyId == CompanyId);
             if (account == null) return NotFound();
+            if (!req.IsActive && await _db.CompanySettings.AnyAsync(s => s.CompanyId == CompanyId && s.Key == FiscalYearCloseService.RetainedEarningsAccountSetting && s.Value == id.ToString()))
+                return BadRequest(new { error = "The configured retained-earnings account cannot be deactivated until a different active Equity account is configured." });
+            if (!req.IsActive && await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.ParentId == id && a.IsActive))
+                return BadRequest(new { error = "An account with active child accounts cannot be deactivated. Reassign or deactivate its children first." });
             account.IsActive = req.IsActive;
             await _db.SaveChangesAsync();
             return Ok(account);
@@ -146,6 +166,33 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetPeriods() =>
             Ok(await _db.AccountingPeriods.Where(p => p.CompanyId == CompanyId).OrderByDescending(p => p.Year).ThenBy(p => p.PeriodNo).ToListAsync());
 
+        [HttpGet("fiscal-year/retained-earnings-account")]
+        [HasPermission(Permissions.GlAccountsRead)]
+        public async Task<IActionResult> GetRetainedEarningsAccount() =>
+            Ok(await _fiscalYearClose.GetRetainedEarningsAccountAsync(CompanyId));
+
+        [HttpPut("fiscal-year/retained-earnings-account")]
+        [HasPermission(Permissions.GlAccountsManage)]
+        public Task<IActionResult> ConfigureRetainedEarningsAccount(RetainedEarningsAccountRequest req) =>
+            Run(async () => Ok(await _fiscalYearClose.ConfigureRetainedEarningsAccountAsync(CompanyId, UserId, req.AccountId)));
+
+        /// <summary>Creates missing monthly period rows for the company fiscal year; it does not close or lock any period.</summary>
+        [HttpPost("fiscal-year/periods/ensure")]
+        [HasPermission(Permissions.AccountingPeriodClose)]
+        public Task<IActionResult> EnsureFiscalYearPeriods(FiscalYearDateRequest req) =>
+            Run(async () => Ok(await _fiscalYearClose.EnsureFiscalYearPeriodsAsync(CompanyId, UserId, req.AsOfDate)));
+
+        /// <summary>Posts the configured retained-earnings transfer into the final open month. The final month is closed separately.</summary>
+        [HttpPost("fiscal-year/close")]
+        [HasPermission(Permissions.AccountingPeriodClose)]
+        public Task<IActionResult> CloseFiscalYear(FiscalYearCloseRequest req) =>
+            Run(async () => Ok(await _fiscalYearClose.CloseFiscalYearAsync(CompanyId, UserId, req.FiscalYearEnd)));
+
+        [HttpGet("fiscal-year/opening-balances")]
+        [HasPermission(Permissions.GlAccountsRead)]
+        public Task<IActionResult> GetFiscalYearOpeningBalances([FromQuery] DateTime asOfDate) =>
+            Run(async () => Ok(await _fiscalYearClose.GetOpeningBalanceContinuityAsync(CompanyId, asOfDate)));
+
         /// <summary>Closes a period. Refused while the period still holds unposted (draft / submitted / approved)
         /// journals; serialised against posting so nothing can slip in while it closes.</summary>
         [HttpPost("periods/{id}/close")]
@@ -156,6 +203,16 @@ namespace ApexERP.API.Controllers
                 // Once a close checklist exists (or the company requires one) every task must be done or waived with a reason.
                 await _close.AssertReadyAsync(CompanyId, id);
                 return Ok(await _gl.ClosePeriodAsync(CompanyId, id, UserId));
+            });
+
+        /// <summary>Finalises a closed period so it cannot be reopened; a reason is mandatory and audited.</summary>
+        [HttpPost("periods/{id}/lock")]
+        [HasPermission(Permissions.AccountingPeriodClose)]
+        public Task<IActionResult> LockPeriod(Guid id, JournalReasonRequest req) =>
+            Run(async () =>
+            {
+                await _close.AssertReadyAsync(CompanyId, id);
+                return Ok(await _gl.LockPeriodAsync(CompanyId, id, UserId, req.Reason ?? string.Empty));
             });
 
         /// <summary>Controlled re-opening of a closed period. A reason is mandatory and is audited.</summary>
@@ -239,6 +296,10 @@ namespace ApexERP.API.Controllers
             {
                 var account = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Id == id && a.CompanyId == CompanyId);
                 if (account == null) return NotFound();
+                if (!req.IsPostable && await _db.CompanySettings.AnyAsync(s => s.CompanyId == CompanyId && s.Key == FiscalYearCloseService.RetainedEarningsAccountSetting && s.Value == id.ToString()))
+                    return BadRequest(new { error = "The configured retained-earnings account must remain postable." });
+                if (req.IsPostable && await _db.GlAccounts.AnyAsync(a => a.CompanyId == CompanyId && a.ParentId == id))
+                    return BadRequest(new { error = "A chart-of-accounts header with child accounts cannot accept direct postings. Move or remove its children first." });
                 var sources = (req.AllowedSources ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
                 var bad = sources.Where(x => !Enum.TryParse<JournalSource>(x, true, out _)).ToList();
                 if (bad.Count > 0) return BadRequest(new { error = "Unknown source(s): " + string.Join(", ", bad) + ". Valid: " + string.Join(", ", Enum.GetNames<JournalSource>()) });

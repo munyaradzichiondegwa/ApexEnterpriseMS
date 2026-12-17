@@ -163,6 +163,7 @@ namespace ApexERP.Application.Services
 
             var movements = await _db.JournalLines
                 .Where(l => l.JournalEntry!.CompanyId == companyId && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
+                            && l.JournalEntry.Source != JournalSource.YearEnd
                             && l.JournalEntry.EntryDate >= periodStart && l.JournalEntry.EntryDate < periodEndExclusive
                             && l.CostCentreId != null)
                 .Select(l => new { l.CostCentreId, l.BaseDebit, l.BaseCredit, l.GlAccountId })

@@ -189,6 +189,13 @@ namespace ApexERP.Tests
             Assert.Equal(1, (int)JournalStatus.Posted);
             Assert.Equal(2, (int)JournalStatus.Reversed);
         }
+
+        [Fact]
+        public void Year_end_source_is_appended_without_renumbering_existing_persisted_sources()
+        {
+            Assert.Equal(14, (int)JournalSource.FxRevaluation);
+            Assert.Equal(15, (int)JournalSource.YearEnd);
+        }
     }
 
     public class JournalNumberingTests

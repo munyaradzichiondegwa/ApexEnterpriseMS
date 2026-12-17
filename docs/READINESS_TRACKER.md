@@ -1,3 +1,21 @@
+# GL and Financial Period Close engineering — 17 December 2026
+
+**Status: GL and Financial Period Close engineering acceptance passed.** Implementation commit: `22d849951027545ec0a625254df2a08c94d3b065`. Latest documentation-inclusive PR #130 head: `baa31434b3f08d9eb85b594911636a66eec54f33`. Exact-head CI run [#50149039663](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50149039663) passed backend build and **697/697** unit/PostgreSQL integration tests (0 failed, 0 skipped), frontend typecheck/build and **65/65** unit tests, **10/10** Playwright browser tests, and migration drift/clean install/hardening/RLS prerequisite/API boot checks. No model drift or database migration was introduced. PR #130 is ready for review/merge; post-merge mainline verification remains required. No production fiscal-year close, period lock, production data/schema change or deployment was performed. The existing GL engine, journal workflow, period-close checklist and chart of accounts were extended, not replaced.
+
+- Chart-of-accounts entry now validates account type, currency and same-company parent hierarchy; retained-earnings configuration cannot point to an inactive or non-postable account, and the configured destination cannot be deactivated or made non-postable.
+- Exact period-end independent sign-off is required for AP, AR, Inventory, Fixed Assets, Payroll and Bank; bank certification must also be dated exactly at period end. The trial-balance check includes the full end date.
+- Core integrity gates (balanced trial balance, no unposted journals, independently signed-off sub-ledger reconciliations, certified bank reconciliations, no critical exceptions and year-end close journal) are non-waivable. The full checklist is mandatory on every monthly close; an unset or false legacy `period.close.requireChecklist` setting cannot bypass it. Partial legacy checklists are backfilled with missing standard tasks while preserving existing evidence.
+- Company fiscal-year start month drives monthly period preparation and year-end close. Missing monthly periods are created as Open; existing statuses/dates are preserved. Year-end close requires all 12 periods, the first 11 Closed/Locked, the final month Open, no pending journals and an explicitly configured active/postable Equity retained-earnings account.
+- The year-end service posts the Income/Expense transfer through the existing ledger writer, with an idempotent fiscal-year reference. It refuses to close while prior-year P&L balances remain uncleared or account posting-source restrictions prohibit YearEnd postings. Once the transfer (or audited no-activity close) is recorded, all further postings, standard reversals and monthly reopen actions in that fiscal year are blocked. YearEnd transfer journals remain in the trial balance/balance sheet but are excluded from P&L, IFRS 18, segment and cash-flow operating activity. The final month is not automatically closed or locked; its close checklist, close and separate audited permanent lock remain explicit steps.
+- Opening-balance verification reconstructs balance-sheet accounts from posted/reversed history before the next fiscal-year start and reports the net-debit difference; it does not create a duplicate opening journal.
+- A dedicated Fiscal-year close workspace is linked from Period Close. PostgreSQL and Playwright regressions cover fiscal calendar preparation, profit transfer, idempotent retry, opening balance continuity, permissions and the period lifecycle.
+- **Acceptance passed on `22d849951027545ec0a625254df2a08c94d3b065`:** backend build and 697/697 unit/PostgreSQL tests (0 failed, 0 skipped); frontend typecheck/build and 65/65 unit tests; 10/10 Playwright browser tests; migration drift, clean install, hardening and non-owner API boot. Run [#50147698907](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50147698907). The acceptance record documents detailed coverage. **Remaining:** exact-head CI for these documentation-only evidence updates, PR review/merge, and post-merge mainline verification. Production close/lock/deployment remain separate and have not occurred.
+- No production schema/data/RLS mutation, production close action, production period lock, hosting-plan change or deployment is included.
+
+See [GL and Period Close acceptance record](GL_PERIOD_CLOSE_ACCEPTANCE_2026-12-17.md).
+
+---
+
 # AP/AR post-merge closure — 17 December 2026
 
 **AP/AR multi-invoice settlement scope: ACCEPTED AND MERGED.** This status supersedes earlier AP/AR entries in this tracker that describe PR #129 as open, unmerged, or awaiting exact-head CI.
@@ -1211,3 +1229,20 @@ The requested Payroll & HR implementation scope is delivered on PR #127. The rem
 **Control boundaries:** the existing payment-run item schema does not persist settlement-component evidence. The service therefore rejects tax-bearing invoices and partial multi-line invoices from payment runs at preparation; those require direct payment with explicit component evidence. No unreleasable payment run is accepted. Existing AP/AR posting, GL, supplier holds, three-way match, procurement milestones, credit limits, credit notes, ECL and statement-reconciliation workspaces are reused.
 
 **Database and deployment:** no schema migration was generated and no production data/schema was changed by this branch. This record is branch acceptance evidence only; PR #129 remains subject to final documentation-commit CI, merge and post-merge verification.
+
+
+## GL and Financial Period Close acceptance — 17 December 2026
+
+**PR #130:** [GL and Financial Period Close](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/130)  
+**Verified implementation commit:** `22d849951027545ec0a625254df2a08c94d3b065`  
+**Implementation verification:** [GitHub Actions run #50147698907](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50147698907) — all three jobs passed.
+
+- Backend build and PostgreSQL integration: **697 passed, 0 failed, 0 skipped**. Coverage includes configured non-January fiscal year, retained-earnings transfer, idempotent close, prior-year posting/reversal/reopen blocking, opening-balance continuity, P&L reporting, mandatory six-subledger reconciliation evidence, independent certification, final-month closure and permanent lock.
+- Frontend: clean install/lockfile integrity, typecheck, unit tests, production build and dependency audits passed; **65 unit tests passed across 6 files**.
+- Playwright: **10 browser tests passed**, including fiscal-year close workspace configuration/preparation/posting/opening-balance verification and permission denial, plus period-close acceptance.
+- Migrations and hardening: no model drift or schema migration; clean install, rollback/reapply, append-only/RLS hardening, least-privilege runtime-role API boot, backup/restore and PITR CI fixtures passed.
+- Chart-of-accounts hierarchy, posting-source restrictions and existing journal lifecycle controls were reviewed; maker-checker, one-time reversal, immutable history and company isolation tests passed.
+
+**Documentation follow-up:** acceptance record and readiness tracker include the implementation SHA, final PR head and exact-head evidence. The final documentation-inclusive head `baa31434b3f08d9eb85b594911636a66eec54f33` passed all three jobs in [run #50149039663](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50149039663). PR #130 remains draft/open pending final review and merge.
+
+**Production boundary:** no production fiscal-year close, period lock, schema/data/RLS change, merge or deployment has occurred. Existing free-tier hosting constraints remain unchanged; no paid plan is authorised. Production execution remains a separate controlled release step.

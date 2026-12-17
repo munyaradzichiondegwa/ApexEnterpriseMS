@@ -573,6 +573,12 @@ namespace ApexERP.Tests
             Assert.Equal("accounting.period.close", Permission(Find(typeof(GlController), nameof(GlController.ClosePeriod))));
             Assert.Equal("accounting.period.reopen", Permission(Find(typeof(GlController), nameof(GlController.ReopenPeriod))));
             Assert.Equal("gl.accounts.manage", Permission(Find(typeof(GlController), nameof(GlController.CreateAccount))));
+            Assert.Equal(Permissions.GlAccountsRead, Permission(Find(typeof(GlController), nameof(GlController.GetRetainedEarningsAccount))));
+            Assert.Equal(Permissions.GlAccountsManage, Permission(Find(typeof(GlController), nameof(GlController.ConfigureRetainedEarningsAccount))));
+            Assert.Equal(Permissions.AccountingPeriodClose, Permission(Find(typeof(GlController), nameof(GlController.EnsureFiscalYearPeriods))));
+            Assert.Equal(Permissions.AccountingPeriodClose, Permission(Find(typeof(GlController), nameof(GlController.CloseFiscalYear))));
+            Assert.Equal(Permissions.GlAccountsRead, Permission(Find(typeof(GlController), nameof(GlController.GetFiscalYearOpeningBalances))));
+            Assert.Equal(Permissions.AccountingPeriodClose, Permission(Find(typeof(GlController), nameof(GlController.LockPeriod))));
         }
 
         [Fact]

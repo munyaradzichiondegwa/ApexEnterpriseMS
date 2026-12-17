@@ -76,6 +76,7 @@ namespace ApexERP.Application.Services
                 .Where(line => line.JournalEntry!.CompanyId == companyId
                     && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
                     && line.JournalEntry.Source != JournalSource.FxRevaluation
+                    && line.JournalEntry.Source != JournalSource.YearEnd
                     && line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
                 .GroupBy(line => line.GlAccountId)
                 .Select(group => new { AccountId = group.Key, Movement = group.Sum(line => line.BaseDebit - line.BaseCredit) })
@@ -120,6 +121,7 @@ namespace ApexERP.Application.Services
                 where journal.CompanyId == companyId
                     && (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                     && journal.Source != JournalSource.FxRevaluation
+                    && journal.Source != JournalSource.YearEnd
                     && journal.EntryDate >= start && journal.EntryDate < endExclusive
                     && (account.CashFlowCategory == CashFlowCategory.Operating
                         || account.CashFlowCategory == CashFlowCategory.Investing
@@ -140,6 +142,7 @@ namespace ApexERP.Application.Services
                     && line.JournalEntry!.CompanyId == companyId
                     && (line.JournalEntry.Status == JournalStatus.Posted || line.JournalEntry.Status == JournalStatus.Reversed)
                     && line.JournalEntry.Source != JournalSource.FxRevaluation
+                    && line.JournalEntry.Source != JournalSource.YearEnd
                     && line.JournalEntry.EntryDate >= start && line.JournalEntry.EntryDate < endExclusive)
                 .GroupBy(line => line.JournalEntryId)
                 .Select(group => new { JournalEntryId = group.Key, CashMovement = group.Sum(line => line.BaseDebit - line.BaseCredit) })

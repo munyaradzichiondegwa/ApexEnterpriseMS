@@ -420,9 +420,10 @@ public sealed class Ifrs18PresentationIntegrationTests
             });
 
         // The presentation derives from posted GL, not a hard-coded subset of module sources.
-        // Exercise every remaining JournalSource enum value to prevent source-specific omissions.
+        // Exercise every ordinary posting source. YearEnd is deliberately excluded here because it can
+        // only be created by the configured fiscal-year close workflow, covered by its own PostgreSQL regression.
         var alreadyCoveredSources = new[]
-            { JournalSource.Manual, JournalSource.Payroll, JournalSource.Inventory, JournalSource.Assets };
+            { JournalSource.Manual, JournalSource.Payroll, JournalSource.Inventory, JournalSource.Assets, JournalSource.YearEnd };
         foreach (var source in Enum.GetValues<JournalSource>().Except(alreadyCoveredSources))
         {
             await gl.PostAsync(companyId, new DateTime(2027, 9, 30), source,
