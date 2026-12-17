@@ -114,6 +114,80 @@ namespace ApexERP.Tests
             }
         }
 
+        [PostgresFact]
+        public async Task AP_payment_run_requires_independent_authorisation_and_releases_all_invoice_allocations_atomically()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var (company, bankAsset, expense, apControl, cash) = await SeedAsync(db);
+            var supplierId = Guid.NewGuid();
+            Guid invoiceId;
+            Guid runId;
+            var preparedBy = Guid.NewGuid();
+            var approver = Guid.NewGuid();
+
+            await using (var ctx = db.NewContext(company))
+            {
+                ctx.Suppliers.Add(new Supplier
+                {
+                    Id = supplierId, CompanyId = company, Code = "RUN-SUP", Name = "Payment Run Supplier",
+                    Currency = "USD", IsActive = true, WhtApplicable = false
+                });
+                ctx.BankAccounts.Add(new BankAccount
+                {
+                    CompanyId = company, Name = "Operating bank", AccountNo = "RUN-BANK-001",
+                    BankName = "Test Bank", Currency = "USD", GlAccountId = cash
+                });
+                await ctx.SaveChangesAsync();
+
+                var ap = new ApService(ctx, Gl(ctx));
+                var invoice = await ap.CreateInvoiceAsync(company, supplierId, new DateTime(2026, 12, 1),
+                    "USD", 1m, new[] { new ApInvoiceLineRequest("Office supplies", 1m, 250m, null, expense) });
+                await ap.PostInvoiceAsync(company, invoice.Id, apControl, bankAsset, apControl);
+                invoiceId = invoice.Id;
+
+                var audit = new AuditService(ctx);
+                var settings = new SettingsService(ctx);
+                var controls = new ApControlsService(ctx, ap, new GovernanceService(ctx, audit, settings), settings, audit);
+                var run = await controls.CreateRunAsync(company, new DateTime(2026, 12, 15), "USD",
+                    cash, apControl, new[] { (invoiceId, 250m) }, preparedBy);
+                runId = run.Id;
+                Assert.Equal("Draft", run.Status);
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    controls.AuthoriseRunAsync(company, runId, preparedBy));
+                var authorised = await controls.AuthoriseRunAsync(company, runId, approver);
+                Assert.Equal("Authorised", authorised.Status);
+                Assert.Equal(preparedBy, authorised.PreparedBy);
+                Assert.Equal(approver, authorised.AuthorisedBy);
+
+                await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    controls.CreateRunAsync(company, new DateTime(2026, 12, 15), "USD",
+                        cash, apControl, new[] { (invoiceId, 250m) }, preparedBy));
+
+                var released = await controls.ReleaseRunAsync(company, runId, Guid.NewGuid());
+                Assert.Equal("Released", released.Status);
+            }
+
+            await using (var verify = db.NewContext(company))
+            {
+                var payment = await verify.ApPayments.SingleAsync(x => x.PaymentRunId == runId);
+                Assert.Equal(250m, payment.Amount);
+                Assert.Equal(preparedBy, payment.PreparedBy);
+                Assert.Equal(approver, payment.AuthorisedBy);
+                Assert.Single(await verify.ApPaymentAllocations.Where(x => x.ApPaymentId == payment.Id).ToListAsync());
+                var invoice = await verify.ApInvoices.SingleAsync(x => x.Id == invoiceId);
+                Assert.Equal(0m, invoice.Outstanding);
+                Assert.Equal(InvoiceStatus.Paid, invoice.Status);
+                Assert.Equal(1, await verify.JournalEntries.CountAsync(x => x.Source == JournalSource.AP && x.SourceReference == payment.PaymentNo));
+            }
+
+            await using (var ctx = db.NewContext(company))
+            {
+                var controls = new ApControlsService(ctx, new ApService(ctx, Gl(ctx)), Gov(ctx), new SettingsService(ctx), new AuditService(ctx));
+                await Assert.ThrowsAsync<InvalidOperationException>(() => controls.CancelRunAsync(company, runId, preparedBy));
+            }
+        }
+
         // ---- sign-in security --------------------------------------------------------------------------------------------
 
         [PostgresFact]
