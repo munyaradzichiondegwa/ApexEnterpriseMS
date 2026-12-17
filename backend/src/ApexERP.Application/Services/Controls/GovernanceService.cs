@@ -117,7 +117,9 @@ namespace ApexERP.Application.Services
             reason = (reason ?? string.Empty).Trim();
             if (!ApexERP.Application.Security.Permissions.IsKnown(a) || !ApexERP.Application.Security.Permissions.IsKnown(b))
                 throw new InvalidOperationException("Both permissions must be known permission keys.");
-            if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+            a = a.ToLowerInvariant();
+            b = b.ToLowerInvariant();
+            if (string.Equals(a, b, StringComparison.Ordinal))
                 throw new InvalidOperationException("A rule needs two different permissions.");
             if (reason.Length is < 5 or > 500)
                 throw new InvalidOperationException("A segregation-of-duties rule requires a reason of 5 to 500 characters.");
