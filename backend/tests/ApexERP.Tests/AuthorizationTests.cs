@@ -313,7 +313,7 @@ namespace ApexERP.Tests
                          "RecordStatutoryReturnSubmission", "RecordStatutoryReturnAcknowledgement", "RecordStatutoryReturnPayment" })
                 Assert.Equal(new[] { "perm:payroll.write" },
                     Required(controller.Actions.Single(a => a.ActionName == actionName)));
-            foreach (var actionName in new[] { "GetLeaveRequests", "GetEmployeeHistory", "ReviewPayrollRun", "GetStatutoryReturns", "GetStatutoryReturn" })
+            foreach (var actionName in new[] { "GetLeaveRequests", "GetEmployeeHistory", "ReviewPayrollRun", "GetStatutoryReturns", "GetStatutoryReturn", "GetStatutoryReturnSchedule" })
                 Assert.Equal(new[] { "perm:payroll.read" },
                     Required(controller.Actions.Single(a => a.ActionName == actionName)));
             var posting = typeof(PayrollController).GetMethod("ApproveAndPost")!;
