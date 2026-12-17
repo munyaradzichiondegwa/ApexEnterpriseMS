@@ -342,6 +342,37 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        /// <summary>
+        /// Permanently locks a closed period against reopening. The close remains reversible until this explicit,
+        /// reasoned and audited finalisation step is performed.
+        /// </summary>
+        public Task<AccountingPeriod> LockPeriodAsync(Guid companyId, Guid periodId, Guid userId, string reason, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(reason))
+                throw new InvalidOperationException("A reason is required to lock a period.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                var period = await LockPeriodByIdAsync(companyId, periodId, token);
+                if (period.Status == PeriodStatus.Locked) return period;
+                if (period.Status != PeriodStatus.Closed)
+                    throw new InvalidOperationException("Only a closed period can be permanently locked.");
+
+                var pending = await _db.JournalEntries.IgnoreQueryFilters().CountAsync(j =>
+                    j.CompanyId == companyId && j.PeriodId == period.Id &&
+                    (j.Status == JournalStatus.Draft || j.Status == JournalStatus.Submitted || j.Status == JournalStatus.Approved), token);
+                if (pending > 0)
+                    throw new InvalidOperationException("A period with unposted journals cannot be locked.");
+
+                period.Status = PeriodStatus.Locked;
+                _audit.Record(companyId, userId, "Period.Locked", "GL", nameof(AccountingPeriod), period.Id,
+                    before: new { status = PeriodStatus.Closed.ToString() },
+                    after: new { status = PeriodStatus.Locked.ToString(), period = $"{period.Year}-{period.PeriodNo:D2}", reason = reason.Trim(), correlationId = CorrelationId() });
+                await _db.SaveChangesAsync(token);
+                return period;
+            }, ct);
+        }
+
         /// <summary>Controlled re-opening of a Closed (not Locked) period. A reason is mandatory and audited.</summary>
         public Task<AccountingPeriod> ReopenPeriodAsync(Guid companyId, Guid periodId, Guid userId, string reason, CancellationToken ct = default)
         {
