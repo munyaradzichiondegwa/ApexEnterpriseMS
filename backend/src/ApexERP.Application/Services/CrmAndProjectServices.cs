@@ -31,7 +31,16 @@ namespace ApexERP.Application.Services
         public async Task<SalesOrder> CreateSalesOrderAsync(Guid companyId, Guid customerId, DateTime orderDate,
             IEnumerable<SalesOrderLineRequest> lines, CancellationToken ct = default)
         {
-            var lineEntities = lines.Select(l => new SalesOrderLine
+            var requestedLines = lines.ToList();
+            if (requestedLines.Count == 0 || requestedLines.Any(l => l.InventoryItemId == Guid.Empty || l.Quantity <= 0m || l.UnitPrice < 0m))
+                throw new InvalidOperationException("A sales order requires at least one valid item line with positive quantity and non-negative unit price.");
+            if (!await _db.Customers.AnyAsync(c => c.Id == customerId && c.CompanyId == companyId && c.IsActive, ct))
+                throw new InvalidOperationException("The customer must be active and belong to this company.");
+            var itemIds = requestedLines.Select(l => l.InventoryItemId).Distinct().ToList();
+            var items = await _db.InventoryItems.Where(i => itemIds.Contains(i.Id) && i.CompanyId == companyId && i.IsActive).ToListAsync(ct);
+            if (items.Count != itemIds.Count)
+                throw new InvalidOperationException("Every sales-order item must be active and belong to this company.");
+            var lineEntities = requestedLines.Select(l => new SalesOrderLine
             {
                 InventoryItemId = l.InventoryItemId,
                 Quantity = l.Quantity,
