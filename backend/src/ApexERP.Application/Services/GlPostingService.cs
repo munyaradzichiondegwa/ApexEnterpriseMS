@@ -189,6 +189,7 @@ namespace ApexERP.Application.Services
             var lineList = lines.ToList();
             return _db.InTransactionAsync(async token =>
             {
+                await EnsureFiscalYearOpenForPostingAsync(companyId, entryDate, JournalSource.Manual, reference, token);
                 lineList = (await ApplyFxControlsAsync(companyId, entryDate, lineList, token)).ToList();
                 var validated = JournalValidator.ValidateLines(lineList, allowZeroLines: false);
 
