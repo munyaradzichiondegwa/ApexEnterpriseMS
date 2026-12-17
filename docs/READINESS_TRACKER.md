@@ -1,3 +1,41 @@
+## Multi-module operational workflow expansion — 17 December 2026
+
+**Status: implementation committed on `feature/payroll-crm-grants-operational-workflows-20261217`; CI, browser acceptance and deployment remain pending.** This is a multi-module completion increment, not a declaration that Payroll, CRM, Grants or Cash & Bank are complete.
+
+### Payroll & HR
+- Employee creation now validates unique company employee numbers, required identity/payroll fields, non-negative salary, active same-company department and currency.
+- Department creation validates unique company name and same-company cost-centre assignment.
+- Payroll period/currency/allowance validation is explicit; payroll generation is serialized by company, period and currency.
+- Negative net pay is rejected instead of silently producing an invalid payroll result; allowances for inactive, foreign-company or different-currency employees are rejected.
+- Approval and GL posting execute under a run-specific transaction lock. Payslip retrieval now verifies the payroll run and employee both belong to the selected company.
+- Payroll UI exposes department and currency assignment, run register/detail, gross-to-net lines, payslip retrieval and six GL account mappings for approval/posting. Posting remains permission-controlled.
+
+### CRM & Sales
+- Sales-order creation validates an active same-company customer and active same-company inventory items, requires at least one line, positive quantity and non-negative price.
+- Number generation, order confirmation and invoice conversion are transaction-serialized. Only Draft orders can be confirmed; invoice conversion remains restricted to Confirmed orders.
+- CRM UI now creates sales orders from customer and inventory registers, shows draft/confirmed/invoiced states, supports confirmation and AR invoice conversion with explicit income/VAT control account selection.
+
+### Grants, Donors & NGO Management
+- Grant setup validates donor, amount, date range, currency, indirect-cost rate and unique company grant number.
+- Budget lines validate account ownership, amount and period uniqueness. Sub-awards require an active same-company grant and optional same-company vendor, and aggregate active sub-awards cannot exceed the award amount.
+- Disbursements are serialized and cannot exceed the sub-award value. Beneficiary distributions require an active same-company grant and same-company beneficiary.
+- Closeout requires a documented disposition for positive surplus and an independent user for final acknowledgement; the initiator cannot close their own checklist.
+- Grants UI now surfaces budget-line maintenance, sub-award creation/register, disbursement recording, beneficiary distribution, closeout checklist and donor report summary.
+
+### Cash & Bank
+- The dedicated bank-statement evidence API now exposes company-scoped batch and imported-row registers without exposing retained original file bytes.
+- A new Cash & Bank workspace uploads the original CSV with statement controls, displays immutable file hash and parsed rows, submits independent authentication, records human confirmation, supports exact posted-ledger matching or reason-coded quarantine, and requests completeness certification.
+- Existing backend controls remain authoritative: uploader/authenticator separation, exact date/amount/currency/reference match, one-to-one posted journal links, period control totals and complete live-ledger population. Quarantined rows cannot be certified.
+
+### Acceptance boundaries
+- These changes do not supply missing statutory source approvals, bank-provider API verification, automatic AP settlement, payroll filing to TaRMS/NSSA, leave/benefit lifecycle, CRM quotations/delivery/returns, grant expenditure allocation policy, grant FX reporting policy, or full HR personnel records.
+- Payroll statutory rates and PAYE bands remain effective-dated approved configuration. No statutory rate was hard-coded or altered in this increment.
+- The Cash & Bank evidence workflow requires the existing permission and independent workflow approvals; uploading a file does not authenticate it.
+- No database schema migration, production business-data change, paid service, worker, persistent disk or hosting-plan upgrade is included.
+- CI and deployment evidence must be attached to the exact final commit before these capabilities are called accepted. Continue the wider module-by-module audit after this increment; the remaining GL, AP, AR, Group, Public Sector, Tax, Reporting, Period Close, Governance, Exceptions, Organisation and Platform Administration workflows still require complete UI/API/permission/audit/tenant/test acceptance.
+
+---
+
 ## Integrated inventory, manufacturing, procurement, fixed-assets and projects increment — 16 December 2026
 
 **Status: implementation on this feature branch; acceptance is pending CI and deployment. This is not a module-completion declaration.**
