@@ -1,0 +1,84 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class CrmSalesOrderFxDateIntegrationTests
+{
+    [PostgresFact]
+    public async Task Sales_order_conversion_uses_order_date_for_invoice_and_effective_fx_rate()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var itemId = Guid.NewGuid();
+        var assetId = Guid.NewGuid();
+        var cogsId = Guid.NewGuid();
+        var incomeId = Guid.NewGuid();
+        var vatId = Guid.NewGuid();
+        var orderDate = new DateTime(2026, 11, 10, 0, 0, 0, DateTimeKind.Utc);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "CRM FX date tenant", IsActive = true
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "CRM FX date company",
+                FunctionalCurrency = "USD", BaseCurrency = "USD", IsActive = true
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = customerId, CompanyId = companyId, Code = "CRM-FX-CUSTOMER",
+                Name = "Foreign currency customer", Currency = "EUR", IsActive = true
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = assetId, CompanyId = companyId, Code = "1000", Name = "Inventory", Type = GlAccountType.Asset, IsActive = true },
+                new GlAccount { Id = cogsId, CompanyId = companyId, Code = "5000", Name = "Cost of sales", Type = GlAccountType.Expense, IsActive = true },
+                new GlAccount { Id = incomeId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income, IsActive = true },
+                new GlAccount { Id = vatId, CompanyId = companyId, Code = "2100", Name = "VAT control", Type = GlAccountType.Liability, IsActive = true });
+            seed.InventoryItems.Add(new InventoryItem
+            {
+                Id = itemId, CompanyId = companyId, Sku = "CRM-FX-ITEM", Name = "Test item",
+                AssetAccountId = assetId, CogsAccountId = cogsId, SalesAccountId = incomeId,
+                IsActive = true
+            });
+            seed.ExchangeRates.AddRange(
+                new ExchangeRate
+                {
+                    CompanyId = companyId, FromCurrency = "EUR", ToCurrency = "USD",
+                    RateDate = new DateTime(2026, 11, 1), Rate = 1.10m,
+                    RateSource = "Order-date test", SourceReference = "FX-ORDER-DATE"
+                },
+                new ExchangeRate
+                {
+                    CompanyId = companyId, FromCurrency = "EUR", ToCurrency = "USD",
+                    RateDate = new DateTime(2026, 12, 1), Rate = 1.25m,
+                    RateSource = "Later rate must not apply", SourceReference = "FX-LATER"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var crm = new CrmService(context, new ArService(context, gl));
+        var order = await crm.CreateSalesOrderAsync(companyId, customerId, orderDate,
+            new[] { new SalesOrderLineRequest(itemId, 2m, 50m) });
+        order.Status = SalesOrderStatus.Confirmed;
+        await context.SaveChangesAsync();
+
+        var invoice = await crm.ConvertToInvoiceAsync(companyId, order.Id, incomeId, vatId);
+
+        Assert.Equal(orderDate, invoice.InvoiceDate);
+        Assert.Equal(1.10m, invoice.ExchangeRate);
+        Assert.Equal("EUR", invoice.Currency);
+        Assert.Equal(SalesOrderStatus.Invoiced, order.Status);
+        Assert.Equal(invoice.Id, order.ArInvoiceId);
+    }
+}
