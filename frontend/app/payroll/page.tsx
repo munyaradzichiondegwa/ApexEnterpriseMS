@@ -208,8 +208,10 @@ export default function PayrollPage() {
 
   async function downloadStatutoryEvidence(item: any) {
     try {
-      const { data } = await api.get(`/payroll/statutory-returns/evidence/${item.id}`, { responseType: "blob" });
-      const url = URL.createObjectURL(data);
+      const response = await api.get(`/payroll/statutory-returns/evidence/${item.id}`, { responseType: "blob" });
+      if (response.headers["x-content-integrity"] !== "verified")
+        throw new Error("The stored evidence failed its SHA-256 integrity check. The file was not downloaded.");
+      const url = URL.createObjectURL(response.data);
       const anchor = document.createElement("a");
       anchor.href = url; anchor.download = item.fileName; document.body.appendChild(anchor); anchor.click(); anchor.remove();
       URL.revokeObjectURL(url);
