@@ -2598,6 +2598,16 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.Contains(opening.Accounts, a => a.AccountId == retainedId && a.NetDebitBalance == -70m);
             Assert.DoesNotContain(opening.Accounts, a => a.AccountId == incomeId || a.AccountId == expenseId);
 
+            var reporting = new ReportingService(context);
+            var incomeStatement = await reporting.GetIncomeStatementAsync(companyId,
+                new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc), new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc));
+            Assert.Equal(100m, incomeStatement.TotalIncome);
+            Assert.Equal(30m, incomeStatement.TotalExpense);
+            Assert.Equal(70m, incomeStatement.NetProfit);
+            var trialBalance = await reporting.GetTrialBalanceAsync(companyId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc));
+            Assert.DoesNotContain(trialBalance, line => line.Code == "4000" || line.Code == "5000");
+            Assert.True((await reporting.GetBalanceSheetAsync(companyId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc))).IsBalanced);
+
             var closeChecklist = new PeriodCloseService(context, new SettingsService(context), audit);
             var tasks = await closeChecklist.EnsureChecklistAsync(companyId, prepared.Periods[11].Id);
             var yearEndTask = tasks.Single(t => t.Code == "YEAR_END_CLOSE_JOURNAL");
