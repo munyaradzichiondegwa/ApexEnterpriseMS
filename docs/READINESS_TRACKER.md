@@ -1018,3 +1018,33 @@ Production RLS activation remains a separate controlled gate, but prerequisite s
 - No database migration was introduced; the existing LeaveRequests and Employee.LeaveDaysBalance schema is reused.
 
 **Still outstanding in Payroll & HR:** department maintenance beyond current create/list support; employee amendment, transfer, termination and reactivation lifecycle; leave cancellation/reversal and calendar-day versus working-day policy configuration; transactional concurrency acceptance for simultaneous leave submissions/approvals; complete payroll run review/exception handling; statutory returns/filing evidence; employee self-service and payslip access controls; dedicated PostgreSQL integration and browser acceptance tests for the new leave routes/UI. This increment must pass backend build, frontend typecheck/build, PostgreSQL integration, tenant isolation and browser acceptance on the exact PR head before merge or deployment.
+
+
+## Payroll & HR operational controls increment — 17 December 2026
+
+**Status: implementation expanded on PR #127 branch; exact-head CI and acceptance remain pending. Payroll & HR is not complete and must not be merged or deployed on this evidence alone.**
+
+### Implemented in this increment
+
+- Department maintenance now supports company-scoped creation, listing, amendment and activation/deactivation. Names are checked for duplicates; manager and cost-centre references are checked against the current company; deactivation is blocked while active employees remain assigned.
+- Employee maintenance now supports company-scoped profile amendment and activation/deactivation (including reactivation). Employee numbers are checked for company-level uniqueness; department assignment must reference an active department in the current company; salary and leave balance cannot be negative.
+- Leave submission and decision now take transaction-scoped PostgreSQL advisory locks. Submission serializes by company/employee before checking overlaps and balance; decisions serialize by leave request and employee before updating status and balance.
+- Leave cancellation is now an explicit terminal status appended to the existing integer-backed workflow enum. Cancelling an approved annual leave request restores the previously deducted balance inside the same transaction; pending requests can also be cancelled. Rejected/cancelled requests no longer block later date ranges. Repeated decisions/cancellations fail closed because only pending requests can be decided and only pending/approved requests can be cancelled.
+- Payroll run review now reports missing/foreign employee references, duplicate employee lines, negative values, gross/net arithmetic mismatches and a missing journal link on a posted run. The approve-and-post endpoint re-runs these checks while holding the payroll-run approval lock and refuses posting when any exception remains.
+- Payroll & HR UI now loads and displays leave requests, supports department creation, employee activation/deactivation, leave approval/rejection/cancellation and payroll review exceptions before posting.
+- Added a PostgreSQL integration test for transaction-lock serialization of overlapping leave checks and a Playwright browser acceptance test covering department creation, employee deactivation and leave approval reversal.
+- No paid hosting/database dependency was added. No production data or deployment was changed.
+
+### Remaining work before Payroll & HR can be accepted
+
+| Area | Outstanding acceptance |
+|---|---|
+| Department lifecycle | Validate all optional organisational references (branch, fund centre, grant), department manager reassignment rules, concurrent duplicate creation and department-level permission separation. |
+| Employee lifecycle | Add effective-dated employment events (hire, transfer, promotion, salary change, suspension, termination and rehire), termination date/reason, historical salary/department snapshots, bank-detail change controls and employee master-data field-level permissions. Current active/inactive switch is not a complete employment history. |
+| Leave | Add policy-driven working-day/calendar-day calculation, leave entitlement accrual, leave-type-specific balances, cancellation approval policy, concurrent multi-request balance acceptance and audit evidence tests against PostgreSQL. |
+| Payroll review | Add persisted per-employee calculation exceptions, correction/recalculation workflow, variance thresholds, maker-checker payroll review, off-cycle/adjustment runs and reversal/correction of posted payroll journals. Current review is a pre-post integrity gate, not a complete exception case-management workflow. |
+| Statutory returns | Add payroll-specific PAYE, NSSA, AIDS Levy and other jurisdictional return snapshots, reconciliation to posted payroll runs, submission/acknowledgement/payment evidence records and correction/amendment history. Existing tax-module VAT/WHT and DSWT filing workflows do not constitute payroll statutory returns. No ZIMRA/NSSA portal submission is claimed; provider integration remains a separate gate. |
+| Tests and isolation | Run exact-head backend build/tests and PostgreSQL integration tests with `APEX_TEST_DB`; run frontend typecheck/build and Playwright; add endpoint-level tests for cross-company identifiers, roles/permissions, maker-checker, leave race conditions, cancellation balance restoration and payroll posting refusal. The new tests have been added but have not yet passed in this cycle. |
+| Release | Update release notes with verified test IDs and exact commit only after CI and acceptance pass. Deploy only after successful exact-head verification; no deployment is authorised by this implementation update. |
+
+The API routes continue to derive company scope from the authenticated `CompanyId` and explicitly constrain employee, department, leave and payroll-run reads/writes to that company. This is code-level scope evidence only; it does not replace the required PostgreSQL RLS and authenticated cross-tenant acceptance tests.
