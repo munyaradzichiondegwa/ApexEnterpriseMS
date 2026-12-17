@@ -309,7 +309,7 @@ namespace ApexERP.Tests
         {
             var controller = Model(typeof(PayrollController));
             foreach (var actionName in new[] { "CreateDepartment", "UpdateDepartment", "CreateEmployee", "UpdateEmployee",
-                         "SetEmployeeStatus", "RecordEmployeeLifecycle", "RecalculatePayrollRun", "ConfirmPayrollRunReview", "CreateLeaveRequest", "DecideLeaveRequest", "CancelLeaveRequest", "PrepareStatutoryReturn",
+                         "SetEmployeeStatus", "RecordEmployeeLifecycle", "RecalculatePayrollRun", "RecordPayrollRunExceptions", "ConfirmPayrollRunReview", "CreateLeaveRequest", "DecideLeaveRequest", "CancelLeaveRequest", "PrepareStatutoryReturn",
                          "RecordStatutoryReturnSubmission", "RecordStatutoryReturnAcknowledgement", "RecordStatutoryReturnPayment" })
                 Assert.Equal(new[] { "perm:payroll.write" },
                     Required(controller.Actions.Single(a => a.ActionName == actionName)));

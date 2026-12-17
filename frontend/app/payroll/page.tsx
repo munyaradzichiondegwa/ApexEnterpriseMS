@@ -249,6 +249,15 @@ export default function PayrollPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function recordPayrollExceptions() {
+    if (!selectedRun) return;
+    try {
+      const { data } = await api.post(`/payroll/runs/${selectedRun.id}/review/exceptions`, {});
+      setMsg(`Recorded ${data.issueCount} payroll review exception(s). Correct the source data and recalculate before requesting independent review.`);
+      await viewRun(selectedRun.id);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
   async function confirmPayrollReview() {
     if (!selectedRun) return;
     try {
@@ -360,6 +369,8 @@ export default function PayrollPage() {
           {payslip && <div className="rounded-lg border p-3 text-sm"><h3 className="font-semibold mb-2">Payslip — {payslip.employee?.firstName} {payslip.employee?.lastName}</h3><p>Period: {payslip.run?.periodMonth}/{payslip.run?.periodYear} · Currency: {payslip.run?.currency}</p><p>Gross: {Number(payslip.payslip?.grossPay).toFixed(2)} · PAYE: {Number(payslip.payslip?.paye).toFixed(2)} · NSSA: {Number(payslip.payslip?.nssaEmployee).toFixed(2)} · AIDS Levy: {Number(payslip.payslip?.aidsLevy).toFixed(2)} · Net: {Number(payslip.payslip?.netPay).toFixed(2)}</p></div>}
           {selectedRun.status === "Draft" && <div className="border-t pt-4 space-y-3">
             <div className="rounded border p-3 flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-medium">Draft correction</p><p className="text-xs text-slate-500">Recalculate after correcting employee master data or approved statutory configuration. This invalidates prior review evidence.</p></div><button type="button" className="btn-secondary" onClick={recalculatePayrollRun}>Recalculate draft</button></div>
+            {runReview?.canRecordExceptions && <div className="rounded border border-amber-300 p-3"><p className="text-sm mb-2">Persist the current validation findings to the audit trail before correction.</p><button type="button" className="btn-secondary" onClick={recordPayrollExceptions}>Record payroll exceptions</button></div>}
+            {runReview?.exceptionRecorded && <details className="rounded border p-3 text-xs"><summary className="cursor-pointer font-semibold">Recorded exception evidence · {runReview.exceptionEvidence.issueCount} finding(s)</summary><pre className="mt-2 whitespace-pre-wrap">{JSON.stringify(runReview.exceptionEvidence.issues,null,2)}</pre></details>}
             {runReview?.canReview && <div className="rounded border p-3"><p className="text-sm mb-2">All current validation checks passed. Record an independent review before a separate user posts this payroll run.</p><button type="button" className="btn-secondary" onClick={confirmPayrollReview}>Confirm independent review</button></div>}
             {runReview?.reviewed && <p className="text-sm text-green-700">Independent review recorded. Posting is available to a different authorised user.</p>}
             {!runReview?.reviewed && !runReview?.canReview && runReview?.issueCount === 0 && <p className="text-xs text-amber-700">Awaiting an independent reviewer, or sign in as a user other than the preparer/reviewer to continue.</p>}
