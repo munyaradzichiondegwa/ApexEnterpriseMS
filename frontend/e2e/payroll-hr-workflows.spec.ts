@@ -170,7 +170,7 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   await page.getByLabel("Lifecycle event").selectOption("Rehire");
   await page.getByLabel("Reason / reference").fill("Rehire after contract renewal");
   await page.getByRole("button", { name: "Record lifecycle event" }).click();
-  await expect(page.getByText("Rehire", { exact: true })).toBeVisible();
+  await expect(page.getByText("Rehire", { exact: true }).first()).toBeVisible();
 
   await expect(page.getByText("Approved", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Reverse approval" }).click();
