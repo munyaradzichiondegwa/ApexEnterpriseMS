@@ -153,6 +153,12 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("The grant must be active and belong to this company.");
             if (vendorId.HasValue && !await _db.Vendors.AnyAsync(v => v.Id == vendorId.Value && v.CompanyId == companyId, ct))
                 throw new InvalidOperationException("The selected vendor must belong to this company.");
+            var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId && g.Status == GrantStatus.Active, ct)
+                ?? throw new InvalidOperationException("The grant must be active and belong to this company.");
+            var alreadyCommitted = await _db.SubAwards.Where(s => s.GrantId == grantId && s.CompanyId == companyId && s.Status == SubAwardStatus.Active)
+                .SumAsync(s => s.Amount, ct);
+            if (alreadyCommitted + amount > grant.AwardAmount)
+                throw new InvalidOperationException("The sub-award would cause total active sub-awards to exceed the grant award amount.");
             var subAward = new SubAward
             {
                 CompanyId = companyId,
@@ -243,6 +249,8 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A non-negative surplus amount is required; any positive surplus must have a documented disposition.");
             var checklist = await _db.GrantCloseoutChecklists.FirstOrDefaultAsync(c => c.Id == checklistId && c.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Closeout checklist not found.");
+            if (checklist.AcknowledgedAt.HasValue)
+                throw new InvalidOperationException("An acknowledged grant closeout is immutable. Reopening requires a separately governed process.");
 
             checklist.AllExpendituresPosted = allExpendituresPosted;
             checklist.SubAwardsClosed = subAwardsClosed;
@@ -254,6 +262,8 @@ namespace ApexERP.Application.Services
 
             if (allExpendituresPosted && subAwardsClosed && indirectCostCalculated && finalReportGenerated)
             {
+                if (checklist.CreatedBy == acknowledgedBy)
+                    throw new InvalidOperationException("The user who initiated the closeout checklist cannot independently acknowledge and close the grant.");
                 checklist.AcknowledgedBy = acknowledgedBy;
                 checklist.AcknowledgedAt = DateTime.UtcNow;
                 var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == checklist.GrantId && g.CompanyId == companyId, ct);

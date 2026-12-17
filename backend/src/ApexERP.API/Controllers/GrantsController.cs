@@ -37,9 +37,13 @@ namespace ApexERP.API.Controllers
         {
             try
             {
-                var grant = await _db.InTransactionAsync(token => _grants.CreateGrantAsync(CompanyId, req.GrantNo, req.Title,
+                var grant = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"grant-number:{CompanyId:N}:{req.GrantNo.Trim()}", token);
+                    return await _grants.CreateGrantAsync(CompanyId, req.GrantNo, req.Title,
                     req.DonorCustomerId, req.AwardAmount, req.Currency, req.StartDate, req.EndDate, req.IndirectCostRatePct,
-                    req.RestrictionsJson, req.EnforceRestriction, token));
+                    req.RestrictionsJson, req.EnforceRestriction, token);
+                });
                 return Ok(grant);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
@@ -48,7 +52,15 @@ namespace ApexERP.API.Controllers
         [HttpPost("{id}/budget-lines")]
         public async Task<IActionResult> SetBudgetLine(Guid id, SetBudgetLineRequest req)
         {
-            try { return Ok(await _grants.SetBudgetLineAsync(CompanyId, id, req.GlAccountId, req.Year, req.Month, req.Amount)); }
+            try
+            {
+                var line = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"grant-budget-line:{CompanyId:N}:{id:N}:{req.GlAccountId:N}:{req.Year}:{req.Month}", token);
+                    return await _grants.SetBudgetLineAsync(CompanyId, id, req.GlAccountId, req.Year, req.Month, req.Amount, token);
+                });
+                return Ok(line);
+            }
             catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
 
@@ -73,6 +85,7 @@ namespace ApexERP.API.Controllers
         [HttpGet("{id}/donor-report")]
         public async Task<IActionResult> GetDonorReport(Guid id, [FromQuery] DateTime from, [FromQuery] DateTime to)
         {
+            if (from == default || to < from) return BadRequest(new { error = "A valid donor-report date range is required." });
             try { return Ok(await _grants.GenerateDonorReportAsync(CompanyId, id, from, to)); }
             catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
@@ -121,7 +134,8 @@ namespace ApexERP.API.Controllers
         {
             if (req.BeneficiaryId == Guid.Empty || string.IsNullOrWhiteSpace(req.ItemsOrServices) || req.Quantity <= 0m)
                 return BadRequest(new { error = "A same-company beneficiary, distribution description and positive quantity are required." });
-            if (!await _db.Grants.AnyAsync(g => g.Id == id && g.CompanyId == CompanyId && g.Status == GrantStatus.Active) ||
+            var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == id && g.CompanyId == CompanyId && g.Status == GrantStatus.Active);
+            if (req.DistributionDate == default || grant == null || req.DistributionDate.Date < grant.StartDate.Date || req.DistributionDate.Date > grant.EndDate.Date ||
                 !await _db.Beneficiaries.AnyAsync(b => b.Id == req.BeneficiaryId && b.CompanyId == CompanyId))
                 return BadRequest(new { error = "The grant and beneficiary must both belong to this company; the grant must be active." });
             var dist = new Distribution

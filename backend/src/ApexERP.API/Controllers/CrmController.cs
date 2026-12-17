@@ -54,6 +54,8 @@ namespace ApexERP.API.Controllers
         {
             try
             {
+                if (req.CustomerId == Guid.Empty || req.OrderDate == default || req.Lines == null || req.Lines.Count == 0)
+                    return BadRequest(new { error = "A customer, order date and at least one order line are required." });
                 var order = await _db.InTransactionAsync(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"sales-order-create:{CompanyId:N}", token);
@@ -67,18 +69,22 @@ namespace ApexERP.API.Controllers
         [HttpPost("sales-orders/{id}/confirm")]
         public async Task<IActionResult> ConfirmSalesOrder(Guid id)
         {
-            var order = await _db.InTransactionAsync(async token =>
+            try
             {
-                await _db.AcquireTransactionLockAsync($"sales-order-state:{CompanyId:N}:{id:N}", token);
-                var current = await _db.SalesOrders.FirstOrDefaultAsync(o => o.Id == id && o.CompanyId == CompanyId, token);
-                if (current == null) return null;
-                if (current.Status != SalesOrderStatus.Draft)
-                    throw new InvalidOperationException("Only draft sales orders can be confirmed.");
-                current.Status = SalesOrderStatus.Confirmed;
-                await _db.SaveChangesAsync(token);
-                return current;
-            });
-            return order == null ? NotFound() : Ok(order);
+                var order = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"sales-order-state:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.SalesOrders.FirstOrDefaultAsync(o => o.Id == id && o.CompanyId == CompanyId, token);
+                    if (current == null) return null;
+                    if (current.Status != SalesOrderStatus.Draft)
+                        throw new InvalidOperationException("Only draft sales orders can be confirmed.");
+                    current.Status = SalesOrderStatus.Confirmed;
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                });
+                return order == null ? NotFound() : Ok(order);
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("sales-orders/{id}/invoice")]
