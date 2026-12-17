@@ -155,4 +155,21 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
   await page.getByPlaceholder("Evidence reference / URI").nth(2).fill("evidence://bank/payment/001");
   await page.getByRole("button", { name: "Record payment" }).click();
   await expect(page.getByText(/PaymentConfirmed ·/)).toBeVisible();
+
+  await page.getByLabel("Submission agency").selectOption("NSSA");
+  await page.getByPlaceholder("Submission reference").fill("NSSA-SUB-001");
+  await page.getByPlaceholder("Evidence reference / URI").nth(0).fill("evidence://nssa/submission/001");
+  await page.getByRole("button", { name: "Record submission" }).click();
+
+  await page.getByLabel("Acknowledgement agency").selectOption("NSSA");
+  await page.getByPlaceholder("Acknowledgement reference").fill("NSSA-ACK-001");
+  await page.getByPlaceholder("Evidence reference / URI").nth(1).fill("evidence://nssa/ack/001");
+  await page.getByRole("button", { name: "Record acknowledgement" }).click();
+
+  await page.getByLabel("Payment agency").selectOption("NSSA");
+  await page.getByPlaceholder("Amount").fill("90");
+  await page.getByPlaceholder("Payment reference").fill("NSSA-PAY-001");
+  await page.getByPlaceholder("Evidence reference / URI").nth(2).fill("evidence://nssa/payment/001");
+  await page.getByRole("button", { name: "Record payment" }).click();
+  await expect(page.getByText(/PaymentConfirmed ·/).last()).toBeVisible();
 });
