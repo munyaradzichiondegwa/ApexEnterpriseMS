@@ -1,3 +1,17 @@
+# GL and Financial Period Close engineering — 17 December 2026
+
+**Status: in progress on `feature/gl-period-close-acceptance-20261217`; exact-head CI and controlled acceptance are pending.** The existing GL posting engine, journal workflow, reconciliation service and close checklist are being extended, not replaced.
+
+- The close checklist now requires independently signed-off reconciliations for AP, AR, Inventory, Fixed Assets, Payroll and Bank, dated exactly on the period end. Later-dated runs, unsigned runs and self-review do not satisfy the gate.
+- The Period Close workspace now exposes Open, Closed and Locked periods and surfaces the existing reason-required audited reopen action only to users with `accounting.period.reopen`.
+- PostgreSQL regression added for exact period-end date and independent reconciliation sign-off.
+- Remaining gates: full backend/PostgreSQL CI, frontend/browser acceptance, complete GL posting-source and tenant/permission audit, and year-end close/opening-balance verification. Year-end processing is not yet declared complete.
+- No production schema/data/RLS mutation or deployment is included.
+
+See [GL and Period Close acceptance record](GL_PERIOD_CLOSE_ACCEPTANCE_2026-12-17.md).
+
+---
+
 # AP/AR post-merge closure — 17 December 2026
 
 **AP/AR multi-invoice settlement scope: ACCEPTED AND MERGED.** This status supersedes earlier AP/AR entries in this tracker that describe PR #129 as open, unmerged, or awaiting exact-head CI.
