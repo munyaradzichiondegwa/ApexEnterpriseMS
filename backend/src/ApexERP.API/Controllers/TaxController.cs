@@ -7,6 +7,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
+    public sealed record CreateTaxCodeRequest(string Code, string Name, decimal Rate, TaxType Type,
+        DateTime EffectiveFrom, DateTime? EffectiveTo = null);
     public sealed record ZimbabweDswtCertificateRequest(string CertificateNumber, DateTime IssuedAt);
     public sealed record ZimbabweDswtRemittanceRequest(DateTime RemittedAt, string EvidenceReference);
     public sealed record ZimbabweDswtApPaymentReconciliationRequest(Guid ApPaymentId);
@@ -40,29 +42,44 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetTaxCodes() => Ok(await _db.TaxCodes.Where(t => t.CompanyId == CompanyId).ToListAsync());
 
         [HttpPost("codes")]
-        public async Task<IActionResult> CreateTaxCode([FromBody] TaxCode t)
+        public async Task<IActionResult> CreateTaxCode([FromBody] CreateTaxCodeRequest request, CancellationToken ct)
         {
-            t.CompanyId = CompanyId;
-            _db.TaxCodes.Add(t);
-            await _db.SaveChangesAsync();
-            return Ok(t);
+            var code = request.Code?.Trim().ToUpperInvariant();
+            var name = request.Name?.Trim();
+            if (code is null || code.Length is < 2 or > 50 || name is null || name.Length is < 2 or > 150 ||
+                request.Rate is < 0m or > 1m || !Enum.IsDefined(request.Type) ||
+                (request.EffectiveTo.HasValue && request.EffectiveTo.Value.Date < request.EffectiveFrom.Date))
+                return BadRequest(new { error = "Tax code, name, rate, type or effective-date range is invalid." });
+
+            if (await _db.TaxCodes.AnyAsync(x => x.CompanyId == CompanyId && x.Code == code, ct))
+                return Conflict(new { error = "A tax code with this code already exists in the company." });
+
+            var taxCode = new TaxCode
+            {
+                CompanyId = CompanyId, Code = code, Name = name, Rate = request.Rate,
+                Type = request.Type, EffectiveFrom = request.EffectiveFrom.Date,
+                EffectiveTo = request.EffectiveTo?.Date, IsActive = true
+            };
+            _db.TaxCodes.Add(taxCode);
+            await _db.SaveChangesAsync(ct);
+            return Created($"/api/v1/tax/codes/{taxCode.Id}", taxCode);
         }
 
         /// <summary>ZIMRA VAT return: Output VAT (from AR sales) minus Input VAT (from AP purchases)
         /// for the period = net amount payable/(refundable). Actual e-filing submission to the
         /// ZIMRA portal is a placeholder integration -- see README "External Integrations".</summary>
         [HttpGet("vat-return")]
-        public async Task<IActionResult> GetVatReturn([FromQuery] DateTime from, [FromQuery] DateTime to)
+        public async Task<IActionResult> GetVatReturn([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
         {
-            var result = await _tax.GenerateVatReturnAsync(CompanyId, from, to);
-            return Ok(result);
+            try { return Ok(await _tax.GenerateVatReturnAsync(CompanyId, from, to, ct)); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
         [HttpGet("wht-report")]
-        public async Task<IActionResult> GetWhtReport([FromQuery] DateTime from, [FromQuery] DateTime to)
+        public async Task<IActionResult> GetWhtReport([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
         {
-            var result = await _tax.GenerateWhtReportAsync(CompanyId, from, to);
-            return Ok(result);
+            try { return Ok(await _tax.GenerateWhtReportAsync(CompanyId, from, to, ct)); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
         }
         /// <summary>Records an intermediary-confirmed DSWT deduction with its source evidence.</summary>
         [HttpPost("dswt/withholdings")]
