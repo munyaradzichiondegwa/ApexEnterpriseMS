@@ -3,8 +3,8 @@
 **Status: in progress on `feature/gl-period-close-acceptance-20261217`; exact-head CI and controlled acceptance are pending.** The existing GL posting engine, journal workflow, reconciliation service and close checklist are being extended, not replaced.
 
 - The close checklist now requires independently signed-off reconciliations for AP, AR, Inventory, Fixed Assets, Payroll and Bank, dated exactly on the period end. Later-dated runs, unsigned runs and self-review do not satisfy the gate.
-- The Period Close workspace now exposes Open, Closed and Locked periods and surfaces the existing reason-required audited reopen action only to users with `accounting.period.reopen`.
-- PostgreSQL regression added for exact period-end date and independent reconciliation sign-off.
+- The Period Close workspace now exposes Open, Closed and Locked periods. Authorised users can reopen a Closed period with `accounting.period.reopen`, or permanently lock it with `accounting.period.close`; both actions require a reason and create audit events. A Locked period cannot be reopened.
+- PostgreSQL regressions added for exact period-end date, independent reconciliation sign-off, permanent locking, audit history and rejection of reopening a Locked period; browser coverage added for reopen/lock permission boundaries.
 - Remaining gates: full backend/PostgreSQL CI, frontend/browser acceptance, complete GL posting-source and tenant/permission audit, and year-end close/opening-balance verification. Year-end processing is not yet declared complete.
 - No production schema/data/RLS mutation or deployment is included.
 
