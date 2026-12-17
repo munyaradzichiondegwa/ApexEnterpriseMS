@@ -96,11 +96,11 @@ test("AP and AR settle multiple invoices and require explicit tax-component evid
   await page.goto("/ap");
   await expect(page.getByRole("heading", { name: "Accounts Payable" })).toBeVisible();
   await page.getByRole("button", { name: "Payments" }).click();
-  await page.locator("select").nth(1).selectOption(supplierId);
+  await page.locator("select").nth(0).selectOption(supplierId);
   await page.getByLabel("Allocation for AP-001").fill("100");
   await page.getByLabel("Allocation for AP-002").fill("50");
-  await page.locator("select").nth(2).selectOption(accounts[0].id);
-  await page.locator("select").nth(3).selectOption(accounts[2].id);
+  await page.locator("select").nth(1).selectOption(accounts[0].id);
+  await page.locator("select").nth(2).selectOption(accounts[2].id);
   await page.getByRole("button", { name: "Record bank transfer" }).click();
   await expect.poll(() => apPayment?.amount).toBe(150);
   expect(apPayment.allocations).toEqual({ [apOne]: 100, [apTwo]: 50 });
@@ -116,7 +116,7 @@ test("AP and AR settle multiple invoices and require explicit tax-component evid
   await page.goto("/ar");
   await expect(page.getByRole("heading", { name: "Accounts Receivable" })).toBeVisible();
   await page.getByRole("button", { name: "Receipts" }).click();
-  await page.locator("select").nth(1).selectOption(customerId);
+  await page.locator("select").nth(0).selectOption(customerId);
   await page.getByLabel("Receipt allocation for AR-001").fill("100");
   await page.getByLabel("Receipt allocation for AR-002").fill("50");
   await page.locator("select").nth(2).selectOption(accounts[0].id);
