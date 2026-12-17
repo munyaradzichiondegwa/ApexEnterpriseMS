@@ -229,6 +229,15 @@ export default function PayrollPage() {
     catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function confirmPayrollReview() {
+    if (!selectedRun) return;
+    try {
+      await api.post(`/payroll/runs/${selectedRun.id}/review/confirm`, { comment: "Independent payroll review confirmed in Payroll & HR." });
+      setMsg("Independent payroll review recorded. A different authorised user must post the run.");
+      await viewRun(selectedRun.id);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
   async function approveAndPost() {
     if (!selectedRun) return;
     if (Object.values(postingAccounts).some(x => !x)) { setError("Select all six payroll posting accounts before approval."); return; }
@@ -329,7 +338,11 @@ export default function PayrollPage() {
           </div>}
           <div className="overflow-x-auto"><table className="table-base"><thead><tr><th>Employee</th><th>Gross</th><th>PAYE</th><th>NSSA (employee)</th><th>NSSA (employer)</th><th>AIDS Levy</th><th>Net</th><th></th></tr></thead><tbody>{(selectedRun.lines||[]).map((line:any)=><tr key={line.id}><td>{employees.find(e=>e.id===line.employeeId)?.firstName} {employees.find(e=>e.id===line.employeeId)?.lastName}</td><td>{Number(line.grossPay).toFixed(2)}</td><td>{Number(line.paye).toFixed(2)}</td><td>{Number(line.nssaEmployee).toFixed(2)}</td><td>{Number(line.nssaEmployer).toFixed(2)}</td><td>{Number(line.aidsLevy).toFixed(2)}</td><td>{Number(line.netPay).toFixed(2)}</td><td><button className="btn-secondary text-xs" onClick={()=>viewPayslip(line.employeeId)}>Payslip</button></td></tr>)}</tbody></table></div>
           {payslip && <div className="rounded-lg border p-3 text-sm"><h3 className="font-semibold mb-2">Payslip — {payslip.employee?.firstName} {payslip.employee?.lastName}</h3><p>Period: {payslip.run?.periodMonth}/{payslip.run?.periodYear} · Currency: {payslip.run?.currency}</p><p>Gross: {Number(payslip.payslip?.grossPay).toFixed(2)} · PAYE: {Number(payslip.payslip?.paye).toFixed(2)} · NSSA: {Number(payslip.payslip?.nssaEmployee).toFixed(2)} · AIDS Levy: {Number(payslip.payslip?.aidsLevy).toFixed(2)} · Net: {Number(payslip.payslip?.netPay).toFixed(2)}</p></div>}
-          {selectedRun.status === "Draft" && <div className="border-t pt-4"><h3 className="font-semibold mb-3">Approve and post — General Ledger mappings</h3><div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {selectedRun.status === "Draft" && <div className="border-t pt-4 space-y-3">
+            {runReview?.canReview && <div className="rounded border p-3"><p className="text-sm mb-2">All current validation checks passed. Record an independent review before a separate user posts this payroll run.</p><button type="button" className="btn-secondary" onClick={confirmPayrollReview}>Confirm independent review</button></div>}
+            {runReview?.reviewed && <p className="text-sm text-green-700">Independent review recorded. Posting is available to a different authorised user.</p>}
+            {!runReview?.reviewed && !runReview?.canReview && runReview?.issueCount === 0 && <p className="text-xs text-amber-700">Awaiting an independent reviewer, or sign in as a user other than the preparer/reviewer to continue.</p>}
+            <h3 className="font-semibold mb-3">Approve and post — General Ledger mappings</h3><div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             {([
               ["salariesExpenseAccountId","Salaries expense","Expense"],
               ["nssaEmployerExpenseAccountId","NSSA employer expense","Expense"],
