@@ -159,8 +159,6 @@ namespace ApexERP.API.Controllers
         [HttpPut("employees/{id:guid}")]
         public async Task<IActionResult> UpdateEmployee(Guid id, [FromBody] UpdateEmployeeRequest request, CancellationToken ct)
         {
-            var employee = await _db.Employees.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, ct);
-            if (employee == null) return NotFound();
             if (string.IsNullOrWhiteSpace(request.EmployeeNo) || string.IsNullOrWhiteSpace(request.FirstName) ||
                 string.IsNullOrWhiteSpace(request.LastName) || request.StartDate == default || request.BasicSalary < 0m ||
                 request.LeaveDaysBalance < 0 || string.IsNullOrWhiteSpace(request.Currency))
@@ -170,23 +168,35 @@ namespace ApexERP.API.Controllers
             if (employeeNo.Length > 40 || request.FirstName.Trim().Length > 100 || request.LastName.Trim().Length > 100 ||
                 currency.Length != 3 || request.BasicSalary > 999999999999m)
                 return BadRequest(new { error = "One or more employee fields exceed their permitted range." });
-            if (await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.Id != id && x.EmployeeNo == employeeNo, ct))
-                return Conflict(new { error = "The employee number already exists in this company." });
-            if (request.DepartmentId.HasValue && !await _db.Departments.AnyAsync(x => x.Id == request.DepartmentId && x.CompanyId == CompanyId && x.IsActive, ct))
-                return BadRequest(new { error = "The department must be active and belong to this company." });
-            var before = new { employee.EmployeeNo, employee.FirstName, employee.LastName, employee.IdNo, employee.NssaNo, employee.Tin,
-                employee.DepartmentId, employee.Position, employee.StartDate, employee.BasicSalary, employee.Currency, employee.BankAccountNo, employee.LeaveDaysBalance };
-            employee.EmployeeNo = employeeNo; employee.FirstName = request.FirstName.Trim(); employee.LastName = request.LastName.Trim();
-            employee.IdNo = request.IdNo?.Trim(); employee.NssaNo = request.NssaNo?.Trim(); employee.Tin = request.Tin?.Trim();
-            employee.DepartmentId = request.DepartmentId; employee.Position = request.Position?.Trim();
-            employee.StartDate = DateTime.SpecifyKind(request.StartDate.Date, DateTimeKind.Utc); employee.BasicSalary = request.BasicSalary;
-            employee.Currency = currency; employee.BankAccountNo = request.BankAccountNo?.Trim();
-            employee.LeaveDaysBalance = request.LeaveDaysBalance; employee.UpdatedBy = UserId;
-            var after = new { employee.EmployeeNo, employee.FirstName, employee.LastName, employee.IdNo, employee.NssaNo, employee.Tin,
-                employee.DepartmentId, employee.Position, employee.StartDate, employee.BasicSalary, employee.Currency, employee.BankAccountNo, employee.LeaveDaysBalance };
-            _audit.Record(CompanyId, UserId, "Payroll.EmployeeProfile.Updated", "Payroll", "Employee", id, before, after);
-            await _db.SaveChangesAsync(ct);
-            return Ok(employee);
+            try
+            {
+                var employee = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"employee-lifecycle:{CompanyId:N}:{id:N}", token);
+                    var current = await _db.Employees.FirstOrDefaultAsync(x => x.Id == id && x.CompanyId == CompanyId, token)
+                        ?? throw new KeyNotFoundException("Employee not found.");
+                    if (await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.Id != id && x.EmployeeNo == employeeNo, token))
+                        throw new InvalidOperationException("The employee number already exists in this company.");
+                    if (request.DepartmentId.HasValue && !await _db.Departments.AnyAsync(x => x.Id == request.DepartmentId && x.CompanyId == CompanyId && x.IsActive, token))
+                        throw new InvalidOperationException("The department must be active and belong to this company.");
+                    var before = new { current.EmployeeNo, current.FirstName, current.LastName, current.IdNo, current.NssaNo, current.Tin,
+                        current.DepartmentId, current.Position, current.StartDate, current.BasicSalary, current.Currency, current.BankAccountNo, current.LeaveDaysBalance };
+                    current.EmployeeNo = employeeNo; current.FirstName = request.FirstName.Trim(); current.LastName = request.LastName.Trim();
+                    current.IdNo = request.IdNo?.Trim(); current.NssaNo = request.NssaNo?.Trim(); current.Tin = request.Tin?.Trim();
+                    current.DepartmentId = request.DepartmentId; current.Position = request.Position?.Trim();
+                    current.StartDate = DateTime.SpecifyKind(request.StartDate.Date, DateTimeKind.Utc); current.BasicSalary = request.BasicSalary;
+                    current.Currency = currency; current.BankAccountNo = request.BankAccountNo?.Trim();
+                    current.LeaveDaysBalance = request.LeaveDaysBalance; current.UpdatedBy = UserId;
+                    var after = new { current.EmployeeNo, current.FirstName, current.LastName, current.IdNo, current.NssaNo, current.Tin,
+                        current.DepartmentId, current.Position, current.StartDate, current.BasicSalary, current.Currency, current.BankAccountNo, current.LeaveDaysBalance };
+                    _audit.Record(CompanyId, UserId, "Payroll.EmployeeProfile.Updated", "Payroll", "Employee", id, before, after);
+                    await _db.SaveChangesAsync(token);
+                    return current;
+                }, ct);
+                return Ok(employee);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("employees/{id:guid}/status")]
@@ -351,120 +361,58 @@ namespace ApexERP.API.Controllers
                 string.IsNullOrWhiteSpace(request.Currency) || request.Currency.Trim().Length != 3)
                 return BadRequest(new { error = "A valid payroll tax period and three-letter currency are required." });
             var currency = request.Currency.Trim().ToUpperInvariant();
-            await _db.AcquireTransactionLockAsync($"payroll-statutory-period:{CompanyId:N}:{request.Year}:{request.Month}:{currency}", ct);
-            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == CompanyId, ct);
-            if (company == null || string.IsNullOrWhiteSpace(company.ZimbabweTaxpayerTin))
-                return Conflict(new { error = "Configure the company's Zimbabwe taxpayer TIN before preparing a payroll statutory return." });
-            var runs = await _db.PayrollRuns.Include(x => x.Lines)
-                .Where(x => x.CompanyId == CompanyId && x.PeriodYear == request.Year && x.PeriodMonth == request.Month &&
-                    x.Currency == currency && x.Status == PayrollRunStatus.Posted)
-                .OrderBy(x => x.CreatedAt).ToListAsync(ct);
-            if (runs.Count == 0)
-                return Conflict(new { error = "No posted payroll runs exist for the selected period and currency." });
-            if (runs.Any(x => !x.JournalEntryId.HasValue))
-                return Conflict(new { error = "Every included posted payroll run must have a linked general-ledger journal." });
-            var employeeIds = runs.SelectMany(x => x.Lines).Select(x => x.EmployeeId).Distinct().ToList();
-            var employees = await _db.Employees.Where(x => x.CompanyId == CompanyId && employeeIds.Contains(x.Id)).ToListAsync(ct);
-            if (employees.Count != employeeIds.Count)
-                return Conflict(new { error = "A payroll line references an employee outside this company or a missing employee." });
-            var missingNssa = employees.Where(x => string.IsNullOrWhiteSpace(x.NssaNo)).Select(x => x.EmployeeNo).ToList();
-            if (missingNssa.Count > 0)
-                return Conflict(new { error = "NSSA numbers are missing for: " + string.Join(", ", missingNssa) });
-            var lines = runs.SelectMany(x => x.Lines).ToList();
-            if (lines.Count == 0)
-                return Conflict(new { error = "The selected period has no payroll lines to report." });
-            var ytdRuns = await _db.PayrollRuns.Include(x => x.Lines)
-                .Where(x => x.CompanyId == CompanyId && x.PeriodYear == request.Year && x.PeriodMonth <= request.Month &&
-                    x.Currency == currency && x.Status == PayrollRunStatus.Posted)
-                .ToListAsync(ct);
-            if (ytdRuns.Any(x => !x.JournalEntryId.HasValue))
-                return Conflict(new { error = "Every year-to-date posted payroll run must have a linked general-ledger journal." });
-            var ytdLines = ytdRuns.SelectMany(x => x.Lines).ToList();
-            var ytdEmployeeIds = ytdLines.Select(x => x.EmployeeId).Distinct().ToList();
-            var ytdEmployees = await _db.Employees.Where(x => x.CompanyId == CompanyId && ytdEmployeeIds.Contains(x.Id)).ToListAsync(ct);
-            if (ytdEmployees.Count != ytdEmployeeIds.Count)
-                return Conflict(new { error = "A year-to-date payroll line references an employee outside this company or a missing employee." });
-            var missingYtdNssa = ytdEmployees.Where(x => string.IsNullOrWhiteSpace(x.NssaNo)).Select(x => x.EmployeeNo).ToList();
-            if (missingYtdNssa.Count > 0)
-                return Conflict(new { error = "NSSA numbers are missing for year-to-date employees: " + string.Join(", ", missingYtdNssa) });
-            var filingId = Guid.NewGuid();
-            var preparedAt = DateTime.UtcNow;
-            var payload = new
+            try
             {
-                FilingId = filingId, CompanyId, TaxpayerTin = company.ZimbabweTaxpayerTin.Trim(),
-                Year = request.Year, Month = request.Month, Currency = currency,
-                EmployeeCount = employeeIds.Count, GrossPayroll = lines.Sum(x => x.GrossPay),
-                Paye = lines.Sum(x => x.Paye), NssaEmployee = lines.Sum(x => x.NssaEmployee),
-                NssaEmployer = lines.Sum(x => x.NssaEmployer), AidsLevy = lines.Sum(x => x.AidsLevy),
-                TotalLiability = lines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy),
-                YtdGrossPayroll = ytdLines.Sum(x => x.GrossPay), YtdPaye = ytdLines.Sum(x => x.Paye),
-                YtdNssaEmployee = ytdLines.Sum(x => x.NssaEmployee), YtdNssaEmployer = ytdLines.Sum(x => x.NssaEmployer),
-                YtdAidsLevy = ytdLines.Sum(x => x.AidsLevy),
-                YtdTotalLiability = ytdLines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy),
-                PayrollRunIds = runs.Select(x => x.Id).OrderBy(x => x).ToList(), PreparedAtUtc = preparedAt
-            };
-            var canonical = JsonSerializer.Serialize(payload);
-            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
-            var snapshot = new PayrollStatutoryReturnSnapshot(payload.FilingId, payload.CompanyId, payload.TaxpayerTin,
-                payload.Year, payload.Month, payload.Currency, payload.EmployeeCount, payload.GrossPayroll, payload.Paye,
-                payload.NssaEmployee, payload.NssaEmployer, payload.AidsLevy, payload.TotalLiability,
-                payload.YtdGrossPayroll, payload.YtdPaye, payload.YtdNssaEmployee, payload.YtdNssaEmployer,
-                payload.YtdAidsLevy, payload.YtdTotalLiability, payload.PayrollRunIds, payload.PreparedAtUtc, hash);
-            _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.Prepared", "Payroll",
-                "PayrollStatutoryReturn", filingId, null, snapshot);
-            await _db.SaveChangesAsync(ct);
-            return Ok(snapshot);
-        }
-
-        [HttpGet("statutory-returns/{id:guid}/schedule/{agency}")]
-        public async Task<IActionResult> GetStatutoryReturnSchedule(Guid id, string agency, CancellationToken ct)
-        {
-            var agencyCode = agency.Trim().ToUpperInvariant();
-            if (agencyCode != "ZIMRA" && agencyCode != "NSSA")
-                return BadRequest(new { error = "Select ZIMRA or NSSA for the statutory management schedule." });
-            var prepared = await GetPayrollStatutoryPreparedEventAsync(id, ct);
-            if (prepared?.AfterValueJson == null) return NotFound();
-            PayrollStatutoryReturnSnapshot? snapshot;
-            try { snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson); }
-            catch (JsonException) { return Conflict(new { error = "The immutable statutory snapshot is unreadable." }); }
-            if (snapshot == null || snapshot.CompanyId != CompanyId) return NotFound();
-            var runs = await _db.PayrollRuns.Include(x => x.Lines)
-                .Where(x => x.CompanyId == CompanyId && snapshot.PayrollRunIds.Contains(x.Id) &&
-                    x.Status == PayrollRunStatus.Posted && x.JournalEntryId != null)
-                .ToListAsync(ct);
-            if (runs.Count != snapshot.PayrollRunIds.Count)
-                return Conflict(new { error = "One or more payroll runs referenced by the immutable snapshot are no longer available in this company." });
-            var lines = runs.SelectMany(x => x.Lines).ToList();
-            var employeeIds = lines.Select(x => x.EmployeeId).Distinct().ToList();
-            var employees = await _db.Employees.Where(x => x.CompanyId == CompanyId && employeeIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
-            if (employees.Count != employeeIds.Count) return Conflict(new { error = "A statutory schedule employee reference is missing or outside this company." });
-            if (agencyCode == "ZIMRA")
-            {
-                var rows = lines.GroupBy(x => x.EmployeeId).Select(g =>
+                var snapshot = await _db.InTransactionAsync(async token =>
                 {
-                    var employee = employees[g.Key];
-                    return new { employee.EmployeeNo, EmployeeName = employee.FirstName + " " + employee.LastName, employee.Tin,
-                        GrossRemuneration = g.Sum(x => x.GrossPay), Paye = g.Sum(x => x.Paye), AidsLevy = g.Sum(x => x.AidsLevy) };
-                }).OrderBy(x => x.EmployeeNo).ToList();
-                return Ok(new { agency = "ZIMRA", scheduleType = "Management schedule — confirm the current official agency template before filing.",
-                    snapshot.FilingId, snapshot.TaxpayerTin, snapshot.Year, snapshot.Month, snapshot.Currency, rows,
-                    totals = new { snapshot.GrossPayroll, snapshot.Paye, snapshot.AidsLevy },
-                    yearToDate = new { snapshot.YtdGrossPayroll, snapshot.YtdPaye, snapshot.YtdAidsLevy } });
+                    await _db.AcquireTransactionLockAsync($"payroll-statutory-period:{CompanyId:N}:{request.Year}:{request.Month}:{currency}", token);
+                    var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == CompanyId, token);
+                    if (company == null || string.IsNullOrWhiteSpace(company.ZimbabweTaxpayerTin))
+                        throw new InvalidOperationException("Configure the company's Zimbabwe taxpayer TIN before preparing a payroll statutory return.");
+                    var runs = await _db.PayrollRuns.Include(x => x.Lines)
+                        .Where(x => x.CompanyId == CompanyId && x.PeriodYear == request.Year && x.PeriodMonth == request.Month &&
+                            x.Currency == currency && x.Status == PayrollRunStatus.Posted)
+                        .OrderBy(x => x.CreatedAt).ToListAsync(token);
+                    if (runs.Count == 0)
+                        throw new InvalidOperationException("No posted payroll runs exist for the selected period and currency.");
+                    if (runs.Any(x => !x.JournalEntryId.HasValue))
+                        throw new InvalidOperationException("Every included posted payroll run must have a linked general-ledger journal.");
+                    var employeeIds = runs.SelectMany(x => x.Lines).Select(x => x.EmployeeId).Distinct().ToList();
+                    var employees = await _db.Employees.Where(x => x.CompanyId == CompanyId && employeeIds.Contains(x.Id)).ToListAsync(token);
+                    if (employees.Count != employeeIds.Count)
+                        throw new InvalidOperationException("A payroll line references an employee outside this company or a missing employee.");
+                    var missingNssa = employees.Where(x => string.IsNullOrWhiteSpace(x.NssaNo)).Select(x => x.EmployeeNo).ToList();
+                    if (missingNssa.Count > 0)
+                        throw new InvalidOperationException("NSSA numbers are missing for: " + string.Join(", ", missingNssa));
+                    var lines = runs.SelectMany(x => x.Lines).ToList();
+                    if (lines.Count == 0)
+                        throw new InvalidOperationException("The selected period has no payroll lines to report.");
+                    var filingId = Guid.NewGuid();
+                    var preparedAt = DateTime.UtcNow;
+                    var payload = new
+                    {
+                        FilingId = filingId, CompanyId, TaxpayerTin = company.ZimbabweTaxpayerTin.Trim(),
+                        Year = request.Year, Month = request.Month, Currency = currency,
+                        EmployeeCount = employeeIds.Count, GrossPayroll = lines.Sum(x => x.GrossPay),
+                        Paye = lines.Sum(x => x.Paye), NssaEmployee = lines.Sum(x => x.NssaEmployee),
+                        NssaEmployer = lines.Sum(x => x.NssaEmployer), AidsLevy = lines.Sum(x => x.AidsLevy),
+                        TotalLiability = lines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy),
+                        PayrollRunIds = runs.Select(x => x.Id).OrderBy(x => x).ToList(), PreparedAtUtc = preparedAt
+                    };
+                    var canonical = JsonSerializer.Serialize(payload);
+                    var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+                    var result = new PayrollStatutoryReturnSnapshot(payload.FilingId, payload.CompanyId, payload.TaxpayerTin,
+                        payload.Year, payload.Month, payload.Currency, payload.EmployeeCount, payload.GrossPayroll, payload.Paye,
+                        payload.NssaEmployee, payload.NssaEmployer, payload.AidsLevy, payload.TotalLiability,
+                        payload.PayrollRunIds, payload.PreparedAtUtc, hash);
+                    _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.Prepared", "Payroll",
+                        "PayrollStatutoryReturn", filingId, null, result);
+                    await _db.SaveChangesAsync(token);
+                    return result;
+                }, ct);
+                return Ok(snapshot);
             }
-            else
-            {
-                var rows = lines.GroupBy(x => x.EmployeeId).Select(g =>
-                {
-                    var employee = employees[g.Key];
-                    return new { employee.EmployeeNo, EmployeeName = employee.FirstName + " " + employee.LastName, employee.NssaNo,
-                        InsurableEarnings = g.Sum(x => x.BasicPay + x.Allowances),
-                        EmployeeContribution = g.Sum(x => x.NssaEmployee), EmployerContribution = g.Sum(x => x.NssaEmployer) };
-                }).OrderBy(x => x.EmployeeNo).ToList();
-                return Ok(new { agency = "NSSA", scheduleType = "Management schedule — confirm the current official agency template before filing.",
-                    snapshot.FilingId, snapshot.TaxpayerTin, snapshot.Year, snapshot.Month, snapshot.Currency, rows,
-                    totals = new { EmployeeContribution = snapshot.NssaEmployee, EmployerContribution = snapshot.NssaEmployer },
-                    yearToDate = new { EmployeeContribution = snapshot.YtdNssaEmployee, EmployerContribution = snapshot.YtdNssaEmployer } });
-            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("statutory-returns/{id:guid}/submission")]
@@ -474,16 +422,25 @@ namespace ApexERP.API.Controllers
                 request.SubmissionReference.Trim().Length > 200 || request.EvidenceReference.Trim().Length > 1000 ||
                 request.SubmittedAt == default)
                 return BadRequest(new { error = "Submission date, reference and evidence reference are required." });
-            await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", ct);
-            var prepared = await GetPayrollStatutoryPreparedEventAsync(id, ct);
-            if (prepared == null) return NotFound();
-            var prior = await GetPayrollStatutoryEventsAsync(id, ct);
-            if (prior.Any(x => x.Action == "PayrollStatutoryReturn.Submitted"))
-                return Conflict(new { error = "A submission event already exists for this immutable return snapshot." });
-            _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.Submitted", "Payroll", "PayrollStatutoryReturn", id,
-                new { Status = "Prepared" }, new { Status = "Submitted", request.SubmittedAt, SubmissionReference = request.SubmissionReference.Trim(), EvidenceReference = request.EvidenceReference.Trim() });
-            await _db.SaveChangesAsync(ct);
-            return Ok(new { filingId = id, status = "Submitted" });
+            try
+            {
+                var result = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", token);
+                    if (await GetPayrollStatutoryPreparedEventAsync(id, token) == null)
+                        throw new KeyNotFoundException("Prepared statutory return not found.");
+                    var prior = await GetPayrollStatutoryEventsAsync(id, token);
+                    if (prior.Any(x => x.Action == "PayrollStatutoryReturn.Submitted"))
+                        throw new InvalidOperationException("A submission event already exists for this immutable return snapshot.");
+                    _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.Submitted", "Payroll", "PayrollStatutoryReturn", id,
+                        new { Status = "Prepared" }, new { Status = "Submitted", request.SubmittedAt, SubmissionReference = request.SubmissionReference.Trim(), EvidenceReference = request.EvidenceReference.Trim() });
+                    await _db.SaveChangesAsync(token);
+                    return new { filingId = id, status = "Submitted" };
+                }, ct);
+                return Ok(result);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("statutory-returns/{id:guid}/acknowledgement")]
@@ -493,20 +450,30 @@ namespace ApexERP.API.Controllers
                 string.IsNullOrWhiteSpace(request.EvidenceReference) || request.AcknowledgementReference.Trim().Length > 200 ||
                 request.EvidenceReference.Trim().Length > 1000)
                 return BadRequest(new { error = "Acknowledgement date, reference and evidence reference are required." });
-            await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", ct);
-            if (await GetPayrollStatutoryPreparedEventAsync(id, ct) == null) return NotFound();
-            var prior = await GetPayrollStatutoryEventsAsync(id, ct);
-            if (!prior.Any(x => x.Action == "PayrollStatutoryReturn.Submitted"))
-                return Conflict(new { error = "The return must be marked submitted before an acknowledgement can be recorded." });
-            if (prior.Any(x => x.Action == "PayrollStatutoryReturn.Acknowledged" || x.Action == "PayrollStatutoryReturn.Rejected"))
-                return Conflict(new { error = "An acknowledgement or rejection has already been recorded for this return snapshot." });
-            var action = request.Accepted ? "PayrollStatutoryReturn.Acknowledged" : "PayrollStatutoryReturn.Rejected";
-            _audit.Record(CompanyId, UserId, action, "Payroll", "PayrollStatutoryReturn", id,
-                new { Status = "Submitted" }, new { Status = request.Accepted ? "Acknowledged" : "Rejected",
-                    request.AcknowledgedAt, AcknowledgementReference = request.AcknowledgementReference.Trim(),
-                    EvidenceReference = request.EvidenceReference.Trim() });
-            await _db.SaveChangesAsync(ct);
-            return Ok(new { filingId = id, status = request.Accepted ? "Acknowledged" : "Rejected" });
+            try
+            {
+                var result = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", token);
+                    if (await GetPayrollStatutoryPreparedEventAsync(id, token) == null)
+                        throw new KeyNotFoundException("Prepared statutory return not found.");
+                    var prior = await GetPayrollStatutoryEventsAsync(id, token);
+                    if (!prior.Any(x => x.Action == "PayrollStatutoryReturn.Submitted"))
+                        throw new InvalidOperationException("The return must be marked submitted before an acknowledgement can be recorded.");
+                    if (prior.Any(x => x.Action == "PayrollStatutoryReturn.Acknowledged" || x.Action == "PayrollStatutoryReturn.Rejected"))
+                        throw new InvalidOperationException("An acknowledgement or rejection has already been recorded for this return snapshot.");
+                    var action = request.Accepted ? "PayrollStatutoryReturn.Acknowledged" : "PayrollStatutoryReturn.Rejected";
+                    _audit.Record(CompanyId, UserId, action, "Payroll", "PayrollStatutoryReturn", id,
+                        new { Status = "Submitted" }, new { Status = request.Accepted ? "Acknowledged" : "Rejected",
+                            request.AcknowledgedAt, AcknowledgementReference = request.AcknowledgementReference.Trim(),
+                            EvidenceReference = request.EvidenceReference.Trim() });
+                    await _db.SaveChangesAsync(token);
+                    return new { filingId = id, status = request.Accepted ? "Acknowledged" : "Rejected" };
+                }, ct);
+                return Ok(result);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpPost("statutory-returns/{id:guid}/payment")]
@@ -516,26 +483,35 @@ namespace ApexERP.API.Controllers
                 string.IsNullOrWhiteSpace(request.EvidenceReference) || request.PaymentReference.Trim().Length > 200 ||
                 request.EvidenceReference.Trim().Length > 1000)
                 return BadRequest(new { error = "Payment date, positive amount, payment reference and evidence reference are required." });
-            await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", ct);
-            var prepared = await GetPayrollStatutoryPreparedEventAsync(id, ct);
-            if (prepared == null) return NotFound();
-            var prior = await GetPayrollStatutoryEventsAsync(id, ct);
-            if (!prior.Any(x => x.Action == "PayrollStatutoryReturn.Acknowledged"))
-                return Conflict(new { error = "Payment evidence can only be recorded after an accepted acknowledgement." });
-            var snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson ?? string.Empty);
-            if (snapshot == null) return Conflict(new { error = "The immutable statutory-return snapshot is unreadable." });
-            var previousPayments = prior.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
-                .Select(x => JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(x.AfterValueJson ?? string.Empty))
-                .Where(x => x != null).Sum(x => x!.Amount);
-            if (previousPayments + request.Amount > snapshot.TotalLiability)
-                return Conflict(new { error = "Recorded payments would exceed the statutory liability in the prepared snapshot." });
-            var payment = new PayrollStatutoryPaymentEvidence(request.PaidAt, request.Amount,
-                request.PaymentReference.Trim(), request.EvidenceReference.Trim());
-            _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.PaymentConfirmed", "Payroll",
-                "PayrollStatutoryReturn", id, new { Outstanding = snapshot.TotalLiability - previousPayments }, payment);
-            await _db.SaveChangesAsync(ct);
-            return Ok(new { filingId = id, recordedPayments = previousPayments + request.Amount,
-                outstanding = snapshot.TotalLiability - previousPayments - request.Amount });
+            try
+            {
+                var result = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"payroll-statutory-filing:{CompanyId:N}:{id:N}", token);
+                    var prepared = await GetPayrollStatutoryPreparedEventAsync(id, token);
+                    if (prepared == null) throw new KeyNotFoundException("Prepared statutory return not found.");
+                    var prior = await GetPayrollStatutoryEventsAsync(id, token);
+                    if (!prior.Any(x => x.Action == "PayrollStatutoryReturn.Acknowledged"))
+                        throw new InvalidOperationException("Payment evidence can only be recorded after an accepted acknowledgement.");
+                    var snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson ?? string.Empty);
+                    if (snapshot == null) throw new InvalidOperationException("The immutable statutory-return snapshot is unreadable.");
+                    var previousPayments = prior.Where(x => x.Action == "PayrollStatutoryReturn.PaymentConfirmed")
+                        .Select(x => JsonSerializer.Deserialize<PayrollStatutoryPaymentEvidence>(x.AfterValueJson ?? string.Empty))
+                        .Where(x => x != null).Sum(x => x!.Amount);
+                    if (previousPayments + request.Amount > snapshot.TotalLiability)
+                        throw new InvalidOperationException("Recorded payments would exceed the statutory liability in the prepared snapshot.");
+                    var payment = new PayrollStatutoryPaymentEvidence(request.PaidAt, request.Amount,
+                        request.PaymentReference.Trim(), request.EvidenceReference.Trim());
+                    _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.PaymentConfirmed", "Payroll",
+                        "PayrollStatutoryReturn", id, new { Outstanding = snapshot.TotalLiability - previousPayments }, payment);
+                    await _db.SaveChangesAsync(token);
+                    return new { filingId = id, recordedPayments = previousPayments + request.Amount,
+                        outstanding = snapshot.TotalLiability - previousPayments - request.Amount };
+                }, ct);
+                return Ok(result);
+            }
+            catch (KeyNotFoundException) { return NotFound(); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         private Task<AuditLogEntry?> GetPayrollStatutoryPreparedEventAsync(Guid id, CancellationToken ct) =>
