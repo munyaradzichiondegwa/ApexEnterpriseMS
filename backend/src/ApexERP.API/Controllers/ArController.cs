@@ -48,10 +48,13 @@ namespace ApexERP.API.Controllers
             // A request model, not the entity: the client cannot set the id, the tenant or the inter-company link.
             if (string.IsNullOrWhiteSpace(r.Code) || string.IsNullOrWhiteSpace(r.Name)) return BadRequest(new { error = "A customer code and name are required." });
             if (r.CreditLimit < 0) return BadRequest(new { error = "The credit limit cannot be negative." });
+            var currency = string.IsNullOrWhiteSpace(r.Currency) ? "USD" : r.Currency.Trim().ToUpperInvariant();
+            if (currency.Length != 3 || !currency.All(char.IsLetter) || r.PaymentTermsDays < 0)
+                return BadRequest(new { error = "Customer currency must be a three-letter ISO code and payment terms cannot be negative." });
             if (await _db.Customers.AnyAsync(x => x.CompanyId == CompanyId && x.Code == r.Code.Trim())) return Conflict(new { error = $"Customer code {r.Code.Trim()} already exists." });
             var c = new Customer
             {
-                CompanyId = CompanyId, Code = r.Code.Trim(), Name = r.Name.Trim(), Email = r.Email, Phone = r.Phone, Currency = string.IsNullOrWhiteSpace(r.Currency) ? "USD" : r.Currency,
+                CompanyId = CompanyId, Code = r.Code.Trim(), Name = r.Name.Trim(), Email = r.Email, Phone = r.Phone, Currency = currency,
                 CreditLimit = r.CreditLimit, ArAccountId = r.ArAccountId, VatNo = r.VatNo, PaymentTermsDays = r.PaymentTermsDays, Tin = r.Tin, LegalName = r.LegalName, FiscalAddress = r.FiscalAddress, CreatedBy = UserId
             };
             _db.Customers.Add(c);
