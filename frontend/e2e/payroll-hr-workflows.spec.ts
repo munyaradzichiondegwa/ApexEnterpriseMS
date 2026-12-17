@@ -72,6 +72,8 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
       statutoryEvents.push({ id: "audit-prepare", action: "PayrollStatutoryReturn.Prepared", timestamp: snapshot.preparedAtUtc, afterValueJson: JSON.stringify(snapshot) });
       return route.fulfill({ json: snapshot });
     }
+    if (path.endsWith("/schedule/ZIMRA") && request.method() === "GET") return route.fulfill({ json: { agency: "ZIMRA", scheduleType: "Management schedule", year: 2026, month: 12, rows: [], yearToDate: { paye: 100 } } });
+    if (path.endsWith("/schedule/NSSA") && request.method() === "GET") return route.fulfill({ json: { agency: "NSSA", scheduleType: "Management schedule", year: 2026, month: 12, rows: [], yearToDate: { employeeContribution: 45 } } });
     if (path === "/payroll/statutory-returns/" + statutoryReturns[0]?.filingId && request.method() === "GET") {
       return route.fulfill({ json: statutoryEvents });
     }
@@ -132,6 +134,10 @@ test("Payroll & HR manages departments, employee status and leave reversal", asy
 
   await page.getByRole("button", { name: "Prepare return snapshot" }).click();
   await expect(page.getByRole("heading", { name: /Filing evidence/ })).toBeVisible();
+  await page.getByRole("button", { name: "ZIMRA schedule" }).click();
+  await expect(page.getByText(/ZIMRA management schedule/)).toBeVisible();
+  await page.getByRole("button", { name: "NSSA schedule" }).click();
+  await expect(page.getByText(/NSSA management schedule/)).toBeVisible();
   await page.getByPlaceholder("Submission reference").fill("ZIMRA-SUB-001");
   await page.getByPlaceholder("Evidence reference / URI").nth(0).fill("evidence://zimra/submission/001");
   await page.getByRole("button", { name: "Record submission" }).click();
