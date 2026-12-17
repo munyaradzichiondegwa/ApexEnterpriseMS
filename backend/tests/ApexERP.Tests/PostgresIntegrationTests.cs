@@ -2619,6 +2619,32 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                 closeChecklist.WaiveAsync(companyId, yearEndTask.Id, userId, "The year-end transfer should be bypassed."));
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
                 closeChecklist.AssertReadyAsync(companyId, prepared.Periods[11].Id));
+
+            // Supply exact period-end reconciliation evidence with independent sign-off for all six sub-ledgers.
+            var reviewerId = Guid.NewGuid();
+            foreach (var area in ReconciliationService.Areas)
+                context.ReconciliationRuns.Add(new ReconciliationRun
+                {
+                    CompanyId = companyId, Area = area, AsOfDate = prepared.Periods[11].EndDate.Date,
+                    SubledgerTotal = 0m, GlTotal = 0m, Difference = 0m, Status = "SignedOff",
+                    RunBy = userId, SignedOffBy = reviewerId, SignedOffAt = DateTime.UtcNow
+                });
+            await context.SaveChangesAsync();
+
+            tasks = await closeChecklist.EnsureChecklistAsync(companyId, prepared.Periods[11].Id);
+            Assert.All(tasks.Where(t => t.IsAutomatic), task => Assert.Equal("Done", task.Status));
+            var depreciation = tasks.Single(t => t.Code == "DEPRECIATION_REVIEWED");
+            await closeChecklist.CompleteManualAsync(companyId, depreciation.Id, userId, "Depreciation register reviewed and reconciled to the posted fixed-asset schedule.");
+            var certification = tasks.Single(t => t.Code == "MANAGER_CERTIFICATION");
+            await closeChecklist.CompleteManualAsync(companyId, certification.Id, reviewerId, "Finance manager certifies the year-end close evidence and ledger integrity.", canCertify: true);
+            await closeChecklist.AssertReadyAsync(companyId, prepared.Periods[11].Id);
+
+            var closedFinalPeriod = await gl.ClosePeriodAsync(companyId, prepared.Periods[11].Id, userId);
+            Assert.Equal(PeriodStatus.Closed, closedFinalPeriod.Status);
+            var lockedFinalPeriod = await gl.LockPeriodAsync(companyId, prepared.Periods[11].Id, userId, "Year-end close checklist certified and approved.");
+            Assert.Equal(PeriodStatus.Locked, lockedFinalPeriod.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                gl.ReopenPeriodAsync(companyId, prepared.Periods[11].Id, userId, "Attempt to reopen final locked fiscal-year period."));
         }
 
         [PostgresFact]
