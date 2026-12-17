@@ -29,7 +29,8 @@ namespace ApexERP.API.Controllers
     public record ConfirmPayrollStatutoryPaymentRequest(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference);
     public record PayrollStatutoryReturnSnapshot(Guid FilingId, Guid CompanyId, string TaxpayerTin, int Year, int Month,
         string Currency, int EmployeeCount, decimal GrossPayroll, decimal Paye, decimal NssaEmployee, decimal NssaEmployer,
-        decimal AidsLevy, decimal TotalLiability, List<Guid> PayrollRunIds, DateTime PreparedAtUtc, string SnapshotHash);
+        decimal AidsLevy, decimal TotalLiability, decimal YtdGrossPayroll, decimal YtdPaye, decimal YtdNssaEmployee,
+        decimal YtdNssaEmployer, decimal YtdAidsLevy, decimal YtdTotalLiability, List<Guid> PayrollRunIds, DateTime PreparedAtUtc, string SnapshotHash);
     public record PayrollStatutoryPaymentEvidence(DateTime PaidAt, decimal Amount, string PaymentReference, string EvidenceReference);
     public record PayrollRunReviewEvidence(Guid RunId, string Fingerprint, int IssueCount, Guid ReviewerId, DateTime ReviewedAtUtc, string Comment);
     public record ConfirmPayrollRunReviewRequest(string? Comment = null);
@@ -372,6 +373,20 @@ namespace ApexERP.API.Controllers
             var lines = runs.SelectMany(x => x.Lines).ToList();
             if (lines.Count == 0)
                 return Conflict(new { error = "The selected period has no payroll lines to report." });
+            var ytdRuns = await _db.PayrollRuns.Include(x => x.Lines)
+                .Where(x => x.CompanyId == CompanyId && x.PeriodYear == request.Year && x.PeriodMonth <= request.Month &&
+                    x.Currency == currency && x.Status == PayrollRunStatus.Posted)
+                .ToListAsync(ct);
+            if (ytdRuns.Any(x => !x.JournalEntryId.HasValue))
+                return Conflict(new { error = "Every year-to-date posted payroll run must have a linked general-ledger journal." });
+            var ytdLines = ytdRuns.SelectMany(x => x.Lines).ToList();
+            var ytdEmployeeIds = ytdLines.Select(x => x.EmployeeId).Distinct().ToList();
+            var ytdEmployees = await _db.Employees.Where(x => x.CompanyId == CompanyId && ytdEmployeeIds.Contains(x.Id)).ToListAsync(ct);
+            if (ytdEmployees.Count != ytdEmployeeIds.Count)
+                return Conflict(new { error = "A year-to-date payroll line references an employee outside this company or a missing employee." });
+            var missingYtdNssa = ytdEmployees.Where(x => string.IsNullOrWhiteSpace(x.NssaNo)).Select(x => x.EmployeeNo).ToList();
+            if (missingYtdNssa.Count > 0)
+                return Conflict(new { error = "NSSA numbers are missing for year-to-date employees: " + string.Join(", ", missingYtdNssa) });
             var filingId = Guid.NewGuid();
             var preparedAt = DateTime.UtcNow;
             var payload = new
@@ -382,6 +397,10 @@ namespace ApexERP.API.Controllers
                 Paye = lines.Sum(x => x.Paye), NssaEmployee = lines.Sum(x => x.NssaEmployee),
                 NssaEmployer = lines.Sum(x => x.NssaEmployer), AidsLevy = lines.Sum(x => x.AidsLevy),
                 TotalLiability = lines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy),
+                YtdGrossPayroll = ytdLines.Sum(x => x.GrossPay), YtdPaye = ytdLines.Sum(x => x.Paye),
+                YtdNssaEmployee = ytdLines.Sum(x => x.NssaEmployee), YtdNssaEmployer = ytdLines.Sum(x => x.NssaEmployer),
+                YtdAidsLevy = ytdLines.Sum(x => x.AidsLevy),
+                YtdTotalLiability = ytdLines.Sum(x => x.Paye + x.NssaEmployee + x.NssaEmployer + x.AidsLevy),
                 PayrollRunIds = runs.Select(x => x.Id).OrderBy(x => x).ToList(), PreparedAtUtc = preparedAt
             };
             var canonical = JsonSerializer.Serialize(payload);
@@ -389,11 +408,63 @@ namespace ApexERP.API.Controllers
             var snapshot = new PayrollStatutoryReturnSnapshot(payload.FilingId, payload.CompanyId, payload.TaxpayerTin,
                 payload.Year, payload.Month, payload.Currency, payload.EmployeeCount, payload.GrossPayroll, payload.Paye,
                 payload.NssaEmployee, payload.NssaEmployer, payload.AidsLevy, payload.TotalLiability,
-                payload.PayrollRunIds, payload.PreparedAtUtc, hash);
+                payload.YtdGrossPayroll, payload.YtdPaye, payload.YtdNssaEmployee, payload.YtdNssaEmployer,
+                payload.YtdAidsLevy, payload.YtdTotalLiability, payload.PayrollRunIds, payload.PreparedAtUtc, hash);
             _audit.Record(CompanyId, UserId, "PayrollStatutoryReturn.Prepared", "Payroll",
                 "PayrollStatutoryReturn", filingId, null, snapshot);
             await _db.SaveChangesAsync(ct);
             return Ok(snapshot);
+        }
+
+        [HttpGet("statutory-returns/{id:guid}/schedule/{agency}")]
+        public async Task<IActionResult> GetStatutoryReturnSchedule(Guid id, string agency, CancellationToken ct)
+        {
+            var agencyCode = agency.Trim().ToUpperInvariant();
+            if (agencyCode != "ZIMRA" && agencyCode != "NSSA")
+                return BadRequest(new { error = "Select ZIMRA or NSSA for the statutory management schedule." });
+            var prepared = await GetPayrollStatutoryPreparedEventAsync(id, ct);
+            if (prepared?.AfterValueJson == null) return NotFound();
+            PayrollStatutoryReturnSnapshot? snapshot;
+            try { snapshot = JsonSerializer.Deserialize<PayrollStatutoryReturnSnapshot>(prepared.AfterValueJson); }
+            catch (JsonException) { return Conflict(new { error = "The immutable statutory snapshot is unreadable." }); }
+            if (snapshot == null || snapshot.CompanyId != CompanyId) return NotFound();
+            var runs = await _db.PayrollRuns.Include(x => x.Lines)
+                .Where(x => x.CompanyId == CompanyId && snapshot.PayrollRunIds.Contains(x.Id) &&
+                    x.Status == PayrollRunStatus.Posted && x.JournalEntryId != null)
+                .ToListAsync(ct);
+            if (runs.Count != snapshot.PayrollRunIds.Count)
+                return Conflict(new { error = "One or more payroll runs referenced by the immutable snapshot are no longer available in this company." });
+            var lines = runs.SelectMany(x => x.Lines).ToList();
+            var employeeIds = lines.Select(x => x.EmployeeId).Distinct().ToList();
+            var employees = await _db.Employees.Where(x => x.CompanyId == CompanyId && employeeIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
+            if (employees.Count != employeeIds.Count) return Conflict(new { error = "A statutory schedule employee reference is missing or outside this company." });
+            if (agencyCode == "ZIMRA")
+            {
+                var rows = lines.GroupBy(x => x.EmployeeId).Select(g =>
+                {
+                    var employee = employees[g.Key];
+                    return new { employee.EmployeeNo, EmployeeName = employee.FirstName + " " + employee.LastName, employee.Tin,
+                        GrossRemuneration = g.Sum(x => x.GrossPay), Paye = g.Sum(x => x.Paye), AidsLevy = g.Sum(x => x.AidsLevy) };
+                }).OrderBy(x => x.EmployeeNo).ToList();
+                return Ok(new { agency = "ZIMRA", scheduleType = "Management schedule — confirm the current official agency template before filing.",
+                    snapshot.FilingId, snapshot.TaxpayerTin, snapshot.Year, snapshot.Month, snapshot.Currency, rows,
+                    totals = new { snapshot.GrossPayroll, snapshot.Paye, snapshot.AidsLevy },
+                    yearToDate = new { snapshot.YtdGrossPayroll, snapshot.YtdPaye, snapshot.YtdAidsLevy } });
+            }
+            else
+            {
+                var rows = lines.GroupBy(x => x.EmployeeId).Select(g =>
+                {
+                    var employee = employees[g.Key];
+                    return new { employee.EmployeeNo, EmployeeName = employee.FirstName + " " + employee.LastName, employee.NssaNo,
+                        InsurableEarnings = g.Sum(x => x.BasicPay + x.Allowances),
+                        EmployeeContribution = g.Sum(x => x.NssaEmployee), EmployerContribution = g.Sum(x => x.NssaEmployer) };
+                }).OrderBy(x => x.EmployeeNo).ToList();
+                return Ok(new { agency = "NSSA", scheduleType = "Management schedule — confirm the current official agency template before filing.",
+                    snapshot.FilingId, snapshot.TaxpayerTin, snapshot.Year, snapshot.Month, snapshot.Currency, rows,
+                    totals = new { EmployeeContribution = snapshot.NssaEmployee, EmployerContribution = snapshot.NssaEmployer },
+                    yearToDate = new { EmployeeContribution = snapshot.YtdNssaEmployee, EmployerContribution = snapshot.YtdNssaEmployer } });
+            }
         }
 
         [HttpPost("statutory-returns/{id:guid}/submission")]
