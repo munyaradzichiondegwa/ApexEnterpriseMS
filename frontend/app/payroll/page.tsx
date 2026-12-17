@@ -247,7 +247,10 @@ export default function PayrollPage() {
   async function recalculatePayrollRun() {
     if (!selectedRun) return;
     try {
-      const { data } = await api.post(`/payroll/runs/${selectedRun.id}/recalculate`, { allowances: {} });
+      const allowances = Object.fromEntries((selectedRun.lines || []).map((line: any) =>
+        [line.employeeId, Number(line.allowances || 0)]
+      ));
+      const { data } = await api.post(`/payroll/runs/${selectedRun.id}/recalculate`, { allowances });
       setMsg(`Draft payroll recalculated for ${data.lines.length} employees. Any previous review is invalidated; request a fresh independent review.`);
       await viewRun(selectedRun.id);
       load();
