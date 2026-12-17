@@ -7,6 +7,8 @@ import { api, extractErrorMessage } from "@/lib/api";
 export default function PayrollPage() {
   const [employees, setEmployees] = useState<any[]>([]);
   const [runs, setRuns] = useState<any[]>([]);
+  const [leaveRequests, setLeaveRequests] = useState<any[]>([]);
+  const [leaveForm, setLeaveForm] = useState({ employeeId: "", startDate: "", endDate: "", leaveType: "Annual", reason: "" });
   const [departments, setDepartments] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [selectedRun, setSelectedRun] = useState<any>(null);
@@ -35,7 +37,7 @@ export default function PayrollPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
-  async function runPayroll(e: React.FormEvent) {
+  async function createLeaveRequest(e: React.FormEvent) {\n    e.preventDefault();\n    setError(null); setMsg(null);\n    try {\n      await api.post("/payroll/leave-requests", leaveForm);\n      setLeaveForm({ employeeId: "", startDate: "", endDate: "", leaveType: "Annual", reason: "" });\n      setMsg("Leave request submitted for approval."); load();\n    } catch (err) { setError(extractErrorMessage(err)); }\n  }\n\n  async function decideLeave(id: string, approve: boolean) {\n    setError(null);\n    try { await api.post(`/payroll/leave-requests/${id}/decision`, { approve }); load(); }\n    catch (err) { setError(extractErrorMessage(err)); }\n  }\n\n  async function runPayroll(e: React.FormEvent) {
     e.preventDefault();
     try {
       const { data } = await api.post("/payroll/run", { month: runForm.month, year: runForm.year, allowances: {}, currency: "USD" });
@@ -132,6 +134,38 @@ export default function PayrollPage() {
           <div><label className="label">Year</label><input className="input" type="number" value={runForm.year} onChange={(e) => setRunForm({ ...runForm, year: Number(e.target.value) })} /></div>
           <button className="btn-primary w-full">Run Payroll</button>
           <p className="text-xs text-slate-400">Configure PAYE bands under ZW Tax Compliance before your first run.</p>
+        </form>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-6">
+        <div className="lg:col-span-2 card overflow-x-auto">
+          <h2 className="font-semibold mb-3">Leave Requests</h2>
+          <table className="table-base">
+            <thead><tr><th>Employee</th><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th>Decision</th></tr></thead>
+            <tbody>
+              {leaveRequests.map((r) => {
+                const employee = employees.find((e) => e.id === r.employeeId);
+                return <tr key={r.id}>
+                  <td>{employee ? `${employee.firstName} ${employee.lastName}` : r.employeeId}</td>
+                  <td>{r.leaveType}</td>
+                  <td>{String(r.startDate).slice(0, 10)} – {String(r.endDate).slice(0, 10)}</td>
+                  <td>{r.days}</td><td>{String(r.status)}</td>
+                  <td>{String(r.status).toLowerCase() === "pending" ? <div className="flex gap-2"><button type="button" className="btn-primary" onClick={() => decideLeave(r.id, true)}>Approve</button><button type="button" className="btn-secondary" onClick={() => decideLeave(r.id, false)}>Reject</button></div> : "—"}</td>
+                </tr>;
+              })}
+              {leaveRequests.length === 0 && <tr><td colSpan={6} className="text-slate-500">No leave requests recorded.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <form onSubmit={createLeaveRequest} className="card space-y-3 h-fit">
+          <h2 className="font-semibold">Submit Leave Request</h2>
+          <div><label className="label">Employee</label><select className="input" required value={leaveForm.employeeId} onChange={(e) => setLeaveForm({ ...leaveForm, employeeId: e.target.value })}><option value="">Select employee</option>{employees.map((e) => <option key={e.id} value={e.id}>{e.employeeNo} — {e.firstName} {e.lastName}</option>)}</select></div>
+          <div><label className="label">Leave Type</label><select className="input" value={leaveForm.leaveType} onChange={(e) => setLeaveForm({ ...leaveForm, leaveType: e.target.value })}><option>Annual</option><option>Sick</option><option>Study</option><option>Maternity</option><option>Other</option></select></div>
+          <div><label className="label">Start Date</label><input className="input" type="date" required value={leaveForm.startDate} onChange={(e) => setLeaveForm({ ...leaveForm, startDate: e.target.value })} /></div>
+          <div><label className="label">End Date</label><input className="input" type="date" min={leaveForm.startDate || undefined} required value={leaveForm.endDate} onChange={(e) => setLeaveForm({ ...leaveForm, endDate: e.target.value })} /></div>
+          <div><label className="label">Reason</label><textarea className="input" rows={2} value={leaveForm.reason} onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })} /></div>
+          <button className="btn-primary w-full">Submit Request</button>
+          <p className="text-xs text-slate-500">Duration is calculated in calendar days. Annual leave is checked against the employee balance; only a separate reviewer can decide a request.</p>
         </form>
       </div>
     </AppShell>
