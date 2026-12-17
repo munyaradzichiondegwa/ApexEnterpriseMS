@@ -52,18 +52,33 @@ namespace ApexERP.API.Controllers
         [HttpPost("sales-orders")]
         public async Task<IActionResult> CreateSalesOrder(CreateSalesOrderRequest req)
         {
-            var order = await _crm.CreateSalesOrderAsync(CompanyId, req.CustomerId, req.OrderDate, req.Lines);
-            return Ok(order);
+            try
+            {
+                var order = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"sales-order-create:{CompanyId:N}", token);
+                    return await _crm.CreateSalesOrderAsync(CompanyId, req.CustomerId, req.OrderDate, req.Lines, token);
+                });
+                return Ok(order);
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
         [HttpPost("sales-orders/{id}/confirm")]
         public async Task<IActionResult> ConfirmSalesOrder(Guid id)
         {
-            var order = await _db.SalesOrders.FirstOrDefaultAsync(o => o.Id == id && o.CompanyId == CompanyId);
-            if (order == null) return NotFound();
-            order.Status = SalesOrderStatus.Confirmed;
-            await _db.SaveChangesAsync();
-            return Ok(order);
+            var order = await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"sales-order-state:{CompanyId:N}:{id:N}", token);
+                var current = await _db.SalesOrders.FirstOrDefaultAsync(o => o.Id == id && o.CompanyId == CompanyId, token);
+                if (current == null) return null;
+                if (current.Status != SalesOrderStatus.Draft)
+                    throw new InvalidOperationException("Only draft sales orders can be confirmed.");
+                current.Status = SalesOrderStatus.Confirmed;
+                await _db.SaveChangesAsync(token);
+                return current;
+            });
+            return order == null ? NotFound() : Ok(order);
         }
 
         [HttpPost("sales-orders/{id}/invoice")]
@@ -71,7 +86,11 @@ namespace ApexERP.API.Controllers
         {
             try
             {
-                var invoice = await _crm.ConvertToInvoiceAsync(CompanyId, id, req.IncomeAccountId, req.VatControlAccountId);
+                var invoice = await _db.InTransactionAsync(async token =>
+                {
+                    await _db.AcquireTransactionLockAsync($"sales-order-invoice:{CompanyId:N}:{id:N}", token);
+                    return await _crm.ConvertToInvoiceAsync(CompanyId, id, req.IncomeAccountId, req.VatControlAccountId, token);
+                });
                 return Ok(invoice);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
