@@ -175,6 +175,19 @@ public sealed class FiscalYearCloseService
             if (noActivityClose)
                 return new FiscalYearCloseResult(start, end, configuredAccount.Id, null, true);
 
+            var priorPnl = await (from line in _db.JournalLines
+                                  join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                                  join account in _db.GlAccounts on line.GlAccountId equals account.Id
+                                  where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                                        journal.EntryDate < start &&
+                                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                                        (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+                                  group line by new { account.Code, account.Name } into g
+                                  select new { g.Key.Code, g.Key.Name, NetDebit = g.Sum(x => x.BaseDebit - x.BaseCredit) }).ToListAsync(token);
+            var unclearedPriorPnl = priorPnl.Where(x => x.NetDebit != 0m).ToList();
+            if (unclearedPriorPnl.Count > 0)
+                throw new InvalidOperationException("Prior fiscal-year Income/Expense balances remain uncleared. Complete the previous fiscal-year close before processing this year.");
+
             var periodIds = periods.Select(p => p.Id).ToArray();
             var pending = await _db.JournalEntries.CountAsync(j => j.CompanyId == companyId && periodIds.Contains(j.PeriodId) &&
                 (j.Status == JournalStatus.Draft || j.Status == JournalStatus.Submitted || j.Status == JournalStatus.Approved), token);
@@ -184,7 +197,7 @@ public sealed class FiscalYearCloseService
                                   join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
                                   join account in _db.GlAccounts on line.GlAccountId equals account.Id
                                   where journal.CompanyId == companyId && account.CompanyId == companyId &&
-                                        periodIds.Contains(journal.PeriodId) &&
+                                        periodIds.Contains(journal.PeriodId) && journal.EntryDate >= start && journal.EntryDate < end.AddDays(1) &&
                                         (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                                         (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
                                   group line by new { account.Id, account.Code, account.Name, account.Type, account.IsActive, account.IsPostable } into g
