@@ -9,14 +9,12 @@ export default function ApPage() {
   const [suppliers, setSuppliers] = useState<any[]>([]);
   const [invoices, setInvoices] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
-  const [paymentRuns, setPaymentRuns] = useState<any[]>([]);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [taxCodes, setTaxCodes] = useState<any[]>([]);
-  const [tab, setTab] = useState<"invoices" | "suppliers" | "payments" | "payment-runs" | "controls">("invoices");
+  const [tab, setTab] = useState<"invoices" | "suppliers" | "payments" | "controls">("invoices");
   const [invoiceForm,setInvoiceForm]=useState({supplierId:"",invoiceDate:new Date().toISOString().slice(0,10),currency:"USD",exchangeRate:1,supplierInvoiceNo:"",lines:[{description:"",quantity:1,unitCost:0,glAccountId:"",taxCodeId:""}]});
   const [postAccounts,setPostAccounts]=useState({apControlAccountId:"",vatInputAccountId:"",whtPayableAccountId:""});
   const [paymentForm,setPaymentForm]=useState({supplierId:"",paymentDate:new Date().toISOString().slice(0,10),currency:"USD",allocations:{} as Record<string,number>,bankGlAccountId:"",apControlAccountId:"",bankReference:""});
-  const [runForm,setRunForm]=useState({paymentDate:new Date().toISOString().slice(0,10),currency:"USD",allocations:{} as Record<string,number>,bankGlAccountId:"",apControlAccountId:""});
   const [error, setError] = useState<string | null>(null);
   const [newSupplier, setNewSupplier] = useState({ code: "", name: "", email: "", currency: "USD", paymentTermsDays: 30, whtApplicable: false, whtRate: 0.10 });
 
@@ -24,7 +22,6 @@ export default function ApPage() {
     api.get("/ap/suppliers").then((r) => setSuppliers(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/ap/invoices").then((r) => setInvoices(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/ap/payments").then((r) => setPayments(r.data)).catch(() => {});
-    api.get("/ap/controls/payment-runs").then((r) => setPaymentRuns(r.data)).catch((e) => setError(extractErrorMessage(e)));
     api.get("/gl/accounts").then((r) => setAccounts(r.data.filter((x:any)=>x.isActive))).catch(() => {});
     api.get("/tax/codes").then((r) => setTaxCodes(r.data.filter((x:any)=>x.isActive))).catch(() => {});
   }
@@ -77,25 +74,8 @@ export default function ApPage() {
     } catch(err){setError(extractErrorMessage(err));}
   }
 
-  async function createPaymentRun(e:React.FormEvent) {
-    e.preventDefault();
-    const items=Object.entries(runForm.allocations).filter(([,amount])=>Number(amount)>0).map(([invoiceId,amount])=>({invoiceId,amount:Number(amount)}));
-    if(!items.length){setError("Select at least one payable invoice for the payment run.");return;}
-    try {
-      await api.post("/ap/controls/payment-runs",{paymentDate:runForm.paymentDate,currency:runForm.currency,bankGlAccountId:runForm.bankGlAccountId,apControlAccountId:runForm.apControlAccountId,items});
-      setError(null);setRunForm({...runForm,allocations:{}});load();
-    } catch(err){setError(extractErrorMessage(err));}
-  }
-
-  async function actOnPaymentRun(id:string,action:"authorise"|"release"|"cancel") {
-    try { await api.post(`/ap/controls/payment-runs/${id}/${action}`); setError(null); load(); }
-    catch(err){setError(extractErrorMessage(err));}
-  }
-
   const paymentAllocationTotal=Object.values(paymentForm.allocations).reduce((sum,value)=>sum+Number(value||0),0);
-  const runAllocationTotal=Object.values(runForm.allocations).reduce((sum,value)=>sum+Number(value||0),0);
   const openPaymentInvoices=invoices.filter(i=>i.supplierId===paymentForm.supplierId&&i.outstanding>0&&i.status!=="Draft"&&i.status!=="Cancelled"&&i.currency===paymentForm.currency);
-  const openRunInvoices=invoices.filter(i=>i.outstanding>0&&i.status!=="Draft"&&i.status!=="Cancelled"&&i.currency===runForm.currency&&!paymentRuns.some(r=>["Draft","Authorised"].includes(r.status)&&(r.items||[]).some((item:any)=>item.apInvoiceId===i.id)));
 
   return (
     <AppShell>
@@ -104,7 +84,7 @@ export default function ApPage() {
 
 
       <div className="flex gap-2 mb-6">
-        {(["invoices", "suppliers", "payments", "payment-runs", "controls"] as const).map((t) => (
+        
           <button key={t} className={tab === t ? "btn-primary" : "btn-secondary"} onClick={() => setTab(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
         ))}
       </div>
@@ -193,21 +173,6 @@ export default function ApPage() {
             <div><label className="label">Bank reference</label><input className="input" maxLength={160} value={paymentForm.bankReference} onChange={e=>setPaymentForm({...paymentForm,bankReference:e.target.value})}/></div>
             <button className="btn-primary w-full" disabled={!Object.values(paymentForm.allocations).some(v=>v>0)||!paymentForm.bankGlAccountId||!paymentForm.apControlAccountId}>Record bank transfer</button>
             <p className="text-xs text-slate-500">Select one or more invoices. The payment amount equals the sum of allocations. Supplier holds, match discrepancies, payment limits, WHT and invoice controls remain enforced by the API. VAT/WHT-bearing invoices require explicit component allocation.</p>
-          </form>
-        </div>
-      )}
-      {tab === "payment-runs" && (
-        <div className="space-y-5">
-          <section className="card overflow-x-auto"><h2 className="font-semibold mb-3">Payment-run register</h2><table className="table-base"><thead><tr><th>Run</th><th>Date</th><th>Currency</th><th>Invoices</th><th>Total</th><th>Status</th><th>Actions</th></tr></thead><tbody>{paymentRuns.map(r=><tr key={r.id}><td className="font-mono">{r.runNo}</td><td>{new Date(r.paymentDate).toLocaleDateString()}</td><td>{r.currency}</td><td>{(r.items||[]).length}</td><td className="text-right">{Number(r.totalAmount).toFixed(2)}</td><td>{r.status}</td><td className="space-x-1">{r.status==="Draft"&&<><button className="btn-secondary text-xs" onClick={()=>actOnPaymentRun(r.id,"authorise")}>Authorise</button><button className="btn-secondary text-xs" onClick={()=>actOnPaymentRun(r.id,"cancel")}>Cancel</button></>}{r.status==="Authorised"&&<><button className="btn-primary text-xs" onClick={()=>actOnPaymentRun(r.id,"release")}>Release</button><button className="btn-secondary text-xs" onClick={()=>actOnPaymentRun(r.id,"cancel")}>Cancel</button></>}</td></tr>)}</tbody></table>{!paymentRuns.length&&<p className="text-sm text-slate-500 py-3">No payment runs recorded.</p>}</section>
-          <form onSubmit={createPaymentRun} className="card space-y-3">
-            <h2 className="font-semibold">Prepare payment run</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3"><div><label className="label">Payment date</label><input className="input" type="date" required value={runForm.paymentDate} onChange={e=>setRunForm({...runForm,paymentDate:e.target.value})}/></div><div><label className="label">Currency</label><input className="input" required maxLength={3} value={runForm.currency} onChange={e=>setRunForm({...runForm,currency:e.target.value.toUpperCase(),allocations:{}})}/></div></div>
-            <div className="space-y-2"><h3 className="font-medium">Eligible open invoices</h3>{openRunInvoices.length===0?<p className="text-sm text-slate-500">No eligible invoices in this currency, or all are already in an open payment run.</p>:openRunInvoices.map(i=><div key={i.id} className="rounded border p-2 space-y-1"><div className="flex justify-between gap-2 text-sm"><span>{i.invoiceNo} · {suppliers.find(s=>s.id===i.supplierId)?.name||"Supplier"} · {Number(i.outstanding).toFixed(2)} {i.currency}</span><span>{i.status}</span></div><input aria-label={`Payment-run allocation for ${i.invoiceNo}`} className="input" type="number" min="0" max={i.outstanding} step="0.01" placeholder="Amount to include" value={runForm.allocations[i.id]??""} onChange={e=>setRunForm({...runForm,allocations:{...runForm.allocations,[i.id]:Number(e.target.value)}})}/></div>)}</div>
-            <div className="rounded bg-slate-50 p-3 text-sm flex justify-between"><span>Payment-run total</span><strong>{runAllocationTotal.toFixed(2)} {runForm.currency}</strong></div>
-            <div><label className="label">Bank GL account</label><select className="input" required value={runForm.bankGlAccountId} onChange={e=>setRunForm({...runForm,bankGlAccountId:e.target.value})}><option value="">Select bank account GL</option>{accounts.filter(a=>a.type==="Asset").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
-            <div><label className="label">AP control account</label><select className="input" required value={runForm.apControlAccountId} onChange={e=>setRunForm({...runForm,apControlAccountId:e.target.value})}><option value="">Select AP control</option>{accounts.filter(a=>a.type==="Liability").map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
-            <button className="btn-primary" disabled={!Object.values(runForm.allocations).some(v=>v>0)||!runForm.bankGlAccountId||!runForm.apControlAccountId}>Save draft payment run</button>
-            <p className="text-xs text-slate-500">Each supplier is validated separately. Authorisation requires the configured approval authority and a different user from the preparer. Release rechecks holds, matching, invoice balances and procurement milestones inside a transaction.</p>
           </form>
         </div>
       )}
