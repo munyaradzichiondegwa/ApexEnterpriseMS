@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Security.Claims;
 using ApexERP.API.Controllers;
+using ApexERP.API.Authorization;
 using ApexERP.API.Services;
 using ApexERP.Application.Security;
 using ApexERP.Domain.Entities;
