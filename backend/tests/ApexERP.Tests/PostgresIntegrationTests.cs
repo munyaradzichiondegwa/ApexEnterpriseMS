@@ -2605,7 +2605,10 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             Assert.Equal(30m, incomeStatement.TotalExpense);
             Assert.Equal(70m, incomeStatement.NetProfit);
             var trialBalance = await reporting.GetTrialBalanceAsync(companyId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc));
-            Assert.DoesNotContain(trialBalance, line => line.Code == "4000" || line.Code == "5000");
+            Assert.Equal(0m, trialBalance.Single(line => line.Code == "4000").Credit);
+            Assert.Equal(0m, trialBalance.Single(line => line.Code == "4000").Debit);
+            Assert.Equal(0m, trialBalance.Single(line => line.Code == "5000").Credit);
+            Assert.Equal(0m, trialBalance.Single(line => line.Code == "5000").Debit);
             Assert.True((await reporting.GetBalanceSheetAsync(companyId, new DateTime(2027, 3, 31, 0, 0, 0, DateTimeKind.Utc))).IsBalanced);
 
             var closeChecklist = new PeriodCloseService(context, new SettingsService(context), audit);
