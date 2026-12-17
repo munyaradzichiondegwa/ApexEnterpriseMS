@@ -2180,6 +2180,52 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
 
 
         [PostgresFact]
+        public async Task Payroll_employee_lifecycle_lock_serializes_status_and_salary_changes()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var employeeId = Guid.NewGuid();
+            await using (var seed = db.NewContext(null))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Employee lifecycle lock test" });
+                await seed.SaveChangesAsync();
+            }
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Employees.Add(new Employee
+                {
+                    Id = employeeId, CompanyId = companyId, EmployeeNo = "LIFE-001",
+                    FirstName = "Lifecycle", LastName = "Employee",
+                    StartDate = DateTime.SpecifyKind(new DateTime(2026, 1, 1), DateTimeKind.Utc),
+                    BasicSalary = 1000m, Currency = "USD", IsActive = true
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            var lockKey = $"employee-lifecycle:{companyId:N}:{employeeId:N}";
+            await using var first = db.NewContext(companyId, Guid.NewGuid());
+            await using var firstTransaction = await first.Database.BeginTransactionAsync();
+            await first.AcquireTransactionLockAsync(lockKey);
+            var employee = await first.Employees.SingleAsync(x => x.Id == employeeId);
+            employee.BasicSalary = 1250m;
+            await first.SaveChangesAsync();
+
+            await using var second = db.NewContext(companyId, Guid.NewGuid());
+            var secondCheck = Task.Run(async () =>
+            {
+                await using var transaction = await second.Database.BeginTransactionAsync();
+                await second.AcquireTransactionLockAsync(lockKey);
+                var current = await second.Employees.SingleAsync(x => x.Id == employeeId);
+                var salary = current.BasicSalary;
+                await transaction.RollbackAsync();
+                return salary;
+            });
+
+            await firstTransaction.CommitAsync();
+            Assert.Equal(1250m, await secondCheck);
+        }
+
+        [PostgresFact]
         public async Task Payroll_employee_queries_are_scoped_to_the_selected_company()
         {
             await using var db = await TestDb.CreateAsync();
