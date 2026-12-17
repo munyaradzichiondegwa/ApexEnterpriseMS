@@ -126,6 +126,7 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "The department must be active and belong to this company." });
             e.Id = Guid.NewGuid(); e.CompanyId = CompanyId; e.EmployeeNo = employeeNo; e.Currency = currency;
             e.FirstName = e.FirstName.Trim(); e.LastName = e.LastName.Trim(); e.Position = e.Position?.Trim();
+            e.StartDate = DateTime.SpecifyKind(e.StartDate.Date, DateTimeKind.Utc);
             _db.Employees.Add(e); await _db.SaveChangesAsync(ct); return Ok(e);
         }
 
@@ -150,7 +151,7 @@ namespace ApexERP.API.Controllers
             employee.EmployeeNo = employeeNo; employee.FirstName = request.FirstName.Trim(); employee.LastName = request.LastName.Trim();
             employee.IdNo = request.IdNo?.Trim(); employee.NssaNo = request.NssaNo?.Trim(); employee.Tin = request.Tin?.Trim();
             employee.DepartmentId = request.DepartmentId; employee.Position = request.Position?.Trim();
-            employee.StartDate = request.StartDate.Date; employee.BasicSalary = request.BasicSalary;
+            employee.StartDate = DateTime.SpecifyKind(request.StartDate.Date, DateTimeKind.Utc); employee.BasicSalary = request.BasicSalary;
             employee.Currency = currency; employee.BankAccountNo = request.BankAccountNo?.Trim();
             employee.LeaveDaysBalance = request.LeaveDaysBalance; employee.UpdatedBy = UserId;
             await _db.SaveChangesAsync(ct);
@@ -470,8 +471,8 @@ namespace ApexERP.API.Controllers
             if (request.EmployeeId == Guid.Empty || request.StartDate.Date == default ||
                 request.EndDate.Date < request.StartDate.Date)
                 return BadRequest(new { error = "A valid employee and leave date range are required." });
-            var start = request.StartDate.Date;
-            var end = request.EndDate.Date;
+            var start = DateTime.SpecifyKind(request.StartDate.Date, DateTimeKind.Utc);
+            var end = DateTime.SpecifyKind(request.EndDate.Date, DateTimeKind.Utc);
             var days = checked((end - start).Days + 1);
             if (days <= 0 || days > 366) return BadRequest(new { error = "Leave duration must be between 1 and 366 calendar days." });
             var leaveType = string.IsNullOrWhiteSpace(request.LeaveType) ? "Annual" : request.LeaveType.Trim();
