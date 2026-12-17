@@ -51,18 +51,22 @@ namespace ApexERP.API.Controllers
                 (request.EffectiveTo.HasValue && request.EffectiveTo.Value.Date < request.EffectiveFrom.Date))
                 return BadRequest(new { error = "Tax code, name, rate, type or effective-date range is invalid." });
 
-            if (await _db.TaxCodes.AnyAsync(x => x.CompanyId == CompanyId && x.Code == code, ct))
-                return Conflict(new { error = "A tax code with this code already exists in the company." });
-
-            var taxCode = new TaxCode
+            return await _db.InTransactionAsync<IActionResult>(async token =>
             {
-                CompanyId = CompanyId, Code = code, Name = name, Rate = request.Rate,
-                Type = request.Type, EffectiveFrom = request.EffectiveFrom.Date,
-                EffectiveTo = request.EffectiveTo?.Date, IsActive = true
-            };
-            _db.TaxCodes.Add(taxCode);
-            await _db.SaveChangesAsync(ct);
-            return Ok(taxCode);
+                await _db.AcquireTransactionLockAsync($"tax-code:{CompanyId:N}:{code}", token);
+                if (await _db.TaxCodes.AnyAsync(x => x.CompanyId == CompanyId && x.Code == code, token))
+                    return Conflict(new { error = "A tax code with this code already exists in the company." });
+
+                var taxCode = new TaxCode
+                {
+                    CompanyId = CompanyId, Code = code, Name = name, Rate = request.Rate,
+                    Type = request.Type, EffectiveFrom = request.EffectiveFrom.Date,
+                    EffectiveTo = request.EffectiveTo?.Date, IsActive = true
+                };
+                _db.TaxCodes.Add(taxCode);
+                await _db.SaveChangesAsync(token);
+                return Ok(taxCode);
+            }, ct);
         }
 
         /// <summary>ZIMRA VAT return: Output VAT (from AR sales) minus Input VAT (from AP purchases)
