@@ -158,6 +158,12 @@ namespace ApexERP.API.Controllers
                 return Ok(await _gl.ClosePeriodAsync(CompanyId, id, UserId));
             });
 
+        /// <summary>Finalises a closed period so it cannot be reopened; a reason is mandatory and audited.</summary>
+        [HttpPost("periods/{id}/lock")]
+        [HasPermission(Permissions.AccountingPeriodClose)]
+        public Task<IActionResult> LockPeriod(Guid id, JournalReasonRequest req) =>
+            Run(async () => Ok(await _gl.LockPeriodAsync(CompanyId, id, UserId, req.Reason ?? string.Empty)));
+
         /// <summary>Controlled re-opening of a closed period. A reason is mandatory and is audited.</summary>
         [HttpPost("periods/{id}/reopen")]
         [HasPermission(Permissions.AccountingPeriodReopen)]
