@@ -39,7 +39,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
             seed.Suppliers.Add(new Supplier
             {
                 Id = supplierId, CompanyId = companyId, Code = "TAX-SUPPLIER",
-                Name = "Tax supplier", Currency = "USD", WhtRate = 0.1m, IsActive = true
+                Name = "Tax supplier", Currency = "USD", WhtRate = 0.2m, IsActive = true
             });
             seed.ArInvoices.AddRange(
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 15m, Status = InvoiceStatus.Posted },
@@ -47,7 +47,7 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-DRAFT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 77m, Status = InvoiceStatus.Draft },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-CANCELLED", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 55m, Status = InvoiceStatus.Cancelled });
             seed.ApInvoices.AddRange(
-                new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 5m, WhtAmount = 2m, Subtotal = 100m, Status = InvoiceStatus.Posted },
+                new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 5m, WhtAmount = 10m, Subtotal = 100m, Status = InvoiceStatus.Posted },
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-NEXT-DAY", InvoiceDate = nextDay, DueDate = nextDay.AddDays(30), VatAmount = 90m, WhtAmount = 9m, Subtotal = 900m, Status = InvoiceStatus.Posted });
             await seed.SaveChangesAsync();
         }
@@ -62,7 +62,8 @@ public sealed class TaxCompliancePeriodIntegrationTests
         Assert.Equal(10m, vat.NetVatPayable);
         Assert.Single(wht);
         Assert.Equal("AP-END-DAY", wht[0].InvoiceNo);
-        Assert.Equal(2m, wht[0].WhtAmount);
+        Assert.Equal(10m, wht[0].WhtAmount);
+        Assert.Equal(0.1m, wht[0].WhtRate);
     }
 
 }
