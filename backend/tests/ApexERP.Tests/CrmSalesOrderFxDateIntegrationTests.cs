@@ -1,8 +1,12 @@
 using ApexERP.Application.Services;
+using ApexERP.API.Controllers;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Xunit;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 
 namespace ApexERP.Tests;
 
@@ -96,5 +100,65 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         Assert.Equal("EUR", invoice.Currency);
         Assert.Equal(SalesOrderStatus.Invoiced, persistedOrder.Status);
         Assert.Equal(invoice.Id, persistedOrder.ArInvoiceId);
+    }
+
+    [PostgresFact]
+    public async Task CRM_lead_creation_is_server_scoped_validated_and_audited()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var otherTenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantId, Name = "CRM lead tenant", IsActive = true },
+                new CustomerOrganisation { Id = otherTenantId, Name = "Other CRM tenant", IsActive = true });
+            seed.Companies.AddRange(
+                new Company { Id = companyId, TenantId = tenantId, Name = "CRM lead company", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = otherCompanyId, TenantId = otherTenantId, Name = "Other CRM company", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, userId, tenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var crm = new CrmService(context, new ArService(context, gl));
+        var controller = new CrmController(context, crm, new AuditService(context));
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                {
+                    new Claim("sub", userId.ToString()),
+                    new Claim("company_id", companyId.ToString()),
+                    new Claim("tenant_id", tenantId.ToString()),
+                    new Claim("role", "Administrator")
+                }, "crm-integration-test"))
+            }
+        };
+
+        var invalid = await controller.CreateLead(
+            new CreateCrmLeadRequest(" ", null, null, null, null, -1m, null));
+        Assert.IsType<BadRequestObjectResult>(invalid);
+        Assert.Empty(await context.CrmLeads.ToListAsync());
+
+        var created = Assert.IsType<OkObjectResult>(await controller.CreateLead(
+            new CreateCrmLeadRequest("  New prospect  ", "  prospect@example.test ", null,
+                "  Prospect Limited  ", "  Referral  ", 250m, "  Initial contact  ")));
+        var lead = Assert.IsType<CrmLead>(created.Value);
+        Assert.Equal(companyId, lead.CompanyId);
+        Assert.NotEqual(otherCompanyId, lead.CompanyId);
+        Assert.Equal("New prospect", lead.Name);
+        Assert.Equal("prospect@example.test", lead.Email);
+        Assert.Equal("Prospect Limited", lead.CompanyName);
+        Assert.Equal("Referral", lead.Source);
+        Assert.Equal(LeadStatus.New, lead.Status);
+        Assert.Null(lead.AssignedTo);
+        Assert.Single(await context.AuditLogs.Where(x =>
+            x.CompanyId == companyId && x.EntityId == lead.Id && x.Action == "CRM.LeadCreated").ToListAsync());
     }
 }
