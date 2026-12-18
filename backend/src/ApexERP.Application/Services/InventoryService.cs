@@ -24,7 +24,7 @@ namespace ApexERP.Application.Services
         /// <summary>Receive stock in (GRN, production receipt, positive adjustment).</summary>
         public Task<InventoryMovement> ReceiveAsync(Guid companyId, Guid itemId, Guid? warehouseId,
             decimal quantity, decimal unitCost, DateTime date, MovementType type, string? reference,
-            Guid? costCentreId = null, CancellationToken ct = default)
+            Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null)
         {
             if (quantity <= 0m || unitCost < 0m || date == default)
                 throw new InvalidOperationException("A valid receipt date, positive quantity and non-negative unit cost are required.");
@@ -81,8 +81,8 @@ namespace ApexERP.Application.Services
                     $"Stock receipt: {item.Sku} x{quantity}", reference,
                     new[]
                     {
-                        new GlLineRequest(item.AssetAccountId, totalValue, 0m, functionalCurrency, 1m, costCentreId, "Inventory asset increase"),
-                        new GlLineRequest(offsetAccountId, 0m, totalValue, functionalCurrency, 1m, costCentreId, "GRNI / WIP / inventory adjustment offset")
+                        new GlLineRequest(item.AssetAccountId, totalValue, 0m, functionalCurrency, 1m, costCentreId, "Inventory asset increase", ProjectId: projectId),
+                        new GlLineRequest(offsetAccountId, 0m, totalValue, functionalCurrency, 1m, costCentreId, "GRNI / WIP / inventory adjustment offset", ProjectId: projectId)
                     }, token);
 
                 movement.JournalEntryId = journal.Id;
@@ -139,8 +139,8 @@ namespace ApexERP.Application.Services
                     $"Stock issue: {item.Sku} x{quantity}", reference,
                     new[]
                     {
-                        new GlLineRequest(debitAccountId, costOfIssue, 0m, functionalCurrency, 1m, costCentreId, "COGS / WIP / inventory adjustment loss"),
-                        new GlLineRequest(item.AssetAccountId, 0m, costOfIssue, functionalCurrency, 1m, costCentreId, "Inventory asset decrease")
+                        new GlLineRequest(debitAccountId, costOfIssue, 0m, functionalCurrency, 1m, costCentreId, "COGS / WIP / inventory adjustment loss", ProjectId: projectId),
+                        new GlLineRequest(item.AssetAccountId, 0m, costOfIssue, functionalCurrency, 1m, costCentreId, "Inventory asset decrease", ProjectId: projectId)
                     }, token);
 
                 movement.JournalEntryId = journal.Id;
