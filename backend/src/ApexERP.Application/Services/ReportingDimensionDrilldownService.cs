@@ -30,8 +30,8 @@ public sealed class ReportingDimensionDrilldownService
         DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
     {
         if (companyId == Guid.Empty || dimensionId == Guid.Empty ||
-            from == default || to == default || from.Date > to.Date ||
-            (to.Date - from.Date).TotalDays > 3660)
+            periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date ||
+            (periodEnd.Date - periodStart.Date).TotalDays > 3660)
             throw new ArgumentException("A company, dimension, and valid reporting period of no more than ten years are required.");
 
         var kind = dimensionType.Trim().ToLowerInvariant();
