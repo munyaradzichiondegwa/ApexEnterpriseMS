@@ -1043,6 +1043,16 @@ namespace ApexERP.Infrastructure.Data
 
             // Unique business keys for the new modules
             modelBuilder.Entity<FundCentre>().HasIndex(f => new { f.CompanyId, f.Code, f.FinancialYear }).IsUnique();
+            modelBuilder.Entity<GrantBudgetLine>()
+                .HasOne<CostCentre>()
+                .WithMany()
+                .HasForeignKey(x => x.CostCentreId)
+                .OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_GrantBudgetLines_CostCentres_CostCentreId");
+            modelBuilder.Entity<GrantBudgetLine>()
+                .HasIndex(x => new { x.GrantId, x.GlAccountId, x.CostCentreId, x.PeriodYear, x.PeriodMonth })
+                .HasDatabaseName("IX_GrantBudgetLines_DimensionPeriod");
+
             modelBuilder.Entity<PublicSectorBudgetAllocation>()
                 .HasIndex(a => new { a.CompanyId, a.FundCentreId, a.GlAccountId, a.CostCentreId, a.FinancialYear })
                 .IsUnique().HasFilter("\"CostCentreId\" IS NOT NULL")
