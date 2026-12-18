@@ -8,7 +8,8 @@ namespace ApexERP.Application.Services
     public record PpeMovementLine(string CategoryName, decimal OpeningCost, decimal Additions, decimal DisposalsAtCost,
         decimal Revaluations, decimal ClosingCost, decimal OpeningAccDep, decimal DepreciationCharge,
         decimal AccDepOnDisposals, decimal ClosingAccDep, decimal ClosingNbv);
-    public record InventoryNoteLine(string ItemName, string ValuationMethod, decimal QuantityOnHand, decimal AverageCost, decimal TotalValue);
+    public record InventoryNoteLine(Guid ItemId, string ItemName, string ValuationMethod, decimal QuantityOnHand,
+        decimal AverageCost, decimal TotalValue, bool MovementHistoryComplete);
     public record ShareCapitalNoteLine(DateTime Date, string Description, decimal Amount);
     public record RelatedPartyNoteLine(string CounterpartyCompanyName, decimal Amount, string Direction, IntercompanyStatus Status);
     public record SegmentNoteLine(string SegmentName, decimal Revenue, decimal Expense, decimal Result);
@@ -51,18 +52,71 @@ namespace ApexERP.Application.Services
             var policies = BuildAccountingPoliciesNote(company);
             var ppe = await BuildPpeMovementAsync(companyId, periodStart, periodEnd, ct);
             var inventoryItems = await _db.InventoryItems
-                .Where(i => i.CompanyId == companyId && i.IsActive && i.QuantityOnHand != 0)
+                .Where(i => i.CompanyId == companyId && i.IsActive)
                 .ToListAsync(ct);
-            var fifoValues = await _db.InventoryCostLayers
-                .Where(l => l.CompanyId == companyId && l.RemainingQuantity > 0m)
-                .GroupBy(l => l.InventoryItemId)
-                .Select(g => new { ItemId = g.Key, Value = g.Sum(l => l.RemainingQuantity * l.UnitCost) })
-                .ToDictionaryAsync(x => x.ItemId, x => x.Value, ct);
-            var inventory = inventoryItems.Select(i => new InventoryNoteLine(i.Name, i.ValuationMethod.ToString(),
-                i.QuantityOnHand, i.AverageCost,
-                i.ValuationMethod == ValuationMethod.FIFO
-                    ? fifoValues.GetValueOrDefault(i.Id)
-                    : i.QuantityOnHand * i.AverageCost)).ToList();
+            var inventoryEndExclusive = ReportingDates.EndExclusive(periodEnd);
+            var inventoryMovements = await _db.InventoryMovements
+                .Where(m => m.CompanyId == companyId && m.MovementDate < inventoryEndExclusive)
+                .OrderBy(m => m.MovementDate).ThenBy(m => m.Id)
+                .ToListAsync(ct);
+            var inventory = new List<InventoryNoteLine>();
+            foreach (var item in inventoryItems)
+            {
+                var movements = inventoryMovements.Where(m => m.InventoryItemId == item.Id).ToList();
+                decimal quantity = 0m, value = 0m;
+                var historyComplete = movements.Count > 0 || item.QuantityOnHand == 0m;
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    var layers = new List<(DateTime Date, decimal Quantity, decimal UnitCost)>();
+                    foreach (var movement in movements)
+                    {
+                        if (movement.Quantity > 0m)
+                            layers.Add((movement.MovementDate, movement.Quantity, movement.UnitCost));
+                        else if (movement.Quantity < 0m)
+                        {
+                            var toIssue = Math.Abs(movement.Quantity);
+                            for (var index = 0; index < layers.Count && toIssue > 0m;)
+                            {
+                                var layer = layers[index];
+                                var consumed = Math.Min(layer.Quantity, toIssue);
+                                layers[index] = (layer.Date, layer.Quantity - consumed, layer.UnitCost);
+                                toIssue -= consumed;
+                                if (layers[index].Quantity <= 0.000001m) layers.RemoveAt(index);
+                                else index++;
+                            }
+                            if (toIssue > 0.000001m) { historyComplete = false; break; }
+                        }
+                    }
+                    quantity = layers.Sum(x => x.Quantity);
+                    value = layers.Sum(x => x.Quantity * x.UnitCost);
+                }
+                else
+                {
+                    foreach (var movement in movements)
+                    {
+                        if (movement.Quantity > 0m)
+                        {
+                            quantity += movement.Quantity;
+                            value += movement.Quantity * movement.UnitCost;
+                        }
+                        else if (movement.Quantity < 0m)
+                        {
+                            var issue = Math.Abs(movement.Quantity);
+                            if (quantity <= 0m || issue > quantity + 0.000001m)
+                            { historyComplete = false; break; }
+                            var average = value / quantity;
+                            quantity -= issue;
+                            value -= issue * average;
+                        }
+                    }
+                }
+
+                if (quantity <= 0.000001m) { quantity = 0m; value = 0m; }
+                var averageCost = quantity == 0m ? 0m : value / quantity;
+                if (quantity != 0m || !historyComplete)
+                    inventory.Add(new InventoryNoteLine(item.Id, item.Name, item.ValuationMethod.ToString(),
+                        quantity, averageCost, value, historyComplete));
+            }
 
             var arAgeing = await _ar.GetAgeingAsync(companyId, periodEnd, ct);
             var apAgeing = await _ap.GetAgeingAsync(companyId, periodEnd, ct);
