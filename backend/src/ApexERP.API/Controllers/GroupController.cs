@@ -1,10 +1,14 @@
 using ApexERP.API.Authorization;
+using ApexERP.API.Services;
 using ApexERP.Application.Security;
 using ApexERP.Application.Services;
 using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 
 namespace ApexERP.API.Controllers
 {
@@ -24,16 +28,19 @@ namespace ApexERP.API.Controllers
         private readonly InterCompanyService _interCompany;
         private readonly ConsolidationService _consolidation;
         private readonly GroupCashFlowStatementService _groupCashFlow;
+        private readonly GroupFinancialStatementPackService _groupStatementPack;
         private readonly GroupScopeService _scope;
         private readonly AuditService _audit;
 
         public GroupController(ApexErpDbContext db, InterCompanyService interCompany, ConsolidationService consolidation,
-            GroupCashFlowStatementService groupCashFlow, GroupScopeService scope, AuditService audit)
+            GroupCashFlowStatementService groupCashFlow, GroupFinancialStatementPackService groupStatementPack,
+            GroupScopeService scope, AuditService audit)
         {
             _db = db;
             _interCompany = interCompany;
             _consolidation = consolidation;
             _groupCashFlow = groupCashFlow;
+            _groupStatementPack = groupStatementPack;
             _scope = scope;
             _audit = audit;
         }
@@ -327,6 +334,104 @@ namespace ApexERP.API.Controllers
             try
             {
                 return Ok(await _groupCashFlow.GetStatementAsync(CompanyId, from, to, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+
+        private static readonly JsonSerializerOptions GroupStatementPackJsonOptions = new(JsonSerializerDefaults.Web);
+
+        private static (JsonElement Report, string Hash) SerializeGroupStatementPack(GroupFinancialStatementPackResult pack)
+        {
+            var json = JsonSerializer.Serialize(pack, GroupStatementPackJsonOptions);
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json))).ToLowerInvariant();
+            using var document = JsonDocument.Parse(json);
+            return (document.RootElement.Clone(), hash);
+        }
+
+        /// <summary>Builds all five group statement components and their cross-statement reconciliation evidence.</summary>
+        [HttpGet("financial-statement-pack")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetGroupFinancialStatementPack(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid group financial statement-pack period of no more than ten years is required." });
+            try
+            {
+                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
+                var serialized = SerializeGroupStatementPack(pack);
+                return Ok(new { report = serialized.Report, reportHash = serialized.Hash });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Exports the current group statement pack as a deterministic draft PDF. Both group-read and export permissions are required.</summary>
+        [HttpGet("financial-statement-pack.pdf")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportGroupFinancialStatementPackPdf(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid group financial statement-pack period is required." });
+            try
+            {
+                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
+                var serialized = SerializeGroupStatementPack(pack);
+                var rows = ReportingDocumentExportService.Flatten(serialized.Report)
+                    .Select(x => (x.Field, x.Value)).ToList();
+                rows.Insert(0, ("ReportHash", serialized.Hash));
+                rows.Insert(1, ("IssueStatus", pack.Reconciliation.IsComplete ? "Complete — subject to approval" : "DRAFT — outstanding reconciliation or disclosure limitations"));
+                var bytes = ReportingDocumentExportService.CreatePdf(
+                    "APEXERP GROUP FINANCIAL STATEMENT PACK", rows, to.Date);
+                return File(bytes, "application/pdf", $"ApexERP-Group-Statement-Pack-{to:yyyyMMdd}.pdf");
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Exports the current group statement pack as a deterministic multi-sheet XLSX. Both group-read and export permissions are required.</summary>
+        [HttpGet("financial-statement-pack.xlsx")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportGroupFinancialStatementPackXlsx(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid group financial statement-pack period is required." });
+            try
+            {
+                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
+                var serialized = SerializeGroupStatementPack(pack);
+                static IReadOnlyList<(string Field, string Value, bool IsNumber)> AddHash(
+                    JsonElement section, string hash, string issueStatus)
+                {
+                    var rows = ReportingDocumentExportService.Flatten(section).ToList();
+                    rows.Insert(0, ("ReportHash", hash, false));
+                    rows.Insert(1, ("IssueStatus", issueStatus, false));
+                    return rows;
+                }
+                var status = pack.Reconciliation.IsComplete ? "Complete — subject to approval" :
+                    "DRAFT — outstanding reconciliation or disclosure limitations";
+                var root = serialized.Report;
+                var sheets = new[]
+                {
+                    new ReportingExportSheet("Position", AddHash(root.GetProperty("statementOfFinancialPosition"), serialized.Hash, status)),
+                    new ReportingExportSheet("Profit or Loss", AddHash(root.GetProperty("incomeStatement"), serialized.Hash, status)),
+                    new ReportingExportSheet("Cash Flow", AddHash(root.GetProperty("cashFlowStatement"), serialized.Hash, status)),
+                    new ReportingExportSheet("Changes in Equity", AddHash(root.GetProperty("changesInEquity"), serialized.Hash, status)),
+                    new ReportingExportSheet("Notes", AddHash(root.GetProperty("notes"), serialized.Hash, status)),
+                    new ReportingExportSheet("Reconciliation", AddHash(root.GetProperty("reconciliation"), serialized.Hash, status))
+                };
+                var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
+                return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    $"ApexERP-Group-Statement-Pack-{to:yyyyMMdd}.xlsx");
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
             catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
