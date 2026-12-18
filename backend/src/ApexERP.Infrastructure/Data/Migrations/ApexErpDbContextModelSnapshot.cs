@@ -317,6 +317,12 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid>("CompanyId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("RecipientCompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("RecipientClassification")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Code")
                         .IsRequired()
                         .HasMaxLength(40)
