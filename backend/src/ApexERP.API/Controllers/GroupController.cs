@@ -30,12 +30,13 @@ namespace ApexERP.API.Controllers
         private readonly GroupCashFlowStatementService _groupCashFlow;
         private readonly GroupFinancialStatementPackService _groupStatementPack;
         private readonly GroupFinancialStatementSnapshotService _groupSnapshots;
+        private readonly ReportIssuanceService _reportIssuance;
         private readonly GroupScopeService _scope;
         private readonly AuditService _audit;
 
         public GroupController(ApexErpDbContext db, InterCompanyService interCompany, ConsolidationService consolidation,
             GroupCashFlowStatementService groupCashFlow, GroupFinancialStatementPackService groupStatementPack,
-            GroupFinancialStatementSnapshotService groupSnapshots, GroupScopeService scope, AuditService audit)
+            GroupFinancialStatementSnapshotService groupSnapshots, ReportIssuanceService reportIssuance, GroupScopeService scope, AuditService audit)
         {
             _db = db;
             _interCompany = interCompany;
@@ -43,6 +44,7 @@ namespace ApexERP.API.Controllers
             _groupCashFlow = groupCashFlow;
             _groupStatementPack = groupStatementPack;
             _groupSnapshots = groupSnapshots;
+            _reportIssuance = reportIssuance;
             _scope = scope;
             _audit = audit;
         }
@@ -398,6 +400,7 @@ namespace ApexERP.API.Controllers
                     var groupCompanyIds = await _scope.GetVisibleCompanyIdsAsync(CompanyId);
                     var snapshot = await _groupSnapshots.CreateAsync(
                         CompanyId, UserId, from, to, groupCompanyIds, reportJson, token);
+                    var issuance = await _reportIssuance.PrepareAsync(CompanyId, "group", snapshot.SnapshotHash, UserId, token);
                     using var reportDocument = JsonDocument.Parse(snapshot.ReportJson);
                     return Ok(new
                     {
@@ -407,6 +410,7 @@ namespace ApexERP.API.Controllers
                         snapshot.PeriodStart,
                         snapshot.PeriodEnd,
                         snapshot.GroupCompanyIds,
+                        issuance,
                         report = reportDocument.RootElement.Clone(),
                         issueStatus = pack.Reconciliation.IsComplete
                             ? "Complete — subject to approval"
@@ -455,6 +459,41 @@ namespace ApexERP.API.Controllers
                 });
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("financial-statement-pack/snapshots/{snapshotHash}/issuance")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetGroupFinancialStatementIssuance(string snapshotHash, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.GetAsync(CompanyId, "group", snapshotHash, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("financial-statement-pack/snapshots/{snapshotHash}/issuance/review")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsIssuanceReview)]
+        public async Task<IActionResult> ReviewGroupFinancialStatementSnapshot(string snapshotHash, [FromBody] ReportIssuanceDecisionRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.ReviewAsync(CompanyId, "group", snapshotHash, UserId, request.Note, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("financial-statement-pack/snapshots/{snapshotHash}/issuance/approve")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsIssuanceApprove)]
+        public async Task<IActionResult> ApproveGroupFinancialStatementSnapshot(string snapshotHash, [FromBody] ReportIssuanceDecisionRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.ApproveAsync(CompanyId, "group", snapshotHash, UserId, request.Note, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("financial-statement-pack/snapshots/{snapshotHash}/issuance/publish")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsIssuancePublish)]
+        public async Task<IActionResult> PublishGroupFinancialStatementSnapshot(string snapshotHash, [FromBody] ReportIssuanceDecisionRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.PublishAsync(CompanyId, "group", snapshotHash, UserId, request.Note, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         /// <summary>Exports a previously sealed group pack; it never recalculates against current ledger data.</summary>
