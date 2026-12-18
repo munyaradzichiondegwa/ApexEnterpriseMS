@@ -112,4 +112,54 @@ public sealed class FrameworkAccountingRuleIntegrationTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.PublishAsync(companyId, "US", "US_GAAP", "revenue", 2, Guid.NewGuid()));
     }
+
+    [PostgresFact]
+    public async Task Framework_matrix_catalogue_covers_specialist_reporting_topics_without_claiming_engine_completeness()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Framework matrix coverage tenant"
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Framework matrix coverage company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new FrameworkAccountingRuleService(context, new AuditService(context));
+        var specialistTopics = new[]
+        {
+            "share-based-payments", "held-for-sale-discontinued-operations",
+            "insurance-contracts", "earnings-per-share", "interim-financial-reporting",
+            "hyperinflation", "exploration-evaluation", "social-benefits"
+        };
+
+        foreach (var framework in new[] { "IFRS", "IFRS_FOR_SME", "US_GAAP", "IPSAS_ACCRUAL" })
+        {
+            var coverage = await service.GetCoverageAsync(
+                companyId, "ZW", framework, new DateTime(2026, 12, 31));
+            foreach (var topic in specialistTopics)
+            {
+                var requirement = Assert.Single(coverage.Requirements.Where(x => x.TopicCode == topic));
+                Assert.False(string.IsNullOrWhiteSpace(requirement.StandardReference));
+                Assert.NotEqual(
+                    "Confirm applicable current edition in the authoritative standard-setter source",
+                    requirement.StandardReference);
+            }
+
+            Assert.False(coverage.PolicyConfigurationComplete);
+            Assert.False(coverage.RecognitionMeasurementEngineComplete);
+            Assert.False(coverage.PresentationEngineComplete);
+            Assert.False(coverage.DisclosureTemplateEngineComplete);
+            Assert.False(coverage.CoverageComplete);
+        }
+    }
 }
