@@ -1652,10 +1652,9 @@
       "migrationId": "20261218200000_AddPayrollLineAccountingDimensions",
       "className": "AddPayrollLineAccountingDimensions",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218200000_AddPayrollLineAccountingDimensions.cs",
-      "sourceSha": "42ba6008faed0df3452451276371871ef6bc74c2",
+      "sourceSha": "ecad77113f46351243524dbac78434fe6cfa523b",
       "operations": {
         "AddColumn": 5,
-        "DropColumn": 1,
         "CreateIndex": 5,
         "AddForeignKey": 5
       },
@@ -1673,7 +1672,6 @@
         "FK_PayrollLines_CostCentres_CostCentreId",
         "FK_PayrollLines_FundCentres_FundCentreId",
         "FK_PayrollLines_Grants_GrantId",
-        "AccrualSchedules",
         "ProjectId",
         "Departments",
         "Projects",

@@ -12,8 +12,6 @@ public sealed class AddPayrollLineAccountingDimensions : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.DropColumn(name: "ProjectId", table: "AccrualSchedules");
-
         migrationBuilder.AddColumn<Guid>(name: "CostCentreId", table: "PayrollLines", type: "uuid", nullable: true);
         migrationBuilder.AddColumn<Guid>(name: "FundCentreId", table: "PayrollLines", type: "uuid", nullable: true);
         migrationBuilder.AddColumn<Guid>(name: "GrantId", table: "PayrollLines", type: "uuid", nullable: true);
@@ -58,6 +56,5 @@ public sealed class AddPayrollLineAccountingDimensions : Migration
         migrationBuilder.DropColumn(name: "FundCentreId", table: "PayrollLines");
         migrationBuilder.DropColumn(name: "GrantId", table: "PayrollLines");
 
-        migrationBuilder.AddColumn<Guid>(name: "ProjectId", table: "AccrualSchedules", type: "uuid", nullable: true);
     }
 }
