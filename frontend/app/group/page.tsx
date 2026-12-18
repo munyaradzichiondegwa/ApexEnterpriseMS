@@ -384,9 +384,9 @@ export default function GroupPage() {
           <button className="btn-secondary mb-4" onClick={() => loadConsolidated("")}>Run current Consolidation</button>
           <button className="btn-secondary mb-4 ml-2" onClick={() => void loadGroupCashFlow()} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Run consolidated cash flow</button>
           <button className="btn-secondary mb-4 ml-2" onClick={() => void loadGroupStatementPack()} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Run full group statement pack</button>
-          <button className="btn-secondary mb-4 ml-2" onClick={() => void downloadGroupStatementPack("pdf")} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Export group PDF</button>
-          <button className="btn-secondary mb-4 ml-2" onClick={() => void downloadGroupStatementPack("xlsx")} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Export group Excel</button>
-          <button className="btn-primary mb-4 ml-2" onClick={() => void sealGroupStatementPack()} disabled={!groupStatementPack || !can("group.consolidation.read")}>Seal immutable group snapshot</button>
+          {can("reports.export") && <button className="btn-secondary mb-4 ml-2" onClick={() => void downloadGroupStatementPack("pdf")} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Export group PDF</button>}
+          {can("reports.export") && <button className="btn-secondary mb-4 ml-2" onClick={() => void downloadGroupStatementPack("xlsx")} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Export group Excel</button>}
+          {can("reports.export") && <button className="btn-primary mb-4 ml-2" onClick={() => void sealGroupStatementPack()} disabled={!groupStatementPack || !can("group.consolidation.read")}>Seal immutable group snapshot</button>}
           <button className="btn-secondary mb-4 ml-2" onClick={() => void loadGroupSnapshots()}>Saved group snapshots</button>
           {groupSnapshots.length > 0 && (
             <div className="card mb-4">
@@ -400,8 +400,8 @@ export default function GroupPage() {
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <button className="btn-secondary" onClick={() => void openGroupSnapshot(snapshot.snapshotHash)}>Open snapshot</button>
-                      <button className="btn-secondary" onClick={() => void downloadSealedGroupSnapshot("pdf", snapshot.snapshotHash)}>PDF</button>
-                      <button className="btn-secondary" onClick={() => void downloadSealedGroupSnapshot("xlsx", snapshot.snapshotHash)}>Excel</button>
+                      {can("reports.export") && <button className="btn-secondary" onClick={() => void downloadSealedGroupSnapshot("pdf", snapshot.snapshotHash)}>PDF</button>}
+                      {can("reports.export") && <button className="btn-secondary" onClick={() => void downloadSealedGroupSnapshot("xlsx", snapshot.snapshotHash)}>Excel</button>}
                     </div>
                   </div>
                 ))}
