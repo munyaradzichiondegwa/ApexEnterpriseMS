@@ -145,6 +145,7 @@ public sealed class GroupCashFlowStatementService
         var exceptions = new List<string>();
         var eliminations = new List<GroupCashFlowElimination>();
         var eliminated = new HashSet<Guid>();
+        var eliminatedPairs = new HashSet<(Guid First, Guid Second)>();
         void TryEliminate(Guid? firstId, Guid? secondId, string source)
         {
             if (!firstId.HasValue || !secondId.HasValue) return;
@@ -162,18 +163,20 @@ public sealed class GroupCashFlowStatementService
                 return;
             }
             // A settled intercompany transaction may also be represented by its netting batch.
-            // The exact same journal pair is one economic cash movement and must be eliminated once,
-            // not reported as a duplicate-pair exception. Partial overlap remains an exception.
-            var firstAlreadyEliminated = eliminated.Contains(firstId.Value);
-            var secondAlreadyEliminated = eliminated.Contains(secondId.Value);
-            if (firstAlreadyEliminated && secondAlreadyEliminated) return;
-            if (firstAlreadyEliminated || secondAlreadyEliminated)
+            // Suppress only the exact same unordered journal pair; any partial overlap remains
+            // an exception so a journal cannot be silently consumed by two different settlements.
+            var pair = firstId.Value.CompareTo(secondId.Value) < 0
+                ? (First: firstId.Value, Second: secondId.Value)
+                : (First: secondId.Value, Second: firstId.Value);
+            if (eliminatedPairs.Contains(pair)) return;
+            if (eliminated.Contains(firstId.Value) || eliminated.Contains(secondId.Value))
             {
                 exceptions.Add($"{source}: a journal is assigned to more than one distinct elimination pair.");
                 return;
             }
             eliminated.Add(firstId.Value);
             eliminated.Add(secondId.Value);
+            eliminatedPairs.Add(pair);
             eliminations.Add(new GroupCashFlowElimination(firstId.Value, secondId.Value, source,
                 first.GroupCash, second.GroupCash));
         }
