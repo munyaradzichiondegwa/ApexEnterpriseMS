@@ -155,4 +155,158 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
         Assert.Equal(0m, excluded.Budget);
         Assert.Contains("cannot be prorated", report.BasisNote, StringComparison.OrdinalIgnoreCase);
     }
+
+
+    [PostgresFact]
+    public async Task Grant_period_report_keeps_actual_only_accounts_visible_and_excludes_other_grants_drafts_and_out_of_period_activity()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
+        var grantId = Guid.NewGuid();
+        var otherGrantId = Guid.NewGuid();
+        var budgetAccountId = Guid.NewGuid();
+        var actualOnlyAccountId = Guid.NewGuid();
+        var otherGrantAccountId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var outsidePeriodId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Grant isolation reporting company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = donorId, CompanyId = companyId, Code = "DONOR-03",
+                Name = "Grant isolation donor", Currency = "USD", IsActive = true
+            });
+            seed.Grants.AddRange(
+                new Grant
+                {
+                    Id = grantId, CompanyId = companyId, GrantNo = "GRANT-ISOLATION-01",
+                    Title = "Selected grant", DonorCustomerId = donorId,
+                    AwardAmount = 10000m, Currency = "USD",
+                    StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
+                    IndirectCostRatePct = 0m, RestrictionsJson = "{}", EnforceRestriction = true,
+                    Status = GrantStatus.Active
+                },
+                new Grant
+                {
+                    Id = otherGrantId, CompanyId = companyId, GrantNo = "GRANT-ISOLATION-02",
+                    Title = "Other grant", DonorCustomerId = donorId,
+                    AwardAmount = 10000m, Currency = "USD",
+                    StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
+                    IndirectCostRatePct = 0m, RestrictionsJson = "{}", EnforceRestriction = true,
+                    Status = GrantStatus.Active
+                });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = budgetAccountId, CompanyId = companyId, Code = "6300",
+                    Name = "Budgeted programme cost", Type = GlAccountType.Expense,
+                    Currency = "USD", IsActive = true
+                },
+                new GlAccount
+                {
+                    Id = actualOnlyAccountId, CompanyId = companyId, Code = "6310",
+                    Name = "Unbudgeted programme cost", Type = GlAccountType.Expense,
+                    Currency = "USD", IsActive = true
+                },
+                new GlAccount
+                {
+                    Id = otherGrantAccountId, CompanyId = companyId, Code = "6320",
+                    Name = "Other grant cost", Type = GlAccountType.Expense,
+                    Currency = "USD", IsActive = true
+                });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod
+                {
+                    Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 5,
+                    StartDate = new DateTime(2026, 5, 1), EndDate = new DateTime(2026, 5, 31)
+                },
+                new AccountingPeriod
+                {
+                    Id = outsidePeriodId, CompanyId = companyId, Year = 2026, PeriodNo = 6,
+                    StartDate = new DateTime(2026, 6, 1), EndDate = new DateTime(2026, 6, 30)
+                });
+            seed.GrantBudgetLines.Add(new GrantBudgetLine
+            {
+                Id = Guid.NewGuid(), GrantId = grantId, GlAccountId = budgetAccountId,
+                PeriodYear = 2026, PeriodMonth = 5, BudgetAmount = 100m
+            });
+
+            var selectedPeriod = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "GRANT-SELECTED-PERIOD",
+                EntryDate = new DateTime(2026, 5, 31, 23, 59, 0),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            var otherGrant = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "GRANT-OTHER-GRANT",
+                EntryDate = new DateTime(2026, 5, 15),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            var draft = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "GRANT-DRAFT",
+                EntryDate = new DateTime(2026, 5, 20),
+                Source = JournalSource.Manual, Status = JournalStatus.Draft
+            };
+            var outside = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = outsidePeriodId, EntryNo = "GRANT-OUTSIDE-PERIOD",
+                EntryDate = new DateTime(2026, 6, 1),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.AddRange(selectedPeriod, otherGrant, draft, outside);
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = selectedPeriod.Id, GlAccountId = budgetAccountId,
+                    Debit = 60m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 60m, GrantId = grantId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = selectedPeriod.Id, GlAccountId = actualOnlyAccountId,
+                    Debit = 25m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 25m, GrantId = grantId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = otherGrant.Id, GlAccountId = otherGrantAccountId,
+                    Debit = 500m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 500m, GrantId = otherGrantId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = draft.Id, GlAccountId = budgetAccountId,
+                    Debit = 700m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 700m, GrantId = grantId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = outside.Id, GlAccountId = budgetAccountId,
+                    Debit = 900m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 900m, GrantId = grantId
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var service = new BudgetPerformanceReportingService(context, null!, null!, null!);
+        var report = await service.GetGrantPeriodAsync(
+            companyId, grantId, new DateTime(2026, 5, 1), new DateTime(2026, 5, 31));
+
+        Assert.False(report.Comparable);
+        Assert.Equal(85m, report.TotalActual);
+        Assert.Equal(100m, report.TotalBudget);
+        Assert.Equal(15m, report.TotalVariance);
+        Assert.Equal(2, report.Lines.Count);
+        Assert.Contains(report.Lines, line =>
+            line.AccountCode == "6300" && line.Budget == 100m && line.Actual == 60m);
+        Assert.Contains(report.Lines, line =>
+            line.AccountCode == "6310" && line.Budget == 0m && line.Actual == 25m);
+        Assert.DoesNotContain(report.Lines, line => line.AccountCode == "6320");
+    }
+
 }
