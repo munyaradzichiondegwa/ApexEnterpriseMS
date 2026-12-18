@@ -24,6 +24,7 @@ async function prepareReportingUser(page: Page, permissions = ["reports.financia
 
   let sealedSnapshot: any = null;
   let fullExportUrl = "";
+  let scenarioRequest: any = null;
   await page.route("**/backend/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -107,6 +108,31 @@ async function prepareReportingUser(page: Page, permissions = ["reports.financia
     if (path.startsWith("/reports/full-statement-snapshots/") && request.method() === "GET") {
       return route.fulfill({ json: sealedSnapshot });
     }
+    if (path === "/reports/scenario-analysis" && request.method() === "POST") {
+      scenarioRequest = request.postDataJSON();
+      return route.fulfill({ json: {
+        companyId, functionalCurrency: "USD",
+        actualsPeriodStart: "2026-09-01", actualsPeriodEnd: "2026-11-30",
+        actualsMonths: 3, actualRevenue: 300, actualOperatingExpense: 150,
+        averageMonthlyRevenue: 100, averageMonthlyOperatingExpense: 50,
+        forecastStart: "2026-12-01", horizonMonths: 2,
+        basisAndLimitations: "Trailing three-month posted GL baseline; not an approved budget, statistical forecast or complete cash forecast.",
+        scenarios: [
+          { name: "Baseline", monthlyRevenueGrowthPercent: 0, monthlyExpenseGrowthPercent: 0,
+            months: [
+              { monthNumber: 1, periodStart: "2026-12-01", projectedRevenue: 100, projectedOperatingExpense: 50, projectedOperatingResult: 50 },
+              { monthNumber: 2, periodStart: "2027-01-01", projectedRevenue: 100, projectedOperatingExpense: 50, projectedOperatingResult: 50 }
+            ],
+            totalProjectedRevenue: 200, totalProjectedOperatingExpense: 100, totalProjectedOperatingResult: 100 },
+          { name: "User scenario", monthlyRevenueGrowthPercent: 2, monthlyExpenseGrowthPercent: 1,
+            months: [
+              { monthNumber: 1, periodStart: "2026-12-01", projectedRevenue: 102, projectedOperatingExpense: 50.5, projectedOperatingResult: 51.5 },
+              { monthNumber: 2, periodStart: "2027-01-01", projectedRevenue: 104.04, projectedOperatingExpense: 51.005, projectedOperatingResult: 53.035 }
+            ],
+            totalProjectedRevenue: 206.04, totalProjectedOperatingExpense: 101.505, totalProjectedOperatingResult: 104.535 }
+        ]
+      }});
+    }
     if (path === "/reports/full-statement-pack.pdf" || path === "/reports/full-statement-pack.xlsx") {
       fullExportUrl = request.url();
       return route.fulfill({ status: 200,
@@ -115,7 +141,7 @@ async function prepareReportingUser(page: Page, permissions = ["reports.financia
     }
     return route.fulfill({ json: [] });
   });
-  return { getFullExportUrl: () => fullExportUrl };
+  return { getFullExportUrl: () => fullExportUrl, getScenarioRequest: () => scenarioRequest };
 }
 
 test("authenticated reporting user can inspect GL reconciliation exceptions", async ({ page }) => {
@@ -182,4 +208,24 @@ test("authenticated reporting user can review comparative management performance
   await expect(page.getByText("50.00", { exact: true })).toBeVisible();
   await expect(page.getByText("4000 — Revenue")).toBeVisible();
   await expect(page.getByText("5000 — Operating expense")).toBeVisible();
+});
+
+
+test("authenticated reporting user can run transparent management scenarios from posted GL actuals", async ({ page }) => {
+  const api = await prepareReportingUser(page);
+  await page.goto("/reports");
+  await page.getByRole("button", { name: "Management Scenarios", exact: true }).click();
+  await page.getByRole("button", { name: "Run scenario analysis", exact: true }).click();
+
+  await expect(page.getByText("Baseline", { exact: true })).toBeVisible();
+  await expect(page.getByText("User scenario", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Monthly scenario comparison (USD)" })).toBeVisible();
+  await expect(page.getByText("not an approved budget", { exact: false })).toBeVisible();
+  await expect.poll(api.getScenarioRequest).toMatchObject({
+    horizonMonths: 12,
+    scenarios: [
+      { name: "Baseline", monthlyRevenueGrowthPercent: 0, monthlyExpenseGrowthPercent: 0 },
+      { name: "User scenario", monthlyRevenueGrowthPercent: 2, monthlyExpenseGrowthPercent: 1 }
+    ]
+  });
 });
