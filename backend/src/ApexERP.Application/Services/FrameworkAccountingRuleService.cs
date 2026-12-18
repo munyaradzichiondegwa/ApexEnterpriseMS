@@ -221,13 +221,13 @@ public sealed class FrameworkAccountingRuleService
         }, ct);
     }
 
-    public Task<IReadOnlyList<FrameworkAccountingPolicyRule>> ListAsync(
-        Guid companyId, string jurisdiction, string framework, string? topicCode = null, CancellationToken ct = default) =>
-        ListCoreAsync(companyId, NormalizeJurisdiction(jurisdiction), NormalizeFramework(framework),
-            string.IsNullOrWhiteSpace(topicCode) ? null : NormalizeTopic(topicCode), ct)
-            .ContinueWith<IReadOnlyList<FrameworkAccountingPolicyRule>>(task => task.GetAwaiter().GetResult()
-                .OrderBy(x => x.TopicCode, StringComparer.Ordinal).ThenBy(x => x.Version).ToArray(),
-                ct, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    public async Task<IReadOnlyList<FrameworkAccountingPolicyRule>> ListAsync(
+        Guid companyId, string jurisdiction, string framework, string? topicCode = null, CancellationToken ct = default)
+    {
+        var rules = await ListCoreAsync(companyId, NormalizeJurisdiction(jurisdiction),
+            NormalizeFramework(framework), string.IsNullOrWhiteSpace(topicCode) ? null : NormalizeTopic(topicCode), ct);
+        return rules.OrderBy(x => x.TopicCode, StringComparer.Ordinal).ThenBy(x => x.Version).ToArray();
+    }
 
     public async Task<FrameworkPolicyCoverage> GetCoverageAsync(
         Guid companyId, string jurisdiction, string framework, DateTime asOfDate, CancellationToken ct = default)
