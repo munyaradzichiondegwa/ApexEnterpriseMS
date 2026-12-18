@@ -17,6 +17,8 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
         var otherCompanyId = Guid.NewGuid();
         var segmentId = Guid.NewGuid();
         var otherSegmentId = Guid.NewGuid();
+        var branchId = Guid.NewGuid();
+        var otherBranchId = Guid.NewGuid();
         var costCentreId = Guid.NewGuid();
         var otherCostCentreId = Guid.NewGuid();
         var accountId = Guid.NewGuid();
@@ -34,9 +36,12 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
             seed.Segments.AddRange(
                 new Segment { Id = segmentId, CompanyId = companyId, Code = "SEG-A", Name = "Segment A" },
                 new Segment { Id = otherSegmentId, CompanyId = otherCompanyId, Code = "SEG-B", Name = "Segment B" });
+            seed.OrganisationalBranches.AddRange(
+                new OrganisationalBranch { Id = branchId, CompanyId = companyId, Code = "BR-A", Name = "Branch A" },
+                new OrganisationalBranch { Id = otherBranchId, CompanyId = otherCompanyId, Code = "BR-B", Name = "Branch B" });
             seed.CostCentres.AddRange(
-                new CostCentre { Id = costCentreId, CompanyId = companyId, Code = "CC-A", Name = "Cost Centre A", SegmentId = segmentId },
-                new CostCentre { Id = otherCostCentreId, CompanyId = otherCompanyId, Code = "CC-B", Name = "Cost Centre B", SegmentId = otherSegmentId });
+                new CostCentre { Id = costCentreId, CompanyId = companyId, Code = "CC-A", Name = "Cost Centre A", SegmentId = segmentId, BranchId = branchId },
+                new CostCentre { Id = otherCostCentreId, CompanyId = otherCompanyId, Code = "CC-B", Name = "Cost Centre B", SegmentId = otherSegmentId, BranchId = otherBranchId });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = accountId, CompanyId = companyId, Code = "4000", Name = "Sales", Type = GlAccountType.Income, Currency = "USD" },
                 new GlAccount { Id = otherAccountId, CompanyId = otherCompanyId, Code = "4000", Name = "Other Sales", Type = GlAccountType.Income, Currency = "USD" });
@@ -71,6 +76,13 @@ public sealed class ReportingDimensionDrilldownIntegrationTests
         Assert.Equal("4000", row.AccountCode);
         Assert.Equal(1, row.JournalCount);
         Assert.Equal(1, row.LineCount);
+        var branchResult = await service.GetAsync(companyId, "branch", branchId, periodStart, periodEnd);
+        Assert.Equal("branch", branchResult.DimensionType);
+        Assert.Equal(100m, branchResult.TotalCredit);
+        Assert.Equal(-100m, branchResult.TotalNet);
+        Assert.Single(branchResult.Rows);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.GetAsync(companyId, "branch", otherBranchId, periodStart, periodEnd));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.GetAsync(companyId, "segment", otherSegmentId, periodStart, periodEnd));
     }
