@@ -36,7 +36,7 @@ public sealed class ReportIssuanceIntegrationTests
         var issuance = new ReportIssuanceService(context, audit, companySnapshots, groupSnapshots);
         var snapshot = await companySnapshots.CreateAsync(companyId, preparer,
             new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
-            """{"reconciliation":{"isReconciled":true},"statementPack":{"totalAssets":100}}""");
+            """{"reconciliation":{"isReconciled":true},"reportingContext":{"accountingPolicyCoverage":{"coverageComplete":true}},"statementPack":{"totalAssets":100}}""");
         var prepared = await issuance.PrepareAsync(companyId, "company", snapshot.SnapshotHash, preparer);
         Assert.Equal("Prepared", prepared.Status);
         Assert.Equal(preparer, prepared.PreparedBy);
