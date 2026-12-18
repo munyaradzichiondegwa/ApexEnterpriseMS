@@ -738,11 +738,10 @@ namespace ApexERP.Application.Services
                     continue;
                 }
 
-                decimal SignedAmount(dynamic row) => (decimal)row.BaseDebit - (decimal)row.BaseCredit;
                 var sourceAmount = linkedLines.Where(x => x.CompanyId == transaction.FromCompanyId)
-                    .Sum(x => SignedAmount(x) * RateAt(x.CompanyId, x.EntryDate));
+                    .Sum(x => (x.BaseDebit - x.BaseCredit) * RateAt(x.CompanyId, x.EntryDate));
                 var mirrorAmount = linkedLines.Where(x => x.CompanyId == transaction.ToCompanyId)
-                    .Sum(x => SignedAmount(x) * RateAt(x.CompanyId, x.EntryDate));
+                    .Sum(x => (x.BaseDebit - x.BaseCredit) * RateAt(x.CompanyId, x.EntryDate));
                 if (!AreReciprocalBalancesMatched(sourceAmount, mirrorAmount))
                 {
                     exceptions.Add(new ConsolidatedProfitLossException(transaction.FromCompanyId,
