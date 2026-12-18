@@ -1,8 +1,8 @@
 {
   "generatedFrom": "versioned-deployment-profile-application-2026-12-13",
   "branch": "feature/versioned-deployment-profile-application-20261213",
-  "sourceFileCount": 66,
-  "migrationIdCount": 67,
+  "sourceFileCount": 67,
+  "migrationIdCount": 68,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1516,17 +1516,34 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261213110000"
-    }
-    ,
+    },
     {
       "migrationId": "20261218120000_ProtectFinancialStatementReportSnapshots",
       "className": "ProtectFinancialStatementReportSnapshots",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218120000_ProtectFinancialStatementReportSnapshots.cs",
       "sourceSha": "bf4c1da264ef6e49b624bbbda3c1fab6f25b7dd4",
-      "operations": { "Sql": 1 },
+      "operations": {
+        "Sql": 1
+      },
       "referencedIdentifiers": [],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261218120000"
+    },
+    {
+      "migrationId": "20261218130000_AddDividendRecipientClassification",
+      "className": "AddDividendRecipientClassification",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218130000_AddDividendRecipientClassification.cs",
+      "sourceSha": "6183f99f4b0431c919f9c1c3f4a07e499d0be35a",
+      "operations": {
+        "AddColumn": 2
+      },
+      "referencedIdentifiers": [
+        "DividendDeclarations",
+        "RecipientClassification",
+        "RecipientCompanyId"
+      ],
+      "historyStatus": "recorded",
+      "timestampGroup": "20261218130000"
     }
   ],
   "verificationBaseline": {
