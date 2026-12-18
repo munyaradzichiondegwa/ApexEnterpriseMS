@@ -152,9 +152,9 @@ public sealed class FinancialStatementSnapshotIntegrationTests
         await using (var rootContext = db.NewContext(rootId, tenantId: tenantId))
         {
             await Assert.ThrowsAsync<PostgresException>(() => rootContext.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE \\"CompanySettings\\" SET \\"Value\\" = 'tampered' WHERE \\"CompanyId\\" = {rootId} AND \\"Key\\" = {key}"));
+                $"UPDATE \"CompanySettings\" SET \"Value\" = 'tampered' WHERE \"CompanyId\" = {rootId} AND \"Key\" = {key}"));
             await Assert.ThrowsAsync<PostgresException>(() => rootContext.Database.ExecuteSqlInterpolatedAsync(
-                $"DELETE FROM \\"CompanySettings\\" WHERE \\"CompanyId\\" = {rootId} AND \\"Key\\" = {key}"));
+                $"DELETE FROM \"CompanySettings\" WHERE \"CompanyId\" = {rootId} AND \"Key\" = {key}"));
         }
     }
 
