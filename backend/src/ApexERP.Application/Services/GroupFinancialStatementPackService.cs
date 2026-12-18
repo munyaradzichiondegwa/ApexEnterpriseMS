@@ -10,7 +10,8 @@ public sealed record GroupEquityAttribution(
     decimal OpeningNonControllingInterest, decimal ProfitAttributableToNonControllingInterests,
     decimal ClosingNonControllingInterest, decimal ForeignCurrencyTranslationReserveAttributableToOwners,
     decimal ForeignCurrencyTranslationReserveAttributableToNci, decimal ParentOwnerDistributions,
-    decimal NonControllingInterestDistributions, decimal OtherOwnersMovement, decimal OtherNciMovement);
+    decimal NonControllingInterestDistributions, decimal NciDistributionAttributionAdjustment,
+    decimal OtherOwnersMovement, decimal OtherNciMovement);
 public sealed record GroupEquityMovementLine(string Description, decimal Amount);
 public sealed record GroupDividendDisclosure(
     Guid CompanyId, DateTime DeclarationDate, decimal Amount, string Currency,
@@ -21,7 +22,8 @@ public sealed record GroupChangesInEquityResult(
     DateTime PeriodStart, DateTime PeriodEnd, string PresentationCurrency,
     decimal OpeningTotalEquity, decimal GroupProfitForPeriod, decimal ForeignCurrencyTranslationReserveMovement,
     decimal ShareCapitalMovement, decimal ParentOwnerDistributions, decimal NonControllingInterestDistributions,
-    decimal IntraGroupDistributionsEliminated, decimal OtherEquityMovements, decimal ClosingTotalEquity,
+    decimal IntraGroupDistributionsEliminated, decimal NciDistributionAttributionAdjustment,
+    decimal OtherEquityMovements, decimal ClosingTotalEquity,
     GroupEquityAttribution OwnershipAttribution, IReadOnlyList<GroupEquityMovementLine> Movements,
     IReadOnlyList<GroupDividendDisclosure> DividendDeclarations,
     bool IsReconciled, decimal ReconciliationDifference, IReadOnlyList<string> ReviewExceptions);
@@ -155,9 +157,9 @@ public sealed class GroupFinancialStatementPackService
         ConsolidatedIncomeStatementResult income, CancellationToken ct)
     {
         var openingOwners = opening.TotalGroupEquity;
-        var closingOwners = closing.TotalGroupEquity;
+        decimal closingOwners = closing.TotalGroupEquity;
         var openingNci = opening.TotalNonControllingInterest;
-        var closingNci = closing.TotalNonControllingInterest;
+        decimal closingNci = closing.TotalNonControllingInterest;
         var openingTotal = openingOwners + openingNci;
         var closingTotal = closingOwners + closingNci;
         static decimal Cta(ConsolidationResult value) =>
@@ -195,6 +197,12 @@ public sealed class GroupFinancialStatementPackService
             : await _db.JournalEntries.IgnoreQueryFilters()
                 .Where(x => declarationJournalIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
+        var matchedIntercompanyTransactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
+            .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
+                x.TransactionDate >= periodStart && x.TransactionDate <= periodEnd &&
+                x.Status == IntercompanyStatus.Matched &&
+                x.SourceJournalEntryId.HasValue && x.MirrorJournalEntryId.HasValue)
+            .ToListAsync(ct);
         var dividendCurrencies = dividendRows.Select(x => x.Currency.Trim().ToUpperInvariant()).Distinct().ToList();
         var dividendRates = await _db.ExchangeRates.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.CompanyId) && x.RateDate < ReportingDates.EndExclusive(periodEnd) &&
@@ -268,6 +276,12 @@ public sealed class GroupFinancialStatementPackService
                         if (!dividend.RecipientCompanyId.HasValue || !groupCompanies.ContainsKey(dividend.RecipientCompanyId.Value) ||
                             dividend.RecipientCompanyId.Value == dividend.CompanyId)
                             review.Add($"Dividend {dividend.Id} is marked intra-group but its recipient is missing, outside this consolidation group, or the declaring company itself.");
+                        else if (!matchedIntercompanyTransactions.Any(x =>
+                            x.FromCompanyId == dividend.CompanyId && x.ToCompanyId == dividend.RecipientCompanyId.Value &&
+                            x.TransactionDate.Date == dividend.DeclarationDate.Date &&
+                            x.Amount == dividend.Amount &&
+                            x.Currency.Equals(dividend.Currency, StringComparison.OrdinalIgnoreCase)))
+                            review.Add($"Intra-group dividend {dividend.Id} has no matched, journal-linked intercompany transaction for the same recipient, date, amount and currency; it was not treated as eliminated.");
                         else
                         {
                             eliminated = true;
@@ -292,6 +306,26 @@ public sealed class GroupFinancialStatementPackService
                     ? recipient.Name : null,
                 presentationAmount, appliedRate, rateDate, rateSource, rateReference, eliminated));
         }
+        // The consolidation engine allocates subsidiary net assets pro-rata. A dividend
+        // explicitly paid only to NCI must instead reduce NCI by the full distribution. Reallocate
+        // the parent's pro-rata share of that distribution from owners to NCI without changing
+        // total group equity; missing ownership evidence blocks the schedule.
+        decimal nciDistributionAttributionAdjustment = 0m;
+        foreach (var dividend in dividends.Where(x =>
+            x.RecipientClassification == DividendRecipientClassification.NonControllingInterests &&
+            x.PresentationAmount.HasValue && x.CompanyId != closing.ParentCompanyId &&
+            x.RecipientCompanyId == null))
+        {
+            var ownership = ConsolidationService.CalculateEffectiveGroupOwnershipPercentage(
+                group, closing.ParentCompanyId, dividend.CompanyId);
+            if (!ownership.HasValue || ownership.Value < 0m || ownership.Value > 1m)
+                review.Add($"NCI dividend {dividend.CompanyId} has no valid effective parent ownership percentage for attribution.");
+            else
+                nciDistributionAttributionAdjustment += dividend.PresentationAmount!.Value * ownership.Value;
+        }
+        closingOwners += nciDistributionAttributionAdjustment;
+        closingNci -= nciDistributionAttributionAdjustment;
+
         foreach (var subsidiary in group.Where(x => x.Id != closing.ParentCompanyId))
         {
             var ownership = ConsolidationService.CalculateEffectiveGroupOwnershipPercentage(
@@ -322,7 +356,8 @@ public sealed class GroupFinancialStatementPackService
 
         var attribution = new GroupEquityAttribution(openingOwners, income.ProfitAttributableToOwners,
             closingOwners, openingNci, income.NonControllingInterestShare, closingNci,
-            ownersCtaMovement, nciCtaMovement, parentOwnerDistributions, nciDistributions, otherOwners, otherNci);
+            ownersCtaMovement, nciCtaMovement, parentOwnerDistributions, nciDistributions,
+            nciDistributionAttributionAdjustment, otherOwners, otherNci);
         var movements = new[]
         {
             new GroupEquityMovementLine("Opening total group equity including NCI", openingTotal),
@@ -338,7 +373,7 @@ public sealed class GroupFinancialStatementPackService
         };
         return new GroupChangesInEquityResult(periodStart.Date, periodEnd.Date, closing.GroupPresentationCurrency,
             openingTotal, income.NetProfit, ctaMovement, shareCapitalMovement, parentOwnerDistributions,
-            nciDistributions, intraGroupDistributions, otherMovement, closingTotal,
+            nciDistributions, intraGroupDistributions, nciDistributionAttributionAdjustment, otherMovement, closingTotal,
             attribution, movements, dividends, difference == 0m, difference, review);
     }
 
