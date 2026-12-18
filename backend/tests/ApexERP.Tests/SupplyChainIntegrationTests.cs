@@ -562,6 +562,18 @@ public sealed class SupplyChainIntegrationTests
         Assert.NotNull(fullyRealised.ReleasedDate);
         Assert.Equal(InvoiceStatus.Posted, (await ctx.ApInvoices.SingleAsync(x => x.Id == invoice.Id)).Status);
         Assert.Equal(InvoiceStatus.Posted, (await ctx.ApInvoices.SingleAsync(x => x.Id == finalInvoice.Id)).Status);
+
+        var budgetReconciliation = await publicSector.GetFundCentreReconciliationAsync(companyId, fundCentreId);
+        Assert.True(budgetReconciliation.Reconciled, string.Join("; ", budgetReconciliation.Exceptions));
+        Assert.Equal(0m, budgetReconciliation.OutstandingCommitments);
+        var commitmentReconciliation = Assert.Single(budgetReconciliation.Commitments);
+        Assert.Equal(100m, commitmentReconciliation.CommitmentAmount);
+        Assert.Equal(100m, commitmentReconciliation.AggregateRealisedAmount);
+        Assert.Equal(100m, commitmentReconciliation.LedgerAmount);
+        Assert.Equal(100m, commitmentReconciliation.LedgerRealisedAmount);
+        Assert.Equal(0m, commitmentReconciliation.LedgerOutstandingAmount);
+        Assert.Equal(100m, commitmentReconciliation.PostedApInvoiceAmount);
+        Assert.Equal(0m, commitmentReconciliation.InvoiceVariance);
     }
 
     [PostgresFact]

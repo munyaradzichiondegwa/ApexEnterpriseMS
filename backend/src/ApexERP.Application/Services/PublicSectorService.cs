@@ -22,6 +22,18 @@ namespace ApexERP.Application.Services
         int FinancialYear, Guid GlAccountId, string AccountCode, string AccountName,
         Guid? CostCentreId, string? CostCentreCode, string? CostCentreName,
         decimal ApprovedBudget, decimal PostedActuals, decimal Variance, decimal VariancePercent);
+    public record PublicSectorCommitmentReconciliationLine(
+        Guid CommitmentId, Guid PurchaseOrderId, string PurchaseOrderNumber, string Status,
+        decimal CommitmentAmount, decimal AggregateRealisedAmount, decimal LedgerAmount,
+        decimal LedgerRealisedAmount, decimal LedgerOutstandingAmount, decimal PostedApInvoiceAmount,
+        decimal AmountVariance, decimal RealisedVariance, decimal OutstandingVariance,
+        decimal InvoiceVariance, bool Reconciled, IReadOnlyList<string> Exceptions);
+    public record PublicSectorFundCentreReconciliation(
+        Guid FundCentreId, string FundCentreCode, string FundCentreName, int FinancialYear,
+        decimal Appropriation, decimal CarriedForward, decimal TotalBudget,
+        decimal OutstandingCommitments, decimal PostedGlActuals, decimal AvailableBudget,
+        decimal PercentUtilised, IReadOnlyList<PublicSectorCommitmentReconciliationLine> Commitments,
+        IReadOnlyList<string> Exceptions, bool Reconciled);
 
 
     /// <summary>
@@ -3855,6 +3867,159 @@ namespace ApexERP.Application.Services
             var pctUtilised = totalAppropriation == 0 ? 0 : Math.Round((commitments + actuals) / totalAppropriation * 100, 2);
 
             return new BudgetUtilization(fc.Id, fc.Code, fc.Name, totalAppropriation, commitments, actuals, available, pctUtilised, pctUtilised > 90);
+        }
+
+        /// <summary>
+        /// Reconciles a fund centre's appropriation, active encumbrances, append-only commitment
+        /// ledger, posted AP invoice realisations and posted GL expense actuals. AP invoice values
+        /// are not substituted for GL actuals: inventory/GRNI postings remain distinct from expense.
+        /// </summary>
+        public async Task<PublicSectorFundCentreReconciliation> GetFundCentreReconciliationAsync(
+            Guid companyId, Guid fundCentreId, CancellationToken ct = default)
+        {
+            var fundCentre = await _db.FundCentres.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == fundCentreId, ct)
+                ?? throw new InvalidOperationException("Fund centre not found in this company.");
+            var commitments = await _db.Commitments.Where(x =>
+                x.CompanyId == companyId && x.FundCentreId == fundCentreId)
+                .OrderBy(x => x.PurchaseOrderId).ThenBy(x => x.Id).ToListAsync(ct);
+            var commitmentIds = commitments.Select(x => x.Id).ToList();
+            var ledgerEntries = commitmentIds.Count == 0
+                ? new List<CommitmentLedgerEntry>()
+                : await _db.CommitmentLedgerEntries.Where(x =>
+                    x.CompanyId == companyId && commitmentIds.Contains(x.CommitmentId))
+                    .OrderBy(x => x.CommitmentId).ThenBy(x => x.Sequence).ToListAsync(ct);
+            var invoices = commitmentIds.Count == 0
+                ? new List<ApInvoice>()
+                : await _db.ApInvoices.Where(x => x.CompanyId == companyId &&
+                    x.CommitmentId.HasValue && commitmentIds.Contains(x.CommitmentId.Value) &&
+                    (x.Status == InvoiceStatus.Posted || x.Status == InvoiceStatus.Partial ||
+                     x.Status == InvoiceStatus.Paid)).ToListAsync(ct);
+            var invoiceJournalIds = invoices.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var invoiceJournals = invoiceJournalIds.Count == 0
+                ? new Dictionary<Guid, JournalEntry>()
+                : await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                    x.CompanyId == companyId && invoiceJournalIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+
+            var commitmentResults = new List<PublicSectorCommitmentReconciliationLine>(commitments.Count);
+            var overallExceptions = new List<string>();
+            foreach (var commitment in commitments)
+            {
+                var exceptions = new List<string>();
+                var events = ledgerEntries.Where(x => x.CommitmentId == commitment.Id)
+                    .OrderBy(x => x.Sequence).ToList();
+                if (events.Count == 0)
+                    exceptions.Add("The commitment has no append-only ledger opening/creation evidence.");
+                else
+                {
+                    for (var i = 0; i < events.Count; i++)
+                        if (events[i].Sequence != i + 1)
+                            exceptions.Add("Commitment ledger sequence is not contiguous from one.");
+                }
+
+                var ledgerAmount = events.Sum(x => x.AmountDelta);
+                var ledgerRealised = events.Sum(x => x.RealisedAmountDelta);
+                var ledgerOutstanding = events.Count == 0 ? 0m : events[^1].OutstandingAmount;
+                var expectedOutstanding = commitment.Status == CommitmentStatus.Active
+                    ? commitment.Amount - commitment.RealisedAmount : 0m;
+                var amountVariance = Math.Round(ledgerAmount - commitment.Amount, 6);
+                var realisedVariance = Math.Round(ledgerRealised - commitment.RealisedAmount, 6);
+                var outstandingVariance = Math.Round(ledgerOutstanding - expectedOutstanding, 6);
+                if (Math.Abs(amountVariance) > 0.000001m)
+                    exceptions.Add("Append-only commitment amount movements do not reconcile to the commitment control record.");
+                if (Math.Abs(realisedVariance) > 0.000001m)
+                    exceptions.Add("Append-only realised movements do not reconcile to the commitment control record.");
+                if (Math.Abs(outstandingVariance) > 0.000001m)
+                    exceptions.Add("The latest commitment ledger outstanding balance does not reconcile to commitment status and aggregate balances.");
+
+                var commitmentInvoices = invoices.Where(x => x.CommitmentId == commitment.Id).ToList();
+                decimal postedInvoiceAmount = 0m;
+                foreach (var invoice in commitmentInvoices)
+                {
+                    var invoiceAmount = Math.Round(invoice.Subtotal * invoice.ExchangeRate, 2,
+                        MidpointRounding.AwayFromZero);
+                    postedInvoiceAmount += invoiceAmount;
+                    if (invoice.PurchaseOrderId != commitment.PurchaseOrderId ||
+                        invoice.FundCentreId != commitment.FundCentreId)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} does not retain the commitment's purchase order and fund-centre dimensions.");
+                    if (!invoice.JournalEntryId.HasValue ||
+                        !invoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out var journal))
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} has no linked posted journal.");
+                    else
+                    {
+                        if (journal.Source != JournalSource.AP || journal.Status != JournalStatus.Posted ||
+                            journal.Reference != invoice.InvoiceNo)
+                            exceptions.Add($"AP invoice {invoice.InvoiceNo} source journal is not a posted, matching AP journal.");
+                        if (!journal.Lines.Any(x => x.FundCentreId == fundCentreId && x.Debit > 0m))
+                            exceptions.Add($"AP invoice {invoice.InvoiceNo} has no fund-centre-tagged debit line in its GL journal.");
+                    }
+
+                    var expectedReference = $"AP:{invoice.InvoiceNo}:{invoice.Id:D}";
+                    var matchingEvents = events.Where(x => x.EventType == "Realised" &&
+                        x.SourceReference == expectedReference).ToList();
+                    if (matchingEvents.Count != 1)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} must have exactly one linked commitment realisation event.");
+                    else if (Math.Abs(matchingEvents[0].RealisedAmountDelta - invoiceAmount) > 0.000001m)
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} commitment realisation differs from its posted functional/base amount.");
+                }
+
+                var apRealisationEvents = events.Where(x => x.EventType == "Realised" &&
+                    x.SourceReference.StartsWith("AP:", StringComparison.Ordinal)).ToList();
+                foreach (var apEvent in apRealisationEvents)
+                    if (!commitmentInvoices.Any(x => apEvent.SourceReference == $"AP:{x.InvoiceNo}:{x.Id:D}"))
+                        exceptions.Add($"Commitment realisation {apEvent.SourceReference} has no matching posted AP invoice.");
+                var invoiceVariance = Math.Round(postedInvoiceAmount - commitment.RealisedAmount, 6);
+                if (Math.Abs(invoiceVariance) > 0.000001m)
+                    exceptions.Add("Posted AP invoice values do not reconcile to the commitment's cumulative realised amount.");
+
+                var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == commitment.PurchaseOrderId, ct);
+                if (purchaseOrder == null)
+                    exceptions.Add("The commitment's source purchase order is missing from this company.");
+                else if (commitment.Status == CommitmentStatus.Active &&
+                    purchaseOrder.Status == PurchaseOrderStatus.Cancelled)
+                    exceptions.Add("An active commitment remains against a cancelled purchase order.");
+
+                commitmentResults.Add(new PublicSectorCommitmentReconciliationLine(
+                    commitment.Id, commitment.PurchaseOrderId,
+                    purchaseOrder?.PoNo ?? commitment.PurchaseOrderId.ToString("D"),
+                    commitment.Status.ToString(), commitment.Amount, commitment.RealisedAmount,
+                    ledgerAmount, ledgerRealised, ledgerOutstanding, postedInvoiceAmount,
+                    amountVariance, realisedVariance, outstandingVariance, invoiceVariance,
+                    exceptions.Count == 0, exceptions));
+                overallExceptions.AddRange(exceptions.Select(x => $"Commitment {commitment.Id:D}: {x}"));
+            }
+
+            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, ct)
+                ?? throw new InvalidOperationException("Company not found.");
+            var periodStart = FiscalCalendar.FiscalYearStart(
+                new DateTime(fundCentre.FinancialYear, 12, 31), company.FiscalYearStartMonth);
+            var periodEnd = periodStart.AddYears(1);
+            var expenseAccountIds = await _db.GlAccounts.Where(x =>
+                x.CompanyId == companyId && x.Type == GlAccountType.Expense)
+                .Select(x => x.Id).ToListAsync(ct);
+            var postedGlActuals = await _db.JournalLines.Where(x =>
+                expenseAccountIds.Contains(x.GlAccountId) && x.FundCentreId == fundCentreId &&
+                x.JournalEntry!.CompanyId == companyId &&
+                x.JournalEntry.EntryDate >= periodStart && x.JournalEntry.EntryDate < periodEnd &&
+                (x.JournalEntry.Status == JournalStatus.Posted || x.JournalEntry.Status == JournalStatus.Reversed))
+                .SumAsync(x => x.BaseDebit - x.BaseCredit, ct);
+            var outstandingCommitments = commitments.Where(x => x.Status == CommitmentStatus.Active)
+                .Sum(x => x.Amount - x.RealisedAmount);
+            var totalBudget = fundCentre.AppropriationAmount + fundCentre.CarriedForwardAmount;
+            var availableBudget = fundCentre.IsClosed ? 0m :
+                Math.Round(totalBudget - outstandingCommitments - postedGlActuals, 6);
+            var percentUtilised = totalBudget == 0m ? 0m :
+                Math.Round((outstandingCommitments + postedGlActuals) / totalBudget * 100m, 2);
+
+            return new PublicSectorFundCentreReconciliation(
+                fundCentre.Id, fundCentre.Code, fundCentre.Name, fundCentre.FinancialYear,
+                fundCentre.AppropriationAmount, fundCentre.CarriedForwardAmount, totalBudget,
+                outstandingCommitments, postedGlActuals, availableBudget, percentUtilised,
+                commitmentResults, overallExceptions, overallExceptions.Count == 0 &&
+                    commitmentResults.All(x => x.Reconciled));
         }
 
         /// <summary>
