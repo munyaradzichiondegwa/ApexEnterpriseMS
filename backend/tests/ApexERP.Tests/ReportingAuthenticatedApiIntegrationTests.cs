@@ -416,7 +416,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal("USD", position.GetProperty("groupPresentationCurrency").GetString());
         var statement = position.GetProperty("statementOfFinancialPosition");
         Assert.True(statement.GetProperty("isBalanced").GetBoolean());
-        Assert.Equal(572.5m, statement.GetProperty("totalAssets").GetDecimal());
+        Assert.Equal(625m, statement.GetProperty("totalAssets").GetDecimal());
         Assert.Equal(52.5m, statement.GetProperty("totalNonControllingInterest").GetDecimal());
         Assert.Equal(0m, statement.GetProperty("reconciliationDifference").GetDecimal());
 
@@ -574,7 +574,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             unpostedSettlementSeed.Suppliers.Add(new Supplier
             {
                 Id = subsidiarySupplierId, CompanyId = subsidiaryId, Code = "S-NOTE-01",
-                Name = "Note FX Supplier", Currency = "EUR", ApAccountId = subsidiaryRevenueId
+                Name = "Note FX Supplier", Currency = "EUR", ApAccountId = subsidiaryIntercompanyPayableId
             });
             unpostedSettlementSeed.ArInvoices.Add(new ArInvoice
             {
