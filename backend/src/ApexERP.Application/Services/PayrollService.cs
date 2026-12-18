@@ -211,13 +211,6 @@ namespace ApexERP.Application.Services
             if (approvedByUserId == Guid.Empty)
                 throw new InvalidOperationException("An approving user is required.");
 
-            var totalGross = run.Lines.Sum(l => l.GrossPay);
-            var totalPaye = run.Lines.Sum(l => l.Paye);
-            var totalNssaEmp = run.Lines.Sum(l => l.NssaEmployee);
-            var totalNssaEmployer = run.Lines.Sum(l => l.NssaEmployer);
-            var totalAidsLevy = run.Lines.Sum(l => l.AidsLevy);
-            var totalNet = run.Lines.Sum(l => l.NetPay);
-
             var entryDate = new DateTime(run.PeriodYear, run.PeriodMonth, DateTime.DaysInMonth(run.PeriodYear, run.PeriodMonth));
 
             var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
