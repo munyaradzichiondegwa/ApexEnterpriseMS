@@ -621,30 +621,67 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Contains(unpostedSettlementPack.GetProperty("notes").GetProperty("translationExceptions").EnumerateArray(),
             x => x.GetString()!.Contains("AP-NOTE-UNPOSTED", StringComparison.Ordinal));
 
-        // Missing GBP/USD rate evidence must fail the group note translation closed.
-        await using (var missingRateSeed = db.NewContext(null))
+        // Historical transaction-date translation must select a rate effective on the
+        // transaction date, while a later quote must not be back-applied to an earlier event.
+        await using (var historicalRateSeed = db.NewContext(null))
         {
-            missingRateSeed.IntercompanyTransactions.Add(new IntercompanyTransaction
-            {
-                CompanyId = parentId, FromCompanyId = parentId, ToCompanyId = subsidiaryId,
-                TransactionDate = new DateTime(2026, 1, 26),
-                Description = "Foreign-currency note transaction with only a future-dated quote",
-                Amount = 1m, Currency = "GBP", Status = IntercompanyStatus.Unmatched
-            });
-            // A quote after the reporting date must never be back-applied to this schedule.
-            missingRateSeed.ExchangeRates.Add(new ExchangeRate
-            {
-                CompanyId = parentId, FromCurrency = "GBP", ToCurrency = "USD",
-                RateDate = new DateTime(2026, 2, 1), Rate = 1.25m,
-                RateSource = "Future-only test quote", SourceReference = "API/FX/FUTURE-2026-02-01"
-            });
-            await missingRateSeed.SaveChangesAsync();
+            historicalRateSeed.IntercompanyTransactions.AddRange(
+                new IntercompanyTransaction
+                {
+                    CompanyId = parentId, FromCompanyId = parentId, ToCompanyId = subsidiaryId,
+                    TransactionDate = new DateTime(2026, 1, 10),
+                    Description = "Historical-rate group note transaction",
+                    Amount = 10m, Currency = "CHF", Status = IntercompanyStatus.Unmatched
+                },
+                new IntercompanyTransaction
+                {
+                    CompanyId = parentId, FromCompanyId = parentId, ToCompanyId = subsidiaryId,
+                    TransactionDate = new DateTime(2026, 1, 12),
+                    Description = "Transaction predating the only available AUD quote",
+                    Amount = 5m, Currency = "AUD", Status = IntercompanyStatus.Unmatched
+                },
+                new IntercompanyTransaction
+                {
+                    CompanyId = parentId, FromCompanyId = parentId, ToCompanyId = subsidiaryId,
+                    TransactionDate = new DateTime(2026, 1, 26),
+                    Description = "Foreign-currency note transaction with only a future-dated quote",
+                    Amount = 1m, Currency = "GBP", Status = IntercompanyStatus.Unmatched
+                });
+            historicalRateSeed.ExchangeRates.AddRange(
+                new ExchangeRate
+                {
+                    CompanyId = parentId, FromCurrency = "CHF", ToCurrency = "USD",
+                    RateDate = new DateTime(2026, 1, 9), Rate = 1.1m,
+                    RateSource = "Historical transaction-date test quote", SourceReference = "API/FX/CHF-2026-01-09"
+                },
+                new ExchangeRate
+                {
+                    CompanyId = parentId, FromCurrency = "AUD", ToCurrency = "USD",
+                    RateDate = new DateTime(2026, 1, 31), Rate = 0.7m,
+                    RateSource = "Later-only historical-rate test quote", SourceReference = "API/FX/AUD-2026-01-31"
+                },
+                new ExchangeRate
+                {
+                    CompanyId = parentId, FromCurrency = "GBP", ToCurrency = "USD",
+                    RateDate = new DateTime(2026, 2, 1), Rate = 1.25m,
+                    RateSource = "Future-only test quote", SourceReference = "API/FX/FUTURE-2026-02-01"
+                });
+            await historicalRateSeed.SaveChangesAsync();
         }
         var missingRatePackResponse = await client.GetAsync(groupPackUrl);
         Assert.Equal(HttpStatusCode.OK, missingRatePackResponse.StatusCode);
         var missingRatePack = await missingRatePackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-        Assert.False(missingRatePack.GetProperty("notes").GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
-        Assert.Contains(missingRatePack.GetProperty("notes").GetProperty("translationExceptions").EnumerateArray(),
+        var missingRateNotes = missingRatePack.GetProperty("notes");
+        Assert.False(missingRateNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
+        var historicalChf = Assert.Single(missingRateNotes.GetProperty("translatedAmounts").EnumerateArray(),
+            x => x.GetProperty("description").GetString() == "Historical-rate group note transaction");
+        Assert.Equal(10m, historicalChf.GetProperty("functionalAmount").GetDecimal());
+        Assert.Equal(11m, historicalChf.GetProperty("presentationAmount").GetDecimal());
+        Assert.Contains(missingRateNotes.GetProperty("rateEvidence").EnumerateArray(),
+            x => x.GetProperty("sourceReference").GetString() == "API/FX/CHF-2026-01-09");
+        Assert.Contains(missingRateNotes.GetProperty("translationExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("AUD/USD", StringComparison.Ordinal));
+        Assert.Contains(missingRateNotes.GetProperty("translationExceptions").EnumerateArray(),
             x => x.GetString()!.Contains("GBP/USD", StringComparison.Ordinal));
 
         var comparativeIncomeResponse = await client.GetAsync(
