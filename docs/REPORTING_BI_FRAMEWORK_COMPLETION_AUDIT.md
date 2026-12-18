@@ -412,3 +412,12 @@ PostgreSQL service tests now cover member de-duplication/order, root inclusion, 
 **Control refinement:** snapshot sealing now acquires the same tenant-scoped group-tree transaction lock used by hierarchy mutations, then calculates the pack and captures member IDs before releasing the transaction. This prevents a concurrent restructure from making the frozen membership inconsistent with the report calculation. Seal and PDF/XLSX snapshot export require both `group.consolidation.read` and `reports.export`; list/reopen requires group-read. The Group UI hides seal/export actions without `reports.export`. This remains subject to exact-head CI.
 
 The PostgreSQL acceptance test also reparents a subsidiary after sealing and verifies the saved snapshot still contains the original member-company ID and exact report JSON. This confirms that historical group scope is retained independently of later hierarchy changes.
+
+
+## Group and Reporting & BI hardening follow-up — 18 December 2026
+
+The group snapshot acceptance now exercises retrieval isolation for both another group in the same tenant and a company in a separate tenant. The immutable-snapshot migration rollback guard has also been widened to cover every `reporting.%snapshot.v1.%` family, including group snapshots; rolling the migration back is refused while any protected reporting snapshot exists. This prevents rollback from silently removing append-only protection around group evidence.
+
+Company statement-pack snapshots and their PDF/XLSX exports now carry a reconciliation-derived issue status. An unreconciled pack is labelled `DRAFT — reconciliation exceptions require review`; a reconciled pack is labelled `RECONCILED — subject to approval`. The status is returned on seal/reopen and included in export metadata. It does not represent approval, publication, statutory sign-off or compliance certification.
+
+The exact-head browser run exposed a strict-locator ambiguity because the same group snapshot hash appears in both the saved-snapshot list and the reopened report. The test now selects the first matching saved-list element before reopening; this corrects the assertion without weakening the underlying workflow. All latest changes remain subject to exact-head CI.
