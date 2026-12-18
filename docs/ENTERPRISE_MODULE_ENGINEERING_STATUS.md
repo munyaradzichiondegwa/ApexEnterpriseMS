@@ -136,3 +136,8 @@ Export generation now fixes XLSX ZIP entry timestamps and uses the sealed snapsh
 **Current evidence status:** CI run [#50205284043](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50205284043) is pending for head 986a6a7acde89c1291072dac853cfc02b1e25c7b; these changes remain unverified until all jobs pass on the final documentation-inclusive head.
 
 **Remaining acceptance:** consolidated cash flow, changes in equity, notes and framework-specific consolidated disclosures; comparative consolidated P&L; full authenticated HTTP and cross-tenant API acceptance for these new routes; sealed-snapshot controller export parity; and exact-head CI. The statement-position and P&L workbooks are not yet a complete consolidated statutory statement pack. No production data/settings or mainline deployment were changed.
+
+
+### Authenticated Reporting & BI API integration coverage — 18 December 2026
+
+Added a PostgreSQL-backed authenticated HTTP test that exercises consolidated position, comparative consolidated position, consolidated profit or loss and management performance using a parent company with a foreign-currency subsidiary. It checks translation evidence, balance-sheet reconciliation, NCI, current/comparative management KPIs, read-only role denial and cross-tenant token rejection. This supersedes the earlier note that no authenticated HTTP acceptance existed for the new routes, but does not certify every endpoint or negative case. The new test is awaiting exact-head CI execution.
