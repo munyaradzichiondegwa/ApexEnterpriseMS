@@ -1687,7 +1687,7 @@
       "migrationId": "20261218210000_AddApInvoiceReversalEvidence",
       "className": "AddApInvoiceReversalEvidence",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218210000_AddApInvoiceReversalEvidence.cs",
-      "sourceSha": "a39e834141c8b7514587191651ec4b48d8f7f4e8",
+      "sourceSha": "1e212803977e387b887be208fbc2c4a72b7da3ba",
       "operations": {
         "AddColumn": 4,
         "CreateIndex": 1,
