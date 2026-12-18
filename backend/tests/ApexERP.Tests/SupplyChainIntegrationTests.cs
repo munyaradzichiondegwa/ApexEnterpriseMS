@@ -618,6 +618,9 @@ public sealed class SupplyChainIntegrationTests
 
         var concurrentResults = await Task.WhenAll(TryReverseFinalInvoice(), TryReverseFinalInvoice());
         Assert.Single(concurrentResults.Where(x => x));
+        // The reversal is performed by independent contexts. Clear this context's earlier
+        // tracked invoice/journal/commitment snapshots before verifying the committed state.
+        ctx.ChangeTracker.Clear();
         var reversedInvoice = await ctx.ApInvoices.SingleAsync(x => x.Id == finalInvoice.Id);
         Assert.Equal(InvoiceStatus.Cancelled, reversedInvoice.Status);
         Assert.Equal(finalInvoice.JournalEntryId, reversedInvoice.JournalEntryId);
@@ -786,3 +789,7 @@ public sealed class SupplyChainIntegrationTests
     }
 
 }
+
+
+### 18 December 2026 — exact-head test follow-up
+The latest full pipeline passed frontend and all 36 migration/RLS/recovery checks. Backend testing exposed two remaining assertion defects after the production fixes: the initial group-note pack is now fully translated once the subsidiary PPE schedule is included (the test expectation has been corrected to true; subsequent missing-rate/unposted-source scenarios still assert false), and the AP concurrency acceptance test was reading stale EF-tracked invoice/commitment/journal entities after the independent reversal contexts committed. The test now clears its tracking context before asserting persisted cancellation and compensation evidence. A fresh full pipeline is required on the resulting final SHA; no merge or production release is claimed.

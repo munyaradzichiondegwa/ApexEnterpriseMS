@@ -868,3 +868,7 @@ The latest review corrected two PostgreSQL acceptance defects before merge: grou
 
 
 Final verification baseline: documentation and the group PPE/AP commitment reversal corrections are included in the current branch head. Merge remains blocked until the exact-head GitHub Actions workflow completes successfully.
+
+
+### 18 December 2026 — group-note and reversal acceptance follow-up
+The first full pipeline after the PPE and commitment-ordering corrections passed frontend/browser and migration/security/recovery jobs. Backend tests then confirmed that the initial group-note pack now has all required amounts translated after PPE reconciles; the previous false expectation was stale because the PPE discrepancy was the only initial translation blocker. The later unposted AR/AP and missing-rate cases continue to require incomplete translation. The AP concurrency regression now clears its original EF tracking context after the two independent reversal attempts so the acceptance assertions read committed database state rather than previously tracked Posted/Released entities. Final exact-head backend verification remains pending.
