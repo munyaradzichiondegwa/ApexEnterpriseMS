@@ -1051,7 +1051,8 @@ namespace ApexERP.Infrastructure.Data
                 .HasConstraintName("FK_GrantBudgetLines_CostCentres_CostCentreId");
             modelBuilder.Entity<GrantBudgetLine>()
                 .HasIndex(x => new { x.GrantId, x.GlAccountId, x.CostCentreId, x.PeriodYear, x.PeriodMonth })
-                .HasDatabaseName("IX_GrantBudgetLines_DimensionPeriod");
+                .IsUnique().AreNullsDistinct(false)
+                .HasDatabaseName("UX_GrantBudgetLines_DimensionPeriod");
 
             modelBuilder.Entity<PublicSectorBudgetAllocation>()
                 .HasIndex(a => new { a.CompanyId, a.FundCentreId, a.GlAccountId, a.CostCentreId, a.FinancialYear })
