@@ -1505,3 +1505,20 @@ The report status is not an approval/publication workflow. Preparer/reviewer sep
 **Fresh production Neon inspection (read-only, 18 December 2026):** PostgreSQL 18; RLS enabled/forced on 163/164 public base tables (only public.spatial_ref_sys excluded); 161 policies across 161 tables; apex_app has no superuser or BYPASSRLS; Neon Auth and Data API disabled. Production branch protection is off, project IP allowlist is empty and block_public_connections is false. One manual snapshot dated 9 December was returned; six-hour history retention remains. Owner-approved RPO/RTO, fresh production PITR/time-travel recovery, off-platform backup retention, monitoring/alert evidence and independent recovery sign-off remain open. No production setting or data was changed.
 
 No merge, production deployment, framework compliance certification or statutory filing is claimed by this update.
+
+## 18 December 2026 — Group and Reporting & BI engineering cycle
+
+- [x] Company and group snapshot issuance API/UI: Prepared, Reviewed, Approved, Published.
+- [x] Maker-checker separation and append-only hash-chained issuance evidence; migration rollback protection for issuance events.
+- [x] Effective-dated framework accounting-policy configuration and separate PAAB adoption/local-pronouncement register.
+- [x] Group qualitative disclosure template catalogue and per-entity completion checklist.
+- [x] Cost-centre, segment, fund-centre and grant GL dimension drill-down.
+- [x] AR/AP period-end and posted-source reconciliation corrections.
+- [ ] Implement and test executable topic-level recognition/measurement engines, framework presentation mappings and disclosure validators across IFRS, IFRS for SMEs, US GAAP and IPSAS.
+- [ ] Complete historical as-of bridges for inventory, fixed assets, payroll, tax, projects, grants and public-sector commitments; complete dimension-level subledger-to-GL reconciliation and budget/forecast/scenario integration.
+- [ ] Pass exact-head CI for the latest branch head, including new policy, issuance, group disclosure and dimension-drilldown PostgreSQL tests.
+- [ ] Obtain signed independent accounting review and PAAB/local adoption confirmation; do not self-certify.
+- [ ] Complete current-production backup/restore drill, off-provider encrypted backup, RPO/RTO, app TLS, IP/MFA controls and production migration parity.
+
+### Production Neon evidence
+Production uses PostgreSQL 18.7 and has 66 migrations through 20261213110000_VersionDeploymentProfileApplications. RLS is enabled and forced on 163/164 public tables; spatial_ref_sys is the sole non-RLS table. Runtime apex_app has no superuser or BYPASSRLS capability. However, production branch protection is unavailable on the current Free plan; IP allow-list is empty; public connections remain allowed; organisation MFA enforcement is off; PITR history is six hours; only one manual snapshot is available (9 Dec); and the only restore rehearsal branch is stale, with five migrations and no RLS. A current recovery drill is therefore not proven. No production changes were made.
