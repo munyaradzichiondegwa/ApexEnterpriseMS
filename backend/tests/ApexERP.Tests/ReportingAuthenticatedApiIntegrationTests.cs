@@ -51,6 +51,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         await using var db = await TestDb.CreateAsync();
         var tenantId = Guid.NewGuid();
         var outsideTenantId = Guid.NewGuid();
+        var planId = Guid.NewGuid();
         var parentId = Guid.NewGuid();
         var subsidiaryId = Guid.NewGuid();
         var outsideCompanyId = Guid.NewGuid();
@@ -78,6 +79,18 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new Company { Id = parentId, TenantId = tenantId, Name = "Reporting Parent", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
                 new Company { Id = subsidiaryId, TenantId = tenantId, Name = "Reporting EUR Subsidiary", BaseCurrency = "EUR", FunctionalCurrency = "EUR", ParentCompanyId = parentId, OwnershipPercentage = 80m, IsActive = true },
                 new Company { Id = outsideCompanyId, TenantId = outsideTenantId, Name = "Outside Reporting Company", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            seed.SubscriptionPlans.Add(new SubscriptionPlan
+            {
+                Id = planId, Code = "REPORTING-API-CI", Name = "Reporting API CI",
+                MaxSeats = 100, MaxCompanies = 10, ModuleCodesJson = """["*"]""",
+                Currency = "USD", IsPubliclyAvailable = true, IsActive = true
+            });
+            seed.TenantSubscriptions.Add(new TenantSubscription
+            {
+                TenantId = tenantId, PlanId = planId, Status = "Active",
+                StartsAt = DateTime.UtcNow.AddDays(-1), CurrentPeriodEndsAt = DateTime.UtcNow.AddDays(30),
+                SeatOverride = 100, CompanyOverride = 10
+            });
             seed.Roles.AddRange(
                 new Role { Id = roleId, CompanyId = parentId, Name = "Reporting Reviewer", PermissionsJson = permissions },
                 new Role { Id = readOnlyRoleId, CompanyId = parentId, Name = "Financial Report Reader", PermissionsJson = """["reports.financial.read"]""" });
