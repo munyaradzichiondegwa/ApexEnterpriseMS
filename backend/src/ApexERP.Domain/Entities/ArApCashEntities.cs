@@ -148,6 +148,8 @@ namespace ApexERP.Domain.Entities
         /// <summary>Grants & NGO (Module 15): tags this expenditure to a specific grant for
         /// budget-vs-actual and indirect cost recovery.</summary>
         public Guid? GrantId { get; set; }
+        /// <summary>Project dimension inherited from the linked purchase order for project cost reconciliation.</summary>
+        public Guid? ProjectId { get; set; }
         /// <summary>True if this invoice originated as a mirror posting from another group entity's AR invoice.</summary>
         public bool IsIntercompanyMirror { get; set; }
 
