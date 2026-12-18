@@ -96,7 +96,7 @@ public sealed class FinancialStatementSnapshotIntegrationTests
         var actorId = Guid.NewGuid();
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateAsync(
             companyId, actorId, new DateTime(2026, 12, 31), new DateTime(2026, 1, 1), "{}"));
-        await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => service.CreateAsync(
+        await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() => service.CreateAsync(
             companyId, actorId, new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), "{not-json"));
     }
 }
