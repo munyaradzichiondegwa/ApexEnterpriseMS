@@ -1589,3 +1589,7 @@ Evidence: docs/release-evidence/neon-production-recovery-2026-12-18.md, docs/rel
 
 ### Tax reporting source-posting eligibility — 18 December 2026
 VAT output/input and WHT reports now exclude non-draft invoice rows unless they reference a journal in the same company with Posted status. PostgreSQL acceptance includes missing journal, draft-linked journal and cross-tenant exclusions. The tax-control-account bridge remains the separate exact GL reconciliation; filing/payment evidence and complete reversal/credit-note handling remain open. Exact-head CI is required before this change is accepted.
+
+
+### Grant cost-centre budget variance — 18 December 2026
+Implemented optional company-owned cost-centre allocation on grant budget lines, API validation, cost-centre-aware period budget/actual grouping, unique dimension-period database enforcement and PostgreSQL acceptance for separate cost-centre variances. Migration `20261218150000_AddGrantBudgetCostCentreDimension` is committed. Mark pending until exact-head backend/PostgreSQL CI and migration execution pass. This does not close approved NGO forecast versioning or commercial budgets and scenarios.
