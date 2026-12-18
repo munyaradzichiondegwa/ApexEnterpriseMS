@@ -1137,6 +1137,13 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             apiReversalInvoiceId = apInvoice.Id;
         }
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]"""));
+        var deniedApReversal = await client.PostAsJsonAsync(
+            $"/api/v1/ap/invoices/{apiReversalInvoiceId}/reverse",
+            new { reversalDate = new DateTime(2026, 1, 29), reason = "Permission denial acceptance." });
+        Assert.Equal(HttpStatusCode.Forbidden, deniedApReversal.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
         var apiReversalResponse = await client.PostAsJsonAsync(
             $"/api/v1/ap/invoices/{apiReversalInvoiceId}/reverse",
