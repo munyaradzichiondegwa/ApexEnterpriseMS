@@ -70,6 +70,7 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only draft work orders can be released.");
                 if (wo.QtyToProduce <= 0m || date == default)
                     throw new InvalidOperationException("A work order requires a positive production quantity and a valid release date.");
+                Guid? projectGrantId = null;
                 if (wo.ProjectId.HasValue)
                 {
                     var project = await _db.Projects.FirstOrDefaultAsync(
@@ -79,6 +80,11 @@ namespace ApexERP.Application.Services
                         throw new InvalidOperationException("The work order release date is outside the linked project's active period.");
                     if (project.CostCentreId.HasValue && project.CostCentreId != wo.CostCentreId)
                         throw new InvalidOperationException("The work order cost centre no longer matches its linked project.");
+                    projectGrantId = project.GrantId;
+                    if (projectGrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                        x.Id == projectGrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active,
+                        token))
+                        throw new InvalidOperationException("The work-order project grant is not active in this company.");
                 }
 
                 var bom = await _db.BomHeaders.Include(b => b.Lines)
@@ -103,7 +109,7 @@ namespace ApexERP.Application.Services
                 {
                     var requiredQty = Math.Round(line.QtyPerUnit * (1m + line.ScrapFactor) * scaleFactor, 6);
                     var movement = await _inventory.IssueAsync(companyId, line.ComponentItemId, null, requiredQty, date,
-                        MovementType.ProductionIssue, wo.WoNo, wo.CostCentreId, token, wo.ProjectId);
+                        MovementType.ProductionIssue, wo.WoNo, wo.CostCentreId, token, wo.ProjectId, grantId: projectGrantId);
                     totalMaterialCost += Math.Abs(movement.Quantity) * movement.UnitCost;
                 }
 
@@ -143,6 +149,22 @@ namespace ApexERP.Application.Services
                     i => i.Id == bom.FinishedItemId && i.CompanyId == companyId && i.IsActive, token)
                     ?? throw new InvalidOperationException("The finished-good item must be active and belong to this company.");
 
+                Guid? completionGrantId = null;
+                if (wo.ProjectId.HasValue)
+                {
+                    var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                        x.Id == wo.ProjectId.Value && x.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The work-order project no longer belongs to this company.");
+                    if (date.Date < project.StartDate.Date ||
+                        (project.EndDate.HasValue && date.Date > project.EndDate.Value.Date) ||
+                        (project.CostCentreId.HasValue && project.CostCentreId != wo.CostCentreId))
+                        throw new InvalidOperationException("The work-order project is not valid for the completion date or configured cost centre.");
+                    completionGrantId = project.GrantId;
+                    if (completionGrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                        x.Id == completionGrantId.Value && x.CompanyId == companyId && x.Status == GrantStatus.Active,
+                        token))
+                        throw new InvalidOperationException("The work-order project grant is no longer active in this company.");
+                }
                 var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
                     ?? throw new InvalidOperationException("Company not found.");
                 if (string.IsNullOrWhiteSpace(company.FunctionalCurrency))
