@@ -1,3 +1,4 @@
+using ApexERP.Tests;
 using ApexERP.API.Controllers;
 using ApexERP.API.Services;
 using Microsoft.Extensions.Configuration;
