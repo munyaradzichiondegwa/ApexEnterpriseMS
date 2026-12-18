@@ -80,10 +80,28 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
 
         async Task<ArInvoice> ConvertFromIndependentRequestAsync()
         {
-            await using var requestContext = db.NewContext(companyId, tenantId: tenantId);
-            var requestGl = new GlPostingService(requestContext, new AuditService(requestContext), new JournalControlOptions());
+            var actorId = Guid.NewGuid();
+            await using var requestContext = db.NewContext(companyId, actorId, tenantId);
+            var requestAudit = new AuditService(requestContext);
+            var requestGl = new GlPostingService(requestContext, requestAudit, new JournalControlOptions());
             var requestCrm = new CrmService(requestContext, new ArService(requestContext, requestGl));
-            return await requestCrm.ConvertToInvoiceAsync(companyId, order.Id, incomeId, vatId);
+            var controller = new CrmController(requestContext, requestCrm, requestAudit);
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+                    {
+                        new Claim("sub", actorId.ToString()),
+                        new Claim("company_id", companyId.ToString()),
+                        new Claim("tenant_id", tenantId.ToString()),
+                        new Claim("role", "Administrator")
+                    }, "crm-conversion-acceptance"))
+                }
+            };
+            var response = await controller.ConvertToInvoice(order.Id,
+                new ConvertToInvoiceRequest(incomeId, vatId));
+            return Assert.IsType<ArInvoice>(Assert.IsType<OkObjectResult>(response).Value);
         }
 
         // Two separate DbContexts model two API instances racing to invoice the same order.
@@ -96,6 +114,8 @@ public sealed class CrmSalesOrderFxDateIntegrationTests
         var invoice = await verify.ArInvoices.SingleAsync(x => x.Id == converted[0].Id);
         var persistedOrder = await verify.SalesOrders.SingleAsync(x => x.Id == order.Id);
         Assert.Single(await verify.ArInvoices.Where(x => x.CompanyId == companyId).ToListAsync());
+        Assert.Single(await verify.AuditLogs.Where(x => x.CompanyId == companyId &&
+            x.EntityId == order.Id && x.Action == "CRM.SalesOrderInvoiced").ToListAsync());
         Assert.Equal(orderDate, invoice.InvoiceDate);
         Assert.Equal(1.10m, invoice.ExchangeRate);
         Assert.Equal("EUR", invoice.Currency);
