@@ -8,7 +8,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import { downloadCsv } from "@/lib/exports";
 
-type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage" | "forecast";
+type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage" | "forecast" | "reconciliation";
 type DateRange = { from: string; to: string };
 const dateRangeKey = (value: DateRange) => `${value.from}|${value.to}`;
 
@@ -23,6 +23,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "operations", label: "Operational Analytics" },
   { key: "coverage", label: "Data Coverage" },
   { key: "forecast", label: "Cash Forecast" },
+  { key: "reconciliation", label: "Statement Reconciliation" },
 ];
 
 export default function ReportsPage() {
@@ -41,6 +42,7 @@ export default function ReportsPage() {
   const [operational, setOperational] = useState<any>(null);
   const [dataCoverage, setDataCoverage] = useState<any[]>([]);
   const [cashForecast, setCashForecast] = useState<any>(null);
+  const [reconciliationPack, setReconciliationPack] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -89,6 +91,7 @@ export default function ReportsPage() {
     setOperational(null);
     setDataCoverage([]);
     setCashForecast(null);
+    setReconciliationPack(null);
     setLoadedKey(null);
     setError(null);
   }
@@ -186,6 +189,12 @@ export default function ReportsPage() {
       rows.push({ section: "Cash Forecast Metadata", name: "Opening cash", amount: cashForecast.openingCash });
       cashForecast.weeks.forEach((week: any) => rows.push({ section: "Week " + week.week, name: "Cash forecast", amount: week.closing, details: "Inflow " + week.inflow + "; outflow " + week.outflow + "; net " + week.net }));
       rows.push({ section: "Cash Forecast Summary", name: "Lowest projected closing cash", amount: cashForecast.lowestClosing });
+    } else if (tab === "reconciliation" && reconciliationPack?.reconciliation) {
+      rows.push({ section: "Reconciliation Summary", name: "Overall status", details: reconciliationPack.reconciliation.isReconciled ? "Reconciled" : "Exceptions require review" });
+      reconciliationPack.reconciliation.checks.forEach((check: any) => rows.push({
+        section: "Statement Reconciliation", code: check.code, name: check.description,
+        amount: check.difference, details: `${check.passed ? "Passed" : "Failed"}; ${check.evidence}`
+      }));
     } else if (tab === "comparative" && comparative) {
       const currentContext = comparative.currentReportingContext;
       const comparativeContext = comparative.comparativeReportingContext;
@@ -372,7 +381,7 @@ export default function ReportsPage() {
     (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
     (tab === "bs" && !!balanceSheet) || (tab === "equity" && !!equity) ||
     (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes) ||
-    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0) || (tab === "forecast" && !!cashForecast)
+    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0) || (tab === "forecast" && !!cashForecast) || (tab === "reconciliation" && !!reconciliationPack)
   );
 
   async function selectTab(t: Tab) {
@@ -390,6 +399,7 @@ export default function ReportsPage() {
     if (t === "operations") setOperational(null);
     if (t === "coverage") setDataCoverage([]);
     if (t === "forecast") setCashForecast(null);
+    if (t === "reconciliation") setReconciliationPack(null);
     try {
       if (t === "tb") setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data);
       if (t === "is") setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data);
@@ -413,6 +423,9 @@ export default function ReportsPage() {
       }
       if (t === "forecast") {
         setCashForecast((await api.get("/reports/cash-forecast?asOf=" + range.to + "&weeks=13")).data);
+      }
+      if (t === "reconciliation") {
+        setReconciliationPack((await api.get(`/reports/full-statement-pack?from=${range.from}&to=${range.to}`)).data);
       }
       setLoadedKey(t === "comparative" ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}` : dateRangeKey(range));
     } catch (e) {
@@ -473,6 +486,35 @@ export default function ReportsPage() {
 
 
 
+
+      {tab === "reconciliation" && reconciliationPack?.reconciliation && (
+        <div className="space-y-4">
+          <div className="card">
+            <h2 className="font-semibold mb-1">Financial statement reconciliation</h2>
+            <p className="text-xs text-slate-500 mb-3">
+              Reporting period: {String(reconciliationPack.periodStart).slice(0, 10)} to {String(reconciliationPack.periodEnd).slice(0, 10)}.
+              These controls cross-cast the published schedules; they do not alter source ledger values.
+            </p>
+            <div className={`text-sm font-semibold ${reconciliationPack.reconciliation.isReconciled ? "text-emerald-700" : "text-amber-700"}`} role="status">
+              {reconciliationPack.reconciliation.isReconciled ? "All statement reconciliation controls passed." : "Reconciliation exceptions detected. Review failed controls before relying on or issuing this pack."}
+            </div>
+          </div>
+          <div className="card overflow-x-auto">
+            <table className="table-base">
+              <thead><tr><th>Control</th><th>Description</th><th className="text-right">Difference / count</th><th>Result</th><th>Evidence</th></tr></thead>
+              <tbody>{reconciliationPack.reconciliation.checks.map((check: any) => (
+                <tr key={check.code}>
+                  <td className="font-mono text-xs">{check.code}</td>
+                  <td>{check.description}</td>
+                  <td className="text-right tabular-nums">{fmt(check.difference)}</td>
+                  <td><span className={check.passed ? "text-emerald-700" : "text-amber-700"}>{check.passed ? "Passed" : "Failed"}</span></td>
+                  <td className="text-xs">{check.evidence}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {tab === "forecast" && cashForecast && (
         <div className="space-y-4">
