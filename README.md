@@ -791,3 +791,7 @@ Added PostgreSQL coverage proving selected-period grant comparisons retain actua
 
 ### Production Neon recovery evidence — 18 December 2026
 A production-derived encrypted Neon backup and isolated restore/migration rehearsal passed in [GitHub Actions run #50306301455](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50306301455). The restored copy matched source schema/extensions, advanced from 66 to 69 migrations, passed RLS/runtime-role and signed-context checks, rejected a forged bypass, and reached API health HTTP 200. Measured RPO sample: 59 seconds; end-to-end restore-to-API-ready RTO sample: 79 seconds. No production data or schema was changed. PITR remains unverified and production branch protection, IP allowlisting, active app TLS proof and independent signed approval remain open. Evidence: `docs/release-evidence/production-neon-security-recovery-assessment-2026-12-18.md`.
+
+
+### Tax return posting-evidence control — 18 December 2026
+VAT and WHT period reports now require source invoices to link to a same-company Posted journal. PostgreSQL acceptance excludes invoice rows with no journal, a draft-linked journal, out-of-period activity and other-tenant activity. This is a source eligibility control, not proof of ZIMRA filing/payment and not a substitute for the tax-control-account bridge or complete reversal/credit-note treatment.
