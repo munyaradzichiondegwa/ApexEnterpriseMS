@@ -1,8 +1,8 @@
 {
   "generatedFrom": "reporting-bi-framework-completion-audit-2026-12-18",
   "branch": "feature/reporting-bi-full-pack-snapshots-20261218",
-  "sourceFileCount": 72,
-  "migrationIdCount": 73,
+  "sourceFileCount": 73,
+  "migrationIdCount": 74,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1647,6 +1647,34 @@
       ],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261218190000"
+    },
+    {
+      "migrationId": "20261218200000_AddPayrollLineAccountingDimensions",
+      "className": "AddPayrollLineAccountingDimensions",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218200000_AddPayrollLineAccountingDimensions.cs",
+      "sourceSha": "5f5c83e5c9d7b154408b93d0045b3c6a3e2e6aa9",
+      "operations": {
+        "AddColumn": 3,
+        "CreateIndex": 3,
+        "AddForeignKey": 3
+      },
+      "referencedIdentifiers": [
+        "PayrollLines",
+        "CostCentreId",
+        "FundCentreId",
+        "GrantId",
+        "CostCentres",
+        "FundCentres",
+        "Grants",
+        "IX_PayrollLines_CostCentreId",
+        "IX_PayrollLines_FundCentreId",
+        "IX_PayrollLines_GrantId",
+        "FK_PayrollLines_CostCentres_CostCentreId",
+        "FK_PayrollLines_FundCentres_FundCentreId",
+        "FK_PayrollLines_Grants_GrantId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218200000"
     }
   ],
   "verificationBaseline": {
