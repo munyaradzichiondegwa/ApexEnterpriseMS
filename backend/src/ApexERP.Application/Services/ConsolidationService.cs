@@ -730,6 +730,7 @@ namespace ApexERP.Application.Services
                     join account in _db.GlAccounts.IgnoreQueryFilters() on line.GlAccountId equals account.Id
                     where (journal.Id == sourceId && journal.CompanyId == transaction.FromCompanyId ||
                            journal.Id == mirrorId && journal.CompanyId == transaction.ToCompanyId) &&
+                        account.CompanyId == journal.CompanyId &&
                         (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                         journal.EntryDate >= start && journal.EntryDate < endExclusive &&
                         (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
