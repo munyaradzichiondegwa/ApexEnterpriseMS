@@ -52,6 +52,14 @@ namespace ApexERP.Application.Services
         public string GroupPresentationCurrency { get; init; } = "USD";
 
         /// <summary>
+        /// Translation-reserve contribution by legal entity, calculated from each entity's
+        /// translated trial balance before group aggregation. This permits ownership/NCI
+        /// attribution without allocating one aggregate CTA using an arbitrary group percentage.
+        /// </summary>
+        public IReadOnlyDictionary<Guid, decimal> ForeignCurrencyTranslationReserveByCompany { get; init; }
+            = new Dictionary<Guid, decimal>();
+
+        /// <summary>
         /// The statement presentation is derived from the translated and eliminated consolidated
         /// trial balance. Credit-normal GL balances are presented as positive liabilities/equity.
         /// The balancing earnings/equity movement includes current-period results and NCI attribution.
@@ -536,6 +544,9 @@ namespace ApexERP.Application.Services
 
             // The difference caused by translating foreign operations at closing and historical
             // rates is presented in equity as the foreign-currency translation reserve (CTA).
+            var translationReserveByCompany = translatedTrialBalancesByCompany.ToDictionary(
+                entry => entry.Key,
+                entry => -entry.Value.Sum(line => line.Debit - line.Credit));
             var translationReserve = -aggregated.Values.Sum(l => l.ConsolidatedAmount);
             if (translationReserve != 0m)
             {
@@ -598,7 +609,8 @@ namespace ApexERP.Application.Services
                 rateEvidence.OrderBy(x => x.CompanyName).ThenBy(x => x.EffectiveDate).ToList(),
                 periodEvidence)
             {
-                GroupPresentationCurrency = parentCurrency.Trim().ToUpperInvariant()
+                GroupPresentationCurrency = parentCurrency.Trim().ToUpperInvariant(),
+                ForeignCurrencyTranslationReserveByCompany = translationReserveByCompany
             };
         }
 
