@@ -618,7 +618,7 @@ namespace ApexERP.Application.Services
                     (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
                 select new
                 {
-                    journal.CompanyId, journal.EntryDate, account.Code, account.Name, account.Type,
+                    JournalId = journal.Id, journal.CompanyId, journal.EntryDate, account.Code, account.Name, account.Type,
                     line.BaseDebit, line.BaseCredit
                 }).ToListAsync(ct);
 
@@ -759,6 +759,35 @@ namespace ApexERP.Application.Services
                     var key = (line.CompanyId, line.Code, line.Type);
                     eliminations[key] = eliminations.GetValueOrDefault(key) + presentationAmount;
                 }
+            }
+
+            // Posted P&L journals using intercompany control accounts must be linked to
+            // a registered source/mirror transaction. Keep orphaned income/expense activity visible.
+            var linkedJournalIds = new HashSet<Guid>(journalIds);
+            var orphanIntercompanyJournalAccounts = await (
+                from line in _db.JournalLines.IgnoreQueryFilters()
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
+                join account in _db.GlAccounts.IgnoreQueryFilters() on line.GlAccountId equals account.Id
+                where groupIds.Contains(journal.CompanyId) && account.CompanyId == journal.CompanyId &&
+                    account.IsIntercompanyAccount && account.IntercompanyCounterpartyCompanyId.HasValue &&
+                    groupIds.Contains(account.IntercompanyCounterpartyCompanyId.Value) &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.EntryDate >= start && journal.EntryDate < endExclusive
+                select new
+                {
+                    JournalId = journal.Id, journal.EntryNo, journal.CompanyId,
+                    CounterpartyId = account.IntercompanyCounterpartyCompanyId.Value
+                }).Distinct().ToListAsync(ct);
+            foreach (var orphan in orphanIntercompanyJournalAccounts
+                .Where(x => !linkedJournalIds.Contains(x.JournalId))
+                .GroupBy(x => new { x.JournalId, x.EntryNo, x.CompanyId, x.CounterpartyId })
+                .Select(x => x.Key))
+            {
+                var orphanProfitLoss = sourceRows.Where(x => x.JournalId == orphan.JournalId)
+                    .Sum(x => (x.BaseDebit - x.BaseCredit) * RateAt(x.CompanyId, x.EntryDate));
+                exceptions.Add(new ConsolidatedProfitLossException(orphan.CompanyId,
+                    orphan.CounterpartyId, Guid.Empty, orphanProfitLoss, 0m, orphanProfitLoss,
+                    $"Posted intercompany journal {orphan.EntryNo} has no registered source/mirror transaction; its P&L activity was not eliminated."));
             }
 
             var groupedLines = totals.GroupBy(x => (x.Key.Code, x.Key.Type))
