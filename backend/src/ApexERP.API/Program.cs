@@ -126,6 +126,7 @@ builder.Services.AddScoped<InterCompanyService>();
 builder.Services.AddScoped<ConsolidationService>();
 builder.Services.AddScoped<GroupCashFlowStatementService>();
 builder.Services.AddScoped<GroupFinancialStatementPackService>();
+builder.Services.AddScoped<GroupFinancialStatementSnapshotService>();
 builder.Services.AddScoped<ExceptionQueueService>();
 
 // Public Sector & Government (Module 16)
