@@ -197,14 +197,16 @@ public sealed class GroupFinancialStatementPackService
             : await _db.JournalEntries.IgnoreQueryFilters()
                 .Where(x => declarationJournalIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
-        var declarationJournalLines = declarationJournalIds.Count == 0
-            ? new List<(Guid JournalEntryId, decimal Debit, decimal Credit, string Currency)>()
-            : await _db.JournalLines.IgnoreQueryFilters()
+        var declarationJournalLines = new List<(Guid JournalEntryId, decimal Debit, decimal Credit, string Currency)>();
+        if (declarationJournalIds.Count > 0)
+        {
+            var lines = await _db.JournalLines.IgnoreQueryFilters()
                 .Where(x => declarationJournalIds.Contains(x.JournalEntryId))
                 .Select(x => new { x.JournalEntryId, x.Debit, x.Credit, x.Currency })
-                .ToListAsync(ct)
-                .ContinueWith(task => task.Result.Select(x =>
-                    (x.JournalEntryId, x.Debit, x.Credit, x.Currency)).ToList(), ct);
+                .ToListAsync(ct);
+            declarationJournalLines.AddRange(lines.Select(x =>
+                (x.JournalEntryId, x.Debit, x.Credit, x.Currency)));
+        }
         var matchedIntercompanyTransactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
                 x.TransactionDate >= periodStart && x.TransactionDate <= periodEnd &&
