@@ -644,7 +644,6 @@ namespace ApexERP.Tests
             var options = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<MvcOptions>>().Value;
             Assert.Contains(options.Filters, f => f is TypeFilterAttribute t && t.ImplementationType == typeof(TransactionalActionFilter));
         }
-    }
 
         [Fact]
         public void CRM_grants_tax_exceptions_and_governance_endpoints_require_their_module_permissions()
@@ -660,4 +659,6 @@ namespace ApexERP.Tests
             Assert.Equal(Permissions.ControlsExceptionsReview,
                 Permission(Find(typeof(ControlsController), nameof(ControlsController.Review))));
         }
+    }
+
 }
