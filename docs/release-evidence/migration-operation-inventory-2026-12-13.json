@@ -1522,7 +1522,7 @@
       "migrationId": "20261218120000_ProtectFinancialStatementReportSnapshots",
       "className": "ProtectFinancialStatementReportSnapshots",
       "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218120000_ProtectFinancialStatementReportSnapshots.cs",
-      "sourceSha": "f2ee67307c2f435db9a81d77a42be16519219d7e",
+      "sourceSha": "bf4c1da264ef6e49b624bbbda3c1fab6f25b7dd4",
       "operations": { "Sql": 1 },
       "referencedIdentifiers": [],
       "historyStatus": "unrecorded",
