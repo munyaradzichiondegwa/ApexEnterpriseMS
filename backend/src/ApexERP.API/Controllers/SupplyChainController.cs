@@ -109,6 +109,17 @@ namespace ApexERP.API.Controllers
         public async Task<IActionResult> GetPurchaseOrders() =>
             Ok(await _db.PurchaseOrders.Include(p => p.Lines).Where(p => p.CompanyId == CompanyId).OrderByDescending(p => p.IssueDate).ToListAsync());
 
+        [HttpGet("purchase-orders/{id}/lifecycle-reconciliation")]
+        [HasPermission("supply-chain.read")]
+        public async Task<IActionResult> GetPurchaseOrderLifecycleReconciliation(Guid id, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _sc.GetProcurementLifecycleReconciliationAsync(CompanyId, id, ct));
+            }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         [HttpPost("purchase-orders")]
         public async Task<IActionResult> CreatePurchaseOrder(CreatePoRequest req, CancellationToken ct)
         {

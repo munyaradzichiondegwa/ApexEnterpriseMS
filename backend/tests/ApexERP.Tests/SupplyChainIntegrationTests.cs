@@ -563,6 +563,18 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(InvoiceStatus.Posted, (await ctx.ApInvoices.SingleAsync(x => x.Id == invoice.Id)).Status);
         Assert.Equal(InvoiceStatus.Posted, (await ctx.ApInvoices.SingleAsync(x => x.Id == finalInvoice.Id)).Status);
 
+        var procurementReconciliation = await supplyChain.GetProcurementLifecycleReconciliationAsync(companyId, poId);
+        Assert.True(procurementReconciliation.Reconciled, string.Join("; ", procurementReconciliation.Exceptions));
+        Assert.Equal(100m, procurementReconciliation.PurchaseOrderAmount);
+        Assert.Equal(100m, procurementReconciliation.GoodsReceivedAmount);
+        Assert.Equal(100m, procurementReconciliation.InventoryReceiptJournalAmount);
+        Assert.Equal(100m, procurementReconciliation.PostedApInvoiceBaseAmount);
+        Assert.Equal(100m, procurementReconciliation.CommitmentAmount);
+        Assert.Equal(100m, procurementReconciliation.CommitmentLedgerAmount);
+        Assert.Equal(100m, procurementReconciliation.CommitmentLedgerRealisedAmount);
+        Assert.Equal(0m, procurementReconciliation.CommitmentLedgerOutstandingAmount);
+        Assert.Equal(0m, procurementReconciliation.PaymentAllocationVariance);
+
         var budgetReconciliation = await publicSector.GetFundCentreReconciliationAsync(companyId, fundCentreId);
         Assert.True(budgetReconciliation.Reconciled, string.Join("; ", budgetReconciliation.Exceptions));
         Assert.Equal(0m, budgetReconciliation.OutstandingCommitments);

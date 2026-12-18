@@ -11,6 +11,21 @@ namespace ApexERP.Application.Services
     /// <summary>PRD Module 11 (Supply Chain & Procurement): PO creation and approval, goods receipt
     /// (which increases inventory via InventoryService and posts a GRN accrual to the GL), feeding
     /// the three-way match (PO / GRN / AP Invoice).</summary>
+    public record ProcurementLifecycleReconciliation(
+        Guid PurchaseOrderId, string PurchaseOrderNo, string PurchaseOrderStatus,
+        decimal PurchaseOrderAmount, decimal PurchaseOrderLineAmount,
+        decimal GoodsReceivedAmount, decimal InventoryReceiptJournalAmount,
+        decimal PostedApInvoiceBaseAmount, decimal ReversedApInvoiceBaseAmount,
+        decimal PostedInventoryInvoiceAmount,
+        decimal NetPaymentAppliedAmount, decimal ReversedPaymentAppliedAmount, decimal InvoicePaidAmount,
+        decimal OpenAccrualAmount, decimal ReversedAccrualAmount, decimal AccrualDoubleCountAmount,
+        decimal CommitmentAmount, decimal CommitmentRealisedAmount, decimal CommitmentLedgerAmount,
+        decimal CommitmentLedgerRealisedAmount, decimal CommitmentOutstandingAmount,
+        decimal CommitmentLedgerOutstandingAmount, int ReleasedCommitmentCount,
+        decimal ReceiptVariance, decimal InvoiceReceiptVariance, decimal CommitmentAmountVariance,
+        decimal CommitmentRealisationVariance, decimal PaymentAllocationVariance,
+        bool Reconciled, IReadOnlyList<string> Exceptions);
+
     public class SupplyChainService
     {
         private readonly ApexErpDbContext _db;
@@ -224,6 +239,271 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return grn;
             }, ct);
+        }
+
+        public async Task<ProcurementLifecycleReconciliation> GetProcurementLifecycleReconciliationAsync(
+            Guid companyId, Guid purchaseOrderId, CancellationToken ct = default)
+        {
+            const decimal tolerance = 0.01m;
+            var exceptions = new HashSet<string>(StringComparer.Ordinal);
+            var po = await _db.PurchaseOrders.Include(x => x.Lines)
+                .FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == purchaseOrderId, ct)
+                ?? throw new InvalidOperationException("Purchase order not found in this company.");
+
+            var receipts = await _db.GoodsReceipts.Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
+                .OrderBy(x => x.ReceiptDate).ThenBy(x => x.GrnNo).ToListAsync(ct);
+            var receiptReferences = receipts.Select(x => x.GrnNo).ToList();
+            var movements = receiptReferences.Count == 0
+                ? new List<InventoryMovement>()
+                : await _db.InventoryMovements.Where(x => x.CompanyId == companyId &&
+                    x.MovementType == MovementType.GRN && x.Reference != null &&
+                    receiptReferences.Contains(x.Reference)).ToListAsync(ct);
+
+            var invoices = await _db.ApInvoices.Include(x => x.Lines)
+                .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
+                .OrderBy(x => x.InvoiceDate).ThenBy(x => x.InvoiceNo).ToListAsync(ct);
+            var invoiceIds = invoices.Select(x => x.Id).ToList();
+            var commitments = await _db.Commitments
+                .Where(x => x.CompanyId == companyId && x.PurchaseOrderId == purchaseOrderId)
+                .ToListAsync(ct);
+            var commitmentIds = commitments.Select(x => x.Id).ToList();
+            var commitmentEvents = commitmentIds.Count == 0
+                ? new List<CommitmentLedgerEntry>()
+                : await _db.CommitmentLedgerEntries.Where(x => x.CompanyId == companyId &&
+                    commitmentIds.Contains(x.CommitmentId))
+                    .OrderBy(x => x.CommitmentId).ThenBy(x => x.Sequence).ToListAsync(ct);
+            var accruals = invoiceIds.Count == 0
+                ? new List<AccrualSchedule>()
+                : await _db.AccrualSchedules.Where(x => x.CompanyId == companyId &&
+                    x.MatchedApInvoiceId.HasValue && invoiceIds.Contains(x.MatchedApInvoiceId.Value))
+                    .OrderBy(x => x.AccrualDate).ToListAsync(ct);
+            var payments = invoiceIds.Count == 0
+                ? new List<ApPayment>()
+                : await _db.ApPayments.Include(x => x.Allocations)
+                    .Where(x => x.CompanyId == companyId &&
+                        x.Allocations.Any(a => invoiceIds.Contains(a.ApInvoiceId)))
+                    .OrderBy(x => x.PaymentDate).ThenBy(x => x.PaymentNo).ToListAsync(ct);
+
+            var journalIds = movements.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value)
+                .Concat(invoices.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(payments.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(accruals.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Concat(accruals.Where(x => x.ReversalJournalEntryId.HasValue).Select(x => x.ReversalJournalEntryId!.Value))
+                .Distinct().ToList();
+            var journals = journalIds.Count == 0
+                ? new List<JournalEntry>()
+                : await _db.JournalEntries.Include(x => x.Lines)
+                    .Where(x => x.CompanyId == companyId &&
+                        (journalIds.Contains(x.Id) ||
+                         (x.ReversalOfId.HasValue && journalIds.Contains(x.ReversalOfId.Value))))
+                    .ToListAsync(ct);
+            var journalById = journals.ToDictionary(x => x.Id);
+            var reversalsByOriginal = journals.Where(x => x.ReversalOfId.HasValue)
+                .GroupBy(x => x.ReversalOfId!.Value)
+                .ToDictionary(x => x.Key, x => x.OrderByDescending(j => j.CreatedAt).ToList());
+            string? JournalStatus(Guid? id) =>
+                id.HasValue && journalById.TryGetValue(id.Value, out var journal)
+                    ? journal.Status.ToString() : null;
+            bool HasPostedReversal(Guid? originalId) =>
+                originalId.HasValue && reversalsByOriginal.TryGetValue(originalId.Value, out var reversals) &&
+                reversals.Any(x => x.Status.ToString() == "Posted");
+
+            var purchaseOrderLineAmount = po.Lines.Sum(x => x.LineTotal);
+            if (Math.Abs(po.Total - purchaseOrderLineAmount) > tolerance)
+                exceptions.Add("Purchase-order header total does not equal its line total.");
+
+            var goodsReceivedAmount = receipts.SelectMany(x => x.Lines)
+                .Sum(x => x.QuantityReceived * x.UnitCost);
+            decimal inventoryReceiptJournalAmount = 0m;
+            foreach (var receipt in receipts)
+            {
+                var receiptMovements = movements.Where(x => x.Reference == receipt.GrnNo).ToList();
+                var receiptValue = receipt.Lines.Sum(x => x.QuantityReceived * x.UnitCost);
+                var postedMovementValue = 0m;
+                foreach (var movement in receiptMovements)
+                {
+                    var status = JournalStatus(movement.JournalEntryId);
+                    if (status == "Posted")
+                        postedMovementValue += movement.Quantity * movement.UnitCost;
+                    else if (status == "Reversed")
+                        exceptions.Add($"GRN {receipt.GrnNo} has a reversed inventory journal without a compensating inventory movement in the procurement receipt register.");
+                    else
+                        exceptions.Add($"GRN {receipt.GrnNo} inventory movement {movement.Id} has no posted journal.");
+                }
+                inventoryReceiptJournalAmount += postedMovementValue;
+                if (Math.Abs(receiptValue - postedMovementValue) > tolerance)
+                    exceptions.Add($"GRN {receipt.GrnNo} receipt value does not reconcile to its posted inventory journal movements.");
+            }
+
+            var postedInvoices = new List<ApInvoice>();
+            var reversedInvoices = new List<ApInvoice>();
+            foreach (var invoice in invoices)
+            {
+                var status = invoice.Status.ToString();
+                var journalStatus = JournalStatus(invoice.JournalEntryId);
+                if (status is "Posted" or "PartiallyPaid" or "Paid" or "Overdue")
+                {
+                    if (journalStatus != "Posted")
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is in a posted state without a posted source journal.");
+                    else
+                        postedInvoices.Add(invoice);
+                }
+                else if (status == "Reversed" || journalStatus == "Reversed")
+                {
+                    if (journalStatus != "Reversed" || !HasPostedReversal(invoice.JournalEntryId))
+                        exceptions.Add($"AP invoice {invoice.InvoiceNo} is marked reversed without a posted compensating journal.");
+                    reversedInvoices.Add(invoice);
+                }
+                else if (journalStatus == "Posted")
+                    exceptions.Add($"AP invoice {invoice.InvoiceNo} has a posted journal but remains in {status} status.");
+            }
+
+            var postedInvoiceBaseAmount = postedInvoices.Sum(x => x.Subtotal * x.ExchangeRate);
+            var reversedInvoiceBaseAmount = reversedInvoices.Sum(x => x.Subtotal * x.ExchangeRate);
+            var postedInventoryInvoiceAmount = postedInvoices.Sum(x =>
+                x.Lines.Where(line => line.InventoryItemId.HasValue)
+                    .Sum(line => line.LineSubtotal * x.ExchangeRate));
+            if (goodsReceivedAmount > tolerance &&
+                postedInventoryInvoiceAmount > goodsReceivedAmount + tolerance)
+                exceptions.Add("Posted inventory AP invoice value exceeds the goods-received value for this purchase order.");
+
+            var netPaymentAppliedAmount = 0m;
+            var reversedPaymentAppliedAmount = 0m;
+            var invoicePaidAmount = postedInvoices.Sum(x => Math.Max(0m, x.Total - x.Outstanding));
+            var activeAllocationsByInvoice = new Dictionary<Guid, decimal>();
+            foreach (var payment in payments)
+            {
+                var paymentJournalStatus = JournalStatus(payment.JournalEntryId);
+                var allocationTotal = payment.Allocations.Sum(x => x.AmountApplied);
+                if (Math.Abs(allocationTotal - payment.Amount) > tolerance)
+                    exceptions.Add($"AP payment {payment.PaymentNo} allocations do not equal the payment amount.");
+                if (paymentJournalStatus == "Posted")
+                {
+                    foreach (var allocation in payment.Allocations.Where(x => invoiceIds.Contains(x.ApInvoiceId)))
+                    {
+                        netPaymentAppliedAmount += allocation.AmountApplied;
+                        activeAllocationsByInvoice[allocation.ApInvoiceId] =
+                            activeAllocationsByInvoice.GetValueOrDefault(allocation.ApInvoiceId) + allocation.AmountApplied;
+                    }
+                }
+                else if (paymentJournalStatus == "Reversed")
+                {
+                    if (!HasPostedReversal(payment.JournalEntryId))
+                        exceptions.Add($"AP payment {payment.PaymentNo} is reversed without a posted compensating journal.");
+                    reversedPaymentAppliedAmount += payment.Allocations
+                        .Where(x => invoiceIds.Contains(x.ApInvoiceId)).Sum(x => x.AmountApplied);
+                }
+                else
+                    exceptions.Add($"AP payment {payment.PaymentNo} has no posted or reversed source journal.");
+            }
+            foreach (var invoice in postedInvoices)
+            {
+                var applied = activeAllocationsByInvoice.GetValueOrDefault(invoice.Id);
+                var paidFromInvoice = Math.Max(0m, invoice.Total - invoice.Outstanding);
+                if (Math.Abs(applied - paidFromInvoice) > tolerance)
+                    exceptions.Add($"AP invoice {invoice.InvoiceNo} paid amount does not reconcile to posted payment allocations.");
+            }
+            foreach (var invoice in reversedInvoices)
+            {
+                if (activeAllocationsByInvoice.GetValueOrDefault(invoice.Id) > tolerance)
+                    exceptions.Add($"AP invoice {invoice.InvoiceNo} remains allocated to an active payment after invoice reversal.");
+            }
+            var paymentAllocationVariance = netPaymentAppliedAmount - invoicePaidAmount;
+
+            var openAccrualAmount = 0m;
+            var reversedAccrualAmount = 0m;
+            var accrualDoubleCountAmount = 0m;
+            foreach (var accrual in accruals)
+            {
+                var accrualStatus = accrual.Status.Trim();
+                var originalStatus = JournalStatus(accrual.JournalEntryId);
+                var reversalStatus = JournalStatus(accrual.ReversalJournalEntryId);
+                if (accrualStatus == "Posted")
+                {
+                    if (originalStatus != "Posted")
+                        exceptions.Add($"Accrual {accrual.Id} is marked posted without a posted accrual journal.");
+                    openAccrualAmount += accrual.Amount;
+                    if (postedInvoices.Any(x => x.Id == accrual.MatchedApInvoiceId))
+                    {
+                        accrualDoubleCountAmount += accrual.Amount;
+                        exceptions.Add($"Accrual {accrual.Id} remains unreversed after its matched AP invoice posted; this risks duplicate expense/liability recognition.");
+                    }
+                }
+                else if (accrualStatus is "Matched" or "Reversed")
+                {
+                    if (reversalStatus != "Posted")
+                        exceptions.Add($"Accrual {accrual.Id} is marked {accrualStatus} without a posted reversal journal.");
+                    else
+                        reversedAccrualAmount += accrual.Amount;
+                }
+            }
+
+            var commitmentAmount = commitments.Sum(x => x.Amount);
+            var commitmentRealisedAmount = commitments.Sum(x => x.RealisedAmount);
+            var commitmentLedgerAmount = 0m;
+            var commitmentLedgerRealisedAmount = 0m;
+            var commitmentLedgerOutstandingAmount = 0m;
+            var commitmentOutstandingAmount = commitments.Sum(x =>
+                x.Status == CommitmentStatus.Active ? Math.Max(0m, x.Amount - x.RealisedAmount) : 0m);
+            var releasedCommitmentCount = commitments.Count(x => x.Status == CommitmentStatus.Released);
+            foreach (var commitment in commitments)
+            {
+                var events = commitmentEvents.Where(x => x.CommitmentId == commitment.Id)
+                    .OrderBy(x => x.Sequence).ToList();
+                if (events.Count == 0)
+                {
+                    exceptions.Add($"Commitment {commitment.Id} has no append-only lifecycle ledger entries.");
+                    continue;
+                }
+                commitmentLedgerAmount += events.Sum(x => x.AmountDelta);
+                commitmentLedgerRealisedAmount += events.Sum(x => x.RealisedAmountDelta);
+                var outstanding = events[^1].OutstandingAmount;
+                commitmentLedgerOutstandingAmount += outstanding;
+                if (Math.Abs(events.Sum(x => x.AmountDelta) - commitment.Amount) > tolerance)
+                    exceptions.Add($"Commitment {commitment.Id} amount does not reconcile to its immutable ledger movements.");
+                if (Math.Abs(events.Sum(x => x.RealisedAmountDelta) - commitment.RealisedAmount) > tolerance)
+                    exceptions.Add($"Commitment {commitment.Id} realised amount does not reconcile to its ledger movements.");
+                var expectedOutstanding = commitment.Status == CommitmentStatus.Active
+                    ? Math.Max(0m, commitment.Amount - commitment.RealisedAmount) : 0m;
+                if (Math.Abs(outstanding - expectedOutstanding) > tolerance)
+                    exceptions.Add($"Commitment {commitment.Id} outstanding amount does not reconcile to its latest ledger event.");
+                if (commitment.Status == CommitmentStatus.Released &&
+                    (!commitment.ReleasedDate.HasValue || outstanding > tolerance))
+                    exceptions.Add($"Commitment {commitment.Id} is released without a zero outstanding balance and release timestamp.");
+                if (commitment.Status == CommitmentStatus.Active && expectedOutstanding <= tolerance)
+                    exceptions.Add($"Commitment {commitment.Id} is fully realised but remains active instead of released.");
+            }
+            if (po.FundCentreId.HasValue && commitments.Count == 0 &&
+                po.Status is PurchaseOrderStatus.Approved or PurchaseOrderStatus.Partial or PurchaseOrderStatus.Fulfilled)
+                exceptions.Add("A public-sector purchase order has no linked commitment.");
+            if (!po.FundCentreId.HasValue && commitments.Count > 0)
+                exceptions.Add("A commitment exists for a purchase order without a fund-centre dimension.");
+
+            var commitmentAmountVariance = po.FundCentreId.HasValue ? commitmentAmount - po.Total : 0m;
+            if (Math.Abs(commitmentAmountVariance) > tolerance)
+                exceptions.Add("Purchase-order value does not reconcile to its linked budget commitment amount.");
+            var commitmentRealisationVariance = commitmentLedgerRealisedAmount -
+                (postedInvoiceBaseAmount);
+            if (Math.Abs(commitmentRealisationVariance) > tolerance)
+                exceptions.Add("Commitment ledger realisations do not reconcile to net posted AP invoice base-currency amounts.");
+            var receiptVariance = goodsReceivedAmount - inventoryReceiptJournalAmount;
+            var invoiceReceiptVariance = postedInventoryInvoiceAmount - goodsReceivedAmount;
+            if (invoiceReceiptVariance > tolerance)
+                exceptions.Add("Posted inventory invoice value exceeds cumulative goods receipts.");
+
+            return new ProcurementLifecycleReconciliation(
+                po.Id, po.PoNo, po.Status.ToString(), po.Total, purchaseOrderLineAmount,
+                goodsReceivedAmount, inventoryReceiptJournalAmount,
+                postedInvoiceBaseAmount, reversedInvoiceBaseAmount, postedInventoryInvoiceAmount,
+                netPaymentAppliedAmount, reversedPaymentAppliedAmount, invoicePaidAmount,
+                openAccrualAmount, reversedAccrualAmount, accrualDoubleCountAmount,
+                commitmentAmount, commitmentRealisedAmount, commitmentLedgerAmount,
+                commitmentLedgerRealisedAmount, commitmentOutstandingAmount,
+                commitmentLedgerOutstandingAmount, releasedCommitmentCount,
+                receiptVariance, invoiceReceiptVariance, commitmentAmountVariance,
+                commitmentRealisationVariance, paymentAllocationVariance,
+                exceptions.Count == 0, exceptions.OrderBy(x => x, StringComparer.Ordinal).ToArray());
         }
 
         private async Task<string> GeneratePoNoAsync(Guid companyId, CancellationToken ct)
