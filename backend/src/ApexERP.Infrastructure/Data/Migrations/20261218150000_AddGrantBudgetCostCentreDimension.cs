@@ -18,12 +18,11 @@ public sealed class AddGrantBudgetCostCentreDimension : Migration
             type: "uuid",
             nullable: true);
 
-        migrationBuilder.CreateIndex(
-            name: "UX_GrantBudgetLines_DimensionPeriod",
-            table: "GrantBudgetLines",
-            columns: new[] { "GrantId", "GlAccountId", "CostCentreId", "PeriodYear", "PeriodMonth" },
-            unique: true,
-            nullsDistinct: false);
+        migrationBuilder.Sql("""
+            CREATE UNIQUE INDEX "UX_GrantBudgetLines_DimensionPeriod"
+            ON "GrantBudgetLines" ("GrantId", "GlAccountId", "CostCentreId", "PeriodYear", "PeriodMonth")
+            NULLS NOT DISTINCT;
+            """);
 
         migrationBuilder.CreateIndex(
             name: "IX_GrantBudgetLines_CostCentreId",
@@ -45,9 +44,7 @@ public sealed class AddGrantBudgetCostCentreDimension : Migration
             name: "FK_GrantBudgetLines_CostCentres_CostCentreId",
             table: "GrantBudgetLines");
 
-        migrationBuilder.DropIndex(
-            name: "UX_GrantBudgetLines_DimensionPeriod",
-            table: "GrantBudgetLines");
+        migrationBuilder.Sql("""DROP INDEX IF EXISTS "UX_GrantBudgetLines_DimensionPeriod";""");
 
         migrationBuilder.DropIndex(
             name: "IX_GrantBudgetLines_CostCentreId",
