@@ -249,7 +249,7 @@ test("authenticated group reviewer can inspect the five-statement pack and downl
   await page.getByRole("button", { name: "Export group PDF" }).click();
   expect((await pdfDownload).suggestedFilename()).toContain(".pdf");
   await expect.poll(api.getGroupPackExportUrls).toHaveLength(1);
-  await expect.poll(api.getGroupPackExportUrls).toContain(expect.stringContaining("financial-statement-pack.pdf"));
+  await expect.poll(api.getGroupPackExportUrls).toContainEqual(expect.stringContaining("financial-statement-pack.pdf"));
 
   const xlsxDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export group Excel" }).click();
