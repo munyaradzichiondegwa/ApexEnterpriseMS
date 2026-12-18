@@ -48,12 +48,6 @@ namespace ApexERP.Application.Services
                 if (grantId.HasValue && !await _db.Grants.AnyAsync(
                     x => x.Id == grantId.Value && x.CompanyId == companyId, token))
                     throw new InvalidOperationException("The selected grant does not belong to this company.");
-                if (fundCentreId.HasValue && !await _db.FundCentres.AnyAsync(
-                    x => x.Id == fundCentreId.Value && x.CompanyId == companyId && !x.IsClosed, token))
-                    throw new InvalidOperationException("The selected fund centre is closed or does not belong to this company.");
-                if (grantId.HasValue && !await _db.Grants.AnyAsync(
-                    x => x.Id == grantId.Value && x.CompanyId == companyId, token))
-                    throw new InvalidOperationException("The selected grant does not belong to this company.");
 
                 if (_db.CurrentCompanyId != companyId)
                     throw new InvalidOperationException("The active company context does not match the inventory movement company.");
@@ -108,7 +102,8 @@ namespace ApexERP.Application.Services
         /// item's configured valuation method and posts COGS.</summary>
         public Task<InventoryMovement> IssueAsync(Guid companyId, Guid itemId, Guid? warehouseId,
             decimal quantity, DateTime date, MovementType type, string? reference,
-            Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null)
+            Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null,
+            Guid? fundCentreId = null, Guid? grantId = null)
         {
             if (quantity <= 0m || date == default)
                 throw new InvalidOperationException("A valid issue date and positive issue quantity are required.");
@@ -125,6 +120,12 @@ namespace ApexERP.Application.Services
                 if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(
                     c => c.Id == costCentreId.Value && c.CompanyId == companyId, token))
                     throw new InvalidOperationException("The selected cost centre does not belong to this company.");
+                if (fundCentreId.HasValue && !await _db.FundCentres.AnyAsync(
+                    x => x.Id == fundCentreId.Value && x.CompanyId == companyId && !x.IsClosed, token))
+                    throw new InvalidOperationException("The selected fund centre is closed or does not belong to this company.");
+                if (grantId.HasValue && !await _db.Grants.AnyAsync(
+                    x => x.Id == grantId.Value && x.CompanyId == companyId, token))
+                    throw new InvalidOperationException("The selected grant does not belong to this company.");
                 if (item.QuantityOnHand < quantity)
                     throw new InvalidOperationException($"Insufficient stock for {item.Sku}: on hand {item.QuantityOnHand}, requested {quantity}.");
                 if (_db.CurrentCompanyId != companyId)
