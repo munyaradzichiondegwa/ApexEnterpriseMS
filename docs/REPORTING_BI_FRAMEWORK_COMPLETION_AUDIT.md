@@ -692,3 +692,7 @@ The prior authenticated group-reporting regression exposed a mismatch between th
 
 ### 18 December 2026 — acceptance follow-up
 The final-head run passed all frontend/browser and migration/RLS/recovery checks. Backend exposed a stale initial group-note expectation (translation is now complete after PPE scope correction) and stale tracked entity reads in the AP concurrency test. Both test assertions are corrected without relaxing production controls: the missing-rate and unposted-source cases still assert incomplete translation, and reversal state is verified after clearing the earlier EF change tracker. Exact-head backend rerun is required before merge.
+
+
+### 18 December 2026 — maker-checker API test identity correction
+The authenticated group report issuance test's final backend failure was traced to fixture identity claims. TenantMembershipValidator deliberately requires the signed subject, tenant, company, role ID, role name and full permission set to match active database membership. The test had generated distinct actor IDs without seeding users and had supplied descriptive role names/permission subsets that did not match the single stored role. The correction seeds the distinct issuance and accounting-policy actors as active company users, signs the exact stored role name and permission set, and uses separate exact-match roles/users for group-reader and financial-reader negative-permission cases. No production authorization checks were relaxed. Exact-head CI remains the merge gate.

@@ -375,3 +375,6 @@ The failed backend run on head 6510e7a identified 11 failures. Corrective change
 - Public-sector/AP reversal: corrected the database-trigger ordering by persisting the commitment aggregate compensation (including reopening a fully realised commitment) before appending the negative RealisationReversed ledger event, all within the same transaction. This preserves append-only evidence and lets the trigger compare the event to the persisted active commitment state.
 - Both changes are awaiting the complete exact-head CI pipeline. The branch remains unmerged and production certification is not implied.
 undefined
+
+### 18 December 2026 — final authenticated reporting acceptance correction
+The 794/795 backend run isolated one remaining issue to test identity fixtures for report issuance and accounting-policy maker-checker workflows. Signed tokens must match active database users, the exact persisted role name and the complete permission set; the fixture now seeds each independent actor and uses dedicated least-privilege group-reader and financial-reader roles for denial cases. The tenant membership validator and production authorization path are unchanged. A new full exact-head run is required.
