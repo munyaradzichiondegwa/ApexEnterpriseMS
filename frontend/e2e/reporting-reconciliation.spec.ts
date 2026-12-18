@@ -69,14 +69,14 @@ async function prepareReportingUser(page: Page, permissions = ["reports.financia
     }});
     if (path === "/reports/management-performance") return route.fulfill({ json: {
       current: { from: "2026-01-01", to: "2026-03-31", functionalCurrency: "USD",
-        revenue: 100, expenses: 40, operatingResult: 60, postedJournalCount: 1,
-        monthlyTrend: [{ year: 2026, month: 1, revenue: 100, expenses: 40, operatingResult: 60 }],
+        revenue: 100, expenses: 40, netResult: 60, postedJournalCount: 1,
+        monthlyTrend: [{ year: 2026, month: 1, revenue: 100, expenses: 40, netResult: 60 }],
         accountBreakdown: [{ accountCode: "4000", accountName: "Revenue", accountType: "Income", amount: 100 },
           { accountCode: "5000", accountName: "Operating expense", accountType: "Expense", amount: 40 }] },
       comparative: { from: "2025-01-01", to: "2025-03-31", functionalCurrency: "USD",
-        revenue: 80, expenses: 30, operatingResult: 50, postedJournalCount: 1,
+        revenue: 80, expenses: 30, netResult: 50, postedJournalCount: 1,
         monthlyTrend: [], accountBreakdown: [] },
-      revenueMovement: 20, expenseMovement: 10, operatingResultMovement: 10
+      revenueMovement: 20, expenseMovement: 10, netResultMovement: 10
     }});
     if (path === "/reports/full-statement-pack") return route.fulfill({ json: {
       periodStart: "2026-01-01T00:00:00",
@@ -177,7 +177,7 @@ test("authenticated reporting user can review comparative management performance
   await page.getByRole("button", { name: "Operational Analytics", exact: true }).click();
 
   await expect(page.getByRole("heading", { name: "Management financial performance" })).toBeVisible();
-  await expect(page.getByText("Operating result", { exact: true })).toBeVisible();
+  await expect(page.getByText("Net result", { exact: true })).toBeVisible();
   await expect(page.getByText("60.00", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("50.00", { exact: true })).toBeVisible();
   await expect(page.getByText("4000 — Revenue")).toBeVisible();
