@@ -65,7 +65,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var subsidiaryEquityId = Guid.NewGuid();
         var subsidiaryRevenueId = Guid.NewGuid();
 
-        const string permissions = "[\\"group.consolidation.read\\",\\"reports.financial.read\\"]";
+        const string permissions = """["group.consolidation.read","reports.financial.read"]""";
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.AddRange(
@@ -204,7 +204,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(10m, management.GetProperty("comparative").GetProperty("netResult").GetDecimal());
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", AccessToken(tenantId, parentId, "[\\"reports.financial.read\\"]"));
+            "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]"""));
         var deniedGroup = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement?from=2026-01-01&to=2026-01-31");
         Assert.Equal(HttpStatusCode.Forbidden, deniedGroup.StatusCode);
