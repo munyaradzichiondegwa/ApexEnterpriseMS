@@ -1382,3 +1382,20 @@ This run verifies the implementation head only. The subsequent documentation-onl
 A PostgreSQL-backed authenticated HTTP integration test has now been added for the new Reporting & BI routes. It provisions a parent and EUR subsidiary, signs requests with a tenant-bound reviewer identity, and exercises the consolidated statement of financial position, comparative consolidated position, consolidated profit-or-loss and management-performance endpoints. The fixture verifies posting-date FX evidence, the accounting equation, NCI allocation and current/comparative GL performance. It also checks that a read-only financial-report role cannot call group consolidation routes and that a token claiming a different tenant/company is rejected.
 
 The test is committed on PR #141 but is **not yet verified**. It must pass in the final exact-head PostgreSQL/API run. The earlier statement that authenticated HTTP coverage was entirely absent is superseded by this new test; full endpoint and negative-case breadth remains open.
+
+
+
+### Reporting & BI final engineering verification — 18 December 2026
+
+**Verified code head:** `1219bbf723355f512e5b26276c7ebadeb0b3f08b`. Exact-head GitHub Actions run [#50211913922](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50211913922) passed all three jobs:
+
+- Backend build and PostgreSQL integration: **733 passed, 0 failed, 0 skipped**.
+- Frontend typecheck, unit tests, production build and dependency audits: passed.
+- Playwright browser acceptance: **19 passed**.
+- Migration/model drift check, clean application of the full migration chain, rollback/reapplication, production SQL generation, signed RLS context, non-owner runtime-role boot, backup/restore, PITR fixture and fail-closed release gate: passed.
+
+**Defects corrected before this passing run:** management reporting now enforces the authenticated legal-company scope; malformed snapshot JSON is asserted using the correct derived JSON exception type; the authenticated reporting fixture provisions an active tenant subscription; read-only API acceptance uses a JWT role that matches the persisted user role; the migration-gate fixtures match the 67-entry inventory; and the browser snapshot assertion uses an unambiguous status locator.
+
+**Reporting acceptance now covered:** authenticated consolidated position, comparative consolidated position, consolidated profit-or-loss, management-performance, foreign-exchange rate evidence, reversed-period rejection, sibling-company and cross-tenant rejection, and permission denials for group consolidation and PDF export. Browser coverage verifies comparative consolidation, FX evidence, management reporting, snapshot reopening and export controls.
+
+**Still open — do not mark the whole Reporting & BI module complete:** consolidated cash-flow, changes-in-equity and notes/disclosure statement integration; comparative consolidated profit-or-loss; framework-specific consolidated presentation/disclosures; controller-level PDF/XLSX content parity against one sealed snapshot; and broader IFRS, IFRS for SMEs, US GAAP and IPSAS statement/disclosure acceptance. The successful run verifies the code head above; this documentation update is a later commit and requires its own exact-head CI run. No production data, paid plan, mainline merge or deployment was changed.
