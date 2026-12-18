@@ -312,6 +312,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             ownershipAttribution.GetProperty("foreignCurrencyTranslationReserveAttributableToOwners").GetDecimal() +
             ownershipAttribution.GetProperty("foreignCurrencyTranslationReserveAttributableToNci").GetDecimal());
         Assert.Equal(0m, groupPack.GetProperty("cashFlowStatement").GetProperty("reconciliationDifference").GetDecimal());
+        var groupReconciliation = groupPack.GetProperty("reconciliation");
+        Assert.True(groupReconciliation.GetProperty("cashFlowTiesToPosition").GetBoolean());
+        Assert.Equal(0m, groupReconciliation.GetProperty("cashToPositionDifference").GetDecimal());
         var groupNotes = groupPack.GetProperty("notes");
         Assert.False(groupNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
         Assert.Equal(2, groupNotes.GetProperty("entitySchedules").GetArrayLength());
