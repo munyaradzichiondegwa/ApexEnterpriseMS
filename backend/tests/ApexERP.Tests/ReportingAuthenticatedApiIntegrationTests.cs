@@ -79,6 +79,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var unclassifiedDividendId = Guid.NewGuid();
         var avcoInventoryItemId = Guid.NewGuid();
         var fifoInventoryItemId = Guid.NewGuid();
+        var subsidiaryAssetCategoryId = Guid.NewGuid();
+        var subsidiaryPpeAssetId = Guid.NewGuid();
+        var subsidiaryPpeAccumulatedDepreciationId = Guid.NewGuid();
+        var subsidiaryDepreciationExpenseId = Guid.NewGuid();
+        var subsidiaryFixedAssetId = Guid.NewGuid();
 
         const string permissions = """["group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage"]""";
         await using (var seed = db.NewContext(null))
@@ -132,8 +137,28 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new GlAccount { Id = subsidiaryDividendPayableId, CompanyId = subsidiaryId, Code = "2600", Name = "Subsidiary dividends payable", Type = GlAccountType.Liability, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryShareCapitalId, CompanyId = subsidiaryId, Code = "3100", Name = "Subsidiary Share Capital", Type = GlAccountType.Equity, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryShareSubscriptionReceivableId, CompanyId = subsidiaryId, Code = "1700", Name = "Share subscription receivable", Type = GlAccountType.Asset, Currency = "EUR" },
+                new GlAccount { Id = subsidiaryPpeAssetId, CompanyId = subsidiaryId, Code = "1600", Name = "Property plant and equipment", Type = GlAccountType.Asset, Currency = "EUR" },
+                new GlAccount { Id = subsidiaryPpeAccumulatedDepreciationId, CompanyId = subsidiaryId, Code = "1601", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "EUR" },
+                new GlAccount { Id = subsidiaryDepreciationExpenseId, CompanyId = subsidiaryId, Code = "5100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "EUR" },
                 new GlAccount { Id = parentIntercompanyReceivableId, CompanyId = parentId, Code = "1500", Name = "Due from group entity", Type = GlAccountType.Asset, Currency = "USD", CashFlowCategory = CashFlowCategory.Investing },
                 new GlAccount { Id = subsidiaryIntercompanyPayableId, CompanyId = subsidiaryId, Code = "2500", Name = "Due to group entity", Type = GlAccountType.Liability, Currency = "EUR", CashFlowCategory = CashFlowCategory.Investing });
+            seed.AssetCategories.Add(new AssetCategory
+            {
+                Id = subsidiaryAssetCategoryId, CompanyId = subsidiaryId, Name = "Equipment",
+                DefaultMethod = DepreciationMethod.StraightLine, DefaultUsefulLifeMonths = 60,
+                AssetAccountId = subsidiaryPpeAssetId,
+                DepreciationExpenseAccountId = subsidiaryDepreciationExpenseId,
+                AccumulatedDepreciationAccountId = subsidiaryPpeAccumulatedDepreciationId
+            });
+            seed.FixedAssets.Add(new FixedAsset
+            {
+                Id = subsidiaryFixedAssetId, CompanyId = subsidiaryId, AssetNo = "FA-REPORT-001",
+                Name = "EUR reporting equipment", CategoryId = subsidiaryAssetCategoryId,
+                AcquisitionDate = new DateTime(2026, 1, 8), AcquisitionCost = 100m,
+                DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
+                ResidualValue = 0m, AccumulatedDepreciation = 0m, CurrentNbv = 100m,
+                Status = AssetStatus.Active
+            });
             seed.InventoryItems.AddRange(
                 new InventoryItem
                 {
@@ -234,6 +259,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             // A dated non-cash share-capital transaction provides a historical-rate note test.
             AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-SHARE-CAPITAL", new DateTime(2026, 1, 12),
                 subsidiaryShareSubscriptionReceivableId, 10m, subsidiaryShareCapitalId, 10m);
+            AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-PPE-ACQUISITION", new DateTime(2026, 1, 8),
+                subsidiaryPpeAssetId, 100m, subsidiaryEquityId, 100m);
 
             // Declared distributions are posted before recipient attribution is accepted.
             var parentDividendJournal = AddJournal(parentId, parentPeriod2026, "P-2026-DIVIDEND",
@@ -357,7 +384,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal("USD", position.GetProperty("groupPresentationCurrency").GetString());
         var statement = position.GetProperty("statementOfFinancialPosition");
         Assert.True(statement.GetProperty("isBalanced").GetBoolean());
-        Assert.Equal(407.5m, statement.GetProperty("totalAssets").GetDecimal());
+        Assert.Equal(557.5m, statement.GetProperty("totalAssets").GetDecimal());
         Assert.Equal(52.5m, statement.GetProperty("totalNonControllingInterest").GetDecimal());
         Assert.Equal(0m, statement.GetProperty("reconciliationDifference").GetDecimal());
 
@@ -441,6 +468,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             x => x.GetProperty("schedule").GetString() == "Inventory AVCO closing value");
         Assert.Equal(120m, translatedAvcoInventory.GetProperty("functionalAmount").GetDecimal());
         Assert.Equal(180m, translatedAvcoInventory.GetProperty("presentationAmount").GetDecimal());
+        var translatedPpe = Assert.Single(groupNotes.GetProperty("translatedAmounts").EnumerateArray(),
+            x => x.GetProperty("schedule").GetString() == "Property, plant and equipment closing carrying amount");
+        Assert.Equal(100m, translatedPpe.GetProperty("functionalAmount").GetDecimal());
+        Assert.Equal(150m, translatedPpe.GetProperty("presentationAmount").GetDecimal());
         Assert.Contains(groupNotes.GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
         Assert.Contains(groupNotes.GetProperty("entitySchedules").EnumerateArray(),
