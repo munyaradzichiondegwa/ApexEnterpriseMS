@@ -1478,3 +1478,13 @@ No production deployment, production financial-data mutation, statutory filing o
 - [x] Serialize snapshot creation with group-tree mutations using the existing tenant-scoped advisory transaction lock; require `reports.export` in addition to group-read for sealing and exports; hide those UI actions without export permission.
 
 - [x] Verify a later subsidiary re-parenting does not alter the frozen member list or payload of an earlier group snapshot.
+
+
+### Group and Reporting & BI follow-up hardening — 18 December 2026
+- [x] Extend group snapshot isolation acceptance to a separate tenant as well as a different group within the same tenant.
+- [x] Extend the immutable-snapshot migration rollback guard to all `reporting.%snapshot.v1.%` keys, including group snapshots.
+- [x] Surface reconciliation-derived DRAFT versus RECONCILED-subject-to-approval status on company statement snapshots and PDF/XLSX exports.
+- [x] Correct the Playwright strict-locator ambiguity for the repeated group snapshot hash.
+- [ ] Pass all backend/PostgreSQL, migration/hardening/recovery, frontend/dependency and browser checks on the exact final head.
+
+The report status is not an approval/publication workflow. Preparer/reviewer separation, approval evidence, framework-specific accounting/disclosure engines, qualitative statutory notes, complete subledger bridges and independent accounting review remain outstanding. No certification or production release is implied.
