@@ -1,0 +1,218 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text;
+using ApexERP.Domain.Entities;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.Tokens;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+[Collection("Authenticated API host")]
+public sealed class ReportingAuthenticatedApiIntegrationTests
+{
+    private const string JwtSecret = "ci-only-reporting-api-test-signing-key-0123456789-abcdef";
+    private const string JwtIssuer = "ApexERP.Tests";
+
+    private sealed class ReportingApiFactory(string connectionString) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Development");
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Default"] = connectionString,
+                    ["Jwt:Secret"] = JwtSecret,
+                    ["Jwt:Issuer"] = JwtIssuer,
+                    ["Frontend:Origin"] = "http://localhost:3000",
+                    ["Database:ApplyMigrationsOnStartup"] = "false",
+                    ["Security:RowLevelSecurity:Enabled"] = "false",
+                    ["Jobs:Enabled"] = "false"
+                }));
+            builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
+        }
+    }
+
+    [PostgresFact]
+    public async Task Authenticated_group_and_management_reporting_APIs_return_translated_statements_and_enforce_tenant_and_permission_boundaries()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var outsideTenantId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var subsidiaryId = Guid.NewGuid();
+        var outsideCompanyId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var parentPeriod2025 = Guid.NewGuid();
+        var parentPeriod2026 = Guid.NewGuid();
+        var subsidiaryPeriod2026 = Guid.NewGuid();
+        var parentCashId = Guid.NewGuid();
+        var parentEquityId = Guid.NewGuid();
+        var parentRevenueId = Guid.NewGuid();
+        var subsidiaryCashId = Guid.NewGuid();
+        var subsidiaryEquityId = Guid.NewGuid();
+        var subsidiaryRevenueId = Guid.NewGuid();
+
+        const string permissions = "[\\"group.consolidation.read\\",\\"reports.financial.read\\"]";
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantId, Name = "Reporting API tenant A", IsActive = true },
+                new CustomerOrganisation { Id = outsideTenantId, Name = "Reporting API tenant B", IsActive = true });
+            seed.Companies.AddRange(
+                new Company { Id = parentId, TenantId = tenantId, Name = "Reporting Parent", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = subsidiaryId, TenantId = tenantId, Name = "Reporting EUR Subsidiary", BaseCurrency = "EUR", FunctionalCurrency = "EUR", ParentCompanyId = parentId, OwnershipPercentage = 80m, IsActive = true },
+                new Company { Id = outsideCompanyId, TenantId = outsideTenantId, Name = "Outside Reporting Company", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = parentId, Name = "Reporting Reviewer", PermissionsJson = permissions });
+            seed.Users.Add(new User
+            {
+                Id = userId, CompanyId = parentId, Email = "reporting-api@example.test",
+                PasswordHash = "not-used-by-this-API-test", FirstName = "Reporting", LastName = "Reviewer",
+                RoleId = roleId, IsActive = true
+            });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod { Id = parentPeriod2025, CompanyId = parentId, Year = 2025, PeriodNo = 1,
+                    StartDate = new DateTime(2025, 1, 1), EndDate = new DateTime(2025, 1, 31), Status = PeriodStatus.Closed },
+                new AccountingPeriod { Id = parentPeriod2026, CompanyId = parentId, Year = 2026, PeriodNo = 1,
+                    StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Closed },
+                new AccountingPeriod { Id = subsidiaryPeriod2026, CompanyId = subsidiaryId, Year = 2026, PeriodNo = 1,
+                    StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Closed });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = parentCashId, CompanyId = parentId, Code = "1000", Name = "Parent cash", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = parentEquityId, CompanyId = parentId, Code = "3000", Name = "Parent capital", Type = GlAccountType.Equity, Currency = "USD" },
+                new GlAccount { Id = parentRevenueId, CompanyId = parentId, Code = "4000", Name = "Parent revenue", Type = GlAccountType.Income, Currency = "USD" },
+                new GlAccount { Id = subsidiaryCashId, CompanyId = subsidiaryId, Code = "1000", Name = "Subsidiary cash", Type = GlAccountType.Asset, Currency = "EUR" },
+                new GlAccount { Id = subsidiaryEquityId, CompanyId = subsidiaryId, Code = "3000", Name = "Subsidiary capital", Type = GlAccountType.Equity, Currency = "EUR" },
+                new GlAccount { Id = subsidiaryRevenueId, CompanyId = subsidiaryId, Code = "4000", Name = "Subsidiary revenue", Type = GlAccountType.Income, Currency = "EUR" });
+            seed.ExchangeRates.Add(new ExchangeRate
+            {
+                CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
+                RateDate = new DateTime(2026, 1, 1), Rate = 1.5m,
+                RateSource = "Authenticated API test rate", SourceReference = "API/FX/2026-01-01"
+            });
+
+            void AddJournal(Guid companyId, Guid periodId, string number, DateTime date,
+                Guid debitAccountId, decimal debit, Guid creditAccountId, decimal credit)
+            {
+                var journal = new JournalEntry
+                {
+                    CompanyId = companyId, EntryNo = number, Description = number,
+                    EntryDate = date, PeriodId = periodId, Source = JournalSource.Manual,
+                    Status = JournalStatus.Posted
+                };
+                seed.JournalEntries.Add(journal);
+                seed.JournalLines.AddRange(
+                    new JournalLine { JournalEntryId = journal.Id, GlAccountId = debitAccountId,
+                        Debit = debit, Credit = 0m, Currency = companyId == subsidiaryId ? "EUR" : "USD",
+                        ExchangeRate = 1m, BaseDebit = debit, BaseCredit = 0m },
+                    new JournalLine { JournalEntryId = journal.Id, GlAccountId = creditAccountId,
+                        Debit = 0m, Credit = credit, Currency = companyId == subsidiaryId ? "EUR" : "USD",
+                        ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = credit });
+            }
+
+            AddJournal(parentId, parentPeriod2025, "P-2025-SALE", new DateTime(2025, 1, 15),
+                parentCashId, 10m, parentRevenueId, 10m);
+            AddJournal(parentId, parentPeriod2026, "P-2026-OPEN", new DateTime(2026, 1, 1),
+                parentCashId, 100m, parentEquityId, 100m);
+            AddJournal(parentId, parentPeriod2026, "P-2026-SALE", new DateTime(2026, 1, 15),
+                parentCashId, 20m, parentRevenueId, 20m);
+            AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-OPEN", new DateTime(2026, 1, 1),
+                subsidiaryCashId, 100m, subsidiaryEquityId, 100m);
+            AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-SALE", new DateTime(2026, 1, 15),
+                subsidiaryCashId, 50m, subsidiaryRevenueId, 50m);
+            await seed.SaveChangesAsync();
+        }
+
+        string AccessToken(Guid tenantClaim, Guid companyClaim, string permissionClaim)
+        {
+            var claims = new[]
+            {
+                new Claim("sub", userId.ToString()),
+                new Claim("tenant_id", tenantClaim.ToString()),
+                new Claim("company_id", companyClaim.ToString()),
+                new Claim("role_id", roleId.ToString()),
+                new Claim("role", "Reporting Reviewer"),
+                new Claim("permissions", permissionClaim)
+            };
+            var credentials = new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(JwtSecret)),
+                SecurityAlgorithms.HmacSha256);
+            var jwt = new JwtSecurityToken(
+                issuer: JwtIssuer, audience: JwtIssuer, claims: claims,
+                notBefore: DateTime.UtcNow.AddMinutes(-1),
+                expires: DateTime.UtcNow.AddMinutes(5),
+                signingCredentials: credentials);
+            return new JwtSecurityTokenHandler().WriteToken(jwt);
+        }
+
+        using var environment = new ApiHostTestEnvironment(new Dictionary<string, string?>
+        {
+            ["Jwt__Secret"] = JwtSecret,
+            ["Jwt__Issuer"] = JwtIssuer,
+            ["ConnectionStrings__Default"] = db.ConnectionString,
+            ["Frontend__Origin"] = "http://localhost:3000",
+            ["Database__ApplyMigrationsOnStartup"] = "false",
+            ["Security__RowLevelSecurity__Enabled"] = "false",
+            ["Jobs__Enabled"] = "false"
+        });
+        using var factory = new ReportingApiFactory(db.ConnectionString);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", AccessToken(tenantId, parentId, permissions));
+
+        var positionResponse = await client.GetAsync("/api/v1/group/consolidated-statements?asOf=2026-01-31");
+        Assert.Equal(HttpStatusCode.OK, positionResponse.StatusCode);
+        var position = await positionResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("USD", position.GetProperty("groupPresentationCurrency").GetString());
+        var statement = position.GetProperty("statementOfFinancialPosition");
+        Assert.True(statement.GetProperty("isBalanced").GetBoolean());
+        Assert.Equal(355m, statement.GetProperty("totalAssets").GetDecimal());
+        Assert.Equal(45m, statement.GetProperty("totalNonControllingInterest").GetDecimal());
+        Assert.Equal(0m, statement.GetProperty("reconciliationDifference").GetDecimal());
+
+        var incomeResponse = await client.GetAsync(
+            "/api/v1/group/consolidated-income-statement?from=2026-01-01&to=2026-01-31");
+        Assert.Equal(HttpStatusCode.OK, incomeResponse.StatusCode);
+        var income = await incomeResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal(95m, income.GetProperty("totalRevenue").GetDecimal());
+        Assert.Equal(0m, income.GetProperty("totalExpenses").GetDecimal());
+        Assert.Equal(95m, income.GetProperty("netProfit").GetDecimal());
+        Assert.Equal(15m, income.GetProperty("nonControllingInterestShare").GetDecimal());
+        Assert.Equal(80m, income.GetProperty("profitAttributableToOwners").GetDecimal());
+        Assert.Contains(income.GetProperty("rateEvidence").EnumerateArray(),
+            x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
+
+        var managementResponse = await client.GetAsync(
+            "/api/v1/reports/management-performance?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31");
+        Assert.Equal(HttpStatusCode.OK, managementResponse.StatusCode);
+        var management = await managementResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal(20m, management.GetProperty("current").GetProperty("revenue").GetDecimal());
+        Assert.Equal(10m, management.GetProperty("comparative").GetProperty("revenue").GetDecimal());
+        Assert.Equal(20m, management.GetProperty("current").GetProperty("netResult").GetDecimal());
+        Assert.Equal(10m, management.GetProperty("comparative").GetProperty("netResult").GetDecimal());
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", AccessToken(tenantId, parentId, "[\\"reports.financial.read\\"]"));
+        var deniedGroup = await client.GetAsync(
+            "/api/v1/group/consolidated-income-statement?from=2026-01-01&to=2026-01-31");
+        Assert.Equal(HttpStatusCode.Forbidden, deniedGroup.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", AccessToken(outsideTenantId, outsideCompanyId, permissions));
+        var crossTenant = await client.GetAsync(
+            "/api/v1/reports/management-performance?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31");
+        Assert.Equal(HttpStatusCode.Unauthorized, crossTenant.StatusCode);
+    }
+}
