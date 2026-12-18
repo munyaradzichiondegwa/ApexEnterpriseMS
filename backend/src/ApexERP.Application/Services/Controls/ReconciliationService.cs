@@ -22,7 +22,7 @@ namespace ApexERP.Application.Services
         public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit)
         { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; }
 
-        public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "Bank" };
+        public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "Bank", "Tax" };
 
         // ---------------------------------------------------------------------------------------------
         // GL balance helper
@@ -227,6 +227,75 @@ namespace ApexERP.Application.Services
                         hasBlockingExceptions = true;
                         basis += " Historical bank-account balances are not reconstructed from dated statement/transaction snapshots; current balances cannot support a historical as-of reconciliation.";
                     }
+                    break;
+                }
+                case "Tax":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    // Include every approved mapping effective by the as-of date. An expired
+                    // mapping may still carry a balance and must remain in the bridge.
+                    var mappings = await _db.TaxAccountMappings
+                        .Where(x => x.CompanyId == companyId && x.Status == TaxConfigurationStatus.Approved &&
+                            x.EffectiveFrom < endExclusive)
+                        .ToListAsync(ct);
+                    var accountPurposes = mappings.GroupBy(x => x.GlAccountId)
+                        .ToDictionary(g => g.Key, g => g.Select(x => x.Purpose).Distinct().ToArray());
+                    var accountIds = accountPurposes.Keys.ToList();
+                    var accounts = await _db.GlAccounts.Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+                        .Select(x => new { x.Id, x.Type, x.IsActive }).ToListAsync(ct);
+                    var expectedAccountCount = accountIds.Count;
+                    var invalidPurpose = mappings.Any(x => x.Purpose is not ("AR-VAT-OUTPUT" or "AP-VAT-INPUT" or "AP-WHT-PAYABLE"));
+                    var conflictingPurpose = accountPurposes.Values.Any(x => x.Length != 1);
+                    var invalidAccounts = accounts.Count != expectedAccountCount || accounts.Any(x => !x.IsActive ||
+                        (accountPurposes[x.Id][0] == "AP-VAT-INPUT" ? x.Type != GlAccountType.Asset : x.Type != GlAccountType.Liability));
+                    hasBlockingExceptions = mappings.Count == 0 || invalidPurpose || conflictingPurpose || invalidAccounts;
+                    if (hasBlockingExceptions)
+                    {
+                        sub = 0m;
+                        gl = 0m;
+                        basis = "Tax reconciliation is blocked: approved effective-dated VAT/WHT control-account mappings are missing, conflicting, inactive, invalid or outside the authenticated company.";
+                        break;
+                    }
+
+                    var mappingIds = mappings.Select(x => x.Id).ToList();
+                    var componentLines = await (from component in _db.InvoiceTaxComponents
+                        join journal in _db.JournalEntries on component.JournalEntryId equals journal.Id
+                        join line in _db.JournalLines on component.JournalLineId equals line.Id
+                        where component.CompanyId == companyId && mappingIds.Contains(component.TaxAccountMappingId) &&
+                            journal.CompanyId == companyId && line.JournalEntryId == journal.Id &&
+                            line.GlAccountId == component.GlAccountId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select new { component.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
+                    var glRows = await (from line in _db.JournalLines
+                        join journal in _db.JournalEntries on line.JournalEntryId equals journal.Id
+                        where journal.CompanyId == companyId && accountIds.Contains(line.GlAccountId) &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        group line by line.GlAccountId into g
+                        select new { AccountId = g.Key,
+                            Debit = g.Sum(x => x.BaseDebit), Credit = g.Sum(x => x.BaseCredit) })
+                        .ToListAsync(ct);
+                    var componentRows = componentLines.GroupBy(x => x.GlAccountId)
+                        .ToDictionary(g => g.Key, g => new
+                        {
+                            Debit = g.Sum(x => x.BaseDebit),
+                            Credit = g.Sum(x => x.BaseCredit)
+                        });
+                    var glByAccount = glRows.ToDictionary(x => x.AccountId);
+                    sub = 0m;
+                    gl = 0m;
+                    foreach (var accountId in accountIds)
+                    {
+                        var purpose = accountPurposes[accountId][0];
+                        var sign = purpose == "AP-VAT-INPUT" ? 1m : -1m;
+                        var component = componentRows.GetValueOrDefault(accountId);
+                        var ledger = glByAccount.GetValueOrDefault(accountId);
+                        sub += sign * ((component?.Debit ?? 0m) - (component?.Credit ?? 0m));
+                        gl += sign * ((ledger?.Debit ?? 0m) - (ledger?.Credit ?? 0m));
+                    }
+                    hasBlockingExceptions = Math.Abs(Math.Round(sub - gl, 2)) > Tolerance;
+                    basis = "Approved company-owned VAT/WHT mappings and immutable invoice tax components linked to exact posted journal lines; input VAT is debit-nature and output VAT/WHT is credit-nature. Unlinked or manual control-account movements remain visible as reconciliation differences.";
                     break;
                 }
                 default: throw new InvalidOperationException("Area must be one of: " + string.Join(", ", Areas));
