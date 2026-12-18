@@ -77,7 +77,14 @@ public sealed class ManufacturingWorkflowIntegrationTests
         var movement = await verify.InventoryMovements.SingleAsync(m => m.InventoryItemId == scenario.FinishedItemId);
         Assert.Equal(MovementType.ProductionReceipt, movement.MovementType);
         Assert.Equal(9m, movement.UnitCost);
-        Assert.Single(await verify.JournalEntries.ToListAsync());
+        var journals = await verify.JournalEntries.Include(x => x.Lines).ToListAsync();
+        Assert.Equal(2, journals.Count);
+        var absorption = journals.Single(x => x.Source == JournalSource.Manufacturing &&
+            x.Lines.Any(line => line.Narrative.Contains("Capitalise direct manufacturing labour")));
+        Assert.Equal(8m, absorption.Lines.Where(x => x.GlAccountId == scenario.WipAccountId).Sum(x => x.BaseDebit));
+        Assert.Equal(5m, absorption.Lines.Where(x => x.GlAccountId == scenario.ExpenseAccountId).Sum(x => x.BaseCredit));
+        Assert.Equal(3m, absorption.Lines.Where(x => x.GlAccountId == scenario.ExpenseAccountId).Sum(x => x.BaseCredit) -
+            absorption.Lines.Where(x => x.Narrative.Contains("Apply direct manufacturing labour")).Sum(x => x.BaseCredit));
     }
 
     private static ManufacturingService CreateService(ApexErpDbContext db)
@@ -120,6 +127,9 @@ public sealed class ManufacturingWorkflowIntegrationTests
         {
             CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString()
         });
+        seed.CompanySettings.AddRange(
+            new CompanySetting { CompanyId = companyId, Key = "manufacturing.accounting.labourAbsorptionAccountId", Value = expenseAccountId.ToString() },
+            new CompanySetting { CompanyId = companyId, Key = "manufacturing.accounting.overheadAbsorptionAccountId", Value = expenseAccountId.ToString() });
         seed.InventoryItems.AddRange(
             new InventoryItem { Id = firstComponentId, CompanyId = companyId, Sku = "COMP-1", Name = "Component one", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = 10m, AverageCost = 2m, ValuationMethod = ValuationMethod.AVCO, IsActive = true },
             new InventoryItem { Id = secondComponentId, CompanyId = companyId, Sku = "COMP-2", Name = "Component two", AssetAccountId = assetAccountId, CogsAccountId = expenseAccountId, QuantityOnHand = secondComponentQuantity, AverageCost = 3m, ValuationMethod = ValuationMethod.AVCO, IsActive = true },
@@ -142,9 +152,10 @@ public sealed class ManufacturingWorkflowIntegrationTests
             TotalMaterialCost = workOrderStatus == WorkOrderStatus.InProgress ? 10m : 0m
         });
         await seed.SaveChangesAsync();
-        return new Scenario(companyId, tenantId, firstComponentId, secondComponentId, finishedItemId, workOrderId);
+        return new Scenario(companyId, tenantId, firstComponentId, secondComponentId, finishedItemId,
+            workOrderId, wipAccountId, expenseAccountId);
     }
 
     private sealed record Scenario(Guid CompanyId, Guid TenantId, Guid FirstComponentId,
-        Guid SecondComponentId, Guid FinishedItemId, Guid WorkOrderId);
+        Guid SecondComponentId, Guid FinishedItemId, Guid WorkOrderId, Guid WipAccountId, Guid ExpenseAccountId);
 }
