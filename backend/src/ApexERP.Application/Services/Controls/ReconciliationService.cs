@@ -22,7 +22,7 @@ namespace ApexERP.Application.Services
         public ReconciliationService(ApexErpDbContext db, GlPostingService gl, GovernanceService gov, SettingsService settings, AuditService audit)
         { _db = db; _gl = gl; _gov = gov; _settings = settings; _audit = audit; }
 
-        public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "Bank", "Tax" };
+        public static readonly string[] Areas = { "AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Bank", "Tax" };
 
         // ---------------------------------------------------------------------------------------------
         // GL balance helper
@@ -214,6 +214,83 @@ namespace ApexERP.Application.Services
                             (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed))
                         .SelectMany(j => j.Lines).SumAsync(l => (decimal?)l.BaseDebit, ct) ?? 0m;
                     basis = "Gross pay plus employer NSSA for payroll periods on or before the as-of month, matched only to same-company posted payroll journals and their debit-side expense postings.";
+                    break;
+                }
+                case "PayrollStatutory":
+                {
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var payrollRuns = await _db.PayrollRuns.Include(r => r.Lines)
+                        .Where(r => r.CompanyId == companyId && r.Status == PayrollRunStatus.Posted &&
+                            (r.PeriodYear < asOf.Year || (r.PeriodYear == asOf.Year && r.PeriodMonth <= asOf.Month)))
+                        .OrderBy(r => r.PeriodYear).ThenBy(r => r.PeriodMonth).ToListAsync(ct);
+                    var journalIds = payrollRuns.Where(r => r.JournalEntryId.HasValue)
+                        .Select(r => r.JournalEntryId!.Value).Distinct().ToList();
+                    var payrollJournals = await _db.JournalEntries
+                        .Where(j => j.CompanyId == companyId && journalIds.Contains(j.Id) &&
+                            j.Source == JournalSource.Payroll && j.Status == JournalStatus.Posted &&
+                            j.EntryDate < endExclusive)
+                        .Select(j => j.Id).ToListAsync(ct);
+                    var validJournalIds = payrollJournals.ToHashSet();
+                    var statutoryJournalLines = validJournalIds.Count == 0
+                        ? new List<JournalLine>()
+                        : await _db.JournalLines.Where(l => validJournalIds.Contains(l.JournalEntryId) &&
+                            (l.Narrative == "PAYE payable to ZIMRA" ||
+                             l.Narrative == "NSSA payable (employee + employer)" ||
+                             l.Narrative == "AIDS Levy payable"))
+                            .ToListAsync(ct);
+                    var accountIds = statutoryJournalLines.Select(l => l.GlAccountId).Distinct().ToList();
+                    var liabilityAccounts = await _db.GlAccounts
+                        .Where(a => a.CompanyId == companyId && accountIds.Contains(a.Id) &&
+                            a.IsActive && a.Type == GlAccountType.Liability)
+                        .Select(a => a.Id).ToListAsync(ct);
+                    var liabilityAccountSet = liabilityAccounts.ToHashSet();
+
+                    sub = 0m;
+                    gl = 0m;
+                    hasBlockingExceptions = payrollRuns.Count == 0;
+                    foreach (var run in payrollRuns)
+                    {
+                        if (!run.JournalEntryId.HasValue || !validJournalIds.Contains(run.JournalEntryId.Value))
+                        {
+                            hasBlockingExceptions = true;
+                            continue;
+                        }
+
+                        var journalId = run.JournalEntryId.Value;
+                        var components = new[]
+                        {
+                            (Narrative: "PAYE payable to ZIMRA", Expected: run.Lines.Sum(x => x.Paye)),
+                            (Narrative: "NSSA payable (employee + employer)", Expected: run.Lines.Sum(x => x.NssaEmployee + x.NssaEmployer)),
+                            (Narrative: "AIDS Levy payable", Expected: run.Lines.Sum(x => x.AidsLevy))
+                        };
+                        foreach (var component in components)
+                        {
+                            var matched = statutoryJournalLines
+                                .Where(l => l.JournalEntryId == journalId && l.Narrative == component.Narrative)
+                                .ToList();
+                            if (matched.Count != 1)
+                            {
+                                hasBlockingExceptions = true;
+                                gl += matched.Sum(l => l.BaseCredit - l.BaseDebit);
+                                continue;
+                            }
+
+                            var line = matched[0];
+                            var expectedBase = component.Expected * line.ExchangeRate;
+                            sub += expectedBase;
+                            gl += line.BaseCredit - line.BaseDebit;
+                            if (!liabilityAccountSet.Contains(line.GlAccountId) ||
+                                line.Currency != run.Currency || line.ExchangeRate <= 0m ||
+                                line.Debit != 0m || line.Credit != component.Expected ||
+                                line.BaseDebit != 0m || line.BaseCredit != expectedBase)
+                                hasBlockingExceptions = true;
+                        }
+                    }
+
+                    if (payrollRuns.Count == 0)
+                        basis = "No posted payroll runs exist on or before the as-of month; statutory reconciliation is blocked until source evidence exists.";
+                    else
+                        basis = "PAYE, combined employee/employer NSSA and AIDS Levy are reconstructed from immutable posted payroll lines and matched one-to-one to the same-company posted Payroll journal liability credits. Each matched control account must be active, same-company and Liability type; source currency, exchange rate and base-currency amounts must agree. Statutory filing and payment evidence are separate controls.";
                     break;
                 }
                 case "Bank":
