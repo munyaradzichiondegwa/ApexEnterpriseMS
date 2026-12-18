@@ -884,3 +884,5 @@ The current final verification candidate also corrects authenticated maker-check
 
 ### 18 December 2026 — framework coverage acceptance correction
 The latest full-head run passed frontend/browser and all 36 migration, RLS and recovery checks; backend passed 794/795 tests. The remaining failure was a stale exact-string assertion in the authenticated framework-policy coverage test: the service correctly reports “Policy configured — executable accounting treatment not yet linked” for the configured revenue policy. The test now asserts that current status. This does not change framework coverage or certify the revenue engine; completeness flags remain false. A fresh exact-head full pipeline is required before merge.
+
+The latest final verification candidate includes the framework coverage assertion correction; it preserves all false framework/engine completeness flags. Full exact-head backend, frontend, migration, RLS, recovery and browser checks remain required before merge.
