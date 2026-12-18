@@ -645,8 +645,12 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal("Draft", policyCreated.RootElement.GetProperty("status").GetString());
 
         var policyStageUrl = policyUrl + "/ZW/IFRS/revenue/1";
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId,
+                """["reports.accounting-policies.manage","reports.accounting-policies.review"]""",
+                roleId, "Accounting Policy Preparer", policyPreparerId));
         var policySelfReview = await client.PostAsync(policyStageUrl + "/review", null);
-        Assert.Equal(HttpStatusCode.Forbidden, policySelfReview.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, policySelfReview.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId, """["reports.accounting-policies.review"]""",
                 roleId, "Accounting Policy Reviewer", policyReviewerId));
