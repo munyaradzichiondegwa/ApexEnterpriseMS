@@ -1,3 +1,5 @@
+using Xunit;
+
 namespace ApexERP.Tests;
 
 [CollectionDefinition("Authenticated API host", DisableParallelization = true)]
