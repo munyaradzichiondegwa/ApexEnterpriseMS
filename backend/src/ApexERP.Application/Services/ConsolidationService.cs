@@ -599,10 +599,18 @@ namespace ApexERP.Application.Services
             if (fromDate == default || toDate == default || fromDate.Date > toDate.Date)
                 throw new ArgumentException("A valid consolidated income-statement period is required.");
 
+            // Reuse the authoritative group position workflow to enforce one aligned,
+            // period-ending accounting period for every entity before producing group P&L.
+            var alignedPosition = await ConsolidateAsync(parentCompanyId, toDate, ct);
+            var parentPeriod = alignedPosition.PeriodEvidence.Single(x => x.CompanyId == parentCompanyId);
+            if (parentPeriod.PeriodStart?.Date != fromDate.Date)
+                throw new InvalidOperationException(
+                    $"Consolidated profit or loss must start at the aligned group accounting-period start ({parentPeriod.PeriodStart:yyyy-MM-dd}).");
+
             var group = await GetGroupStructureAsync(parentCompanyId, ct);
             var groupIds = group.Select(x => x.Id).ToList();
             var companiesById = group.ToDictionary(x => x.Id);
-            var presentationCurrency = group.Single(x => x.Id == parentCompanyId).FunctionalCurrency.Trim().ToUpperInvariant();
+            var presentationCurrency = alignedPosition.GroupPresentationCurrency.Trim().ToUpperInvariant();
             using var crossTenant = _db.CrossTenantScope();
             var start = ReportingDates.StartInclusive(fromDate);
             var endExclusive = ReportingDates.EndExclusive(toDate);
