@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const companyId = "b0f3a7aa-4a1c-4c4d-9d4f-4d8e9f3f0001";
+const groupSnapshotHash = "group-snapshot-sha256-e2e";
 
 async function prepareGroupReviewer(page: Page, permissions = ["group.consolidation.read"]) {
   await page.addInitScript(({ companyId, permissions }) => {
@@ -19,7 +20,6 @@ async function prepareGroupReviewer(page: Page, permissions = ["group.consolidat
   let cashFlowUrl = "";
   let groupPackUrl = "";
   let groupPackFixture: any = null;
-  const groupSnapshotHash = "group-snapshot-sha256-e2e";
   const groupPackExportUrls: string[] = [];
   await page.route("**/backend/api/v1/**", async route => {
     const request = route.request();
