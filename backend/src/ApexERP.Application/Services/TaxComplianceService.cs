@@ -10,7 +10,8 @@ namespace ApexERP.Application.Services
 
     /// <summary>PRD Module 9 (ZW Tax Compliance): rules-based ZIMRA VAT return generation (Output
     /// VAT from AR - Input VAT from AP = net payable) and WHT reporting for certificate issuance.
-    /// Actual e-filing submission to the ZIMRA portal is a placeholder -- see README.</summary>
+    /// VAT and WHT source rows must be backed by a same-company posted journal. Actual e-filing submission
+    /// to the ZIMRA portal is a placeholder -- see README.</summary>
     public class TaxComplianceService
     {
         private readonly ApexErpDbContext _db;
