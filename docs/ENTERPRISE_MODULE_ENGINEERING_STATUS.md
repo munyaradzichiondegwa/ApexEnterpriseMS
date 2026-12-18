@@ -236,3 +236,15 @@ The group snapshot PostgreSQL test now changes the subsidiary hierarchy after se
 - Fixed the browser test's strict-locator ambiguity for a hash intentionally shown in both the saved list and reopened snapshot.
 
 Exact-head verification is still required. The status label is not an approval or publication state. Remaining work includes controlled prepared/reviewed/approved/published issuance with maker-checker separation, framework-specific recognition/measurement and disclosure engines, qualitative statutory notes, source-subledger coverage and independent accounting review.
+
+## Group and Reporting & BI engineering cycle — 18 December 2026
+
+Added immutable report issuance events and maker-checker API/UI for both company and group snapshots, with distinct preparer/reviewer/approver/publisher identities, append-only database protection and hash chaining. Approval and publication are blocked until reconciliations, effective-dated policy coverage and disclosure requirements are satisfied.
+
+Added framework accounting-policy configuration for IFRS, IFRS for SMEs, US GAAP and IPSAS, with effective dates, versions, source references, separate recognition/measurement/presentation/disclosure policy fields, and controlled PAAB local overrides. The separate Zimbabwe adoption register records S.I. 137 of 2026 and local-pronouncement precedence. The registry is not a complete accounting engine: all topic-level executable recognition/measurement, presentation and disclosure coverage remains incomplete and release-blocking.
+
+Added group qualitative disclosure templates/checklist, posted-GL dimension drill-down for cost centre/segment/fund centre/grant, and AR/AP reconciliation cut-off/source-posting corrections. Other historical source bridges and management budget/forecast/scenario integration remain outstanding.
+
+Production Neon read-only inspection: PostgreSQL 18.7; latest deployed migration 20261213110000_VersionDeploymentProfileApplications; 163/164 public tables have RLS enabled/forced (the only exception is PostGIS spatial_ref_sys); runtime apex_app is not privileged and has no BYPASSRLS. Production branch is unprotected (branch protection is not available on the current Free plan), IP allow-list is empty, public connections are allowed, organisation MFA enforcement is off, PITR history is six hours and only one manual snapshot from 9 Dec is listed. The existing restore branch is stale (five migrations, no RLS), so current recovery has not been proven. No production configuration, data or credentials were changed.
+
+Exact-head CI, executable framework engines, all remaining subledger bridges, independent accounting review and current-production backup/restore and security sign-off remain release gates. No certification, merge or production deployment is claimed.
