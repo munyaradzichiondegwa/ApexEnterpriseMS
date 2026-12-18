@@ -226,11 +226,25 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(20m, management.GetProperty("current").GetProperty("netResult").GetDecimal());
         Assert.Equal(10m, management.GetProperty("comparative").GetProperty("netResult").GetDecimal());
 
+        var reversedPeriod = await client.GetAsync(
+            "/api/v1/reports/management-performance?from=2026-02-01&to=2026-01-01&compareFrom=2025-01-01&compareTo=2025-01-31");
+        Assert.Equal(HttpStatusCode.BadRequest, reversedPeriod.StatusCode);
+
+        // A tenant member cannot switch the company claim to a sibling legal entity.
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", AccessToken(tenantId, subsidiaryId, permissions));
+        var crossCompany = await client.GetAsync(
+            "/api/v1/reports/management-performance?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31");
+        Assert.Equal(HttpStatusCode.Unauthorized, crossCompany.StatusCode);
+
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]""", readOnlyRoleId));
         var deniedGroup = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement?from=2026-01-01&to=2026-01-31");
         Assert.Equal(HttpStatusCode.Forbidden, deniedGroup.StatusCode);
+        var deniedExport = await client.GetAsync(
+            "/api/v1/reports/full-statement-pack.pdf?from=2026-01-01&to=2026-01-31");
+        Assert.Equal(HttpStatusCode.Forbidden, deniedExport.StatusCode);
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(outsideTenantId, outsideCompanyId, permissions));
