@@ -61,10 +61,11 @@ public static class ReportingDocumentExportService
         return output.ToArray();
     }
 
-    public static byte[] CreatePdf(string title, IReadOnlyList<(string Field, string Value)> lines)
+    public static byte[] CreatePdf(string title, IReadOnlyList<(string Field, string Value)> lines, DateTime? generatedAtUtc = null)
     {
         var pageLines = new List<List<string>>();
-        var page = new List<string> { PdfText(title), PdfText($"Generated {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC") };
+        var generatedAt = generatedAtUtc ?? DateTime.UtcNow;
+        var page = new List<string> { PdfText(title), PdfText($"Generated {generatedAt.ToUniversalTime():yyyy-MM-dd HH:mm} UTC") };
         foreach (var (field, value) in lines)
         {
             var line = $"{field}: {value}";
@@ -163,6 +164,9 @@ public static class ReportingDocumentExportService
         }
 
         var entry = archive.CreateEntry(path, CompressionLevel.Optimal);
+        // ZIP entry timestamps otherwise default to the wall clock, making identical
+        // sealed report data produce different XLSX bytes on each export.
+        entry.LastWriteTime = new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
         using var stream = entry.Open();
         document.Save(stream, SaveOptions.DisableFormatting);
     }
