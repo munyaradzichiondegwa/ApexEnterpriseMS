@@ -95,7 +95,7 @@ namespace ApexERP.Application.Services
         /// item's configured valuation method and posts COGS.</summary>
         public Task<InventoryMovement> IssueAsync(Guid companyId, Guid itemId, Guid? warehouseId,
             decimal quantity, DateTime date, MovementType type, string? reference,
-            Guid? costCentreId = null, CancellationToken ct = default)
+            Guid? costCentreId = null, CancellationToken ct = default, Guid? projectId = null)
         {
             if (quantity <= 0m || date == default)
                 throw new InvalidOperationException("A valid issue date and positive issue quantity are required.");
