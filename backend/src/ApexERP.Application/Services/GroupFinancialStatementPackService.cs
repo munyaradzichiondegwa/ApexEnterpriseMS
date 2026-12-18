@@ -84,14 +84,10 @@ public sealed class GroupFinancialStatementPackService
         var notes = await BuildGroupNotesAsync(parentCompanyId, periodStart, periodEnd,
             closing.GroupPresentationCurrency, ct);
 
-        var groupIds = closing.SubsidiaryCompanyIds.Append(parentCompanyId).ToList();
-        using var crossTenant = _db.CrossTenantScope();
-        var cashCodes = await _db.GlAccounts.IgnoreQueryFilters()
-            .Where(a => groupIds.Contains(a.CompanyId) &&
-                (a.IsBankAccount || a.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents))
-            .Select(a => a.Code).Distinct().ToListAsync(ct);
-        var statementCash = closing.Lines.Where(x => x.Type == GlAccountType.Asset && cashCodes.Contains(x.Code))
-            .Sum(x => x.ConsolidatedAmount);
+        // Compare against the same translated, company-specific cash-account population used
+        // by consolidation. Matching on chart code alone is unsafe because legal entities may
+        // legitimately reuse a code for a non-cash account.
+        var statementCash = closing.ConsolidatedCashAndCashEquivalents;
 
         var cashDifference = Math.Round(cashFlow.ReconciliationDifference, 6);
         var cashToPositionDifference = Math.Round(cashFlow.CashAtEnd - statementCash, 6);
