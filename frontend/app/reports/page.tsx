@@ -46,6 +46,8 @@ export default function ReportsPage() {
   const [reconciliationPack, setReconciliationPack] = useState<any>(null);
   const [fullStatementSnapshot, setFullStatementSnapshot] = useState<any>(null);
   const [savedFullStatementSnapshots, setSavedFullStatementSnapshots] = useState<any[]>([]);
+  const [issuanceTimeline, setIssuanceTimeline] = useState<any>(null);
+  const [issuanceNote, setIssuanceNote] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -391,6 +393,8 @@ export default function ReportsPage() {
     try {
       const response = await api.post("/reports/full-statement-snapshots", { from: range.from, to: range.to });
       setFullStatementSnapshot(response.data);
+      setIssuanceTimeline(response.data.issuance);
+      setIssuanceNote("");
       setSavedFullStatementSnapshots((previous: any[]) => [
         { snapshotId: response.data.snapshotId, companyId: response.data.companyId,
           createdBy: response.data.createdBy, createdAtUtc: response.data.createdAtUtc,
@@ -415,7 +419,33 @@ export default function ReportsPage() {
       setRange(nextRange);
       setReconciliationPack(report);
       setFullStatementSnapshot(response.data);
+      const issuance = await api.get(`/reports/full-statement-snapshots/${encodeURIComponent(snapshot.snapshotHash)}/issuance`);
+      setIssuanceTimeline(issuance.data);
+      setIssuanceNote("");
       setLoadedKey(dateRangeKey(nextRange));
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function transitionFullStatementIssuance(action: "review" | "approve" | "publish") {
+    const hash = fullStatementSnapshot?.snapshotHash;
+    if (!hash) return;
+    if (issuanceNote.trim().length < 5) {
+      setError("Enter a reason or publication authority reference of at least five characters.");
+      return;
+    }
+    setError(null);
+    setLoading(true);
+    try {
+      const response = await api.post(
+        `/reports/full-statement-snapshots/${encodeURIComponent(hash)}/issuance/${action}`,
+        { note: issuanceNote.trim() }
+      );
+      setIssuanceTimeline(response.data);
+      setIssuanceNote("");
     } catch (e) {
       setError(extractErrorMessage(e));
     } finally {
@@ -602,6 +632,34 @@ export default function ReportsPage() {
                 {fullStatementSnapshot ? "Report snapshot sealed" : "Seal immutable full statement snapshot"}
               </button>
               {fullStatementSnapshot && <span className="text-xs text-slate-500">SHA-256: {fullStatementSnapshot.snapshotHash}</span>}
+            </div>
+          )}
+          {issuanceTimeline && fullStatementSnapshot?.snapshotHash && (
+            <div className="card space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-semibold">Report issuance and approval trail</h3>
+                <span className="text-sm font-semibold">{issuanceTimeline.status}</span>
+              </div>
+              <p className="text-xs text-slate-500">Prepared by {issuanceTimeline.preparedBy} · Reviewer {issuanceTimeline.reviewedBy ?? "Pending"} · Approver {issuanceTimeline.approvedBy ?? "Pending"} · Publisher {issuanceTimeline.publishedBy ?? "Pending"}</p>
+              <ol className="space-y-1 text-xs">
+                {issuanceTimeline.events.map((event: any) => (
+                  <li key={event.eventHash} className="border-b border-slate-100 pb-1">
+                    {event.status} · {new Date(event.occurredAtUtc).toLocaleString()} · {event.actorId} · {event.note}
+                  </li>
+                ))}
+              </ol>
+              {issuanceTimeline.status !== "Published" && (
+                <div className="flex flex-wrap gap-2 items-end">
+                  <label className="min-w-[240px] flex-1 text-xs text-slate-600">
+                    Review / approval note or publication authority reference
+                    <input className="input-base mt-1 w-full" value={issuanceNote} onChange={e => setIssuanceNote(e.target.value)} />
+                  </label>
+                  {issuanceTimeline.status === "Prepared" && can("reports.issuance.review") && <button className="btn-secondary" onClick={() => void transitionFullStatementIssuance("review")} disabled={loading}>Record review</button>}
+                  {issuanceTimeline.status === "Reviewed" && can("reports.issuance.approve") && <button className="btn-secondary" onClick={() => void transitionFullStatementIssuance("approve")} disabled={loading}>Approve report</button>}
+                  {issuanceTimeline.status === "Approved" && can("reports.issuance.publish") && <button className="btn-primary" onClick={() => void transitionFullStatementIssuance("publish")} disabled={loading}>Publish report</button>}
+                </div>
+              )}
+              <p className="text-xs text-slate-500">Each stage is append-only. The preparer cannot review, the preparer/reviewer cannot approve, and none of them can publish. Approval and publication are blocked while accounting reconciliation is incomplete.</p>
             </div>
           )}
           {savedFullStatementSnapshots.length > 0 && (
