@@ -577,7 +577,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal("Prepared", preparedIssuance.GetProperty("status").GetString());
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId,
-                """["group.consolidation.read","reports.issuance.review"]""",
+                permissions,
                 roleId, "Reporting Reviewer", userId));
         var preparerSelfReview = await client.PostAsJsonAsync(issuanceUrl + "/review",
             new { note = "Preparer cannot independently review this group report." });
@@ -585,7 +585,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId,
-                """["group.consolidation.read","reports.issuance.review"]""",
+                permissions,
                 roleId, "Reporting Reviewer", issuanceReviewerId));
         var reviewResponse = await client.PostAsJsonAsync(issuanceUrl + "/review",
             new { note = "Independent group accounting review recorded for acceptance testing." });
@@ -595,7 +595,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId,
-                """["group.consolidation.read","reports.issuance.approve"]""",
+                permissions,
                 roleId, "Reporting Reviewer", issuanceReviewerId));
         var reviewerSelfApproval = await client.PostAsJsonAsync(issuanceUrl + "/approve",
             new { note = "Reviewer cannot approve their own review." });
@@ -603,7 +603,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId,
-                """["group.consolidation.read","reports.issuance.approve"]""",
+                permissions,
                 roleId, "Reporting Reviewer", issuanceApproverId));
         var incompletePackApproval = await client.PostAsJsonAsync(issuanceUrl + "/approve",
             new { note = "Approval must remain blocked while disclosure translation exceptions remain." });
@@ -611,7 +611,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId,
-                """["group.consolidation.read","reports.issuance.publish"]""",
+                permissions,
                 roleId, "Reporting Reviewer", issuancePublisherId));
         var prematurePublication = await client.PostAsJsonAsync(issuanceUrl + "/publish",
             new { note = "Publication cannot precede an approved report." });
@@ -1140,7 +1140,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             apiReversalInvoiceId = apInvoice.Id;
         }
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]"""));
+            "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]""", readOnlyRoleId, "Financial Report Reader", readOnlyUserId));
         var deniedApReversal = await client.PostAsJsonAsync(
             $"/api/v1/ap/invoices/{apiReversalInvoiceId}/reverse",
             new { reversalDate = new DateTime(2026, 1, 29), reason = "Permission denial acceptance." });
