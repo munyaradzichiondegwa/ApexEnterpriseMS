@@ -68,8 +68,9 @@ public sealed record GroupFinancialStatementPackResult(
 
 /// <summary>
 /// Assembles the five group-level financial statement components. Primary statements use the
-/// existing tenant-scoped consolidation engine. Notes remain separated by legal entity and
-/// functional currency until their source schedules carry sufficient dates for safe translation.
+/// existing tenant-scoped consolidation engine. Entity note schedules are retained as source evidence
+/// and translated into group currency only where dated measurement, allocation and reconciliation data
+/// support the applicable IAS 21 rate; missing or inconsistent evidence keeps the pack incomplete.
 /// </summary>
 public sealed class GroupFinancialStatementPackService
 {
