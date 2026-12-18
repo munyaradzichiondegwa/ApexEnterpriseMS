@@ -127,6 +127,12 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new ExchangeRate
                 {
                     CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
+                    RateDate = new DateTime(2025, 1, 1), Rate = 1.2m,
+                    RateSource = "Authenticated API comparative rate", SourceReference = "API/FX/2025-01-01"
+                },
+                new ExchangeRate
+                {
+                    CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
                     RateDate = new DateTime(2026, 1, 1), Rate = 1.5m,
                     RateSource = "Authenticated API test rate", SourceReference = "API/FX/2026-01-01"
                 });
@@ -152,6 +158,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
 
             AddJournal(parentId, parentPeriod2025, "P-2025-SALE", new DateTime(2025, 1, 15),
                 parentCashId, 10m, parentRevenueId, 10m);
+            AddJournal(subsidiaryId, subsidiaryPeriod2025, "S-2025-SALE", new DateTime(2025, 1, 15),
+                subsidiaryCashId, 25m, subsidiaryRevenueId, 25m);
             AddJournal(parentId, parentPeriod2026, "P-2026-OPEN", new DateTime(2026, 1, 1),
                 parentCashId, 100m, parentEquityId, 100m);
             AddJournal(parentId, parentPeriod2026, "P-2026-SALE", new DateTime(2026, 1, 15),
@@ -238,11 +246,18 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal("USD", comparativeIncome.GetProperty("presentationCurrency").GetString());
         Assert.Equal(95m, comparativeIncome.GetProperty("current").GetProperty("totalRevenue").GetDecimal());
         Assert.Equal(10m, comparativeIncome.GetProperty("comparative").GetProperty("totalRevenue").GetDecimal());
-        Assert.Equal(85m, comparativeIncome.GetProperty("revenueMovement").GetDecimal());
-        Assert.Equal(85m, comparativeIncome.GetProperty("netProfitMovement").GetDecimal());
+        Assert.Equal(40m, comparativeIncome.GetProperty("comparative").GetProperty("totalRevenue").GetDecimal());
+        Assert.Equal(6m, comparativeIncome.GetProperty("comparative").GetProperty("nonControllingInterestShare").GetDecimal());
+        Assert.Equal(34m, comparativeIncome.GetProperty("comparative").GetProperty("profitAttributableToOwners").GetDecimal());
+        Assert.Equal(55m, comparativeIncome.GetProperty("revenueMovement").GetDecimal());
+        Assert.Equal(55m, comparativeIncome.GetProperty("netProfitMovement").GetDecimal());
+        Assert.Contains(comparativeIncome.GetProperty("current").GetProperty("rateEvidence").EnumerateArray(),
+            x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
+        Assert.Contains(comparativeIncome.GetProperty("comparative").GetProperty("rateEvidence").EnumerateArray(),
+            x => x.GetProperty("sourceReference").GetString() == "API/FX/2025-01-01");
         Assert.Contains(comparativeIncome.GetProperty("accountMovements").EnumerateArray(),
             x => x.GetProperty("code").GetString() == "4000" &&
-                 x.GetProperty("movement").GetDecimal() == 85m);
+                 x.GetProperty("movement").GetDecimal() == 55m);
 
         var reversedComparativeIncome = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement/comparative?currentFrom=2025-01-01&currentTo=2025-01-31&comparativeFrom=2026-01-01&comparativeTo=2026-01-31");
