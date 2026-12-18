@@ -671,7 +671,7 @@ public sealed class GroupFinancialStatementPackService
                     .Where(x => x.CompanyId == company.Id && assetIds.Contains(x.FixedAssetId) &&
                         x.PeriodDate < endExclusive)
                     .ToListAsync(ct);
-            foreach (var asset in assets.Where(x => x.Status == AssetStatus.Active &&
+            foreach (var asset in assets.Where(x => x.AcquisitionDate.Date <= periodEnd.Date &&
                 (x.DisposalDate == null || x.DisposalDate.Value.Date > periodEnd.Date)))
             {
                 var assetRevaluations = revaluations.Where(x => x.FixedAssetId == asset.Id).ToList();
