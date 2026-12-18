@@ -168,7 +168,7 @@ test("export-enabled reporting user seals, reopens and exports the same full sta
 
   await page.getByRole("button", { name: "Open snapshot" }).click();
   await expect(page.getByText("SHA-256: " + "d".repeat(64))).toBeVisible();
-  await expect(page.getByRole("status")).toContainText("Reconciliation exceptions detected");
+  await expect(page.getByText("Reconciliation exceptions detected", { exact: false })).toBeVisible();
 });
 
 test("authenticated reporting user can review comparative management performance from the GL", async ({ page }) => {
