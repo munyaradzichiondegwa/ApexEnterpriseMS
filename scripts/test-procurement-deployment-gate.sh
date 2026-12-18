@@ -118,10 +118,14 @@ jq -n --arg now "$now" --arg backup_ago "$backup_ago" --arg restore_started "$re
   workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
   backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }' > "$tmp/evidence/neonBackupRestore.json"
-jq -n --arg backup_ago "$backup_ago" '{
+migration_count="$(jq -r '.migrationIdCount' "$ROOT/docs/release-evidence/migration-operation-inventory-2026-12-13.json")"
+[[ "$migration_count" =~ ^[0-9]+$ ]] && (( migration_count > 0 )) || {
+  echo "FAIL: repository migration inventory has no valid migration ID count" >&2; exit 1;
+}
+jq -n --arg backup_ago "$backup_ago" --argjson migration_count "$migration_count" '{
   migrationRehearsalSucceeded:true,productionDatabaseModified:false,restoredCloneModified:true,
   sourceRestoreSucceeded:true,sourceExtensionsMatched:true,sourceMigrationHistoryCount:10,
-  reconciledMigrationCount:9,expectedMigrationCount:69,migrationCount:69,
+  reconciledMigrationCount:9,expectedMigrationCount:$migration_count,migrationCount:$migration_count,
   payrollRowsBeforeMigration:0,invoiceCompanyReferenceMismatches:0,
   companyCount:4,distinctTenantCount:4,missingTenantAssignments:0,crossTenantParentLinks:0,
   companyTenantAssignmentsComplete:true,tenantKeyTableCount:139,rlsEnabledTables:163,
