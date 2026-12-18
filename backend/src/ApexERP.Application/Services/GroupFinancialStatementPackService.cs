@@ -453,15 +453,17 @@ public sealed class GroupFinancialStatementPackService
                     x.Status != InvoiceStatus.Cancelled)
                 .ToListAsync(ct);
             var receivableIds = receivables.Select(x => x.Id).ToList();
-            var arAllocationRows = receivableIds.Count == 0
-                ? new List<(Guid InvoiceId, DateTime ReceiptDate, decimal AmountApplied)>()
-                : await (
+            var arAllocationRows = new List<(Guid InvoiceId, DateTime ReceiptDate, decimal AmountApplied)>();
+            if (receivableIds.Count > 0)
+            {
+                var rows = await (
                     from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
                     join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
                     where receipt.CompanyId == company.Id && receivableIds.Contains(allocation.ArInvoiceId)
                     select new { allocation.ArInvoiceId, receipt.ReceiptDate, allocation.AmountApplied }
-                ).ToListAsync(ct).ContinueWith(task => task.Result
-                    .Select(x => (x.ArInvoiceId, x.ReceiptDate, x.AmountApplied)).ToList(), ct);
+                ).ToListAsync(ct);
+                arAllocationRows.AddRange(rows.Select(x => (x.ArInvoiceId, x.ReceiptDate, x.AmountApplied)));
+            }
             var arAllocations = arAllocationRows.GroupBy(x => x.InvoiceId)
                 .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
             foreach (var invoice in receivables)
@@ -485,15 +487,17 @@ public sealed class GroupFinancialStatementPackService
                     x.Status != InvoiceStatus.Cancelled)
                 .ToListAsync(ct);
             var payableIds = payables.Select(x => x.Id).ToList();
-            var apAllocationRows = payableIds.Count == 0
-                ? new List<(Guid InvoiceId, DateTime PaymentDate, decimal AmountApplied)>()
-                : await (
+            var apAllocationRows = new List<(Guid InvoiceId, DateTime PaymentDate, decimal AmountApplied)>();
+            if (payableIds.Count > 0)
+            {
+                var rows = await (
                     from allocation in _db.ApPaymentAllocations.IgnoreQueryFilters()
                     join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
                     where payment.CompanyId == company.Id && payableIds.Contains(allocation.ApInvoiceId)
                     select new { allocation.ApInvoiceId, payment.PaymentDate, allocation.AmountApplied }
-                ).ToListAsync(ct).ContinueWith(task => task.Result
-                    .Select(x => (x.ApInvoiceId, x.PaymentDate, x.AmountApplied)).ToList(), ct);
+                ).ToListAsync(ct);
+                apAllocationRows.AddRange(rows.Select(x => (x.ApInvoiceId, x.PaymentDate, x.AmountApplied)));
+            }
             var apAllocations = apAllocationRows.GroupBy(x => x.InvoiceId)
                 .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
             foreach (var invoice in payables)
