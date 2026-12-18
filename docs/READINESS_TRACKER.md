@@ -1407,3 +1407,20 @@ The test is committed on PR #141 but is **not yet verified**. It must pass in th
 **Verified PR #141 head:** `8166f56987a2fb4b0d2dc6adcb1109290d5c3b97`. GitHub Actions [#50220960281](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50220960281) passed all three jobs (backend/PostgreSQL, migrations/hardening/recovery, and frontend/browser/dependency audits). The backend TRX artifact confirms **733/733 passed, 0 failed, 0 skipped**. The authenticated Reporting API test now verifies PDF and XLSX controller responses against a sealed snapshot after the underlying ledger changes, including deterministic repeated bytes, document content/hash parity, snapshot retrieval, mismatched-period rejection, and negative company/tenant/permission cases.
 
 **Still open:** consolidated cash-flow, consolidated changes-in-equity, consolidated notes/disclosures, comparative consolidated P&L acceptance, framework-specific consolidated presentation/disclosures, and independent accounting review. Existing company-level cash-flow, equity and notes services are not proof that these statements are integrated into a group-consolidated pack. The exact-head CI result does not certify production Neon RLS/runtime-role, live backup/PITR, operational approvals or deployment. PR #141 remains open and unmerged.
+
+
+## Reporting & BI exact-head verification — PR #141 — 18 December 2026
+
+**Verified head:** `3ef1b20afe425139e5cc50790ec60155cb4634c7`  
+**GitHub Actions:** [#50223067671](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50223067671) — all three jobs passed.
+
+- Backend/PostgreSQL: **733 passed, 0 failed, 0 skipped**.
+- Frontend typecheck, unit tests, production build, dependency audits and IFRS 18 browser workflow: passed.
+- Playwright: **19 passed**.
+- Migration drift, clean install, rollback/reapply, RLS/hardening/runtime-role checks and CI backup/restore/PITR fixture: passed.
+- Authenticated reporting API acceptance includes comparative consolidated P&L and invalid period-order rejection.
+- PDF/XLSX controller parity is covered against one immutable sealed snapshot, including byte equality and content/hash parity.
+
+**Remaining reporting acceptance:** consolidated cash-flow, changes-in-equity and notes/disclosures; a translated/eliminated consolidated statement pack; consolidated five-statement reconciliation; framework-specific presentation/disclosure matrices and independent accounting review. The existing individual-company statement pack does not meet the group-consolidated requirement.
+
+**Release boundary:** PR #141 remains draft, open and unmerged. This CI run does not establish live Neon production RLS/runtime-role activation, production backup/PITR, operational approvals or deployment readiness. No production data or settings were changed.
