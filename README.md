@@ -803,3 +803,7 @@ Grant budget lines now support an optional company-owned cost centre, and the bu
 
 ### Grant budget cost-centre dimension — 18 December 2026
 Grant budget lines now optionally carry a company-owned cost centre, with an FK, restricted deletion, a unique grant/account/cost-centre/year/month key (including unallocated/null cost centres), and a period reporting service that separates actuals and variances by cost centre and GL account. Annual budget rows are not prorated into partial years; monthly schedules must cover the selected months; actual-only combinations remain visible and make the comparison non-comparable. Added PostgreSQL acceptance for separate cost-centre variances. Exact-head verification is required; this feature is not yet release-approved.
+
+
+### Grant budget migration and reporting browser follow-up — 18 December 2026
+The first post-implementation CI run compiled the backend successfully but found EF drift because the new composite grant-budget index supersedes the redundant GrantId-only FK index. The migration now drops that redundant index and restores it on rollback, and the EF snapshot no longer declares it. The same run's reporting browser test progressed past its ambiguous label selector and exposed a second locator issue: the account name is rendered in the same table cell as its account code. The assertion now matches the account-name substring within that cell. These corrections require a fresh exact-head CI run; no migration or browser pass is claimed.
