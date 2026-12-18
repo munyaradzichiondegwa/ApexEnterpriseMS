@@ -298,7 +298,7 @@ test("authenticated group reviewer can inspect the five-statement pack and downl
   await expect(page.getByRole("heading", { name: "Saved immutable group statement snapshots" })).toBeVisible();
   await expect(page.getByText(new RegExp(groupSnapshotHash))).toBeVisible();
   await page.getByRole("button", { name: "Open snapshot" }).click();
-  await expect(page.getByText("Snapshot SHA-256: " + groupSnapshotHash)).toBeVisible();
+  await expect(page.getByText("Report SHA-256: " + groupSnapshotHash)).toBeVisible();
 
   const sealedPdfDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "PDF", exact: true }).click();
