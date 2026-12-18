@@ -1340,8 +1340,6 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.Property<Guid?>("CostCentreId")
                         .HasColumnType("uuid");
-                    b.Property<Guid?>("ProjectId")
-                        .HasColumnType("uuid");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -3457,6 +3455,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<Guid?>("ManagerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ProjectId")
                         .HasColumnType("uuid");
 
                     b.Property<bool>("IsActive")
@@ -6442,6 +6443,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid>("PayrollRunId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -6455,6 +6459,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("CostCentreId");
                     b.HasIndex("FundCentreId");
                     b.HasIndex("GrantId");
+                    b.HasIndex("ProjectId");
 
                     b.ToTable("PayrollLines");
                 });
@@ -8616,6 +8621,11 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("GrantId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("ApexERP.Domain.Entities.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ApexERP.Domain.Entities.PayrollRun", null)
                         .WithMany("Lines")
                         .HasForeignKey("PayrollRunId")
@@ -8906,6 +8916,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
             modelBuilder.Entity("ApexERP.Domain.Entities.Department", b =>
                 {
                     b.HasIndex("BranchId");
+                    b.HasIndex("ProjectId");
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.CostCentre", b =>
@@ -9059,6 +9070,11 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasOne("ApexERP.Domain.Entities.OrganisationalBranch", null)
                         .WithMany()
                         .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ApexERP.Domain.Entities.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
