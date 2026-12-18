@@ -111,12 +111,12 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new AccountingPeriod { Id = subsidiaryPeriod2026, CompanyId = subsidiaryId, Year = 2026, PeriodNo = 1,
                     StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Closed });
             seed.GlAccounts.AddRange(
-                new GlAccount { Id = parentCashId, CompanyId = parentId, Code = "1000", Name = "Parent cash", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = parentCashId, CompanyId = parentId, Code = "1000", Name = "Parent cash", Type = GlAccountType.Asset, Currency = "USD", CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
                 new GlAccount { Id = parentEquityId, CompanyId = parentId, Code = "3000", Name = "Parent capital", Type = GlAccountType.Equity, Currency = "USD" },
-                new GlAccount { Id = parentRevenueId, CompanyId = parentId, Code = "4000", Name = "Parent revenue", Type = GlAccountType.Income, Currency = "USD" },
-                new GlAccount { Id = subsidiaryCashId, CompanyId = subsidiaryId, Code = "1000", Name = "Subsidiary cash", Type = GlAccountType.Asset, Currency = "EUR" },
+                new GlAccount { Id = parentRevenueId, CompanyId = parentId, Code = "4000", Name = "Parent revenue", Type = GlAccountType.Income, Currency = "USD", CashFlowCategory = CashFlowCategory.Operating },
+                new GlAccount { Id = subsidiaryCashId, CompanyId = subsidiaryId, Code = "1000", Name = "Subsidiary cash", Type = GlAccountType.Asset, Currency = "EUR", CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
                 new GlAccount { Id = subsidiaryEquityId, CompanyId = subsidiaryId, Code = "3000", Name = "Subsidiary capital", Type = GlAccountType.Equity, Currency = "EUR" },
-                new GlAccount { Id = subsidiaryRevenueId, CompanyId = subsidiaryId, Code = "4000", Name = "Subsidiary revenue", Type = GlAccountType.Income, Currency = "EUR" });
+                new GlAccount { Id = subsidiaryRevenueId, CompanyId = subsidiaryId, Code = "4000", Name = "Subsidiary revenue", Type = GlAccountType.Income, Currency = "EUR", CashFlowCategory = CashFlowCategory.Operating });
             seed.ExchangeRates.AddRange(
                 new ExchangeRate
                 {
@@ -237,6 +237,21 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(15m, income.GetProperty("nonControllingInterestShare").GetDecimal());
         Assert.Equal(80m, income.GetProperty("profitAttributableToOwners").GetDecimal());
         Assert.Contains(income.GetProperty("rateEvidence").EnumerateArray(),
+            x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
+
+        var groupCashFlowResponse = await client.GetAsync(
+            "/api/v1/group/consolidated-cash-flow-statement?from=2026-01-01&to=2026-01-31");
+        Assert.Equal(HttpStatusCode.OK, groupCashFlowResponse.StatusCode);
+        var groupCashFlow = await groupCashFlowResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("USD", groupCashFlow.GetProperty("presentationCurrency").GetString());
+        Assert.Equal(95m, groupCashFlow.GetProperty("netCashFromOperating").GetDecimal());
+        Assert.Equal(250m, groupCashFlow.GetProperty("unclassifiedCashMovement").GetDecimal());
+        Assert.Equal(345m, groupCashFlow.GetProperty("netIncreaseInCash").GetDecimal());
+        Assert.Equal(40m, groupCashFlow.GetProperty("cashAtStart").GetDecimal());
+        Assert.Equal(392.5m, groupCashFlow.GetProperty("cashAtEnd").GetDecimal());
+        Assert.Equal(7.5m, groupCashFlow.GetProperty("fxEffectOnCash").GetDecimal());
+        Assert.Equal(0m, groupCashFlow.GetProperty("reconciliationDifference").GetDecimal());
+        Assert.Contains(groupCashFlow.GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
 
         var comparativeIncomeResponse = await client.GetAsync(
