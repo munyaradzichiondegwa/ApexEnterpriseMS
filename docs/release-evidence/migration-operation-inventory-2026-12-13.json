@@ -1,8 +1,8 @@
 {
   "generatedFrom": "reporting-bi-framework-completion-audit-2026-12-18",
   "branch": "feature/reporting-bi-full-pack-snapshots-20261218",
-  "sourceFileCount": 69,
-  "migrationIdCount": 70,
+  "sourceFileCount": 72,
+  "migrationIdCount": 73,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1584,6 +1584,69 @@
       "referencedIdentifiers": [],
       "historyStatus": "unrecorded",
       "timestampGroup": "20261218150000"
+    },
+    {
+      "migrationId": "20261218170000_AddProjectJournalAttribution",
+      "className": "AddProjectJournalAttribution",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218170000_AddProjectJournalAttribution.cs",
+      "sourceSha": "b8dffc5822a1e9e2e352b33412a5fed277a65556",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "JournalLines",
+        "ProjectId",
+        "Projects",
+        "IX_JournalLines_ProjectId",
+        "FK_JournalLines_Projects_ProjectId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218170000"
+    },
+    {
+      "migrationId": "20261218180000_AddWorkOrderProjectAttribution",
+      "className": "AddWorkOrderProjectAttribution",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218180000_AddWorkOrderProjectAttribution.cs",
+      "sourceSha": "1c7158ba112265640e324dfbc182890cb1432f5a",
+      "operations": {
+        "AddColumn": 1,
+        "CreateIndex": 1,
+        "AddForeignKey": 1
+      },
+      "referencedIdentifiers": [
+        "WorkOrders",
+        "ProjectId",
+        "Projects",
+        "IX_WorkOrders_ProjectId",
+        "FK_WorkOrders_Projects_ProjectId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218180000"
+    },
+    {
+      "migrationId": "20261218190000_AddProcurementProjectAttribution",
+      "className": "AddProcurementProjectAttribution",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218190000_AddProcurementProjectAttribution.cs",
+      "sourceSha": "a3790f2835048d4621e68060a7063cb876fe41df",
+      "operations": {
+        "AddColumn": 2,
+        "CreateIndex": 2,
+        "AddForeignKey": 2
+      },
+      "referencedIdentifiers": [
+        "PurchaseOrders",
+        "ApInvoices",
+        "ProjectId",
+        "Projects",
+        "IX_PurchaseOrders_ProjectId",
+        "IX_ApInvoices_ProjectId",
+        "FK_PurchaseOrders_Projects_ProjectId",
+        "FK_ApInvoices_Projects_ProjectId"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218190000"
     }
   ],
   "verificationBaseline": {
