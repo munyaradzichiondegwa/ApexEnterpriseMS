@@ -46,6 +46,7 @@ namespace ApexERP.Application.Services
             if (supplier.WhtRate < 0m || supplier.WhtRate > 1m)
                 throw new InvalidOperationException("The supplier withholding-tax rate must be between zero and one.");
 
+            Guid? projectId = null;
             if (purchaseOrderId.HasValue)
             {
                 var purchaseOrder = await _db.PurchaseOrders.FirstOrDefaultAsync(p =>
@@ -64,6 +65,7 @@ namespace ApexERP.Application.Services
 
                 fundCentreId ??= purchaseOrder.FundCentreId;
                 grantId ??= purchaseOrder.GrantId;
+                projectId = purchaseOrder.ProjectId;
                 var poCommitment = await _db.Commitments.FirstOrDefaultAsync(c =>
                     c.CompanyId == companyId && c.PurchaseOrderId == purchaseOrder.Id, ct);
                 if (poCommitment != null)
@@ -168,6 +170,7 @@ namespace ApexERP.Application.Services
                 Status = InvoiceStatus.Draft,
                 FundCentreId = fundCentreId,
                 GrantId = grantId,
+                ProjectId = projectId,
                 CommitmentId = commitmentId,
                 SupplierInvoiceNo = string.IsNullOrWhiteSpace(supplierInvoiceNo) ? null : supplierInvoiceNo.Trim(),
                 PurchaseOrderId = purchaseOrderId,
@@ -322,7 +325,7 @@ namespace ApexERP.Application.Services
                         var grniClearingAmount = Math.Round(invoiceQuantity * receivedUnitCost, 6);
                         var invoiceLineAmount = group.Sum(l => l.LineSubtotal);
                         glLines.Add(new GlLineRequest(grniAccountId, grniClearingAmount, 0m, invoice.Currency,
-                            invoice.ExchangeRate, null, "Clear goods received not invoiced", invoice.FundCentreId, invoice.GrantId));
+                            invoice.ExchangeRate, null, "Clear goods received not invoiced", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
 
                         var priceVariance = Math.Round(invoiceLineAmount - grniClearingAmount, 6);
                         if (priceVariance != 0m)
@@ -332,7 +335,7 @@ namespace ApexERP.Application.Services
                                 "purchase price variance expense", token);
                             glLines.Add(priceVariance > 0m
                                 ? new GlLineRequest(varianceAccountId, priceVariance, 0m, invoice.Currency, invoice.ExchangeRate,
-                                    null, "Purchase price variance", invoice.FundCentreId, invoice.GrantId)
+                                    null, "Purchase price variance", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId)
                                 : new GlLineRequest(varianceAccountId, 0m, -priceVariance, invoice.Currency, invoice.ExchangeRate,
                                     null, "Purchase price variance", invoice.FundCentreId, invoice.GrantId));
                         }
@@ -342,7 +345,7 @@ namespace ApexERP.Application.Services
                 {
                     foreach (var group in invoice.Lines.GroupBy(l => new { l.GlAccountId, l.CostCentreId }))
                         glLines.Add(new GlLineRequest(group.Key.GlAccountId, group.Sum(l => l.LineSubtotal), 0, invoice.Currency,
-                            invoice.ExchangeRate, group.Key.CostCentreId, "Purchase expense/asset", invoice.FundCentreId, invoice.GrantId));
+                            invoice.ExchangeRate, group.Key.CostCentreId, "Purchase expense/asset", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
                 }
                 if (invoice.VatAmount > 0)
                 {
@@ -350,12 +353,12 @@ namespace ApexERP.Application.Services
                     {
                         var taxAmount = invoice.Lines.Where(x => x.TaxCodeId == taxCodeId).Sum(x => x.LineVat);
                         glLines.Add(new GlLineRequest(vatInputAccountId, taxAmount, 0, invoice.Currency,
-                            invoice.ExchangeRate, null, "VAT input", invoice.FundCentreId, invoice.GrantId, taxCodeId));
+                            invoice.ExchangeRate, null, "VAT input", invoice.FundCentreId, invoice.GrantId, taxCodeId, invoice.ProjectId));
                     }
                 }
                 if (invoice.WhtAmount > 0)
                     glLines.Add(new GlLineRequest(whtPayableAccountId, 0, invoice.WhtAmount, invoice.Currency,
-                        invoice.ExchangeRate, null, "WHT withheld, payable to ZIMRA", invoice.FundCentreId, invoice.GrantId));
+                        invoice.ExchangeRate, null, "WHT withheld, payable to ZIMRA", invoice.FundCentreId, invoice.GrantId, ProjectId: invoice.ProjectId));
                 glLines.Add(new GlLineRequest(apControlAccountId, 0, invoice.Total - invoice.WhtAmount, invoice.Currency, invoice.ExchangeRate, null, $"AP: {invoice.InvoiceNo}"));
 
                 var journal = await _gl.PostAsync(companyId, invoice.InvoiceDate, JournalSource.AP,
