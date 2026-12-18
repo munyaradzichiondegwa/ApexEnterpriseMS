@@ -63,6 +63,7 @@ namespace ApexERP.API.Controllers
         private readonly ReportIssuanceService _reportIssuance;
         private readonly ReportingDimensionDrilldownService _dimensionDrilldown;
         private readonly FrameworkAccountingRuleService _frameworkAccountingRules;
+        private readonly BudgetPerformanceReportingService _budgetPerformance;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
@@ -72,7 +73,8 @@ namespace ApexERP.API.Controllers
             Ifrs18OperatingExpensePresentationService ifrs18ExpensePresentation,
             FinancialStatementSnapshotService statementSnapshots, ReportIssuanceService reportIssuance,
             ReportingDimensionDrilldownService dimensionDrilldown,
-            FrameworkAccountingRuleService frameworkAccountingRules, ApexErpDbContext db)
+            FrameworkAccountingRuleService frameworkAccountingRules,
+            BudgetPerformanceReportingService budgetPerformance, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
@@ -88,6 +90,7 @@ namespace ApexERP.API.Controllers
             _reportIssuance = reportIssuance;
             _dimensionDrilldown = dimensionDrilldown;
             _frameworkAccountingRules = frameworkAccountingRules;
+            _budgetPerformance = budgetPerformance;
             _db = db;
         }
 
@@ -556,6 +559,31 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetZimbabweAdoptionRegister(CancellationToken ct) =>
             Ok(await _frameworkAccountingRules.GetZimbabweAdoptionRegisterAsync(CompanyId, ct));
+
+        [HttpGet("budget-performance/public-sector")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetPublicSectorBudgetPerformance(
+            [FromQuery] int financialYear, [FromQuery] Guid? fundCentreId, CancellationToken ct)
+        {
+            try { return Ok(await _budgetPerformance.GetPublicSectorAsync(CompanyId, financialYear, fundCentreId, ct)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("budget-performance/grants/{grantId:guid}")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetGrantBudgetPerformance(Guid grantId, CancellationToken ct)
+        {
+            try { return Ok(await _budgetPerformance.GetGrantAsync(CompanyId, grantId, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
+        [HttpGet("budget-performance/projects/{projectId:guid}")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetProjectBudgetPerformance(Guid projectId, CancellationToken ct)
+        {
+            try { return Ok(await _budgetPerformance.GetProjectAsync(CompanyId, projectId, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
 
         [HttpGet("framework-accounting-policies")]
         [HasPermission(Permissions.ReportsFinancialRead)]
