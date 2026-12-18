@@ -15,6 +15,7 @@ async function prepareGroupReviewer(page: Page) {
   }, { companyId });
 
   let comparativeUrl = "";
+  let comparativeIncomeUrl = "";
   await page.route("**/backend/api/v1/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -42,6 +43,16 @@ async function prepareGroupReviewer(page: Page) {
         ]
       }});
     }
+    if (path === "/group/consolidated-income-statement/comparative") {
+      comparativeIncomeUrl = request.url();
+      return route.fulfill({ json: {
+        presentationCurrency: "USD",
+        current: { periodStart: "2026-12-01", periodEnd: "2026-12-31" },
+        comparative: { periodStart: "2025-12-01", periodEnd: "2025-12-31" },
+        accountMovements: [{ code: "4000", name: "Sales", type: 1, current: 120, comparative: 100, movement: 20 }],
+        revenueMovement: 20, expenseMovement: 5, netProfitMovement: 15
+      }});
+    }
     if (path === "/group/consolidated-income-statement") return route.fulfill({ json: {
       periodStart: "2026-01-01", periodEnd: "2026-12-18", presentationCurrency: "USD",
       totalRevenue: 0, totalExpenses: 0, netProfit: 0, nonControllingInterestShare: 0,
@@ -57,7 +68,10 @@ async function prepareGroupReviewer(page: Page) {
     }});
     return route.fulfill({ json: [] });
   });
-  return { getComparativeUrl: () => comparativeUrl };
+  return {
+    getComparativeUrl: () => comparativeUrl,
+    getComparativeIncomeUrl: () => comparativeIncomeUrl
+  };
 }
 
 test("authenticated group reviewer can run a comparative consolidated position report", async ({ page }) => {
@@ -92,4 +106,24 @@ test("authenticated group reviewer can review translated consolidated profit or 
   await page.getByText("Foreign-exchange translation evidence (1)").click();
   await expect(page.getByText("Approved treasury feed")).toBeVisible();
   await expect(page.getByText("FX-2026-0115")).toBeVisible();
+});
+
+
+test("authenticated group reviewer can run comparative consolidated profit or loss", async ({ page }) => {
+  const api = await prepareGroupReviewer(page);
+  await page.goto("/group");
+  await page.getByRole("button", { name: "Consolidated Statements", exact: true }).click();
+
+  const dates = page.locator('input[type="date"]');
+  await dates.nth(2).fill("2026-01-01");
+  await dates.nth(3).fill("2026-01-31");
+  await dates.nth(4).fill("2025-01-01");
+  await dates.nth(5).fill("2025-01-31");
+  await page.getByRole("button", { name: "Run comparative profit-or-loss bridge" }).click();
+
+  await expect(page.getByRole("heading", { name: "Comparative consolidated profit or loss" })).toBeVisible();
+  await expect(page.getByText("4000 — Sales")).toBeVisible();
+  await expect(page.getByText("20.00", { exact: true })).toBeVisible();
+  await expect.poll(api.getComparativeIncomeUrl).toContain("currentFrom=2026-01-01");
+  await expect.poll(api.getComparativeIncomeUrl).toContain("comparativeTo=2025-01-31");
 });
