@@ -43,6 +43,8 @@ export default function ReportsPage() {
   const [dataCoverage, setDataCoverage] = useState<any[]>([]);
   const [cashForecast, setCashForecast] = useState<any>(null);
   const [reconciliationPack, setReconciliationPack] = useState<any>(null);
+  const [fullStatementSnapshot, setFullStatementSnapshot] = useState<any>(null);
+  const [savedFullStatementSnapshots, setSavedFullStatementSnapshots] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -92,6 +94,8 @@ export default function ReportsPage() {
     setDataCoverage([]);
     setCashForecast(null);
     setReconciliationPack(null);
+    setFullStatementSnapshot(null);
+    setSavedFullStatementSnapshots([]);
     setLoadedKey(null);
     setError(null);
   }
@@ -191,6 +195,7 @@ export default function ReportsPage() {
       rows.push({ section: "Cash Forecast Summary", name: "Lowest projected closing cash", amount: cashForecast.lowestClosing });
     } else if (tab === "reconciliation" && reconciliationPack?.reconciliation) {
       rows.push({ section: "Reconciliation Summary", name: "Overall status", details: reconciliationPack.reconciliation.isReconciled ? "Reconciled" : "Exceptions require review" });
+      if (fullStatementSnapshot?.snapshotHash) rows.push({ section: "Snapshot Metadata", name: "Snapshot SHA-256", details: fullStatementSnapshot.snapshotHash });
       reconciliationPack.reconciliation.checks.forEach((check: any) => rows.push({
         section: "Statement Reconciliation", code: check.code, name: check.description,
         amount: check.difference, details: `${check.passed ? "Passed" : "Failed"}; ${check.evidence}`
@@ -307,9 +312,12 @@ export default function ReportsPage() {
         setComparative((previous: any) => previous ? { ...previous, ifrs18OperatingExpenseComparativeBridge: sealed.comparativeBridge } : previous);
         snapshotQuery = `&snapshotHash=${encodeURIComponent(sealed.snapshotHash)}`;
       }
+      if (!comparativeExport && fullStatementSnapshot?.snapshotHash) {
+        snapshotQuery = `&snapshotHash=${encodeURIComponent(fullStatementSnapshot.snapshotHash)}`;
+      }
       const endpoint = comparativeExport
         ? `/reports/comparative-statement-pack.${format}?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}${snapshotQuery}`
-        : `/reports/full-statement-pack.${format}?from=${range.from}&to=${range.to}`;
+        : `/reports/full-statement-pack.${format}?from=${range.from}&to=${range.to}${snapshotQuery}`;
       const response = await api.get(endpoint, { responseType: "blob" });
       const mime = format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
       const blob = new Blob([response.data], { type: mime });
@@ -344,6 +352,45 @@ export default function ReportsPage() {
       });
       setIfrs18Snapshot(snapshot);
       setLoadedKey(`${dateRangeKey(currentRange)}|${dateRangeKey(priorRange)}`);
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function sealFullStatementSnapshot() {
+    if (!reconciliationPack || !range.from || !range.to) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const response = await api.post("/reports/full-statement-snapshots", { from: range.from, to: range.to });
+      setFullStatementSnapshot(response.data);
+      setSavedFullStatementSnapshots((previous: any[]) => [
+        { snapshotId: response.data.snapshotId, companyId: response.data.companyId,
+          createdBy: response.data.createdBy, createdAtUtc: response.data.createdAtUtc,
+          periodStart: response.data.periodStart, periodEnd: response.data.periodEnd,
+          snapshotHash: response.data.snapshotHash },
+        ...previous.filter(x => x.snapshotHash !== response.data.snapshotHash)
+      ]);
+    } catch (e) {
+      setError(extractErrorMessage(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function openFullStatementSnapshot(snapshot: any) {
+    setError(null);
+    setLoading(true);
+    try {
+      const response = await api.get(`/reports/full-statement-snapshots/${encodeURIComponent(snapshot.snapshotHash)}`);
+      const report = response.data.report;
+      const nextRange = { from: String(report.periodStart).slice(0, 10), to: String(report.periodEnd).slice(0, 10) };
+      setRange(nextRange);
+      setReconciliationPack(report);
+      setFullStatementSnapshot(response.data);
+      setLoadedKey(dateRangeKey(nextRange));
     } catch (e) {
       setError(extractErrorMessage(e));
     } finally {
@@ -425,7 +472,13 @@ export default function ReportsPage() {
         setCashForecast((await api.get("/reports/cash-forecast?asOf=" + range.to + "&weeks=13")).data);
       }
       if (t === "reconciliation") {
-        setReconciliationPack((await api.get(`/reports/full-statement-pack?from=${range.from}&to=${range.to}`)).data);
+        const [packResponse, snapshotsResponse] = await Promise.all([
+          api.get(`/reports/full-statement-pack?from=${range.from}&to=${range.to}`),
+          api.get("/reports/full-statement-snapshots?take=20")
+        ]);
+        setReconciliationPack(packResponse.data);
+        setSavedFullStatementSnapshots(snapshotsResponse.data);
+        setFullStatementSnapshot(null);
       }
       setLoadedKey(t === "comparative" ? `${dateRangeKey(range)}|${dateRangeKey(compareRange)}` : dateRangeKey(range));
     } catch (e) {
@@ -513,6 +566,30 @@ export default function ReportsPage() {
               ))}</tbody>
             </table>
           </div>
+          {can("reports.export") && (
+            <div className="card flex flex-wrap items-center gap-3">
+              <button className="btn-primary" onClick={() => void sealFullStatementSnapshot()} disabled={loading || !!fullStatementSnapshot}>
+                {fullStatementSnapshot ? "Report snapshot sealed" : "Seal immutable full statement snapshot"}
+              </button>
+              {fullStatementSnapshot && <span className="text-xs text-slate-500">SHA-256: {fullStatementSnapshot.snapshotHash}</span>}
+            </div>
+          )}
+          {savedFullStatementSnapshots.length > 0 && (
+            <div className="card overflow-x-auto">
+              <h3 className="font-semibold mb-2">Saved financial statement snapshots</h3>
+              <table className="table-base">
+                <thead><tr><th>Sealed at (UTC)</th><th>Period</th><th>SHA-256 integrity hash</th><th></th></tr></thead>
+                <tbody>{savedFullStatementSnapshots.map((snapshot: any) => (
+                  <tr key={snapshot.snapshotHash}>
+                    <td>{new Date(snapshot.createdAtUtc).toLocaleString()}</td>
+                    <td>{String(snapshot.periodStart).slice(0, 10)} – {String(snapshot.periodEnd).slice(0, 10)}</td>
+                    <td className="font-mono text-xs">{snapshot.snapshotHash.slice(0, 16)}…</td>
+                    <td><button className="btn-secondary" onClick={() => void openFullStatementSnapshot(snapshot)} disabled={loading}>Open snapshot</button></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
