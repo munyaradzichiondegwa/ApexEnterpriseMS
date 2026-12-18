@@ -293,6 +293,55 @@ namespace ApexERP.Tests
         }
 
         [PostgresFact]
+        public async Task Procurement_goods_receipt_posts_to_GL_with_purchase_order_fund_centre()
+        {
+            await using var db = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var fundCentreId = Guid.NewGuid();
+            var itemId = Guid.NewGuid();
+            var inventoryAccountId = Guid.NewGuid();
+            var grniAccountId = Guid.NewGuid();
+            var date = new DateTime(2026, 3, 15);
+
+            await using (var seed = db.NewContext(companyId, Guid.NewGuid()))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Procurement GL bridge",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD" });
+                seed.AccountingPeriods.Add(new AccountingPeriod { CompanyId = companyId,
+                    Year = 2026, PeriodNo = 3, StartDate = new DateTime(2026, 3, 1),
+                    EndDate = new DateTime(2026, 3, 31) });
+                seed.FundCentres.Add(new FundCentre { Id = fundCentreId, CompanyId = companyId,
+                    Code = "VOTE-GRN", Name = "Goods receipt vote", Level = FundCentreLevel.Vote,
+                    FinancialYear = 2026, AppropriationAmount = 10000m });
+                seed.GlAccounts.AddRange(
+                    new GlAccount { Id = inventoryAccountId, CompanyId = companyId, Code = "1300",
+                        Name = "Inventory", Type = GlAccountType.Asset, Currency = "USD", IsActive = true, IsPostable = true },
+                    new GlAccount { Id = grniAccountId, CompanyId = companyId, Code = "2100",
+                        Name = "Goods received not invoiced", Type = GlAccountType.Liability, Currency = "USD", IsActive = true, IsPostable = true });
+                seed.CompanySettings.Add(new CompanySetting { CompanyId = companyId,
+                    Key = "inventory.accounting.grniAccountId", Value = grniAccountId.ToString() });
+                seed.InventoryItems.Add(new InventoryItem { Id = itemId, CompanyId = companyId,
+                    Sku = "GRN-FUND-01", Name = "Vote-funded stock", AssetAccountId = inventoryAccountId,
+                    CogsAccountId = inventoryAccountId, QuantityOnHand = 0m, AverageCost = 0m,
+                    ValuationMethod = ValuationMethod.AVCO, IsActive = true });
+                await seed.SaveChangesAsync();
+            }
+
+            await using var ctx = db.NewContext(companyId, Guid.NewGuid());
+            var audit = new AuditService(ctx);
+            var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+            var inventory = new InventoryService(ctx, gl);
+            await inventory.ReceiveAsync(companyId, itemId, null, 2m, 50m, date,
+                MovementType.GRN, "GRN-FUND-001", fundCentreId: fundCentreId);
+
+            var journal = await ctx.JournalEntries.Include(x => x.Lines)
+                .SingleAsync(x => x.Reference == "GRN-FUND-001");
+            Assert.Equal(100m, journal.Lines.Sum(x => x.BaseDebit));
+            Assert.Equal(100m, journal.Lines.Sum(x => x.BaseCredit));
+            Assert.All(journal.Lines, line => Assert.Equal(fundCentreId, line.FundCentreId));
+        }
+
+        [PostgresFact]
         public async Task Year_end_carry_forward_preserves_the_next_year_fund_hierarchy()
         {
             await using var db = await TestDb.CreateAsync();
