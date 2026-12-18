@@ -13,6 +13,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
         var payrollRunId = Guid.NewGuid();
         var employeeOneId = Guid.NewGuid();
@@ -28,12 +29,16 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         var aidsId = Guid.NewGuid();
         var netPayId = Guid.NewGuid();
 
-        await using (var seed = db.NewContext(companyId))
+        await using (var seed = db.NewContext(null))
         {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Public sector payroll dimension tenant"
+            });
             seed.Companies.Add(new Company
             {
-                Id = companyId, Name = "Public sector payroll dimension company",
-                BaseCurrency = "USD", FunctionalCurrency = "USD", IsPublicSectorEntity = true
+                Id = companyId, TenantId = tenantId, Name = "Public sector payroll dimension company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsPublicSectorEntity = true, IsActive = true
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
             {
@@ -69,7 +74,7 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var ctx = db.NewContext(companyId);
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
         var audit = new AuditService(ctx);
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         var payroll = new PayrollService(ctx, gl);

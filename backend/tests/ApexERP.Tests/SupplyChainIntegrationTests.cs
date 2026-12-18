@@ -535,8 +535,8 @@ public sealed class SupplyChainIntegrationTests
             vatInputAccountId, whtPayableAccountId);
         var invoiceJournal = await ctx.JournalEntries.Include(j => j.Lines)
             .SingleAsync(j => j.Reference == invoice.InvoiceNo);
-        var projectExpense = Assert.Single(invoiceJournal.Lines.Where(l => l.GlAccountId == expenseAccountId));
-        Assert.Equal(projectId, projectExpense.ProjectId);
+        var projectGrniClearing = Assert.Single(invoiceJournal.Lines.Where(l => l.GlAccountId == inventoryGrniAccountId));
+        Assert.Equal(projectId, projectGrniClearing.ProjectId);
         var partiallyRealised = await ctx.Commitments.SingleAsync(x => x.Id == commitmentId);
         Assert.Equal(75m, partiallyRealised.RealisedAmount);
         Assert.Equal(CommitmentStatus.Active, partiallyRealised.Status);
