@@ -6,7 +6,7 @@
 
 This branch is intentionally based on current main. It does not import the divergent Inventory/Manufacturing candidate or rewrite accepted Payroll, AP/AR, or GL work.
 
-## Engineering implemented in this branch (latest exact-head CI pending)
+## Engineering implemented in this branch (latest exact-head CI passed)
 
 ### CRM & Sales
 - Sales-order conversion uses the order's date as the AR invoice date.
@@ -14,26 +14,33 @@ This branch is intentionally based on current main. It does not import the diver
 - Lead creation now accepts a narrow request DTO. The API assigns company scope and initial status itself; callers cannot mass-assign the lead ID, pipeline status, or assignee.
 - Added a PostgreSQL integration regression test for historical FX selection, invoice date and sales-order conversion state.
 - Lead creation now validates the required name and non-negative estimate, trims optional contact data, and starts every new lead in the server-defined `New` state.
+- Sales-order-to-invoice conversion now runs in one transaction under an order-scoped advisory lock. A retry returns the linked invoice rather than creating a duplicate. CRM lead and sales-order lifecycle actions write audit events; idempotent invoice retries do not write duplicate conversion events.
+- PostgreSQL acceptance exercises two independent API contexts racing to convert one order, confirms one invoice and one conversion audit event, and verifies lead scoping, validation and audit evidence.
 
 ### Grants
 - Indirect-cost recovery now derives direct costs from grant-tagged expense-account ledger lines. It no longer nets expense debits against the cash/payable/income counterpart lines of balanced journals.
 - Recovery journals use the company's configured functional currency because the source cost calculation is based on functional-currency ledger amounts. USD is no longer hard-coded.
 - Added a PostgreSQL integration regression test using a non-USD functional currency and a balanced grant cost journal.
+- Added a cross-tenant negative test proving that indirect-cost recovery and sub-award operations reject a grant owned by another tenant.
 
 ### Group
 - Group-structure updates now acquire a tenant-wide transaction advisory lock before loading and validating the hierarchy. The validation and write occur in the same transaction, preventing concurrent individually-valid moves from combining into a cycle.
+- PostgreSQL acceptance races opposing, individually consented hierarchy moves and verifies that only one move commits, no cycle is stored, and exactly one structure-change audit event is written.
 
 ### Exceptions
 - Assignment and closure transitions now serialize on the exception record inside a transaction, re-read state after acquiring the lock, and reject a second transition once the item is closed.
 - Raising or refreshing an exception now takes a source-scoped transaction lock before the open-item lookup, preventing concurrent failures for the same source from creating duplicate open items.
+- PostgreSQL acceptance verifies concurrent same-source failures refresh one open item, and competing closures produce one terminal transition and one closure audit event.
 
 ## Verification state
-- Historical exact-head checkpoint [#50186151958](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50186151958) passed before the new acceptance-test additions. It is not evidence for the current branch head.
-- Added `EnterpriseConcurrencyIntegrationTests.cs` with three real-PostgreSQL race tests: opposing group re-parenting, competing exception closure with a single audit event, and concurrent original-budget creation. These tests are awaiting execution on the current head.
-- Added `PlatformAdministrationIntegrationTests.cs` covering platform-only bearer/policy metadata, plan validation/duplicate rejection and platform audit, tenant provisioning records and tenant-boundary isolation, and invalid-provisioning fail-closed behavior. Execution is pending.
-- Added Playwright browser acceptance for the platform control plane (dedicated token gate, plan creation and tenant provisioning) and Organisation (authenticated branch creation scoped to the selected legal company). Execution is pending.
-- This branch is not approved or merged. The Vercel deployment check remains blocked by the account's Free-plan build-rate limit; this is a hosting quota failure, not an application test failure. No production records or settings were changed.
-- Latest exact-head CI is pending. Do not mark these acceptance additions passed until the backend PostgreSQL suite and full Playwright suite complete successfully.
+- Exact-head GitHub Actions run [#50191875144](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50191875144) passed all three jobs: backend build and PostgreSQL integration, frontend typecheck/tests/production build/Playwright browser acceptance, and migration drift/clean-install/hardening/RLS/runtime-role/backup-recovery checks.
+- Backend result: **721 passed, 0 failed, 0 skipped**. This includes the new PostgreSQL concurrency, audit, tenant-isolation and authenticated HTTP API tests.
+- Playwright passed the new Organisation branch-management and Platform Administration dedicated-token/plan/tenant-provisioning scenarios.
+- Added `EnterpriseConcurrencyIntegrationTests.cs` covering opposing group re-parenting, competing exception closure with one audit event, duplicate same-source exception refresh, and concurrent original-budget creation with one audit event.
+- Added `PlatformAdministrationIntegrationTests.cs` covering platform-only bearer identity, rejection of tenant `SUPER_ADMIN` credentials, plan validation/duplicate rejection and audit, tenant provisioning records and tenant-boundary isolation, and invalid-provisioning fail-closed behaviour.
+- Added `OrganisationAuthenticatedApiIntegrationTests.cs` proving authenticated company listings remain within the claimed tenant and a signed cross-tenant company switch is rejected.
+- Added CRM concurrent conversion/idempotency and lead-audit acceptance, Grants cross-tenant negative acceptance, Tax cross-tenant reporting acceptance, and Governance concurrent SoD duplicate/audit acceptance.
+- The Vercel deployment check remains blocked by the account's Free-plan build-rate limit; this is a hosting quota failure, not an application test failure. No production records or settings were changed. PR #139 remains open as a draft, not approved or merged.
 
 ### Organisation
 - Legal-company creation validates and normalises company name, base/functional currency format, time-zone identifier, fiscal-year month, registration/sector lengths and ownership-parent consistency before creating the entity.
@@ -48,17 +55,18 @@ This branch is intentionally based on current main. It does not import the diver
 - WHT reports derive the effective rate from the invoice's stored withholding amount and VAT-exclusive base, rather than the supplier's current master-data rate, which may have changed since invoice capture.
 - Tax-code creation uses a narrow request DTO; company scope, identity and active state are server-controlled, with code/name/rate/type/effective-date validation and duplicate-code rejection under a transaction lock.
 - Invalid reporting periods are returned as client validation errors rather than unhandled server errors.
-- Added a PostgreSQL regression test covering end-of-day invoices, next-day exclusion, and draft/cancelled invoice exclusion.
+- Added PostgreSQL regression tests covering end-of-day invoices, next-day exclusion, draft/cancelled invoice exclusion, and exclusion of another tenant's invoices.
 
 ### Public Sector
 - Original/revised budget-version creation now executes inside a database transaction and acquires a company/year/version-kind advisory lock before checking the original budget and allocating the next version number. Concurrent submissions therefore cannot pass the same existence check or allocate the same version number.
+- PostgreSQL acceptance submits two original budgets concurrently and verifies exactly one original version, its line and one audit event.
 
 ### Reporting
 - Income-statement, financial-trend and statement-of-changes-in-equity services now reject missing or reversed date ranges before querying the ledger. Controller-level ten-year range checks remain in place.
 
 ### Governance
 - Segregation-of-duties rules now canonicalise permission keys, require a reason, and serialise duplicate-pair checks and inserts inside a transaction. Reversed or differently cased submissions cannot create a second copy.
-- Added a PostgreSQL regression test for reversed/case-variant duplicate SoD rules.
+- Added PostgreSQL regression tests for reversed/case-variant duplicate SoD rules and concurrent submissions; the competing requests leave one canonical rule and one audit event.
 
 
 ## Remaining module families
@@ -79,11 +87,11 @@ No family below is marked complete by this branch. Each needs an API/service/UI/
 | Platform Administration | Separate control plane, platform audit, least-privilege support grants, tenant provisioning/lifecycle, plan enforcement, operational checks and safe recovery. |
 
 ## Engineering sequence
-1. Complete and verify the CRM/Grants regression batch on the exact PR head.
-2. Run the new PostgreSQL concurrency acceptance and extend exception raise/assignment/closure audit and tenant-isolation coverage.
-3. Run authenticated API and Playwright acceptance for Organisation and Platform Administration, including platform-only identity claims and tenant-boundary denial cases.
-4. Complete Tax, Reporting, Governance and Public Sector cross-module accounting/evidence acceptance.
-5. Reconcile remaining module UI/API workflows and perform authenticated browser acceptance.
+1. Completed: CRM conversion idempotency/audit and Grants cross-tenant negative acceptance on the verified exact head.
+2. Completed: PostgreSQL concurrency and audit acceptance for Group, Exceptions, Public Sector and Governance.
+3. Completed: authenticated HTTP API and Playwright acceptance for Organisation and Platform Administration, including platform-only identity claims and tenant-boundary denial cases.
+4. Expanded and verified Tax and Reporting date-window and tenant-isolation acceptance.
+5. Still open: complete remaining module UI/API workflows and browser acceptance for CRM, Grants, Group, Public Sector, Tax, Reporting, Governance and Exceptions; the current tests do not certify every workflow in those module families.
 6. Update the main readiness tracker and README only with exact-head evidence. Keep provider-dependent integrations and live-production gates separate from application-code acceptance.
 
 **Production rule:** Do not execute tenant-wide, financial-close, statutory-filing, payment, or irreversible production actions as part of these branch changes. Require explicit configuration and independent approval where the workflow demands it.
