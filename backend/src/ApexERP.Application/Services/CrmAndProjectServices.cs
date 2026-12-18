@@ -155,10 +155,18 @@ namespace ApexERP.Application.Services
     public class ProjectService
     {
         private readonly ApexErpDbContext _db;
+        private readonly GlPostingService? _gl;
 
+        // The one-argument constructor keeps read-only project reporting callers lightweight.
         public ProjectService(ApexErpDbContext db)
         {
             _db = db;
+        }
+
+        public ProjectService(ApexErpDbContext db, GlPostingService gl)
+        {
+            _db = db;
+            _gl = gl;
         }
 
         public async Task<Timesheet> SubmitTimesheetAsync(Guid companyId, Guid employeeId, Guid projectId, Guid? taskId,
@@ -209,6 +217,128 @@ namespace ApexERP.Application.Services
                 await _db.SaveChangesAsync(token);
                 return ts;
             }, ct);
+        }
+
+        /// <summary>
+        /// Reclassifies a specified portion of a posted payroll employee's gross salary cost to project WIP,
+        /// using an independently approved timesheet as evidence. The source payroll expense is credited and
+        /// project WIP is debited in the payroll currency/rate. A stable timesheet reference plus a transaction
+        /// lock makes retries idempotent; the employee's period gross pay is the hard allocation ceiling.
+        /// </summary>
+        public Task<JournalEntry> AllocateApprovedTimesheetLabourAsync(Guid companyId, Guid timesheetId,
+            Guid payrollRunId, decimal costAmount, Guid actorId, CancellationToken ct = default)
+        {
+            if (costAmount <= 0m || actorId == Guid.Empty)
+                throw new InvalidOperationException("A positive labour cost and authenticated allocating user are required.");
+            if (_gl == null)
+                throw new InvalidOperationException("GL posting is unavailable for project labour allocation.");
+
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"project:timesheet-labour:{companyId:N}:{timesheetId:N}", token);
+                var timesheet = await _db.Timesheets.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == timesheetId, token)
+                    ?? throw new InvalidOperationException("Timesheet not found in this company.");
+                if (!timesheet.IsApproved || !timesheet.ApprovedBy.HasValue)
+                    throw new InvalidOperationException("Only independently approved timesheets can be allocated to payroll labour cost.");
+                if (timesheet.CreatedBy == actorId || timesheet.ApprovedBy == actorId)
+                    throw new InvalidOperationException("The timesheet preparer and approver cannot allocate its payroll cost.");
+
+                var run = await _db.PayrollRuns.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == payrollRunId, token)
+                    ?? throw new InvalidOperationException("Payroll run not found in this company.");
+                if (run.Status != PayrollRunStatus.Posted || !run.JournalEntryId.HasValue)
+                    throw new InvalidOperationException("Project labour can only be allocated from a posted payroll run.");
+                if (timesheet.Date.Year != run.PeriodYear || timesheet.Date.Month != run.PeriodMonth)
+                    throw new InvalidOperationException("The approved timesheet date must fall within the selected payroll period.");
+                var payrollLine = run.Lines.SingleOrDefault(x => x.EmployeeId == timesheet.EmployeeId)
+                    ?? throw new InvalidOperationException("The posted payroll run has no unique line for the timesheet employee.");
+
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == timesheet.ProjectId, token)
+                    ?? throw new InvalidOperationException("The timesheet project does not belong to this company.");
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active) ||
+                    timesheet.Date.Date < project.StartDate.Date ||
+                    (project.EndDate.HasValue && timesheet.Date.Date > project.EndDate.Value.Date))
+                    throw new InvalidOperationException("The timesheet project must be active for the approved work date.");
+                if (payrollLine.ProjectId == project.Id)
+                    throw new InvalidOperationException("This payroll line is already attributed directly to the timesheet project; a second allocation would double-count its cost.");
+                if (project.GrantId.HasValue && !await _db.Grants.AnyAsync(x =>
+                    x.CompanyId == companyId && x.Id == project.GrantId.Value && x.Status == GrantStatus.Active, token))
+                    throw new InvalidOperationException("The project grant must remain active before labour can be allocated.");
+
+                var reference = $"PROJECT-LABOUR-{timesheet.Id:N}";
+                if (await _db.JournalEntries.IgnoreQueryFilters().AnyAsync(x =>
+                    x.CompanyId == companyId && x.Reference == reference, token))
+                    throw new InvalidOperationException("This timesheet already has a project labour allocation journal. Reverse it through the controlled GL reversal workflow before any correction.");
+
+                var payrollJournal = await _db.JournalEntries.Include(x => x.Lines).FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Id == run.JournalEntryId.Value &&
+                    x.Source == JournalSource.Payroll && x.Status == JournalStatus.Posted, token)
+                    ?? throw new InvalidOperationException("The payroll run's linked posted payroll journal is missing or invalid.");
+                var salaryExpenseLines = payrollJournal.Lines.Where(x =>
+                    x.Narrative == "Gross salaries expense" && x.Debit > 0m).ToList();
+                var salaryAccountIds = salaryExpenseLines.Select(x => x.GlAccountId).Distinct().ToList();
+                var salaryRates = salaryExpenseLines.Select(x => x.ExchangeRate).Distinct().ToList();
+                if (salaryAccountIds.Count != 1 || salaryRates.Count != 1 ||
+                    salaryExpenseLines.Any(x => !string.Equals(x.Currency, run.Currency, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("The payroll journal does not contain one consistent gross-salary expense account and exchange rate for this payroll currency.");
+                var salaryExpenseAccountId = salaryAccountIds[0];
+                if (!await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId && x.Id == salaryExpenseAccountId &&
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Expense, token))
+                    throw new InvalidOperationException("The posted payroll salary expense account is no longer active and postable.");
+
+                var periodStart = new DateTime(run.PeriodYear, run.PeriodMonth, 1);
+                var periodEnd = periodStart.AddMonths(1);
+                var periodTimesheetIds = await _db.Timesheets.Where(x => x.CompanyId == companyId &&
+                    x.EmployeeId == timesheet.EmployeeId && x.IsApproved &&
+                    x.Date >= periodStart && x.Date < periodEnd).Select(x => x.Id).ToListAsync(token);
+                var allocationReferences = periodTimesheetIds.Select(x => $"PROJECT-LABOUR-{x:N}").ToList();
+                var priorAllocations = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                    x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
+                    allocationReferences.Contains(x.Reference!)).ToListAsync(token);
+                var alreadyAllocated = priorAllocations.SelectMany(x => x.Lines).Where(x =>
+                    x.GlAccountId == salaryExpenseAccountId &&
+                    x.Narrative == "Project labour allocation - salary reclassification")
+                    .Sum(x => x.Credit);
+                var remainingGrossPay = payrollLine.GrossPay - alreadyAllocated;
+                if (costAmount > remainingGrossPay)
+                    throw new InvalidOperationException($"The requested project labour allocation exceeds the employee's unallocated gross payroll cost. Remaining: {remainingGrossPay:0.######} {run.Currency}.");
+
+                var setting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+                    x.CompanyId == companyId && x.Key == "inventory.accounting.wipAccountId", token);
+                if (setting == null || !Guid.TryParse(setting.Value, out var wipAccountId) ||
+                    !await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId && x.Id == wipAccountId &&
+                        x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset, token))
+                    throw new InvalidOperationException("Configure an active, postable WIP asset account before allocating project labour.");
+
+                var costCentreId = project.CostCentreId ?? payrollLine.CostCentreId;
+                var journal = await _gl.PostAsync(companyId, timesheet.Date, JournalSource.Payroll,
+                    $"Project labour allocation: {project.ProjectNo} / {timesheet.EmployeeId:D}", reference,
+                    new[]
+                    {
+                        new GlLineRequest(wipAccountId, costAmount, 0m, run.Currency, salaryRates[0],
+                            costCentreId, "Capitalise approved project timesheet labour into WIP",
+                            payrollLine.FundCentreId, project.GrantId, ProjectId: project.Id),
+                        new GlLineRequest(salaryExpenseAccountId, 0m, costAmount, run.Currency, salaryRates[0],
+                            payrollLine.CostCentreId, "Project labour allocation - salary reclassification",
+                            payrollLine.FundCentreId, payrollLine.GrantId, ProjectId: payrollLine.ProjectId)
+                    }, token, actorId);
+
+                _auditProjectAllocation(companyId, actorId, timesheet, payrollRunId, project.Id, costAmount, run.Currency, journal.Id);
+                await _db.SaveChangesAsync(token);
+                return journal;
+            }, ct);
+        }
+
+        private void _auditProjectAllocation(Guid companyId, Guid actorId, Timesheet timesheet,
+            Guid payrollRunId, Guid projectId, decimal amount, string currency, Guid journalId)
+        {
+            // The journal itself is the immutable accounting evidence; the audit row binds it to its source timesheet.
+            var audit = new AuditService(_db);
+            audit.Record(companyId, actorId, "Project.TimesheetLabourAllocated", "Projects", nameof(Timesheet),
+                timesheet.Id, before: new { labourAllocationJournalId = (Guid?)null },
+                after: new { payrollRunId, projectId, amount, currency, journalId });
         }
 
         /// <summary>Budget vs actual: sums approved timesheet hours multiplied by bill rate against the project budget.</summary>
