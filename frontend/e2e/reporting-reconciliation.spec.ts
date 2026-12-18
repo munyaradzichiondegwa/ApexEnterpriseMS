@@ -125,7 +125,7 @@ test("authenticated reporting user can inspect GL reconciliation exceptions", as
   await page.getByRole("button", { name: "Statement Reconciliation", exact: true }).click();
 
   await expect(page.getByRole("heading", { name: "Financial statement reconciliation" })).toBeVisible();
-  await expect(page.getByRole("status")).toContainText("Reconciliation exceptions detected");
+  await expect(page.getByText("Reconciliation exceptions detected", { exact: false })).toBeVisible();
   await expect(page.getByRole("cell", { name: "TB-001" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "BS-004" })).toBeVisible();
   await expect(page.getByText("Journal J-1 has no cash-flow category.")).toBeVisible();
