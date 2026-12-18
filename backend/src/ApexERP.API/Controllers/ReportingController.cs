@@ -61,6 +61,7 @@ namespace ApexERP.API.Controllers
         private readonly Ifrs18OperatingExpensePresentationService _ifrs18ExpensePresentation;
         private readonly FinancialStatementSnapshotService _statementSnapshots;
         private readonly ReportIssuanceService _reportIssuance;
+        private readonly ReportingDimensionDrilldownService _dimensionDrilldown;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
@@ -68,7 +69,8 @@ namespace ApexERP.API.Controllers
             ReconciliationService reconciliation, ManagementPerformanceMeasureService managementPerformanceMeasures,
             Ifrs18PresentationService ifrs18Presentation,
             Ifrs18OperatingExpensePresentationService ifrs18ExpensePresentation,
-            FinancialStatementSnapshotService statementSnapshots, ReportIssuanceService reportIssuance, ApexErpDbContext db)
+            FinancialStatementSnapshotService statementSnapshots, ReportIssuanceService reportIssuance,
+            ReportingDimensionDrilldownService dimensionDrilldown, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
@@ -82,6 +84,7 @@ namespace ApexERP.API.Controllers
             _ifrs18ExpensePresentation = ifrs18ExpensePresentation;
             _statementSnapshots = statementSnapshots;
             _reportIssuance = reportIssuance;
+            _dimensionDrilldown = dimensionDrilldown;
             _db = db;
         }
 
@@ -529,6 +532,20 @@ namespace ApexERP.API.Controllers
             if ((to.Date - from.Date).TotalDays > 3660)
                 return BadRequest(new { error = "Financial trend ranges cannot exceed ten years." });
             return Ok(await _reports.GetFinancialTrendAsync(CompanyId, from, to, ct));
+        }
+
+        [HttpGet("dimensions/{dimensionType}/{dimensionId:guid}")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetDimensionDrilldown(
+            string dimensionType, Guid dimensionId, [FromQuery] DateTime from,
+            [FromQuery] DateTime to, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _dimensionDrilldown.GetAsync(CompanyId, dimensionType, dimensionId, from, to, ct));
+            }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
 
         /// <summary>Seals the full company-scoped statement pack as immutable, hash-verifiable report evidence.</summary>
