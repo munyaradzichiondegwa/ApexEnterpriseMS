@@ -184,7 +184,8 @@ public sealed class FrameworkAccountingTreatmentEngineTests
                 ContractExists: true, CollectabilityProbable: true,
                 PerformanceObligationSatisfied: true, OverTimeRecognition: true,
                 ProgressPercentage: 50m, TransactionPrice: 1200m,
-                BillingToDate: 500m, VariableConsiderationConstrained: true));
+                BillingToDate: 500m, VariableConsiderationPresent: true,
+                VariableConsiderationConstrained: true));
 
         Assert.True(result.Recognised);
         Assert.Equal(600m, result.RecognisedAmount);
@@ -233,7 +234,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
                 new FrameworkAccountingEngineInput(0m, "USD", ContractExists: true,
                     CollectabilityProbable: true, PerformanceObligationSatisfied: true,
-                    ControlTransferred: true, TransactionPrice: 900m,
+                    ControlTransferred: true, TransactionPrice: 900m, VariableConsiderationPresent: true,
                     VariableConsiderationConstrained: false)));
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
