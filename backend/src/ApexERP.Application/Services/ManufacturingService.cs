@@ -68,6 +68,16 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException("Only draft work orders can be released.");
                 if (wo.QtyToProduce <= 0m || date == default)
                     throw new InvalidOperationException("A work order requires a positive production quantity and a valid release date.");
+                if (wo.ProjectId.HasValue)
+                {
+                    var project = await _db.Projects.FirstOrDefaultAsync(
+                        p => p.Id == wo.ProjectId.Value && p.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The work order project does not belong to this company.");
+                    if (date.Date < project.StartDate.Date || (project.EndDate.HasValue && date.Date > project.EndDate.Value.Date))
+                        throw new InvalidOperationException("The work order release date is outside the linked project's active period.");
+                    if (project.CostCentreId.HasValue && project.CostCentreId != wo.CostCentreId)
+                        throw new InvalidOperationException("The work order cost centre no longer matches its linked project.");
+                }
 
                 var bom = await _db.BomHeaders.Include(b => b.Lines)
                     .FirstOrDefaultAsync(b => b.Id == wo.BomHeaderId && b.CompanyId == companyId, token)
@@ -91,7 +101,7 @@ namespace ApexERP.Application.Services
                 {
                     var requiredQty = Math.Round(line.QtyPerUnit * (1m + line.ScrapFactor) * scaleFactor, 6);
                     var movement = await _inventory.IssueAsync(companyId, line.ComponentItemId, null, requiredQty, date,
-                        MovementType.ProductionIssue, wo.WoNo, wo.CostCentreId, token);
+                        MovementType.ProductionIssue, wo.WoNo, wo.CostCentreId, token, wo.ProjectId);
                     totalMaterialCost += Math.Abs(movement.Quantity) * movement.UnitCost;
                 }
 
@@ -135,7 +145,7 @@ namespace ApexERP.Application.Services
                 var unitCost = Math.Round(totalCost / qtyProduced, 6);
 
                 await _inventory.ReceiveAsync(companyId, finishedItem.Id, null, qtyProduced, unitCost, date,
-                    MovementType.ProductionReceipt, wo.WoNo, wo.CostCentreId, token);
+                    MovementType.ProductionReceipt, wo.WoNo, wo.CostCentreId, token, wo.ProjectId);
 
                 wo.TotalLabourCost = labourCost;
                 wo.TotalOverheadCost = overheadCost;
