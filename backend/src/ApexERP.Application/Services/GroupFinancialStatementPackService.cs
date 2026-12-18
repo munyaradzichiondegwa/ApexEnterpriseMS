@@ -453,15 +453,17 @@ public sealed class GroupFinancialStatementPackService
                     x.Status != InvoiceStatus.Cancelled)
                 .ToListAsync(ct);
             var receivableIds = receivables.Select(x => x.Id).ToList();
-            var arAllocations = receivableIds.Count == 0
-                ? new Dictionary<Guid, decimal>()
+            var arAllocationRows = receivableIds.Count == 0
+                ? new List<(Guid InvoiceId, DateTime ReceiptDate, decimal AmountApplied)>()
                 : await (
                     from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
                     join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
                     where receipt.CompanyId == company.Id && receivableIds.Contains(allocation.ArInvoiceId)
-                    group allocation by allocation.ArInvoiceId into g
-                    select new { InvoiceId = g.Key, Applied = g.Sum(x => x.AmountApplied) }
-                ).ToDictionaryAsync(x => x.InvoiceId, x => x.Applied, ct);
+                    select new { allocation.ArInvoiceId, receipt.ReceiptDate, allocation.AmountApplied }
+                ).ToListAsync(ct).ContinueWith(task => task.Result
+                    .Select(x => (x.ArInvoiceId, x.ReceiptDate, x.AmountApplied)).ToList(), ct);
+            var arAllocations = arAllocationRows.GroupBy(x => x.InvoiceId)
+                .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
             foreach (var invoice in receivables)
             {
                 var allApplied = arAllocations.GetValueOrDefault(invoice.Id);
@@ -470,13 +472,8 @@ public sealed class GroupFinancialStatementPackService
                     exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated receipt allocations; historical closing-rate translation is not accepted until the adjustment is classified.");
                     continue;
                 }
-                var allocationsAtDate = await (
-                    from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
-                    join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
-                    where receipt.CompanyId == company.Id && receivableIds.Contains(allocation.ArInvoiceId) &&
-                        allocation.ArInvoiceId == invoice.Id && receipt.ReceiptDate < endExclusive
-                    select (decimal?)allocation.AmountApplied
-                ).SumAsync(ct) ?? 0m;
+                var allocationsAtDate = arAllocationRows.Where(x =>
+                    x.InvoiceId == invoice.Id && x.ReceiptDate < endExclusive).Sum(x => x.AmountApplied);
                 var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate);
                 if (outstandingAtDate > 0m)
                     TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, outstandingAtDate,
@@ -488,15 +485,17 @@ public sealed class GroupFinancialStatementPackService
                     x.Status != InvoiceStatus.Cancelled)
                 .ToListAsync(ct);
             var payableIds = payables.Select(x => x.Id).ToList();
-            var apAllocations = payableIds.Count == 0
-                ? new Dictionary<Guid, decimal>()
+            var apAllocationRows = payableIds.Count == 0
+                ? new List<(Guid InvoiceId, DateTime PaymentDate, decimal AmountApplied)>()
                 : await (
                     from allocation in _db.ApPaymentAllocations.IgnoreQueryFilters()
                     join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
                     where payment.CompanyId == company.Id && payableIds.Contains(allocation.ApInvoiceId)
-                    group allocation by allocation.ApInvoiceId into g
-                    select new { InvoiceId = g.Key, Applied = g.Sum(x => x.AmountApplied) }
-                ).ToDictionaryAsync(x => x.InvoiceId, x => x.Applied, ct);
+                    select new { allocation.ApInvoiceId, payment.PaymentDate, allocation.AmountApplied }
+                ).ToListAsync(ct).ContinueWith(task => task.Result
+                    .Select(x => (x.ApInvoiceId, x.PaymentDate, x.AmountApplied)).ToList(), ct);
+            var apAllocations = apAllocationRows.GroupBy(x => x.InvoiceId)
+                .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
             foreach (var invoice in payables)
             {
                 var allApplied = apAllocations.GetValueOrDefault(invoice.Id);
@@ -505,13 +504,8 @@ public sealed class GroupFinancialStatementPackService
                     exceptions.Add($"AP invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated payment allocations; historical closing-rate translation is not accepted until the adjustment is classified.");
                     continue;
                 }
-                var allocationsAtDate = await (
-                    from allocation in _db.ApPaymentAllocations.IgnoreQueryFilters()
-                    join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
-                    where payment.CompanyId == company.Id && payableIds.Contains(allocation.ApInvoiceId) &&
-                        allocation.ApInvoiceId == invoice.Id && payment.PaymentDate < endExclusive
-                    select (decimal?)allocation.AmountApplied
-                ).SumAsync(ct) ?? 0m;
+                var allocationsAtDate = apAllocationRows.Where(x =>
+                    x.InvoiceId == invoice.Id && x.PaymentDate < endExclusive).Sum(x => x.AmountApplied);
                 var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate);
                 if (outstandingAtDate > 0m)
                     TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, outstandingAtDate,
