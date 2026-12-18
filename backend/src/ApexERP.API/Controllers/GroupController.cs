@@ -374,6 +374,7 @@ namespace ApexERP.API.Controllers
         /// <summary>Seals the current group pack and freezes its exact group membership and source payload.</summary>
         [HttpPost("financial-statement-pack/snapshots")]
         [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsExport)]
         public async Task<IActionResult> SealGroupFinancialStatementPack(
             [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
         {
