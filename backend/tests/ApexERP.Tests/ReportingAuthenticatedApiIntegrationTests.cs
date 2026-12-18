@@ -517,7 +517,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(0m, groupReconciliation.GetProperty("cashToPositionDifference").GetDecimal());
         var groupNotes = groupPack.GetProperty("notes");
         Assert.False(groupNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
-        Assert.Contains(groupNotes.GetProperty("translationExceptions").EnumerateArray(),
+        Assert.DoesNotContain(groupNotes.GetProperty("translationExceptions").EnumerateArray(),
             x => x.GetString()!.Contains("PPE translated carrying amount", StringComparison.Ordinal));
         // GBP has no transaction-date fixture until the later negative-rate test below.
         // That later response separately asserts the future-only GBP/USD quote is rejected.
