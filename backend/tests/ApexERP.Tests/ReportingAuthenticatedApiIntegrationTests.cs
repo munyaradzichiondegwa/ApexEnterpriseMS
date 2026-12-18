@@ -449,6 +449,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(0m, groupEquity.GetProperty("intraGroupDistributionsEliminated").GetDecimal());
         Assert.Contains(groupEquity.GetProperty("reviewExceptions").EnumerateArray(),
             x => x.GetString()!.Contains("no matched, journal-linked intercompany transaction", StringComparison.Ordinal));
+        Assert.Contains(groupEquity.GetProperty("reviewExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("no matching posted declaration journal", StringComparison.Ordinal));
         Assert.Equal(0m, groupPack.GetProperty("cashFlowStatement").GetProperty("reconciliationDifference").GetDecimal());
         var groupReconciliation = groupPack.GetProperty("reconciliation");
         Assert.True(groupReconciliation.GetProperty("cashFlowTiesToPosition").GetBoolean());
@@ -511,6 +513,25 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(HttpStatusCode.OK, readableGroupPackWithoutExport.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
+
+        // Missing GBP/USD rate evidence must fail the group note translation closed.
+        await using (var missingRateSeed = db.NewContext(null))
+        {
+            missingRateSeed.IntercompanyTransactions.Add(new IntercompanyTransaction
+            {
+                CompanyId = parentId, FromCompanyId = parentId, ToCompanyId = subsidiaryId,
+                TransactionDate = new DateTime(2026, 1, 26),
+                Description = "Unpriced foreign-currency note transaction",
+                Amount = 1m, Currency = "GBP", Status = IntercompanyStatus.Unmatched
+            });
+            await missingRateSeed.SaveChangesAsync();
+        }
+        var missingRatePackResponse = await client.GetAsync(groupPackUrl);
+        Assert.Equal(HttpStatusCode.OK, missingRatePackResponse.StatusCode);
+        var missingRatePack = await missingRatePackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.False(missingRatePack.GetProperty("notes").GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
+        Assert.Contains(missingRatePack.GetProperty("notes").GetProperty("translationExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("GBP/USD", StringComparison.Ordinal));
 
         var comparativeIncomeResponse = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement/comparative?currentFrom=2026-01-01&currentTo=2026-01-31&comparativeFrom=2025-01-01&comparativeTo=2025-01-31");
