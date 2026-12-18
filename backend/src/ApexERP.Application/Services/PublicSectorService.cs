@@ -3734,6 +3734,38 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        /// <summary>Append-only compensation for the realisation recorded by one AP invoice.</summary>
+        public Task ReverseCommitmentRealisationAsync(Guid companyId, Guid commitmentId, string sourceReference, string reason, Guid actorId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(sourceReference) || string.IsNullOrWhiteSpace(reason)) throw new InvalidOperationException("A source reference and reason are required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                var initial = await _db.Commitments.FirstOrDefaultAsync(c => c.CompanyId == companyId && c.Id == commitmentId, token)
+                    ?? throw new InvalidOperationException("Commitment not found in this company.");
+                await _db.AcquireTransactionLockAsync($"public-sector-budget:{companyId:N}:{initial.FundCentreId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-po-commitment:{companyId:N}:{initial.PurchaseOrderId:N}", token);
+                await _db.AcquireTransactionLockAsync($"public-sector-commitment:{companyId:N}:{commitmentId:N}", token);
+                var commitment = await _db.Commitments.FirstAsync(c => c.CompanyId == companyId && c.Id == commitmentId, token);
+                if (await _db.CommitmentLedgerEntries.AnyAsync(x => x.CompanyId == companyId && x.CommitmentId == commitmentId && x.EventType == "RealisationReversed" && x.SourceReference == sourceReference, token))
+                    throw new InvalidOperationException("This AP invoice commitment realisation has already been reversed.");
+                var originalRealisation = await _db.CommitmentLedgerEntries.Where(x => x.CompanyId == companyId && x.CommitmentId == commitmentId && x.EventType == "Realised" && x.SourceReference == sourceReference)
+                    .SumAsync(x => (decimal?)x.RealisedAmountDelta, token) ?? 0m;
+                if (originalRealisation <= 0m || commitment.RealisedAmount < originalRealisation)
+                    throw new InvalidOperationException("The original AP commitment realisation is missing or does not reconcile to the current commitment.");
+                await EnsureCommitmentOpeningBalanceAsync(commitment, actorId, token);
+                var previousRealisedAmount = commitment.RealisedAmount;
+                commitment.RealisedAmount = decimal.Round(commitment.RealisedAmount - originalRealisation, 6, MidpointRounding.AwayFromZero);
+                if (commitment.Status == CommitmentStatus.Released) { commitment.Status = CommitmentStatus.Active; commitment.ReleasedDate = null; }
+                var outstanding = commitment.Status == CommitmentStatus.Active ? commitment.Amount - commitment.RealisedAmount : 0m;
+                await AppendCommitmentLedgerEntryAsync(commitment, "RealisationReversed", 0m, -originalRealisation, outstanding, reason.Trim(), sourceReference, actorId, token);
+                _audit.Record(companyId, actorId, "BudgetCommitment.RealisationReversed", "PublicSector", nameof(Commitment), commitment.Id,
+                    new { realisedAmount = previousRealisedAmount },
+                    new { reversedAmount = originalRealisation, realisedAmount = commitment.RealisedAmount, outstandingCommitment = outstanding, sourceReference });
+                await _db.SaveChangesAsync(token);
+                return true;
+            }, ct);
+        }
+
         /// <summary>Idempotently releases a PO encumbrance. Repeated release attempts are retained in the audit log.</summary>
         public Task ReleaseCommitmentForPoAsync(Guid companyId, Guid purchaseOrderId, CancellationToken ct = default) =>
             _db.InTransactionAsync(async token =>
