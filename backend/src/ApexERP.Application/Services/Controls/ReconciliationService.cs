@@ -292,6 +292,12 @@ namespace ApexERP.Application.Services
                         }
                     }
 
+                    // Reconcile against full closing control-account balances. Manual
+                    // adjustments and reversals must remain visible as differences.
+                    gl = liabilityAccounts.Count == 0
+                        ? 0m
+                        : -await GlDebitBalanceAsync(companyId, liabilityAccounts, asOf, ct);
+
                     if (payrollRuns.Count == 0)
                         basis = hasUnpostedRuns
                             ? "Draft or otherwise unposted payroll runs exist on or before the as-of month; statutory reconciliation is blocked until they are resolved."

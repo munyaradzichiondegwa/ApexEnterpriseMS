@@ -560,7 +560,7 @@ public static class FrameworkAccountingTreatmentEngine
         return new FrameworkAccountingExecutionResult(
             rule.RuleId, rule.FrameworkCode, rule.JurisdictionCode, rule.TopicCode,
             rule.StandardReference, asOfDate.Date, rule.ExecutableTreatmentCode,
-            recognised, recognitionBasis, input.Cost, depreciation, impairment,
+            recognised, recognitionBasis, grossCost, depreciation, impairment,
             carryingAmount, presentation, input.Currency.Trim().ToUpperInvariant(),
             JsonSerializer.Serialize(disclosure, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
             "Executable calculation for this explicitly mapped topic only. It is not a complete framework engine, statutory compliance opinion or independent accounting certification.",
