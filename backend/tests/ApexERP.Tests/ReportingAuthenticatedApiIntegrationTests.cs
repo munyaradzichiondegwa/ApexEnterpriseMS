@@ -298,9 +298,19 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var groupPackEnvelope = await groupPackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         var groupPack = groupPackEnvelope.GetProperty("report");
         Assert.Equal("USD", groupPack.GetProperty("presentationCurrency").GetString());
-        Assert.True(groupPack.GetProperty("changesInEquity").GetProperty("isReconciled").GetBoolean());
+        var groupEquity = groupPack.GetProperty("changesInEquity");
+        Assert.True(groupEquity.GetProperty("isReconciled").GetBoolean());
+        var ownershipAttribution = groupEquity.GetProperty("ownershipAttribution");
+        Assert.Equal(15m, ownershipAttribution.GetProperty("profitAttributableToNonControllingInterests").GetDecimal());
+        Assert.Equal(groupEquity.GetProperty("foreignCurrencyTranslationReserveMovement").GetDecimal(),
+            ownershipAttribution.GetProperty("foreignCurrencyTranslationReserveAttributableToOwners").GetDecimal() +
+            ownershipAttribution.GetProperty("foreignCurrencyTranslationReserveAttributableToNci").GetDecimal());
         Assert.Equal(0m, groupPack.GetProperty("cashFlowStatement").GetProperty("reconciliationDifference").GetDecimal());
-        Assert.False(groupPack.GetProperty("notes").GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
+        var groupNotes = groupPack.GetProperty("notes");
+        Assert.False(groupNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
+        Assert.Equal(2, groupNotes.GetProperty("entitySchedules").GetArrayLength());
+        Assert.Contains(groupNotes.GetProperty("entitySchedules").EnumerateArray(),
+            x => x.GetProperty("functionalCurrency").GetString() == "EUR");
         var groupPackHash = groupPackEnvelope.GetProperty("reportHash").GetString();
         Assert.False(string.IsNullOrWhiteSpace(groupPackHash));
 
