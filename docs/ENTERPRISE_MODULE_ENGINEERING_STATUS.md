@@ -267,7 +267,7 @@ Implemented on the active branch:
 Still not complete:
 - Framework-specific executable recognition/measurement, presentation and disclosure engines; coverage flags remain false.
 - Periodised commercial/NGO budgets, approved forecast baselines, richer scenario drivers and dimension-level budget/actual.
-- Subledger-to-GL bridges beyond AP/AR/inventory/fixed assets/payroll/bank; tax, procurement/manufacturing, grants, projects and public-sector commitments require complete source-to-control-account schedules.
+- Subledger-to-GL bridges beyond AP/AR/inventory/fixed assets/payroll/bank and invoice VAT/WHT tax control accounts; PAYE/NSSA, withholding filing liabilities, procurement/manufacturing, grants, projects and public-sector commitments require complete source-to-control-account schedules.
 - Independent accounting review by a qualified person; the checklist is not sign-off.
 
 Production Neon evidence (read-only, 18 December 2026):
