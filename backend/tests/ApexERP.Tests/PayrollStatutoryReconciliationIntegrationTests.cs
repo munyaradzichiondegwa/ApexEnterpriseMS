@@ -93,9 +93,19 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Equal(193m, reconciled.GlTotal);
         Assert.Equal(0m, reconciled.Difference);
 
-        var payeLine = context.JournalLines.Local.First(x => x.Narrative == "PAYE payable to ZIMRA");
-        payeLine.Credit = 99m;
-        payeLine.BaseCredit = 99m;
+        // Posted journals are immutable. Introduce a separate, balanced posted adjustment
+        // that reduces the PAYE liability by one unit instead of editing the original payroll journal.
+        var adjustmentId = Guid.NewGuid();
+        context.JournalEntries.Add(new JournalEntry
+        {
+            Id = adjustmentId, CompanyId = companyId, PeriodId = periodId,
+            EntryNo = "PAYROLL-STATUTORY-ADJUSTMENT", EntryDate = new DateTime(2026, 3, 31),
+            Source = JournalSource.Manual, Status = JournalStatus.Posted,
+            Description = "Deliberate PAYE liability discrepancy fixture"
+        });
+        context.JournalLines.AddRange(
+            new JournalLine { JournalEntryId = adjustmentId, GlAccountId = payeId, Debit = 1m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 1m, Narrative = "PAYE liability adjustment" },
+            new JournalLine { JournalEntryId = adjustmentId, GlAccountId = netPayId, Credit = 1m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 1m, Narrative = "Offsetting net pay liability" });
         await context.SaveChangesAsync();
 
         var mismatch = await service.RunAsync(
