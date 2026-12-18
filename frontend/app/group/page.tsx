@@ -146,6 +146,34 @@ export default function GroupPage() {
           <button className="btn-primary mb-4" onClick={() => loadConsolidated("")}>Run Consolidation (this company as parent)</button>
           {consolidated && (
             <div className="space-y-4">
+            {consolidated.statementOfFinancialPosition && (
+              <div className="card overflow-x-auto">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 className="font-semibold">Consolidated statement of financial position</h3>
+                    <p className="text-xs text-slate-500">As at {new Date(consolidated.asOfDate).toLocaleDateString()} · Presentation currency {consolidated.groupPresentationCurrency}</p>
+                  </div>
+                  <span className={consolidated.statementOfFinancialPosition.isBalanced ? "text-sm font-semibold text-emerald-700" : "text-sm font-semibold text-red-700"}>
+                    {consolidated.statementOfFinancialPosition.isBalanced ? "Accounting equation reconciled" : "UNRECONCILED"}
+                  </span>
+                </div>
+                <table className="table-base">
+                  <thead><tr><th>Statement line</th><th>Account</th><th className="text-right">Amount ({consolidated.groupPresentationCurrency})</th></tr></thead>
+                  <tbody>
+                    <tr className="font-semibold"><td>Assets</td><td></td><td className="text-right">{fmt(consolidated.statementOfFinancialPosition.totalAssets)}</td></tr>
+                    {consolidated.statementOfFinancialPosition.assets.map((line: any) => <tr key={"asset-" + line.code}><td></td><td>{line.code} — {line.name}</td><td className="text-right">{fmt(line.amount)}</td></tr>)}
+                    <tr className="font-semibold"><td>Liabilities</td><td></td><td className="text-right">{fmt(consolidated.statementOfFinancialPosition.totalLiabilities)}</td></tr>
+                    {consolidated.statementOfFinancialPosition.liabilities.map((line: any) => <tr key={"liability-" + line.code}><td></td><td>{line.code} — {line.name}</td><td className="text-right">{fmt(line.amount)}</td></tr>)}
+                    <tr className="font-semibold"><td>Equity attributable to owners</td><td></td><td className="text-right">{fmt(consolidated.statementOfFinancialPosition.totalGroupEquity)}</td></tr>
+                    {consolidated.statementOfFinancialPosition.equity.map((line: any) => <tr key={"equity-" + line.code}><td></td><td>{line.code} — {line.name}</td><td className="text-right">{fmt(line.amount)}</td></tr>)}
+                    <tr><td>Non-controlling interests</td><td></td><td className="text-right">{fmt(consolidated.statementOfFinancialPosition.totalNonControllingInterest)}</td></tr>
+                    <tr className="font-semibold border-t"><td>Total liabilities and equity including NCI</td><td></td><td className="text-right">{fmt(consolidated.statementOfFinancialPosition.totalLiabilities + consolidated.statementOfFinancialPosition.totalEquityAndNci)}</td></tr>
+                    <tr className="font-semibold"><td>Reconciliation difference</td><td></td><td className="text-right">{fmt(consolidated.statementOfFinancialPosition.reconciliationDifference)}</td></tr>
+                  </tbody>
+                </table>
+                <p className="text-xs text-slate-500 mt-2">The group result/attribution line bridges current-period results and consolidation equity adjustments. Review elimination exceptions and rate evidence before issuing this management worksheet as statutory financial statements.</p>
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="card">
                 <div className="flex justify-between text-sm py-1"><span className="text-slate-500">Total Assets</span><span className="font-medium">{fmt(consolidated.totalAssets)}</span></div>
