@@ -590,6 +590,16 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
 
+        [HttpGet("budget-performance/grants/{grantId:guid}/period")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetGrantPeriodBudgetPerformance(
+            Guid grantId, [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            try { return Ok(await _budgetPerformance.GetGrantPeriodAsync(CompanyId, grantId, from, to, ct)); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         [HttpGet("budget-performance/projects/{projectId:guid}")]
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetProjectBudgetPerformance(Guid projectId, CancellationToken ct)
