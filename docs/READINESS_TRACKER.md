@@ -1375,3 +1375,10 @@ This run verifies the implementation head only. The subsequent documentation-onl
 **Verification boundary:** exact-head CI for the current PR head 986a6a7acde89c1291072dac853cfc02b1e25c7b is run [#50205284043](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50205284043), currently pending at the time of this update. Do not mark these new changes verified until backend/PostgreSQL, frontend build, migrations and Playwright all pass on the documentation-inclusive final head.
 
 **Still open:** complete consolidated cash-flow, changes-in-equity and notes/disclosure statement integration; comparative consolidated profit-or-loss reporting; framework-specific consolidated presentation; full authenticated HTTP tests (the current new tests include service-level isolation and route-permission checks, not a complete live authenticated API matrix); controller-level PDF/XLSX export-content parity from a sealed snapshot; and exact-head CI. No production records, settings, RLS policies, merge or deployment were changed.
+
+
+### Reporting authenticated API acceptance extension — 18 December 2026
+
+A PostgreSQL-backed authenticated HTTP integration test has now been added for the new Reporting & BI routes. It provisions a parent and EUR subsidiary, signs requests with a tenant-bound reviewer identity, and exercises the consolidated statement of financial position, comparative consolidated position, consolidated profit-or-loss and management-performance endpoints. The fixture verifies posting-date FX evidence, the accounting equation, NCI allocation and current/comparative GL performance. It also checks that a read-only financial-report role cannot call group consolidation routes and that a token claiming a different tenant/company is rejected.
+
+The test is committed on PR #141 but is **not yet verified**. It must pass in the final exact-head PostgreSQL/API run. The earlier statement that authenticated HTTP coverage was entirely absent is superseded by this new test; full endpoint and negative-case breadth remains open.
