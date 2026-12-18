@@ -3757,6 +3757,10 @@ namespace ApexERP.Application.Services
                 commitment.RealisedAmount = decimal.Round(commitment.RealisedAmount - originalRealisation, 6, MidpointRounding.AwayFromZero);
                 if (commitment.Status == CommitmentStatus.Released) { commitment.Status = CommitmentStatus.Active; commitment.ReleasedDate = null; }
                 var outstanding = commitment.Status == CommitmentStatus.Active ? commitment.Amount - commitment.RealisedAmount : 0m;
+                // The database trigger validates each append-only ledger event against the
+                // persisted aggregate. Persist the compensating aggregate state first, inside
+                // this same transaction, before inserting the reversal event.
+                await _db.SaveChangesAsync(token);
                 await AppendCommitmentLedgerEntryAsync(commitment, "RealisationReversed", 0m, -originalRealisation, outstanding, reason.Trim(), sourceReference, actorId, token);
                 _audit.Record(companyId, actorId, "BudgetCommitment.RealisationReversed", "PublicSector", nameof(Commitment), commitment.Id,
                     new { realisedAmount = previousRealisedAmount },
