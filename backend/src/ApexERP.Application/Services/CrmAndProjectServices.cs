@@ -281,12 +281,33 @@ namespace ApexERP.Application.Services
                 var salaryAccountIds = salaryExpenseLines.Select(x => x.GlAccountId).Distinct().ToList();
                 var salaryRates = salaryExpenseLines.Select(x => x.ExchangeRate).Distinct().ToList();
                 if (salaryAccountIds.Count != 1 || salaryRates.Count != 1 ||
-                    salaryExpenseLines.Any(x => !string.Equals(x.Currency, run.Currency, StringComparison.OrdinalIgnoreCase)))
-                    throw new InvalidOperationException("The payroll journal does not contain one consistent gross-salary expense account and exchange rate for this payroll currency.");
+                    salaryExpenseLines.Any(x => !string.Equals(x.Currency, run.Currency, StringComparison.OrdinalIgnoreCase)) ||
+                    salaryExpenseLines.Sum(x => x.Debit) != run.Lines.Sum(x => x.GrossPay))
+                    throw new InvalidOperationException("The payroll journal gross-salary expense does not reconcile to the posted payroll run or has inconsistent account/currency/rate provenance.");
                 var salaryExpenseAccountId = salaryAccountIds[0];
                 if (!await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId && x.Id == salaryExpenseAccountId &&
                     x.IsActive && x.IsPostable && x.Type == GlAccountType.Expense, token))
                     throw new InvalidOperationException("The posted payroll salary expense account is no longer active and postable.");
+
+                const string employerExpenseNarrative = "NSSA employer contribution expense";
+                var employerExpenseLines = payrollJournal.Lines.Where(x =>
+                    x.Narrative == employerExpenseNarrative && x.Debit > 0m).ToList();
+                var employerContributionTotal = run.Lines.Sum(x => x.NssaEmployer);
+                Guid? employerExpenseAccountId = null;
+                if (employerContributionTotal > 0m)
+                {
+                    var employerAccountIds = employerExpenseLines.Select(x => x.GlAccountId).Distinct().ToList();
+                    var employerRates = employerExpenseLines.Select(x => x.ExchangeRate).Distinct().ToList();
+                    if (employerAccountIds.Count != 1 || employerRates.Count != 1 ||
+                        employerRates[0] != salaryRates[0] ||
+                        employerExpenseLines.Any(x => !string.Equals(x.Currency, run.Currency, StringComparison.OrdinalIgnoreCase)) ||
+                        employerExpenseLines.Sum(x => x.Debit) != employerContributionTotal)
+                        throw new InvalidOperationException("The payroll journal employer NSSA expense does not reconcile to the posted payroll run or has inconsistent account/currency/rate provenance.");
+                    employerExpenseAccountId = employerAccountIds[0];
+                    if (!await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId && x.Id == employerExpenseAccountId.Value &&
+                        x.IsActive && x.IsPostable && x.Type == GlAccountType.Expense, token))
+                        throw new InvalidOperationException("The posted employer NSSA expense account is no longer active and postable.");
+                }
 
                 var periodStart = new DateTime(run.PeriodYear, run.PeriodMonth, 1);
                 var periodEnd = periodStart.AddMonths(1);
@@ -298,12 +319,16 @@ namespace ApexERP.Application.Services
                     x.CompanyId == companyId && x.Status == JournalStatus.Posted &&
                     allocationReferences.Contains(x.Reference!)).ToListAsync(token);
                 var alreadyAllocated = priorAllocations.SelectMany(x => x.Lines).Where(x =>
-                    x.GlAccountId == salaryExpenseAccountId &&
-                    x.Narrative == "Project labour allocation - salary reclassification")
+                    x.Narrative == "Project labour allocation - salary reclassification" ||
+                    x.Narrative == "Project labour allocation - employer contribution reclassification")
                     .Sum(x => x.Credit);
-                var remainingGrossPay = payrollLine.GrossPay - alreadyAllocated;
-                if (costAmount > remainingGrossPay)
-                    throw new InvalidOperationException($"The requested project labour allocation exceeds the employee's unallocated gross payroll cost. Remaining: {remainingGrossPay:0.######} {run.Currency}.");
+                var employeeLabourCost = payrollLine.GrossPay + payrollLine.NssaEmployer;
+                var remainingLabourCost = employeeLabourCost - alreadyAllocated;
+                if (costAmount > remainingLabourCost)
+                    throw new InvalidOperationException($"The requested project labour allocation exceeds the employee's unallocated gross salary plus employer NSSA cost. Remaining: {remainingLabourCost:0.######} {run.Currency}.");
+                var salaryAllocation = employeeLabourCost == 0m ? 0m :
+                    Math.Round(costAmount * payrollLine.GrossPay / employeeLabourCost, 6, MidpointRounding.AwayFromZero);
+                var employerAllocation = costAmount - salaryAllocation;
 
                 var setting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Key == "inventory.accounting.wipAccountId", token);
@@ -320,10 +345,18 @@ namespace ApexERP.Application.Services
                         new GlLineRequest(wipAccountId, costAmount, 0m, run.Currency, salaryRates[0],
                             costCentreId, "Capitalise approved project timesheet labour into WIP",
                             payrollLine.FundCentreId, project.GrantId, ProjectId: project.Id),
-                        new GlLineRequest(salaryExpenseAccountId, 0m, costAmount, run.Currency, salaryRates[0],
+                        new GlLineRequest(salaryExpenseAccountId, 0m, salaryAllocation, run.Currency, salaryRates[0],
                             payrollLine.CostCentreId, "Project labour allocation - salary reclassification",
                             payrollLine.FundCentreId, payrollLine.GrantId, ProjectId: payrollLine.ProjectId)
-                    }, token, actorId);
+                    }.Concat(employerAllocation > 0m && employerExpenseAccountId.HasValue
+                        ? new[]
+                        {
+                            new GlLineRequest(employerExpenseAccountId.Value, 0m, employerAllocation, run.Currency,
+                                salaryRates[0], payrollLine.CostCentreId,
+                                "Project labour allocation - employer contribution reclassification",
+                                payrollLine.FundCentreId, payrollLine.GrantId, ProjectId: payrollLine.ProjectId)
+                        }
+                        : Array.Empty<GlLineRequest>()), token, actorId);
 
                 _auditProjectAllocation(companyId, actorId, timesheet, payrollRunId, project.Id, costAmount, run.Currency, journal.Id);
                 await _db.SaveChangesAsync(token);
