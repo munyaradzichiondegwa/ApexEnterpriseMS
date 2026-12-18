@@ -296,7 +296,7 @@ test("authenticated group reviewer can inspect the five-statement pack and downl
   await page.getByRole("button", { name: "Seal immutable group snapshot" }).click();
   await expect(page.getByText(/Group snapshot sealed as DRAFT/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Saved immutable group statement snapshots" })).toBeVisible();
-  await expect(page.getByText(new RegExp(groupSnapshotHash))).toBeVisible();
+  await expect(page.getByText(new RegExp(groupSnapshotHash)).first()).toBeVisible();
   await page.getByRole("button", { name: "Open snapshot" }).click();
   await expect(page.getByText("Report SHA-256: " + groupSnapshotHash)).toBeVisible();
 
