@@ -671,12 +671,15 @@ public sealed class GroupFinancialStatementPackService
                     .Where(x => x.CompanyId == company.Id && assetIds.Contains(x.FixedAssetId) &&
                         x.PeriodDate < endExclusive)
                     .ToListAsync(ct);
+            var ppeTranslatedLines = new List<GroupNoteTranslatedAmount>();
+            decimal derivedPpeClosing = 0m;
             foreach (var asset in assets.Where(x => x.AcquisitionDate.Date <= periodEnd.Date &&
                 (x.DisposalDate == null || x.DisposalDate.Value.Date > periodEnd.Date)))
             {
                 var assetRevaluations = revaluations.Where(x => x.FixedAssetId == asset.Id).ToList();
                 var latestRevaluation = assetRevaluations.LastOrDefault();
                 var assetDepreciation = depreciation.Where(x => x.FixedAssetId == asset.Id &&
+                    x.PeriodDate.Date <= periodEnd.Date &&
                     (latestRevaluation == null || x.PeriodDate.Date > latestRevaluation.RevaluationDate.Date)).ToList();
                 decimal functionalBasis;
                 decimal translatedBasis;
@@ -697,28 +700,41 @@ public sealed class GroupFinancialStatementPackService
                     translatedBasis = translated[^1].PresentationAmount;
                 }
 
+                var assetTranslationComplete = true;
                 foreach (var charge in assetDepreciation)
                 {
                     functionalBasis -= charge.Amount;
                     if (!TryTranslate(company.Id, company.Name, functionalCurrency, charge.PeriodDate,
                         -charge.Amount, "Property, plant and equipment depreciation", asset.Name,
-                        "Depreciation transaction-date rate")) continue;
+                        "Depreciation transaction-date rate"))
+                    {
+                        assetTranslationComplete = false;
+                        continue;
+                    }
                     translatedBasis += translated[^1].PresentationAmount;
                 }
 
-                if (Math.Abs(functionalBasis - asset.CurrentNbv) > 0.01m)
+                if (functionalBasis < asset.ResidualValue - 0.01m)
                 {
-                    exceptions.Add($"PPE carrying amount for {company.Name}/{asset.Name} does not reconcile to the fixed-asset register (derived {functionalBasis:0.000000}, register {asset.CurrentNbv:0.000000}); the translated carrying amount is not accepted.");
+                    exceptions.Add($"PPE carrying amount for {company.Name}/{asset.Name} falls below its residual value in the dated depreciation history; translation is not accepted.");
                     continue;
                 }
-                translated.Add(new GroupNoteTranslatedAmount(company.Id, company.Name,
+                if (!assetTranslationComplete) continue;
+                derivedPpeClosing += functionalBasis;
+                ppeTranslatedLines.Add(new GroupNoteTranslatedAmount(company.Id, company.Name,
                     "Property, plant and equipment closing carrying amount", asset.Name,
                     functionalCurrency, periodEnd.Date, latestRevaluation == null
                         ? "Historical cost and dated depreciation rates"
                         : "Latest fair-value measurement rate and subsequent dated depreciation rates",
-                    asset.CurrentNbv, Math.Round(translatedBasis, 6),
-                    asset.CurrentNbv == 0m ? 1m : Math.Round(translatedBasis / asset.CurrentNbv, 12)));
+                    functionalBasis, Math.Round(translatedBasis, 6),
+                    functionalBasis == 0m ? 1m : Math.Round(translatedBasis / functionalBasis, 12)));
             }
+
+            var sourcePpeClosing = source.PropertyPlantEquipment.Sum(x => x.ClosingNbv);
+            if (Math.Abs(derivedPpeClosing - sourcePpeClosing) > 0.01m)
+                exceptions.Add($"PPE translated carrying amount for {company.Name} does not reconcile to the reporting-date PPE note schedule (derived {derivedPpeClosing:0.000000}, schedule {sourcePpeClosing:0.000000}); the translated carrying amount is not accepted.");
+            else
+                translated.AddRange(ppeTranslatedLines);
 
             foreach (var asset in assets)
             {
