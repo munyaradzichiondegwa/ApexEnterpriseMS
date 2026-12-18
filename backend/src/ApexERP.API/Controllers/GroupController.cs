@@ -231,6 +231,22 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        /// <summary>Consolidated period profit-or-loss statement, including posting-date FX translation and validated intercompany eliminations.</summary>
+        [HttpGet("consolidated-income-statement")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetConsolidatedIncomeStatement(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid consolidated income-statement period of no more than ten years is required." });
+            try
+            {
+                return Ok(await _consolidation.ConsolidateIncomeStatementAsync(CompanyId, from, to, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
         /// <summary>Consolidated Balance Sheet + eliminations + non-controlling interest for the
         /// group rooted at this company (must be a parent).</summary>
         [HttpGet("consolidated-statements")]
