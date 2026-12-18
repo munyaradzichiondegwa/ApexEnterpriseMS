@@ -176,6 +176,16 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         var intercompanyLine = Assert.Single(result.Lines, x => x.Code == "IC-100");
         Assert.Equal(0m, intercompanyLine.ConsolidatedAmount);
         Assert.All(result.PeriodEvidence, x => Assert.True(x.IsGroupPeriodAligned));
+
+        var profitLoss = await service.ConsolidateIncomeStatementAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        Assert.Equal(100m, profitLoss.TotalRevenue);
+        Assert.Equal(100m, profitLoss.TotalExpenses);
+        Assert.Equal(0m, profitLoss.NetProfit);
+        Assert.Equal(2, profitLoss.Exceptions.Count);
+        Assert.All(profitLoss.Exceptions, x => Assert.Contains("no registered source/mirror", x.Reason));
+        Assert.Equal(100m, Assert.Single(profitLoss.RevenueLines).ConsolidatedAmount);
+        Assert.Equal(100m, Assert.Single(profitLoss.ExpenseLines).ConsolidatedAmount);
     }
 
     [PostgresFact]
