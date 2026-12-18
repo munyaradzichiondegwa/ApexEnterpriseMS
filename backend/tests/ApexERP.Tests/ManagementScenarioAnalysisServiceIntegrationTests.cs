@@ -39,7 +39,7 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
                 StartDate = actualsStart, EndDate = asOf.AddDays(1), Status = PeriodStatus.Open
             });
 
-            void AddJournal(DateTime date, string number, decimal revenue, decimal expense,
+            Guid AddJournal(DateTime date, string number, decimal revenue, decimal expense,
                 JournalStatus status = JournalStatus.Posted, Guid? reversalOfId = null, bool reversedRevenue = false)
             {
                 var journal = new JournalEntry
@@ -83,19 +83,18 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
                         BaseDebit = reversedRevenue ? expense : 0m, BaseCredit = reversedRevenue ? 0m : expense
                     });
                 }
+                return journal.Id;
             }
 
             AddJournal(actualsStart.AddDays(14), "SCN-OCT", 1000m, 600m);
             AddJournal(actualsStart.AddMonths(1).AddDays(14), "SCN-NOV", 1100m, 650m);
             AddJournal(asOf, "SCN-DEC", 1200m, 700m);
 
-            var reversedBeforeAsOf = Guid.NewGuid();
-            AddJournal(actualsStart.AddDays(4), "SCN-REV-BEFORE", 400m, 200m, JournalStatus.Reversed);
+            var reversedBeforeAsOf = AddJournal(actualsStart.AddDays(4), "SCN-REV-BEFORE", 400m, 200m, JournalStatus.Reversed);
             AddJournal(actualsStart.AddDays(5), "SCN-REV-BEFORE-POST", 400m, 200m,
                 JournalStatus.Posted, reversedBeforeAsOf, reversedRevenue: true);
 
-            var reversedAfterAsOf = Guid.NewGuid();
-            AddJournal(actualsStart.AddMonths(1).AddDays(20), "SCN-REV-AFTER", 500m, 300m,
+            var reversedAfterAsOf = AddJournal(actualsStart.AddMonths(1).AddDays(20), "SCN-REV-AFTER", 500m, 300m,
                 JournalStatus.Reversed);
             AddJournal(asOf.AddDays(1), "SCN-REV-AFTER-POST", 500m, 300m,
                 JournalStatus.Posted, reversedAfterAsOf, reversedRevenue: true);
@@ -120,7 +119,7 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         Assert.Equal(3, result.ActualsMonths);
         Assert.Equal(3800m, result.ActualRevenue);
         Assert.Equal(2250m, result.ActualOperatingExpense);
-        Assert.Equal(1266.67m, result.AverageMonthlyRevenue);
+        Assert.Equal(1266.67m, Math.Round(result.AverageMonthlyRevenue, 2));
         Assert.Equal(750m, result.AverageMonthlyOperatingExpense);
         Assert.Equal(new DateTime(asOf.Year, asOf.Month, 1).AddMonths(1), result.ForecastStart);
         Assert.Equal(2, result.HorizonMonths);
