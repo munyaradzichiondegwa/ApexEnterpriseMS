@@ -8,12 +8,12 @@ import { fmtDate, fmtMoney, today } from "@/lib/format";
 import { useAction, useLoad } from "@/lib/hooks";
 
 type Row = Record<string, any>;
-const AREAS = ["AP", "AR", "Inventory", "FixedAssets", "Payroll", "Bank"];
+const AREAS = ["AP", "AR", "Inventory", "FixedAssets", "Payroll", "PayrollStatutory", "Bank", "Tax"];
 
 export default function ReconciliationPage() {
   return (
     <AppShell>
-      <PageHeader title="Sub-ledger to General Ledger reconciliation" subtitle="Cross-module control proving that Accounts Payable, Accounts Receivable, Inventory, Fixed Assets, Payroll and Bank sub-ledgers agree with their respective General Ledger control accounts. Differences must be explained and independently signed off." />
+      <PageHeader title="Sub-ledger to General Ledger reconciliation" subtitle="Cross-module control for AP, AR, inventory, fixed assets, payroll, PAYE/NSSA/AIDS Levy, bank and invoice VAT/WHT balances against their General Ledger control accounts. Differences must be explained and independently signed off." />
       <SubLedgers />
     </AppShell>
   );
