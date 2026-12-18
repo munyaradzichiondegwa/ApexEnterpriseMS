@@ -608,6 +608,14 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
         }
 
+        [HttpGet("budget-performance/projects/{projectId:guid}/gl-bridge")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetProjectGlBridge(Guid projectId, CancellationToken ct)
+        {
+            try { return Ok(await _budgetPerformance.GetProjectGlBridgeAsync(CompanyId, projectId, ct)); }
+            catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
+        }
+
         [HttpGet("framework-accounting-policies")]
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> ListFrameworkAccountingPolicies(
