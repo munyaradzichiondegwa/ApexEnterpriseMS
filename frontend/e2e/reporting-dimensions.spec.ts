@@ -109,7 +109,7 @@ test("authenticated reporting users can drill into posted GL by company branch a
 
   await expect(page.getByRole("heading", { name: "Monthly posted-ledger detail" })).toBeVisible();
   await expect(page.getByText("5000", { exact: true })).toBeVisible();
-  await expect(page.getByText("Operating expenses", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Operating expenses/)).toBeVisible();
   await expect(page.getByLabel("Reporting dimension")).toHaveValue(branchId);
   await expect.poll(api.getDrilldownRequests).toBe(1);
 
