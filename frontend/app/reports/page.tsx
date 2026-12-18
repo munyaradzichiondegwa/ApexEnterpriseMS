@@ -8,7 +8,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import { downloadCsv } from "@/lib/exports";
 
-type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage" | "forecast" | "reconciliation";
+type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage" | "forecast" | "reconciliation" | "scenarios";
 type DateRange = { from: string; to: string };
 const dateRangeKey = (value: DateRange) => `${value.from}|${value.to}`;
 
@@ -24,6 +24,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "coverage", label: "Data Coverage" },
   { key: "forecast", label: "Cash Forecast" },
   { key: "reconciliation", label: "Statement Reconciliation" },
+  { key: "scenarios", label: "Management Scenarios" },
 ];
 
 export default function ReportsPage() {
@@ -43,6 +44,8 @@ export default function ReportsPage() {
   const [managementPerformance, setManagementPerformance] = useState<any>(null);
   const [dataCoverage, setDataCoverage] = useState<any[]>([]);
   const [cashForecast, setCashForecast] = useState<any>(null);
+  const [scenarioAnalysis, setScenarioAnalysis] = useState<any>(null);
+  const [scenarioInputs, setScenarioInputs] = useState({ horizonMonths: 12, revenueGrowth: 2, expenseGrowth: 1 });
   const [reconciliationPack, setReconciliationPack] = useState<any>(null);
   const [fullStatementSnapshot, setFullStatementSnapshot] = useState<any>(null);
   const [savedFullStatementSnapshots, setSavedFullStatementSnapshots] = useState<any[]>([]);
@@ -97,6 +100,7 @@ export default function ReportsPage() {
     setManagementPerformance(null);
     setDataCoverage([]);
     setCashForecast(null);
+    setScenarioAnalysis(null);
     setReconciliationPack(null);
     setFullStatementSnapshot(null);
     setSavedFullStatementSnapshots([]);
@@ -483,7 +487,7 @@ export default function ReportsPage() {
     (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
     (tab === "bs" && !!balanceSheet) || (tab === "equity" && !!equity) ||
     (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes) ||
-    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0) || (tab === "forecast" && !!cashForecast) || (tab === "reconciliation" && !!reconciliationPack)
+    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0) || (tab === "forecast" && !!cashForecast) || (tab === "reconciliation" && !!reconciliationPack) || (tab === "scenarios" && !!scenarioAnalysis)
   );
 
   async function selectTab(t: Tab) {
@@ -502,6 +506,7 @@ export default function ReportsPage() {
     if (t === "coverage") setDataCoverage([]);
     if (t === "forecast") setCashForecast(null);
     if (t === "reconciliation") setReconciliationPack(null);
+    if (t === "scenarios") setScenarioAnalysis(null);
     try {
       if (t === "tb") setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data);
       if (t === "is") setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data);
@@ -546,6 +551,25 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function runScenarioAnalysis() {
+    setError(null);
+    setLoading(true);
+    setScenarioAnalysis(null);
+    try {
+      const response = await api.post("/reports/scenario-analysis", {
+        asOfDate: range.to,
+        horizonMonths: scenarioInputs.horizonMonths,
+        scenarios: [
+          { name: "Baseline", monthlyRevenueGrowthPercent: 0, monthlyExpenseGrowthPercent: 0 },
+          { name: "User scenario", monthlyRevenueGrowthPercent: scenarioInputs.revenueGrowth, monthlyExpenseGrowthPercent: scenarioInputs.expenseGrowth }
+        ]
+      });
+      setScenarioAnalysis(response.data);
+      setLoadedKey(dateRangeKey(range));
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setLoading(false); }
   }
 
   return (
@@ -716,6 +740,66 @@ export default function ReportsPage() {
             </table>
           </div>
           <div className="card text-sm"><strong>Forecast basis:</strong> {cashForecast.basis}</div>
+        </div>
+      )}
+
+      {tab === "scenarios" && (
+        <div className="space-y-4">
+          <div className="card flex flex-wrap items-end gap-3">
+            <div>
+              <label className="label">Forecast horizon (months)</label>
+              <input className="input w-28" type="number" min="1" max="24" value={scenarioInputs.horizonMonths}
+                onChange={e => setScenarioInputs({ ...scenarioInputs, horizonMonths: Math.max(1, Math.min(24, Number(e.target.value) || 1)) })} />
+            </div>
+            <div>
+              <label className="label">Monthly revenue growth (%)</label>
+              <input className="input w-36" type="number" min="-100" max="100" step="0.1" value={scenarioInputs.revenueGrowth}
+                onChange={e => setScenarioInputs({ ...scenarioInputs, revenueGrowth: Math.max(-100, Math.min(100, Number(e.target.value) || 0)) })} />
+            </div>
+            <div>
+              <label className="label">Monthly operating expense growth (%)</label>
+              <input className="input w-36" type="number" min="-100" max="100" step="0.1" value={scenarioInputs.expenseGrowth}
+                onChange={e => setScenarioInputs({ ...scenarioInputs, expenseGrowth: Math.max(-100, Math.min(100, Number(e.target.value) || 0)) })} />
+            </div>
+            <button className="btn-primary" onClick={() => void runScenarioAnalysis()} disabled={loading || !range.to}>Run scenario analysis</button>
+          </div>
+          <p className="text-xs text-slate-500">The baseline uses the trailing three calendar months of posted GL income and expense. The user scenario compounds the assumptions above monthly. This is a management what-if analysis, not an approved budget, statistical forecast or complete cash forecast.</p>
+          {scenarioAnalysis && (
+            <>
+              <div className="grid md:grid-cols-2 gap-3">
+                {scenarioAnalysis.scenarios.map((scenario: any) => (
+                  <div className="card" key={scenario.name}>
+                    <strong>{scenario.name}</strong>
+                    <p className="text-xs text-slate-500 mt-1">Revenue growth {scenario.monthlyRevenueGrowthPercent}% monthly · expense growth {scenario.monthlyExpenseGrowthPercent}% monthly</p>
+                    <div className="grid grid-cols-3 gap-2 mt-3 text-sm">
+                      <div><span className="text-xs text-slate-500">Revenue</span><div className="font-semibold">{fmt(scenario.totalProjectedRevenue)}</div></div>
+                      <div><span className="text-xs text-slate-500">Expenses</span><div className="font-semibold">{fmt(scenario.totalProjectedOperatingExpense)}</div></div>
+                      <div><span className="text-xs text-slate-500">Operating result</span><div className="font-semibold">{fmt(scenario.totalProjectedOperatingResult)}</div></div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="card overflow-x-auto">
+                <h3 className="font-semibold mb-2">Monthly scenario comparison ({scenarioAnalysis.functionalCurrency})</h3>
+                <table className="table-base">
+                  <thead><tr><th>Month</th>{scenarioAnalysis.scenarios.map((x: any) => <th key={x.name} colSpan={3}>{x.name}</th>)}</tr>
+                    <tr><th></th>{scenarioAnalysis.scenarios.map((x: any) => <th key={x.name + "-revenue"} className="text-right">Revenue</th> && <></>)}</tr>
+                  </thead>
+                  <tbody>{scenarioAnalysis.scenarios[0].months.map((month: any, i: number) => (
+                    <tr key={month.monthNumber}>
+                      <td>{String(month.periodStart).slice(0, 7)}</td>
+                      {scenarioAnalysis.scenarios.map((scenario: any) => (
+                        <td key={scenario.name + i} colSpan={3} className="text-right">
+                          {fmt(scenario.months[i].projectedRevenue)} / {fmt(scenario.months[i].projectedOperatingExpense)} / {fmt(scenario.months[i].projectedOperatingResult)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              <div className="card text-xs text-slate-500">{scenarioAnalysis.basisAndLimitations}</div>
+            </>
+          )}
         </div>
       )}
 
