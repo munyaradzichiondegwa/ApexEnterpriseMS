@@ -753,3 +753,13 @@ Company and group statement-pack outputs now expose an explicit reconciliation-d
 
 The framework requirements index is maintained in [Framework Accounting & Disclosure Matrix](docs/FRAMEWORK_ACCOUNTING_DISCLOSURE_MATRIX.md). It maps the major accounting and disclosure topics to IFRS, IFRS for SMEs, US GAAP and IPSAS authoritative references, with explicit implementation, licensing, effective-date and independent-validation boundaries. It is a controlled reference baseline, not a claim of framework compliance.
 
+
+## Reporting, Group and framework-governance engineering — 18 December 2026
+
+The Reporting & BI and Group workstream now includes immutable company/group statement snapshots, hash-verified saved exports, a maker-checker report issuance lifecycle, and group qualitative disclosure templates. Company and group issuance records use append-only, hash-chained evidence; preparer, reviewer, approver and publisher must be distinct. Approval is fail-closed until statement reconciliations, disclosure completeness and framework accounting-engine coverage are independently evidenced.
+
+The framework policy register supports effective-dated, versioned recognition, measurement, presentation and disclosure-policy configuration for IFRS, IFRS for SMEs, US GAAP and IPSAS. Zimbabwe PAAB adoption and local-pronouncement precedence are maintained separately from the framework selector. A configured policy is not an executable accounting engine or certification; all required topic engines remain subject to implementation and independent validation. The Group screen exposes a code-based qualitative disclosure checklist for every group entity and consolidated notes.
+
+The reporting workspace also exposes posted-GL drill-down by cost centre, segment, fund centre and grant. AR/AP reconciliation now uses inclusive period-end cutoffs and only posted invoice/receipt/payment journals and allocations. The broader historical valuation, payroll/tax and remaining subledger bridges are still under acceptance.
+
+No IFRS, IFRS for SMEs, US GAAP, IPSAS or Zimbabwe statutory compliance certification is claimed. Independent accounting review and current production recovery/security evidence remain release gates.
