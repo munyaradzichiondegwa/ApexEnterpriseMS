@@ -845,3 +845,6 @@ Added executable provisions recognition and measurement treatments for IFRS, IFR
 
 ### Procurement and public-sector receipt GL dimensions — 18 December 2026
 Inventory movement posting now accepts and validates company-scoped fund-centre and grant dimensions alongside cost-centre and project attribution. The procurement goods-receipt workflow passes the originating PO's fund centre and grant through the inventory movement into both sides of the GRNI/inventory journal. Added PostgreSQL acceptance proving that a GRN journal is balanced and both lines retain the originating fund-centre dimension. Commitment creation, partial realisation, release, AP invoice linkage and immutable commitment-event sequencing were already implemented in the public-sector procurement lifecycle; this increment strengthens the receipt-to-GL dimensional bridge. The wider procurement reconciliation still requires exact-head acceptance across AP posting, settlement, reversal, FX and PO-change cases.
+
+
+Manufacturing WIP attribution is also carried through a linked project's active grant: component issue, labour/overhead absorption and finished-goods receipt journals retain the project and grant dimensions. Project dates, cost-centre consistency and active grant ownership are revalidated at release/completion; invalid or inactive project-grant references block posting.
