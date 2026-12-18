@@ -5299,7 +5299,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.ToTable("GrantBudgetLines");
                 });
 
-            modelBuilder.            modelBuilder.Entity("ApexERP.Domain.Entities.GrantBudgetLine", b =>
+            modelBuilder.Entity("ApexERP.Domain.Entities.GrantBudgetLine", b =>
                 {
                     b.HasOne("ApexERP.Domain.Entities.CostCentre", null)
                         .WithMany()
@@ -5308,7 +5308,7 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasConstraintName("FK_GrantBudgetLines_CostCentres_CostCentreId");
                 });
 
-Entity("ApexERP.Domain.Entities.GrantCloseoutChecklist", b =>
+            modelBuilder.Entity("ApexERP.Domain.Entities.GrantCloseoutChecklist", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
