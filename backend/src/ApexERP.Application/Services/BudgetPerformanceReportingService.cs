@@ -139,7 +139,7 @@ public sealed class BudgetPerformanceReportingService
             .Select(group => new { AccountId = group.Key, Actual = group.Sum(line => line.BaseDebit - line.BaseCredit) })
             .ToDictionaryAsync(x => x.AccountId, x => x.Actual, ct);
 
-        var accountIds = selectedBudget.Keys.Union(actuals.Keys).Distinct().ToList();
+        var accountIds = selectedBudget.Keys.Union(actuals.Keys).Union(budgetLines.Select(x => x.GlAccountId)).Distinct().ToList();
         var accounts = await _db.GlAccounts.AsNoTracking()
             .Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, ct);
