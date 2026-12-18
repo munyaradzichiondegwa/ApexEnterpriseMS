@@ -763,3 +763,10 @@ The framework policy register supports effective-dated, versioned recognition, m
 The reporting workspace also exposes posted-GL drill-down by cost centre, segment, fund centre and grant. AR/AP reconciliation now uses inclusive period-end cutoffs and only posted invoice/receipt/payment journals and allocations. The broader historical valuation, payroll/tax and remaining subledger bridges are still under acceptance.
 
 No IFRS, IFRS for SMEs, US GAAP, IPSAS or Zimbabwe statutory compliance certification is claimed. Independent accounting review and current production recovery/security evidence remain release gates.
+
+
+### Budget performance and scenario analysis — 18 December 2026
+- Added a Reporting & BI budget-performance facade over the existing approved Public Sector Budget Allocation, Grant Budget and Project budget services. The API preserves the basis of each source: public-sector fiscal-year approved allocation vs posted GL actual; grant-to-date budget vs grant-tagged posted GL actual; project-to-date budget vs approved timesheet billable value (not ledger cost).
+- Added an assumption-driven management scenario API and Reporting & BI screen. It uses the trailing three calendar months of posted GL income/expense as a baseline and compounds user-supplied monthly growth assumptions for up to 24 months. It is explicitly not an approved budget, statistical forecast, full cash forecast or accounting measurement.
+- Reconciliation now blocks historical inventory, fixed-asset and bank reconciliations when only current-position registers are available. Payroll reconciliation is restricted to same-company posted payroll journals and periods on or before the as-of month.
+- Still required: periodised commercial/NGO budgets, approved forecast versions, dimension-level budget/actual comparisons, quantified variance explanations, seasonal/backlog/capacity/working-capital/FX assumptions and complete historical inventory/fixed-asset/bank source snapshots. Historical payroll liabilities, PAYE/NSSA, tax, projects, grants and public-sector commitment bridges need dedicated control-account acceptance.
