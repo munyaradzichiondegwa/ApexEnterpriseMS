@@ -261,46 +261,65 @@ public sealed class BudgetPerformanceReportingService
 
         var company = await _db.Companies.AsNoTracking()
             .FirstAsync(x => x.Id == companyId, ct);
-        var allocationStatus = "NoProjectCostCentre";
+        var allocationStatus = "NoDirectProjectAttribution";
         var comparable = false;
         decimal? postedExpense = null;
         decimal? variance = null;
         var accountLines = new List<ProjectGlBridgeAccountLine>();
 
+        var directLineCount = await (from line in _db.JournalLines.AsNoTracking()
+            join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+            join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+            where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                line.ProjectId == projectId && journal.EntryDate >= periodStart &&
+                journal.EntryDate < endExclusive &&
+                (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                account.Type == GlAccountType.Expense
+            select line.Id).CountAsync(ct);
+
+        var legacyCostCentreIsExclusive = false;
         if (project.CostCentreId.HasValue)
         {
             var projectCount = await _db.Projects.AsNoTracking().CountAsync(x =>
                 x.CompanyId == companyId && x.CostCentreId == project.CostCentreId.Value, ct);
-            if (projectCount == 1)
-            {
-                var actuals = await (from line in _db.JournalLines.AsNoTracking()
-                    join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
-                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
-                    where journal.CompanyId == companyId && account.CompanyId == companyId &&
-                        line.CostCentreId == project.CostCentreId.Value &&
-                        journal.EntryDate >= periodStart && journal.EntryDate < endExclusive &&
-                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
-                        account.Type == GlAccountType.Expense
-                    group line by new { account.Code, account.Name } into grouped
-                    select new ProjectGlBridgeAccountLine(grouped.Key.Code, grouped.Key.Name,
-                        grouped.Sum(x => x.BaseDebit - x.BaseCredit))).ToListAsync(ct);
-                accountLines = actuals.OrderBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
-                postedExpense = accountLines.Sum(x => x.PostedExpense);
-                variance = project.Budget - postedExpense.Value;
-                comparable = true;
-                allocationStatus = "ExclusiveProjectCostCentre";
-            }
-            else
-            {
-                allocationStatus = "SharedCostCentreNotAllocated";
-            }
+            legacyCostCentreIsExclusive = projectCount == 1;
+        }
+
+        if (directLineCount > 0 || legacyCostCentreIsExclusive)
+        {
+            var actuals = await (from line in _db.JournalLines.AsNoTracking()
+                join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                    (line.ProjectId == projectId ||
+                        (legacyCostCentreIsExclusive && !line.ProjectId.HasValue &&
+                            line.CostCentreId == project.CostCentreId)) &&
+                    journal.EntryDate >= periodStart && journal.EntryDate < endExclusive &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    account.Type == GlAccountType.Expense
+                group line by new { account.Code, account.Name } into grouped
+                select new ProjectGlBridgeAccountLine(grouped.Key.Code, grouped.Key.Name,
+                    grouped.Sum(x => x.BaseDebit - x.BaseCredit))).ToListAsync(ct);
+            accountLines = actuals.OrderBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
+            postedExpense = accountLines.Sum(x => x.PostedExpense);
+            variance = project.Budget - postedExpense.Value;
+            comparable = true;
+            allocationStatus = directLineCount > 0
+                ? legacyCostCentreIsExclusive
+                    ? "DirectProjectTagWithExclusiveLegacyCostCentre"
+                    : "DirectProjectTag"
+                : "ExclusiveProjectCostCentreLegacy";
+        }
+        else if (project.CostCentreId.HasValue)
+        {
+            allocationStatus = "SharedCostCentreNotAllocated";
         }
 
         var basis = comparable
-            ? "Project budget compared with posted/reversed expense GL lines assigned to the project's exclusive company cost centre for the project period. Approved timesheet billable value is a separate operational measure, not payroll or GL cost."
+            ? "Project budget compared with posted/reversed expense journal lines directly tagged to this project, plus legacy untagged lines from an exclusive project cost centre where available. Approved timesheet billable value is a separate operational measure, not payroll cost."
             : allocationStatus == "SharedCostCentreNotAllocated"
-                ? "Not comparable: the cost centre is assigned to multiple projects and JournalLine has no ProjectId. Shared GL expense is deliberately not apportioned. Add explicit project-level journal allocation before claiming project cost actuals."
-                : "Not comparable: the project has no cost centre, so project-specific posted GL expense cannot be isolated. Approved timesheet billable value is not substituted for GL cost.";
+                ? "Not comparable: the cost centre is shared and no direct ProjectId-tagged expense journal lines exist for the period. Shared GL expense is deliberately not apportioned."
+                : "Not comparable: no direct project-tagged expense journal lines or exclusive legacy project cost-centre activity exist. Approved timesheet billable value is not substituted for payroll or GL cost.";
 
         return new ProjectGlBridgeReport(companyId, projectId, project.ProjectNo, project.Name,
             company.FunctionalCurrency, periodStart, periodEnd, project.CostCentreId, project.Budget,
