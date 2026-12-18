@@ -169,4 +169,78 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
                 new FrameworkAccountingEngineInput(100m, "USD")));
     }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.revenue.ifrs15.performance-obligation")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.revenue.section23.performance-obligation")]
+    [InlineData("US_GAAP", "us-gaap.revenue.asc606.performance-obligation")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.revenue.ipsas47.exchange-performance-obligation")]
+    public void Revenue_engine_recognises_over_time_and_reconciles_contract_asset(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "revenue", treatmentCode), new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                ContractExists: true, CollectabilityProbable: true,
+                PerformanceObligationSatisfied: true, OverTimeRecognition: true,
+                ProgressPercentage: 50m, TransactionPrice: 1200m,
+                BillingToDate: 500m, VariableConsiderationConstrained: true));
+
+        Assert.True(result.Recognised);
+        Assert.Equal(600m, result.RecognisedAmount);
+        Assert.Equal(100m, result.ContractAsset);
+        Assert.Equal(0m, result.ContractLiability);
+        Assert.Equal(100m, result.MeasuredCarryingAmount);
+        Assert.Contains("\"recognisedRevenue\":600", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void Revenue_engine_recognises_point_in_time_only_after_control_transfers()
+    {
+        var policy = Policy("IFRS", "revenue", "ifrs.revenue.ifrs15.performance-obligation");
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                ContractExists: true, CollectabilityProbable: true,
+                PerformanceObligationSatisfied: true, ControlTransferred: true,
+                TransactionPrice: 900m, BillingToDate: 1000m));
+
+        Assert.True(result.Recognised);
+        Assert.Equal(900m, result.RecognisedAmount);
+        Assert.Equal(0m, result.ContractAsset);
+        Assert.Equal(100m, result.ContractLiability);
+    }
+
+    [Fact]
+    public void Revenue_engine_withholds_recognition_when_contract_or_collectability_gate_fails()
+    {
+        var policy = Policy("IFRS", "revenue", "ifrs.revenue.ifrs15.performance-obligation");
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                ContractExists: false, CollectabilityProbable: true,
+                PerformanceObligationSatisfied: true, ControlTransferred: true,
+                TransactionPrice: 900m, BillingToDate: 200m));
+
+        Assert.False(result.Recognised);
+        Assert.Equal(0m, result.RecognisedAmount);
+        Assert.Equal(200m, result.ContractLiability);
+    }
+
+    [Fact]
+    public void Revenue_engine_rejects_unconstrained_variable_consideration_and_invalid_progress()
+    {
+        var policy = Policy("IFRS", "revenue", "ifrs.revenue.ifrs15.performance-obligation");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD", ContractExists: true,
+                    CollectabilityProbable: true, PerformanceObligationSatisfied: true,
+                    ControlTransferred: true, TransactionPrice: 900m,
+                    VariableConsiderationConstrained: false)));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD", ContractExists: true,
+                    CollectabilityProbable: true, PerformanceObligationSatisfied: true,
+                    OverTimeRecognition: true, ProgressPercentage: 101m,
+                    TransactionPrice: 900m)));
+    }
+
 }
