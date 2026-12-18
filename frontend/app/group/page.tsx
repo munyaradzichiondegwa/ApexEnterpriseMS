@@ -412,7 +412,7 @@ export default function GroupPage() {
               </div>
 
               <h4 className="font-medium mt-4 mb-2">Consolidated notes and entity supporting schedules</h4>
-              <p className="text-sm text-amber-700 mb-2">Supporting schedules remain in their entities' functional currencies. They are not combined into presentation currency until the underlying note records support defensible translation.</p>
+              <p className="text-sm text-slate-600 mb-2">Source schedules remain available by legal entity. Dated translated amounts and exchange-rate provenance are shown separately; schedules without sufficient measurement-date evidence remain explicit exceptions.</p>
               <table className="table-base">
                 <thead><tr><th>Entity</th><th>Functional currency</th><th>Supporting note schedules</th></tr></thead>
                 <tbody>{groupStatementPack.notes.entitySchedules.map((item: any) => <tr key={item.companyId}>
@@ -420,7 +420,35 @@ export default function GroupPage() {
                   <td>{item.notes.propertyPlantEquipment.length} PPE · {item.notes.inventory.length} inventory · {item.notes.relatedPartyTransactions.length} external related-party items</td>
                 </tr>)}</tbody>
               </table>
-              <p className="text-xs text-slate-500 mt-2">Intra-group transactions disclosed separately: {groupStatementPack.notes.intraGroupTransactions.length}. Notes translated to presentation currency: No.</p>
+              <p className="text-xs text-slate-500 mt-2">Intra-group transactions disclosed separately: {groupStatementPack.notes.intraGroupTransactions.length}. Notes translated to presentation currency: {groupStatementPack.notes.amountsTranslatedToPresentationCurrency ? "Yes — subject to review" : "Incomplete — see translation exceptions"}.</p>
+              {groupStatementPack.notes.translatedAmounts.length > 0 && (
+                <div className="mt-3 overflow-x-auto">
+                  <h5 className="font-medium mb-2">Translated note amounts and measurement basis ({groupStatementPack.presentationCurrency})</h5>
+                  <table className="table-base">
+                    <thead><tr><th>Entity</th><th>Schedule</th><th>Source</th><th>Effective date</th><th>Rate basis</th><th className="text-right">Functional</th><th className="text-right">Group currency</th></tr></thead>
+                    <tbody>{groupStatementPack.notes.translatedAmounts.map((line: any, i: number) => (
+                      <tr key={"note-fx-" + i}><td>{line.companyName}</td><td>{line.schedule} · {line.description}</td><td>{line.sourceCurrency}</td><td>{String(line.effectiveDate).slice(0, 10)}</td><td>{line.rateBasis}</td><td className="text-right">{fmt(line.functionalAmount)}</td><td className="text-right">{fmt(line.presentationAmount)}</td></tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              )}
+              {groupStatementPack.notes.translationExceptions.length > 0 && (
+                <div className="mt-3 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                  <strong>Note translation exceptions</strong>
+                  <ul className="list-disc pl-5 mt-1">{groupStatementPack.notes.translationExceptions.map((x: string, i: number) => <li key={"note-fx-ex-" + i}>{x}</li>)}</ul>
+                </div>
+              )}
+              {groupStatementPack.changesInEquity.dividendDeclarations.length > 0 && (
+                <div className="mt-3 overflow-x-auto">
+                  <h5 className="font-medium mb-2">Dividend recipient classification and translation</h5>
+                  <table className="table-base">
+                    <thead><tr><th>Declaring entity</th><th>Declaration date</th><th>Recipient</th><th>Recipient entity</th><th className="text-right">Original</th><th className="text-right">Group currency</th><th>Elimination</th></tr></thead>
+                    <tbody>{groupStatementPack.changesInEquity.dividendDeclarations.map((d: any, i: number) => (
+                      <tr key={"dividend-" + i}><td>{groupStatementPack.notes.entitySchedules.find((x: any) => x.companyId === d.companyId)?.companyName || d.companyId}</td><td>{String(d.declarationDate).slice(0, 10)}</td><td>{d.recipientClassification}</td><td>{d.recipientCompanyName || "—"}</td><td className="text-right">{fmt(d.amount)} {d.currency}</td><td className="text-right">{d.presentationAmount == null ? "Not translated" : fmt(d.presentationAmount)}</td><td>{d.eliminatedInConsolidation ? "Eliminated" : "No"}</td></tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              )}
 
               {(groupStatementPack.completionLimitations.length > 0 || groupStatementPack.changesInEquity.reviewExceptions.length > 0) && (
                 <div className="mt-3 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
