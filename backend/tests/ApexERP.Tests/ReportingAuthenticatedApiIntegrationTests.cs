@@ -574,7 +574,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             unpostedSettlementSeed.Suppliers.Add(new Supplier
             {
                 Id = subsidiarySupplierId, CompanyId = subsidiaryId, Code = "S-NOTE-01",
-                Name = "Note FX Supplier", Currency = "EUR", GlAccountId = subsidiaryRevenueId
+                Name = "Note FX Supplier", Currency = "EUR", ApAccountId = subsidiaryRevenueId
             });
             unpostedSettlementSeed.ArInvoices.Add(new ArInvoice
             {
