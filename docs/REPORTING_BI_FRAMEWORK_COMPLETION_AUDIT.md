@@ -566,3 +566,7 @@ The daily encrypted Neon backup workflow was run from the active branch. Run [50
 The 59-second RPO is a single backup-age observation, not the maximum loss window of the daily schedule. The 79-second RTO is an isolated restore-to-health measurement, not a guaranteed SLA. PITR was not used or verified; six-hour history remains untested. Production still has public connections enabled, no IP allowlist and no branch protection; app-side TLS proof is outstanding. No production setting or row was changed.
 
 The specialist matrix catalogue now includes share-based payments, held-for-sale/discontinued operations, insurance contracts, EPS, interim reporting, hyperinflation, exploration/evaluation and social benefits across all four frameworks, with no-equivalent cases explicit. This expands topic coverage only; all engine-completeness flags remain false pending executable treatment, disclosure and independent accounting validation.
+
+
+### Tax return posting-evidence guard — 18 December 2026
+VAT output/input and WHT invoice reports now require each source invoice to reference a same-company journal whose status is Posted. A non-draft invoice with no journal link, a draft journal link, or a journal belonging to another company is excluded. PostgreSQL acceptance now covers these negative cases alongside inclusive period-end and tenant/company isolation. This eligibility guard does not replace the tax-control-account reconciliation, filing acknowledgement, payment evidence or full reversal/credit-note return treatment.
