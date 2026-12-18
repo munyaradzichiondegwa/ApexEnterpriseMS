@@ -336,8 +336,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 }));
         }
         Assert.Contains(snapshotHash, workbookText);
-        Assert.Contains(sealedAssets.ToString(System.Globalization.CultureInfo.InvariantCulture), workbookText);
-        Assert.Contains(sealedRevenue.ToString(System.Globalization.CultureInfo.InvariantCulture), workbookText);
+        var sealedAssetsText = sealedAssets.ToString("G29", System.Globalization.CultureInfo.InvariantCulture);
+        var sealedRevenueText = sealedRevenue.ToString("G29", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains(sealedAssetsText, workbookText);
+        Assert.Contains(sealedRevenueText, workbookText);
 
         var pdfResponse = await client.GetAsync($"/api/v1/reports/full-statement-pack.pdf?{exportQuery}");
         Assert.Equal(HttpStatusCode.OK, pdfResponse.StatusCode);
@@ -348,8 +350,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(pdfBytes, await repeatedPdfResponse.Content.ReadAsByteArrayAsync());
         var pdfText = Encoding.ASCII.GetString(pdfBytes);
         Assert.Contains(snapshotHash, pdfText);
-        Assert.Contains($"balanceSheet.totalAssets: {sealedAssets.ToString(System.Globalization.CultureInfo.InvariantCulture)}", pdfText);
-        Assert.Contains($"incomeStatement.totalIncome: {sealedRevenue.ToString(System.Globalization.CultureInfo.InvariantCulture)}", pdfText);
+        Assert.Contains($"balanceSheet.totalAssets: {sealedAssetsText}", pdfText);
+        Assert.Contains($"incomeStatement.totalIncome: {sealedRevenueText}", pdfText);
 
         var mismatchedSnapshotPeriod = await client.GetAsync(
             $"/api/v1/reports/full-statement-pack.xlsx?from=2026-01-01&to=2026-02-28&snapshotHash={snapshotHash}");
