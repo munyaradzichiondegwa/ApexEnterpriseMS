@@ -201,13 +201,13 @@ namespace ApexERP.Application.Services
                 case "Payroll":
                 {
                     var endExclusive = ReportingDates.EndExclusive(asOf);
-                    var runs = await (from run in _db.PayrollRuns.Include(r => r.Lines)
-                        join journal in _db.JournalEntries on run.JournalEntryId equals journal.Id
-                        where run.CompanyId == companyId && run.JournalEntryId.HasValue &&
-                            (run.PeriodYear < asOf.Year || (run.PeriodYear == asOf.Year && run.PeriodMonth <= asOf.Month)) &&
+                    var runs = await (from payrollRun in _db.PayrollRuns.Include(r => r.Lines)
+                        join journal in _db.JournalEntries on payrollRun.JournalEntryId equals journal.Id
+                        where payrollRun.CompanyId == companyId && payrollRun.JournalEntryId.HasValue &&
+                            (payrollRun.PeriodYear < asOf.Year || (payrollRun.PeriodYear == asOf.Year && payrollRun.PeriodMonth <= asOf.Month)) &&
                             journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
                             (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
-                        select run).ToListAsync(ct);
+                        select payrollRun).ToListAsync(ct);
                     sub = runs.Sum(r => r.Lines.Sum(l => l.GrossPay + l.NssaEmployer));
                     var jids = runs.Select(r => r.JournalEntryId!.Value).Distinct().ToList();
                     gl = await _db.JournalEntries.Where(j => j.CompanyId == companyId && jids.Contains(j.Id) &&
