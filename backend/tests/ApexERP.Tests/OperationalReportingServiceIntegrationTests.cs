@@ -126,6 +126,7 @@ public sealed class OperationalReportingServiceIntegrationTests
         await using var db = await TestDb.CreateAsync();
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
         var revenueId = Guid.NewGuid();
         var expenseId = Guid.NewGuid();
@@ -135,11 +136,17 @@ public sealed class OperationalReportingServiceIntegrationTests
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Management KPI Tenant" });
-            seed.Companies.Add(new Company
-            {
-                Id = companyId, TenantId = tenantId, Name = "Management KPI Company",
-                BaseCurrency = "USD", FunctionalCurrency = "USD"
-            });
+            seed.Companies.AddRange(
+                new Company
+                {
+                    Id = companyId, TenantId = tenantId, Name = "Management KPI Company",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                },
+                new Company
+                {
+                    Id = otherCompanyId, TenantId = tenantId, Name = "Other Legal Entity",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
             seed.GlAccounts.AddRange(
                 new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset },
                 new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Revenue", Type = GlAccountType.Income },
@@ -209,6 +216,14 @@ public sealed class OperationalReportingServiceIntegrationTests
         Assert.Equal(1, result.Comparative.PostedJournalCount);
         Assert.Single(result.Current.MonthlyTrend);
         Assert.Equal(60m, result.Current.MonthlyTrend[0].OperatingResult);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetManagementPerformanceAsync(
+            otherCompanyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
+            new DateTime(2025, 1, 1), new DateTime(2025, 3, 31)));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.GetManagementPerformanceAsync(
+            companyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
+            new DateTime(2025, 1, 1), new DateTime(2025, 3, 30)));
     }
 
 }
