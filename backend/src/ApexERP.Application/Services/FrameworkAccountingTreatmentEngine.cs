@@ -15,7 +15,13 @@ public sealed record FrameworkAccountingEngineInput(
     int ElapsedMonths = 0,
     decimal AccumulatedDepreciation = 0m,
     decimal ImpairmentLoss = 0m,
-    string InventoryCostingMethod = "FIFO");
+    string InventoryCostingMethod = "FIFO",
+    bool PresentObligationExists = false,
+    bool ProbableOutflow = false,
+    decimal? ProvisionBestEstimate = null,
+    decimal DiscountRate = 0m,
+    decimal SettlementYears = 0m,
+    bool DiscountingMaterial = false);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -52,6 +58,14 @@ public static class FrameworkAccountingTreatmentEngine
         "ipsas.inventory.nonexchange.lower-cost-current-replacement-cost"
     };
 
+    private static readonly HashSet<string> ProvisionTreatments = new(StringComparer.Ordinal)
+    {
+        "ifrs.provisions.best-estimate-present-value",
+        "ifrs-sme.provisions.best-estimate-present-value",
+        "us-gaap.provisions.probable-estimable-undiscounted",
+        "ipsas.provisions.best-estimate-present-value"
+    };
+
     private static readonly HashSet<string> PpeTreatments = new(StringComparer.Ordinal)
     {
         "ifrs.ppe.cost-model.straight-line",
@@ -66,6 +80,11 @@ public static class FrameworkAccountingTreatmentEngine
              (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
              (framework == "US_GAAP" && treatmentCode.StartsWith("us-gaap.", StringComparison.Ordinal)) ||
              (framework == "IPSAS_ACCRUAL" && treatmentCode.StartsWith("ipsas.inventory.", StringComparison.Ordinal))) ||
+        topic == "provisions" && ProvisionTreatments.Contains(treatmentCode) &&
+            ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.", StringComparison.Ordinal)) ||
+             (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
+             (framework == "US_GAAP" && treatmentCode.StartsWith("us-gaap.", StringComparison.Ordinal)) ||
+             (framework == "IPSAS_ACCRUAL" && treatmentCode.StartsWith("ipsas.", StringComparison.Ordinal))) ||
         topic == "ppe" && PpeTreatments.Contains(treatmentCode) &&
             ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.", StringComparison.Ordinal)) ||
              (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
@@ -185,6 +204,52 @@ public static class FrameworkAccountingTreatmentEngine
                     impairmentLoss = impairment,
                     closingCarryingAmount = carryingAmount
                 },
+                presentation,
+                policyReference = rule.StandardReference,
+                policyEdition = rule.StandardEdition,
+                policyVersion = rule.Version
+            };
+        }
+        else if (rule.TopicCode == "provisions")
+        {
+            if (input.SettlementYears < 0m || input.DiscountRate < 0m || input.DiscountRate >= 1m)
+                throw new InvalidOperationException("Provision measurement requires a non-negative settlement horizon and a discount rate from zero up to, but not including, 100%.");
+            if (input.PresentObligationExists && input.ProbableOutflow &&
+                (!input.ProvisionBestEstimate.HasValue || input.ProvisionBestEstimate.Value <= 0m))
+                throw new InvalidOperationException("A recognised provision requires a documented positive best estimate.");
+            if (rule.FrameworkCode == "US_GAAP" && input.DiscountingMaterial)
+                throw new InvalidOperationException("This US GAAP provision treatment is the undiscounted probable-and-estimable model; discounted loss contingencies require a separately validated topic treatment.");
+            if (rule.FrameworkCode == "US_GAAP" && input.SettlementYears > 0m && input.DiscountRate > 0m)
+                throw new InvalidOperationException("This US GAAP provision treatment does not apply discounting; configure a separately validated treatment for an explicitly discountable obligation.");
+            recognised = input.PresentObligationExists && input.ProbableOutflow &&
+                input.CostReliablyMeasurable && input.ProvisionBestEstimate.HasValue;
+            recognitionBasis = rule.FrameworkCode == "US_GAAP"
+                ? "Recognise a loss contingency when the loss is probable and reasonably estimable; the legal obligation and estimation evidence must be documented."
+                : "Recognise a provision when a present legal or constructive obligation exists, an outflow is probable, and a reliable best estimate can be made.";
+            presentation = input.SettlementYears <= 1m
+                ? "Current liabilities — provisions"
+                : "Non-current liabilities — provisions";
+            if (recognised)
+            {
+                var estimate = input.ProvisionBestEstimate!.Value;
+                var discount = rule.FrameworkCode != "US_GAAP" && input.DiscountingMaterial &&
+                    input.SettlementYears > 0m && input.DiscountRate > 0m;
+                carryingAmount = Math.Round(discount
+                    ? estimate / (decimal)Math.Pow((double)(1m + input.DiscountRate), (double)input.SettlementYears)
+                    : estimate, scale, MidpointRounding.AwayFromZero);
+            }
+            disclosure = new
+            {
+                topic = "provisions-and-contingencies",
+                currency = input.Currency.Trim().ToUpperInvariant(),
+                recognition = new { recognised, presentObligation = input.PresentObligationExists,
+                    probableOutflow = input.ProbableOutflow, reliablyMeasurable = input.CostReliablyMeasurable,
+                    basis = recognitionBasis },
+                measurement = new { bestEstimate = input.ProvisionBestEstimate,
+                    discountRate = input.DiscountRate, settlementYears = input.SettlementYears,
+                    discountingApplied = recognised && rule.FrameworkCode != "US_GAAP" &&
+                        input.DiscountingMaterial && input.SettlementYears > 0m && input.DiscountRate > 0m,
+                    recognisedProvision = carryingAmount },
                 presentation,
                 policyReference = rule.StandardReference,
                 policyEdition = rule.StandardEdition,
