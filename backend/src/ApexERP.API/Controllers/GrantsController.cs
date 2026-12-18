@@ -9,7 +9,7 @@ namespace ApexERP.API.Controllers
 {
     public record CreateGrantRequest(string GrantNo, string Title, Guid DonorCustomerId, decimal AwardAmount, string Currency,
         DateTime StartDate, DateTime EndDate, decimal IndirectCostRatePct, string RestrictionsJson, bool EnforceRestriction);
-    public record SetBudgetLineRequest(Guid GlAccountId, int Year, int? Month, decimal Amount);
+    public record SetBudgetLineRequest(Guid GlAccountId, int Year, int? Month, decimal Amount, Guid? CostCentreId = null);
     public record IndirectCostRecoveryRequest(DateTime PeriodDate, Guid IndirectCostExpenseAccountId, Guid OverheadRecoveryIncomeAccountId);
     public record CreateSubAwardRequest(string SubAwardeeName, Guid? VendorId, decimal Amount, string Currency, DateTime StartDate, DateTime EndDate, string? ReportingRequirements);
     public record RecordDisbursementRequest(decimal Amount, DateTime Date, Guid? ApPaymentId);
@@ -56,8 +56,8 @@ namespace ApexERP.API.Controllers
             {
                 var line = await _db.InTransactionAsync(async token =>
                 {
-                    await _db.AcquireTransactionLockAsync($"grant-budget-line:{CompanyId:N}:{id:N}:{req.GlAccountId:N}:{req.Year}:{req.Month}", token);
-                    return await _grants.SetBudgetLineAsync(CompanyId, id, req.GlAccountId, req.Year, req.Month, req.Amount, token);
+                    await _db.AcquireTransactionLockAsync($"grant-budget-line:{CompanyId:N}:{id:N}:{req.GlAccountId:N}:{req.CostCentreId?.ToString("N") ?? "unallocated"}:{req.Year}:{req.Month}", token);
+                    return await _grants.SetBudgetLineAsync(CompanyId, id, req.GlAccountId, req.Year, req.Month, req.Amount, req.CostCentreId, token);
                 });
                 return Ok(line);
             }
