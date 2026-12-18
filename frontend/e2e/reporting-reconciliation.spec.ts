@@ -11,7 +11,7 @@ const reconciliation = {
 };
 
 async function prepareReportingUser(page: Page, permissions = ["reports.financial.read"]) {
-  await page.addInitScript(({ companyId }) => {
+  await page.addInitScript(({ companyId, permissions }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
       userId: "e9fcaef2-6c4c-4d80-8c84-4dfbc49b0001",
       companyId,
@@ -20,7 +20,7 @@ async function prepareReportingUser(page: Page, permissions = ["reports.financia
       permissions,
       expiresAt: "2027-12-31T23:59:59Z",
     }));
-  }, { companyId });
+  }, { companyId, permissions });
 
   let sealedSnapshot: any = null;
   let fullExportUrl = "";
