@@ -782,19 +782,15 @@ export default function ReportsPage() {
               <div className="card overflow-x-auto">
                 <h3 className="font-semibold mb-2">Monthly scenario comparison ({scenarioAnalysis.functionalCurrency})</h3>
                 <table className="table-base">
-                  <thead><tr><th>Month</th>{scenarioAnalysis.scenarios.map((x: any) => <th key={x.name} colSpan={3}>{x.name}</th>)}</tr>
-                    <tr><th></th>{scenarioAnalysis.scenarios.map((x: any) => <th key={x.name + "-revenue"} className="text-right">Revenue</th> && <></>)}</tr>
-                  </thead>
-                  <tbody>{scenarioAnalysis.scenarios[0].months.map((month: any, i: number) => (
-                    <tr key={month.monthNumber}>
-                      <td>{String(month.periodStart).slice(0, 7)}</td>
-                      {scenarioAnalysis.scenarios.map((scenario: any) => (
-                        <td key={scenario.name + i} colSpan={3} className="text-right">
-                          {fmt(scenario.months[i].projectedRevenue)} / {fmt(scenario.months[i].projectedOperatingExpense)} / {fmt(scenario.months[i].projectedOperatingResult)}
-                        </td>
-                      ))}
+                  <thead><tr><th>Month</th><th>Scenario</th><th className="text-right">Revenue</th><th className="text-right">Operating expense</th><th className="text-right">Operating result</th></tr></thead>
+                  <tbody>{scenarioAnalysis.scenarios.map((scenario: any) => scenario.months.map((month: any) => (
+                    <tr key={scenario.name + month.monthNumber}>
+                      <td>{String(month.periodStart).slice(0, 7)}</td><td>{scenario.name}</td>
+                      <td className="text-right">{fmt(month.projectedRevenue)}</td>
+                      <td className="text-right">{fmt(month.projectedOperatingExpense)}</td>
+                      <td className="text-right">{fmt(month.projectedOperatingResult)}</td>
                     </tr>
-                  ))}</tbody>
+                  )))}</tbody>
                 </table>
               </div>
               <div className="card text-xs text-slate-500">{scenarioAnalysis.basisAndLimitations}</div>
