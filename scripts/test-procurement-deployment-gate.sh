@@ -139,7 +139,7 @@ neon_digest="$(sha256sum "$tmp/evidence/neonBackupRestore.json" | awk '{print $1
 migration_digest="$(sha256sum "$tmp/evidence/neonMigrationRehearsal.json" | awk '{print $1}')"
 printf '%s\n' '{"control":"neonHistoryWindow","fixture":"synthetic-ci-only"}' > "$tmp/evidence/neonHistoryWindow.json"
 history_digest="$(sha256sum "$tmp/evidence/neonHistoryWindow.json" | awk '{print $1}')"
-jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --arg migration_digest "$migration_digest" --arg history_digest "$history_digest" '
+jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg neon_digest "$neon_digest" --arg migration_digest "$migration_digest" --arg history_digest "$history_digest" --argjson migration_count "$migration_count" '
   .controls.neonBackupRestore={status:"accepted",evidenceReference:"ci:neon-backup",evidenceFile:"neonBackupRestore.json",
     evidenceSha256:$neon_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",
@@ -152,7 +152,7 @@ jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg 
     workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
     backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     backupCompletedAtUtc:$backup_ago,measuredRpoSeconds:3600,measuredRtoSeconds:120,
-    migrationCount:69,reconciledMigrationCount:9} |
+    migrationCount:$migration_count,reconciledMigrationCount:9} |
   .controls.neonHistoryWindow={status:"accepted",evidenceReference:"ci:neon-history",evidenceFile:"neonHistoryWindow.json",
     evidenceSha256:$history_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",historyWindowHours:6}
