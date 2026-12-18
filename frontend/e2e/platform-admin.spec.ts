@@ -65,8 +65,8 @@ test("platform control plane requires its dedicated token and provisions plans a
   await expect(page.getByRole("status")).toContainText(tenantId);
   await expect(page.getByRole("cell", { name: "E2E Customer Organisation" })).toBeVisible();
 
-  expect(authorisedRequests).toContain("POST /api/platform/plans");
-  expect(authorisedRequests).toContain("POST /api/platform/tenants");
+  expect(authorisedRequests).toContain("POST /backend/api/platform/plans");
+  expect(authorisedRequests).toContain("POST /backend/api/platform/tenants");
 });
 
 test("tenant administrator credentials are rejected by the platform token gate", async ({ page }) => {
@@ -76,7 +76,7 @@ test("tenant administrator credentials are rejected by the platform token gate",
   await page.goto("/platform/admin");
   await page.getByLabel("Platform access token").fill("tenant-super-admin-token");
   await page.getByRole("button", { name: "Open control plane" }).click();
-  await expect(page.getByRole("alert")).toContainText(
+  await expect(page.locator('p[role="alert"]')).toContainText(
     "Platform token rejected. It must be issued by the configured platform identity issuer with platform_admin=true.",
   );
   await expect(page.getByRole("heading", { name: "Platform control plane" })).toHaveCount(0);
