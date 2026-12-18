@@ -132,7 +132,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             Policy("US_GAAP", "provisions", "us-gaap.provisions.probable-estimable-undiscounted"),
             new DateTime(2025, 12, 31),
             new FrameworkAccountingEngineInput(0m, "USD",
-                CostReliablyMeasurable: true, PresentObligationExists: true,
+                CostReliablyMeasurable: true, UnderlyingConditionExists: true,
                 ProbableOutflow: true, ProvisionBestEstimate: 1000m));
 
         Assert.True(result.Recognised);
@@ -142,7 +142,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
                 Policy("US_GAAP", "provisions", "us-gaap.provisions.probable-estimable-undiscounted"),
                 new DateTime(2025, 12, 31),
                 new FrameworkAccountingEngineInput(0m, "USD",
-                    CostReliablyMeasurable: true, PresentObligationExists: true,
+                    CostReliablyMeasurable: true, UnderlyingConditionExists: true,
                     ProbableOutflow: true, ProvisionBestEstimate: 1000m,
                     DiscountRate: 0.10m, SettlementYears: 2m, DiscountingMaterial: true)));
     }
