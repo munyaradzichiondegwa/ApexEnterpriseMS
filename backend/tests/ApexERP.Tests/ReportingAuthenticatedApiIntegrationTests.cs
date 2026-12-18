@@ -405,6 +405,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var deniedGroup = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement?from=2026-01-01&to=2026-01-31");
         Assert.Equal(HttpStatusCode.Forbidden, deniedGroup.StatusCode);
+        var deniedGroupCashFlow = await client.GetAsync(
+            "/api/v1/group/consolidated-cash-flow-statement?from=2026-01-01&to=2026-01-31");
+        Assert.Equal(HttpStatusCode.Forbidden, deniedGroupCashFlow.StatusCode);
         var deniedExport = await client.GetAsync(
             "/api/v1/reports/full-statement-pack.pdf?from=2026-01-01&to=2026-01-31");
         Assert.Equal(HttpStatusCode.Forbidden, deniedExport.StatusCode);
