@@ -66,7 +66,7 @@ public sealed class FrameworkAccountingRuleIntegrationTests
         Assert.False(coverage.PresentationEngineComplete);
         Assert.False(coverage.DisclosureTemplateEngineComplete);
         var ppe = Assert.Single(coverage.Requirements.Where(x => x.TopicCode == "ppe"));
-        Assert.Equal("Policy configured — accounting engine integration and independent validation pending", ppe.Status);
+        Assert.Equal("Policy configured — executable accounting treatment not yet linked", ppe.Status);
         Assert.Equal(localRule.RuleId, ppe.EffectiveRule!.RuleId);
         Assert.True(ppe.EffectiveRule.IsLocalOverride);
         Assert.Contains("SI 137 of 2026", coverage.ComplianceBoundary);
