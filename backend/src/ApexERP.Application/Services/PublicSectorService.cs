@@ -3865,6 +3865,12 @@ namespace ApexERP.Application.Services
                 return true;
             }, ct);
 
+        private void EnsureCompanyContext(Guid companyId)
+        {
+            if (_db.CurrentCompanyId != companyId)
+                throw new UnauthorizedAccessException("Public-sector reconciliation must use the authenticated company context.");
+        }
+
         public async Task<BudgetUtilization> GetBudgetUtilizationAsync(Guid companyId, Guid fundCentreId, CancellationToken ct = default)
         {
             var fc = await _db.FundCentres.FirstOrDefaultAsync(f => f.Id == fundCentreId && f.CompanyId == companyId, ct)
@@ -3875,7 +3881,9 @@ namespace ApexERP.Application.Services
                 .Where(c => c.CompanyId == companyId && c.FundCentreId == fundCentreId && c.Status == CommitmentStatus.Active)
                 .SumAsync(c => c.Amount - c.RealisedAmount, ct);
 
-            var fiscalStartMonth = await _db.Companies.Where(c => c.Id == companyId)
+            EnsureCompanyContext(companyId);
+            var fiscalStartMonth = await _db.Companies.IgnoreQueryFilters()
+                .Where(c => c.Id == companyId && c.TenantId == _db.CurrentTenantId)
                 .Select(c => c.FiscalYearStartMonth).FirstOrDefaultAsync(ct);
             var periodStart = FiscalCalendar.FiscalYearStart(new DateTime(fc.FinancialYear, 12, 31), fiscalStartMonth);
             var periodEnd = periodStart.AddYears(1);
@@ -4024,8 +4032,10 @@ namespace ApexERP.Application.Services
                 overallExceptions.AddRange(exceptions.Select(x => $"Commitment {commitment.Id:D}: {x}"));
             }
 
-            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, ct)
-                ?? throw new InvalidOperationException("Company not found.");
+            EnsureCompanyContext(companyId);
+            var company = await _db.Companies.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(x => x.Id == companyId && x.TenantId == _db.CurrentTenantId, ct)
+                ?? throw new InvalidOperationException("Company not found in the active tenant.");
             var periodStart = FiscalCalendar.FiscalYearStart(
                 new DateTime(fundCentre.FinancialYear, 12, 31), company.FiscalYearStartMonth);
             var periodEnd = periodStart.AddYears(1);
