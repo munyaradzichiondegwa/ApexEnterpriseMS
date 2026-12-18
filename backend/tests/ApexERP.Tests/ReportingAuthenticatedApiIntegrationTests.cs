@@ -162,7 +162,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        string AccessToken(Guid tenantClaim, Guid companyClaim, string permissionClaim, Guid? roleClaim = null)
+        string AccessToken(Guid tenantClaim, Guid companyClaim, string permissionClaim, Guid? roleClaim = null, string roleName = "Reporting Reviewer")
         {
             var claims = new[]
             {
@@ -170,7 +170,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new Claim("tenant_id", tenantClaim.ToString()),
                 new Claim("company_id", companyClaim.ToString()),
                 new Claim("role_id", (roleClaim ?? roleId).ToString()),
-                new Claim("role", "Reporting Reviewer"),
+                new Claim("role", roleName),
                 new Claim("permissions", permissionClaim)
             };
             var credentials = new SigningCredentials(
@@ -250,8 +250,15 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             "/api/v1/reports/management-performance?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31");
         Assert.Equal(HttpStatusCode.Unauthorized, crossCompany.StatusCode);
 
+        await using (var roleContext = db.NewContext(null))
+        {
+            var reportingUser = await roleContext.Users.IgnoreQueryFilters().SingleAsync(x => x.Id == userId);
+            reportingUser.RoleId = readOnlyRoleId;
+            await roleContext.SaveChangesAsync();
+        }
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]""", readOnlyRoleId));
+            "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]""",
+                readOnlyRoleId, "Financial Report Reader"));
         var deniedGroup = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement?from=2026-01-01&to=2026-01-31");
         Assert.Equal(HttpStatusCode.Forbidden, deniedGroup.StatusCode);
