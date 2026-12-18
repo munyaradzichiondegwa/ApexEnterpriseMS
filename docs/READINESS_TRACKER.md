@@ -1601,3 +1601,10 @@ The grant budget write API and reporting service now support optional cost-centr
 
 ### Grant budget dimensional migration/browser follow-up — verification pending — 18 December 2026
 Follow-up CI compiled the backend, then identified one remaining model/migration drift: the legacy GrantId-only index is redundant because the new composite index begins with GrantId. Migration Up/Down and the EF snapshot have been corrected to remove/reinstate that index consistently. The reporting browser test now uses an exact Dimension label selector and checks the account name as a substring of the combined code/name table cell. A new exact-head workflow must still verify migration drift, clean database migration, PostgreSQL tests and the complete browser suite.
+
+
+### Project GL bridge and planning gaps — implementation in progress — 18 December 2026
+Added a project budget-to-posted-expense bridge using exclusive project cost-centre attribution. Shared or absent cost centres deliberately produce a non-comparable result and no fabricated GL allocation; approved timesheet billable value is reported separately. The API and service are committed, but exact-head CI and authenticated PostgreSQL acceptance are pending. Commercial budget versioning, approved forecast lifecycle/scenario governance, common commercial/NGO dimension reporting, procurement/manufacturing/public-sector subledger bridges and executable four-framework accounting engines remain open. The current management scenario endpoint is a posted-GL what-if, not an approved forecast.
+
+### Migration inventory correction — 18 December 2026
+Exact-head migration verification found 70 EF migration IDs while the release inventory recorded 69. Added 20261218150000_AddGrantBudgetCostCentreDimension to the inventory and corrected counts to 70 migration IDs / 69 migration source files. This corrects the inventory mismatch only; rollback/reapply and all remaining exact-head gates must pass on the new head.
