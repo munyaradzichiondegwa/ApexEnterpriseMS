@@ -65,6 +65,8 @@ public sealed class FinancialStatementSnapshotIntegrationTests
                 $"UPDATE \"CompanySettings\" SET \"Value\" = 'tampered' WHERE \"CompanyId\" = {companyId} AND \"Key\" = {settingKey}"));
             await Assert.ThrowsAsync<PostgresException>(() => companyContext.Database.ExecuteSqlInterpolatedAsync(
                 $"DELETE FROM \"CompanySettings\" WHERE \"CompanyId\" = {companyId} AND \"Key\" = {settingKey}"));
+            await Assert.ThrowsAsync<PostgresException>(() => companyContext.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE \"CompanySettings\" SET \"Key\" = 'reporting.user-preference' WHERE \"CompanyId\" = {companyId} AND \"Key\" = {settingKey}"));
 
             companyContext.CompanySettings.Add(new CompanySetting
             {
