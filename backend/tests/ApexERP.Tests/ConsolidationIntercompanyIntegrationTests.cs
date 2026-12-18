@@ -208,6 +208,16 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Equal("USD", buyerRateEvidence.ToCurrency);
         Assert.Equal(2m, buyerRateEvidence.AppliedRate);
         Assert.Equal("TEST/IC/2026-01-01", buyerRateEvidence.SourceReference);
+
+        var consolidatedProfitLoss = await service.ConsolidateIncomeStatementAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        Assert.Equal("USD", consolidatedProfitLoss.PresentationCurrency);
+        Assert.Equal(100m, consolidatedProfitLoss.TotalRevenue);
+        Assert.Equal(50m, consolidatedProfitLoss.TotalExpenses);
+        Assert.Equal(50m, consolidatedProfitLoss.NetProfit);
+        Assert.Empty(consolidatedProfitLoss.Exceptions);
+        Assert.Equal(0m, Assert.Single(consolidatedProfitLoss.RevenueLines).ConsolidatedAmount);
+        Assert.Equal(0m, Assert.Single(consolidatedProfitLoss.ExpenseLines).ConsolidatedAmount);
     }
 
     [PostgresFact]
