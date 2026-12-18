@@ -1424,3 +1424,10 @@ The test is committed on PR #141 but is **not yet verified**. It must pass in th
 **Remaining reporting acceptance:** consolidated cash-flow, changes-in-equity and notes/disclosures; a translated/eliminated consolidated statement pack; consolidated five-statement reconciliation; framework-specific presentation/disclosure matrices and independent accounting review. The existing individual-company statement pack does not meet the group-consolidated requirement.
 
 **Release boundary:** PR #141 remains draft, open and unmerged. This CI run does not establish live Neon production RLS/runtime-role activation, production backup/PITR, operational approvals or deployment readiness. No production data or settings were changed.
+
+
+## Group-level Reporting & BI implementation increment — 18 December 2026
+
+PR #141 now includes an integrated group statement-pack API with consolidated cash flow, changes in equity, legal-entity notes/disclosures, five-statement reconciliation, and group PDF/XLSX exports. Cash-flow movements use transaction-date FX; opening/closing cash use their relevant balance-sheet dates. Matched internal cash settlements are eliminated only when both linked cash journals reconcile in presentation currency. Cash-to-position reconciliation uses company/account identity, not chart-code matching. Equity includes owner/NCI profit attribution and entity-level CTA allocation by effective ownership. PostgreSQL authenticated API tests cover the group pack, cash settlement elimination, note schedules, and PDF/XLSX export parity.
+
+**Not complete:** notes remain entity schedules in functional currencies; cross-currency note aggregation, complete framework-specific disclosures, recipient-classified dividend movements and independent accounting review remain outstanding. The pack reports these limitations and must not be treated as complete or framework-certified. Exact-head CI for the latest code is pending; no new test is marked passed until that run succeeds. PR #141 remains draft/unmerged and production release gates remain open.
