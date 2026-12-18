@@ -199,13 +199,13 @@ export default function ReportsPage() {
           { section: "Management Financial Performance", name: "Current expenses", amount: current.expenses, details: current.functionalCurrency },
           { section: "Management Financial Performance", name: "Comparative expenses", amount: prior.expenses, details: prior.functionalCurrency },
           { section: "Management Financial Performance", name: "Expense movement", amount: managementPerformance.expenseMovement },
-          { section: "Management Financial Performance", name: "Current operating result", amount: current.operatingResult, details: current.functionalCurrency },
-          { section: "Management Financial Performance", name: "Comparative operating result", amount: prior.operatingResult, details: prior.functionalCurrency },
-          { section: "Management Financial Performance", name: "Operating result movement", amount: managementPerformance.operatingResultMovement }
+          { section: "Management Financial Performance", name: "Current net result", amount: current.netResult, details: current.functionalCurrency },
+          { section: "Management Financial Performance", name: "Comparative net result", amount: prior.netResult, details: prior.functionalCurrency },
+          { section: "Management Financial Performance", name: "Net result movement", amount: managementPerformance.netResultMovement }
         );
         current.monthlyTrend.forEach((line: any) => rows.push({
           section: "Management Monthly Trend", name: `${line.year}-${String(line.month).padStart(2, "0")}`,
-          amount: line.operatingResult, details: `Revenue ${line.revenue}; expenses ${line.expenses}`
+          amount: line.netResult, details: `Revenue ${line.revenue}; expenses ${line.expenses}`
         }));
         current.accountBreakdown.forEach((line: any) => rows.push({
           section: "Management GL Account Detail", code: line.accountCode,
@@ -674,7 +674,7 @@ export default function ReportsPage() {
                   {[
                     ["Revenue", managementPerformance.current.revenue, managementPerformance.comparative.revenue, managementPerformance.revenueMovement],
                     ["Expenses", managementPerformance.current.expenses, managementPerformance.comparative.expenses, managementPerformance.expenseMovement],
-                    ["Operating result", managementPerformance.current.operatingResult, managementPerformance.comparative.operatingResult, managementPerformance.operatingResultMovement]
+                    ["Net result", managementPerformance.current.netResult, managementPerformance.comparative.netResult, managementPerformance.netResultMovement]
                   ].map(([label, current, prior, movement]: any) => <tr key={label}><td>{label}</td><td className="text-right">{fmt(current)}</td><td className="text-right">{fmt(prior)}</td><td className="text-right">{fmt(movement)}</td></tr>)}
                 </tbody>
               </table>
@@ -682,7 +682,7 @@ export default function ReportsPage() {
                 <div>
                   <h3 className="font-medium mb-2">Monthly operating result</h3>
                   <table className="table-base"><thead><tr><th>Month</th><th className="text-right">Revenue</th><th className="text-right">Expenses</th><th className="text-right">Result</th></tr></thead>
-                    <tbody>{managementPerformance.current.monthlyTrend.map((m: any) => <tr key={m.year + "-" + m.month}><td>{m.year}-{String(m.month).padStart(2, "0")}</td><td className="text-right">{fmt(m.revenue)}</td><td className="text-right">{fmt(m.expenses)}</td><td className="text-right">{fmt(m.operatingResult)}</td></tr>)}</tbody></table>
+                    <tbody>{managementPerformance.current.monthlyTrend.map((m: any) => <tr key={m.year + "-" + m.month}><td>{m.year}-{String(m.month).padStart(2, "0")}</td><td className="text-right">{fmt(m.revenue)}</td><td className="text-right">{fmt(m.expenses)}</td><td className="text-right">{fmt(m.netResult)}</td></tr>)}</tbody></table>
                 </div>
                 <div>
                   <h3 className="font-medium mb-2">GL account performance detail</h3>
