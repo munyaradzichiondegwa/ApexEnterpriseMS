@@ -16,8 +16,6 @@ public sealed class FinancialStatementSnapshotIntegrationTests
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
         var otherCompanyId = Guid.NewGuid();
-        var otherTenantId = Guid.NewGuid();
-        var otherTenantCompanyId = Guid.NewGuid();
         var actorId = Guid.NewGuid();
         var from = new DateTime(2026, 1, 1);
         var to = new DateTime(2026, 12, 31);
@@ -90,6 +88,8 @@ public sealed class FinancialStatementSnapshotIntegrationTests
         var rootId = Guid.NewGuid();
         var subsidiaryId = Guid.NewGuid();
         var otherCompanyId = Guid.NewGuid();
+        var otherTenantId = Guid.NewGuid();
+        var otherTenantCompanyId = Guid.NewGuid();
         var actorId = Guid.NewGuid();
         var from = new DateTime(2026, 1, 1);
         var to = new DateTime(2026, 12, 31);
