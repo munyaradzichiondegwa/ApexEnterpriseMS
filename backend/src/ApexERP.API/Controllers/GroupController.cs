@@ -23,15 +23,17 @@ namespace ApexERP.API.Controllers
         private readonly ApexErpDbContext _db;
         private readonly InterCompanyService _interCompany;
         private readonly ConsolidationService _consolidation;
+        private readonly GroupCashFlowStatementService _groupCashFlow;
         private readonly GroupScopeService _scope;
         private readonly AuditService _audit;
 
         public GroupController(ApexErpDbContext db, InterCompanyService interCompany, ConsolidationService consolidation,
-            GroupScopeService scope, AuditService audit)
+            GroupCashFlowStatementService groupCashFlow, GroupScopeService scope, AuditService audit)
         {
             _db = db;
             _interCompany = interCompany;
             _consolidation = consolidation;
+            _groupCashFlow = groupCashFlow;
             _scope = scope;
             _audit = audit;
         }
@@ -307,6 +309,27 @@ namespace ApexERP.API.Controllers
                 return Ok(await _consolidation.ConsolidateIncomeStatementAsync(CompanyId, from, to, ct));
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+
+        /// <summary>
+        /// Group IAS 7 direct-method cash flow, with transaction-date currency translation,
+        /// explicit classification exceptions and matched intercompany cash-settlement eliminations.
+        /// </summary>
+        [HttpGet("consolidated-cash-flow-statement")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetConsolidatedCashFlowStatement(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid consolidated cash-flow period of no more than ten years is required." });
+            try
+            {
+                return Ok(await _groupCashFlow.GetStatementAsync(CompanyId, from, to, ct));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
         /// <summary>Consolidated Balance Sheet + eliminations + non-controlling interest for the
