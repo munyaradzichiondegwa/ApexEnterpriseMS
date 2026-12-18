@@ -1465,3 +1465,12 @@ The integrated branch contains the PR #140 Reporting reconciliation work as well
 Group-level implementation now includes the consolidated five-statement pack, cash-flow translation and settlement elimination, equity/CTA ownership attribution, translated group note schedules, dividend recipient classification, intercompany dividend matching, reconciliation exceptions, and PDF/XLSX exports. Remaining release and product gates include group snapshot sealing/list/reopen, full framework-specific presentation and disclosure coverage, qualitative statutory notes, independent accounting review, production Neon tenant/RLS/recovery verification and controlled deployment approval.
 
 No production deployment, production financial-data mutation, statutory filing or framework compliance certification is claimed by this branch.
+
+
+### Group statement snapshot lifecycle — 18 December 2026
+- [x] Implement root-company-scoped immutable group snapshot storage with SHA-256 verification and frozen sorted member-company IDs.
+- [x] Add API routes to seal, list, reopen, and export a saved group snapshot to PDF/XLSX without recalculating its source payload.
+- [x] Add UI controls for sealing, listing, reopening and exporting saved snapshots.
+- [x] Add PostgreSQL append-only, group-scope and authenticated API/export-permission acceptance tests.
+- [ ] Pass backend/PostgreSQL, migration/hardening/recovery, frontend and browser checks on the exact final PR head; update this tracker with actual results.
+- [ ] Complete prepared/reviewed/approved/published issuance workflow and independent reviewer controls before treating a snapshot as an approved report.
