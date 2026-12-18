@@ -126,6 +126,22 @@ public sealed class FinancialStatementSnapshotIntegrationTests
                 rootId, actorId, from, to, new[] { subsidiaryId }, reportJson));
         }
 
+        // A later hierarchy change must not rewrite the historical member list in the sealed report.
+        await using (var restructureContext = db.NewContext(null, tenantId: tenantId))
+        {
+            var subsidiary = await restructureContext.Companies.SingleAsync(x => x.Id == subsidiaryId);
+            subsidiary.ParentCompanyId = null;
+            await restructureContext.SaveChangesAsync();
+        }
+        await using (var reopenedContext = db.NewContext(rootId, tenantId: tenantId))
+        {
+            var reopenedService = new GroupFinancialStatementSnapshotService(reopenedContext, new AuditService(reopenedContext));
+            var reopened = await reopenedService.GetAsync(rootId, hash);
+            Assert.NotNull(reopened);
+            Assert.Contains(subsidiaryId, reopened!.GroupCompanyIds);
+            Assert.Equal(reportJson, reopened.ReportJson);
+        }
+
         await using (var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId))
         {
             var otherService = new GroupFinancialStatementSnapshotService(otherContext, new AuditService(otherContext));
