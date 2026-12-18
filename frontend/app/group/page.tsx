@@ -22,6 +22,8 @@ export default function GroupPage() {
   const [groupCashFlow, setGroupCashFlow] = useState<any>(null);
   const [groupStatementPack, setGroupStatementPack] = useState<any>(null);
   const [groupStatementPackHash, setGroupStatementPackHash] = useState<string | null>(null);
+  const [groupSnapshots, setGroupSnapshots] = useState<any[]>([]);
+  const [sealedGroupSnapshotHash, setSealedGroupSnapshotHash] = useState<string | null>(null);
   const [comparativeConsolidatedIncome, setComparativeConsolidatedIncome] = useState<any>(null);
   const [incomeFrom, setIncomeFrom] = useState(defaultPeriodStart);
   const [incomeTo, setIncomeTo] = useState(defaultPeriodEnd);
@@ -126,6 +128,66 @@ export default function GroupPage() {
       );
       setGroupStatementPack(response.data.report);
       setGroupStatementPackHash(response.data.reportHash);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function loadGroupSnapshots() {
+    try {
+      setError(null);
+      setGroupSnapshots((await api.get("/group/financial-statement-pack/snapshots")).data);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function sealGroupStatementPack() {
+    if (!incomeFrom || !incomeTo || incomeFrom > incomeTo) {
+      setError("Select a valid group statement-pack period before sealing.");
+      return;
+    }
+    try {
+      setError(null);
+      const response = await api.post(
+        `/group/financial-statement-pack/snapshots?from=${incomeFrom}&to=${incomeTo}`
+      );
+      setSealedGroupSnapshotHash(response.data.snapshotHash);
+      setGroupStatementPack(response.data.report);
+      setGroupStatementPackHash(response.data.snapshotHash);
+      setMsg(response.data.issueStatus === "DRAFT — outstanding reconciliation or disclosure limitations"
+        ? "Group snapshot sealed as DRAFT; outstanding reconciliation and disclosure issues remain."
+        : "Group statement snapshot sealed. Approval is still required before issue.");
+      await loadGroupSnapshots();
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function openGroupSnapshot(snapshotHash: string) {
+    try {
+      setError(null);
+      const response = await api.get(`/group/financial-statement-pack/snapshots/${snapshotHash}`);
+      setGroupStatementPack(response.data.report);
+      setGroupStatementPackHash(response.data.snapshotHash);
+      setSealedGroupSnapshotHash(response.data.snapshotHash);
+      setMsg("Opened the saved immutable group statement snapshot.");
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function downloadSealedGroupSnapshot(format: "pdf" | "xlsx", snapshotHash = sealedGroupSnapshotHash) {
+    if (!snapshotHash) {
+      setError("Open or seal a group snapshot before exporting its immutable copy.");
+      return;
+    }
+    try {
+      setError(null);
+      const response = await api.get(
+        `/group/financial-statement-pack/snapshots/${snapshotHash}.${format}`,
+        { responseType: "blob" }
+      );
+      const url = window.URL.createObjectURL(response.data);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `ApexERP-Group-Statement-Snapshot-${snapshotHash.slice(0, 12)}.${format}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(url);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -324,6 +386,28 @@ export default function GroupPage() {
           <button className="btn-secondary mb-4 ml-2" onClick={() => void loadGroupStatementPack()} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Run full group statement pack</button>
           <button className="btn-secondary mb-4 ml-2" onClick={() => void downloadGroupStatementPack("pdf")} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Export group PDF</button>
           <button className="btn-secondary mb-4 ml-2" onClick={() => void downloadGroupStatementPack("xlsx")} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Export group Excel</button>
+          <button className="btn-primary mb-4 ml-2" onClick={() => void sealGroupStatementPack()} disabled={!groupStatementPack || !can("group.consolidation.read")}>Seal immutable group snapshot</button>
+          <button className="btn-secondary mb-4 ml-2" onClick={() => void loadGroupSnapshots()}>Saved group snapshots</button>
+          {groupSnapshots.length > 0 && (
+            <div className="card mb-4">
+              <h3 className="font-semibold mb-2">Saved immutable group statement snapshots</h3>
+              <div className="space-y-2">
+                {groupSnapshots.map((snapshot: any) => (
+                  <div key={snapshot.snapshotHash} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                    <div className="min-w-0">
+                      <p className="text-sm">{String(snapshot.periodStart).slice(0, 10)} to {String(snapshot.periodEnd).slice(0, 10)} · {new Date(snapshot.createdAtUtc).toLocaleString()}</p>
+                      <p className="text-xs text-slate-500 break-all">SHA-256: {snapshot.snapshotHash} · {snapshot.groupCompanyIds?.length ?? 0} entities frozen</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button className="btn-secondary" onClick={() => void openGroupSnapshot(snapshot.snapshotHash)}>Open snapshot</button>
+                      <button className="btn-secondary" onClick={() => void downloadSealedGroupSnapshot("pdf", snapshot.snapshotHash)}>PDF</button>
+                      <button className="btn-secondary" onClick={() => void downloadSealedGroupSnapshot("xlsx", snapshot.snapshotHash)}>Excel</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {groupCashFlow && (
             <div className="card overflow-x-auto mb-4">
               <h3 className="font-semibold mb-1">Consolidated statement of cash flows</h3>
