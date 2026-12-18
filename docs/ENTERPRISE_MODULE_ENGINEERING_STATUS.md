@@ -227,3 +227,12 @@ The Group workspace now includes root-scoped immutable five-statement snapshot i
 Control refinement: snapshot sealing and group hierarchy changes now share the tenant-scoped group-tree transaction lock; sealing captures the report and member-company list within that transaction. Both seal and saved-snapshot exports require `reports.export` plus group-read, and the UI hides those actions without export permission. Exact-head CI remains the verification gate.
 
 The group snapshot PostgreSQL test now changes the subsidiary hierarchy after sealing and verifies the saved member-company list and report JSON remain unchanged. This verifies the frozen scope is historical evidence rather than a live reference to the current group tree.
+
+
+### Group and Reporting & BI — follow-up controls (18 December 2026)
+- Added cross-tenant group-snapshot retrieval/list isolation acceptance alongside same-tenant separate-group isolation.
+- Corrected migration rollback protection so any existing reporting snapshot family, including group snapshots, blocks removal of the append-only trigger.
+- Added reconciliation-derived issue status to company full-statement snapshots and PDF/XLSX metadata: DRAFT when reconciliation exceptions exist; RECONCILED — subject to approval when checks pass.
+- Fixed the browser test's strict-locator ambiguity for a hash intentionally shown in both the saved list and reopened snapshot.
+
+Exact-head verification is still required. The status label is not an approval or publication state. Remaining work includes controlled prepared/reviewed/approved/published issuance with maker-checker separation, framework-specific recognition/measurement and disclosure engines, qualitative statutory notes, source-subledger coverage and independent accounting review.
