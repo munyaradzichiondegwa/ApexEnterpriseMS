@@ -247,13 +247,19 @@ public sealed class ReportIssuanceService
     {
         using var document = JsonDocument.Parse(reportJson);
         var root = document.RootElement;
-        var complete = kind == "group"
+        var reconciliationComplete = kind == "group"
             ? root.TryGetProperty("reconciliation", out var groupReconciliation) &&
               groupReconciliation.TryGetProperty("isComplete", out var groupComplete) && groupComplete.GetBoolean() &&
               groupReconciliation.TryGetProperty("isNumericallyReconciled", out var groupNumerical) && groupNumerical.GetBoolean()
             : root.TryGetProperty("reconciliation", out var companyReconciliation) &&
               companyReconciliation.TryGetProperty("isReconciled", out var companyReconciled) && companyReconciled.GetBoolean();
+        var reportingContext = root.TryGetProperty("reportingContext", out var context) ? context : default;
+        var policyCoverageComplete = reportingContext.ValueKind == JsonValueKind.Object &&
+            reportingContext.TryGetProperty("accountingPolicyCoverage", out var coverage) &&
+            coverage.ValueKind == JsonValueKind.Object &&
+            coverage.TryGetProperty("coverageComplete", out var coverageComplete) && coverageComplete.GetBoolean();
+        var complete = reconciliationComplete && policyCoverageComplete;
         if (!complete)
-            throw new InvalidOperationException("Approval and publication are blocked until all statement reconciliations, source exceptions and required disclosure limitations are resolved.");
+            throw new InvalidOperationException("Approval and publication are blocked until all statement reconciliations, source exceptions, required disclosure limitations and effective-dated framework accounting policies are resolved for the reporting jurisdiction.");
     }
 }
