@@ -77,6 +77,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var subsidiaryShareCapitalId = Guid.NewGuid();
         var subsidiaryShareSubscriptionReceivableId = Guid.NewGuid();
         var unclassifiedDividendId = Guid.NewGuid();
+        var avcoInventoryItemId = Guid.NewGuid();
+        var fifoInventoryItemId = Guid.NewGuid();
 
         const string permissions = """["group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage"]""";
         await using (var seed = db.NewContext(null))
@@ -132,6 +134,46 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new GlAccount { Id = subsidiaryShareSubscriptionReceivableId, CompanyId = subsidiaryId, Code = "1700", Name = "Share subscription receivable", Type = GlAccountType.Asset, Currency = "EUR" },
                 new GlAccount { Id = parentIntercompanyReceivableId, CompanyId = parentId, Code = "1500", Name = "Due from group entity", Type = GlAccountType.Asset, Currency = "USD", CashFlowCategory = CashFlowCategory.Investing },
                 new GlAccount { Id = subsidiaryIntercompanyPayableId, CompanyId = subsidiaryId, Code = "2500", Name = "Due to group entity", Type = GlAccountType.Liability, Currency = "EUR", CashFlowCategory = CashFlowCategory.Investing });
+            seed.InventoryItems.AddRange(
+                new InventoryItem
+                {
+                    Id = avcoInventoryItemId, CompanyId = subsidiaryId, Sku = "AVCO-NOTE-01",
+                    Name = "AVCO note stock", ValuationMethod = ValuationMethod.AVCO,
+                    AssetAccountId = subsidiaryNonCashAssetSameCodeId, CogsAccountId = subsidiaryRevenueId,
+                    QuantityOnHand = 15m, AverageCost = 8m, IsActive = true
+                },
+                new InventoryItem
+                {
+                    Id = fifoInventoryItemId, CompanyId = subsidiaryId, Sku = "FIFO-NOTE-01",
+                    Name = "FIFO note stock", ValuationMethod = ValuationMethod.FIFO,
+                    AssetAccountId = subsidiaryNonCashAssetSameCodeId, CogsAccountId = subsidiaryRevenueId,
+                    QuantityOnHand = 8m, AverageCost = 5m, IsActive = true
+                });
+            seed.InventoryMovements.AddRange(
+                new InventoryMovement
+                {
+                    CompanyId = subsidiaryId, InventoryItemId = avcoInventoryItemId,
+                    MovementDate = new DateTime(2026, 1, 10), MovementType = MovementType.GRN,
+                    Quantity = 20m, UnitCost = 8m, Reference = "AVCO opening receipt"
+                },
+                new InventoryMovement
+                {
+                    CompanyId = subsidiaryId, InventoryItemId = avcoInventoryItemId,
+                    MovementDate = new DateTime(2026, 1, 20), MovementType = MovementType.Sale,
+                    Quantity = -5m, UnitCost = 8m, Reference = "AVCO issue"
+                },
+                new InventoryMovement
+                {
+                    CompanyId = subsidiaryId, InventoryItemId = fifoInventoryItemId,
+                    MovementDate = new DateTime(2026, 1, 5), MovementType = MovementType.GRN,
+                    Quantity = 10m, UnitCost = 5m, Reference = "FIFO opening receipt"
+                },
+                new InventoryMovement
+                {
+                    CompanyId = subsidiaryId, InventoryItemId = fifoInventoryItemId,
+                    MovementDate = new DateTime(2026, 1, 25), MovementType = MovementType.Sale,
+                    Quantity = -2m, UnitCost = 5m, Reference = "FIFO issue"
+                });
             seed.ExchangeRates.AddRange(
                 new ExchangeRate
                 {
@@ -388,6 +430,14 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             x => x.GetProperty("schedule").GetString() == "Share capital");
         Assert.Equal(10m, translatedShareCapital.GetProperty("functionalAmount").GetDecimal());
         Assert.Equal(15m, translatedShareCapital.GetProperty("presentationAmount").GetDecimal());
+        var translatedFifoInventory = Assert.Single(groupNotes.GetProperty("translatedAmounts").EnumerateArray(),
+            x => x.GetProperty("schedule").GetString() == "Inventory FIFO");
+        Assert.Equal(40m, translatedFifoInventory.GetProperty("functionalAmount").GetDecimal());
+        Assert.Equal(60m, translatedFifoInventory.GetProperty("presentationAmount").GetDecimal());
+        var translatedAvcoInventory = Assert.Single(groupNotes.GetProperty("translatedAmounts").EnumerateArray(),
+            x => x.GetProperty("schedule").GetString() == "Inventory AVCO closing value");
+        Assert.Equal(120m, translatedAvcoInventory.GetProperty("functionalAmount").GetDecimal());
+        Assert.Equal(180m, translatedAvcoInventory.GetProperty("presentationAmount").GetDecimal());
         Assert.Contains(groupNotes.GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
         Assert.Contains(groupNotes.GetProperty("entitySchedules").EnumerateArray(),
