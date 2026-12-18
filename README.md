@@ -788,3 +788,6 @@ The Controls reconciliation service now includes a PAYE/NSSA/AIDS Levy bridge fr
 
 ### Periodised grant budget negative-case acceptance — 18 December 2026
 Added PostgreSQL coverage proving selected-period grant comparisons retain actual-only accounts as explicit variances while excluding draft journals, out-of-period postings and postings tagged to a different grant. This extends the periodised grant reporting acceptance boundary; exact-head CI is required before the new test is considered passed.
+
+### Production Neon recovery evidence — 18 December 2026
+A production-derived encrypted Neon backup and isolated restore/migration rehearsal passed in [GitHub Actions run #50306301455](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50306301455). The restored copy matched source schema/extensions, advanced from 66 to 69 migrations, passed RLS/runtime-role and signed-context checks, rejected a forged bypass, and reached API health HTTP 200. Measured RPO sample: 59 seconds; end-to-end restore-to-API-ready RTO sample: 79 seconds. No production data or schema was changed. PITR remains unverified and production branch protection, IP allowlisting, active app TLS proof and independent signed approval remain open. Evidence: `docs/release-evidence/production-neon-security-recovery-assessment-2026-12-18.md`.
