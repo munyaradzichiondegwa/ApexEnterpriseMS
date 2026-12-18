@@ -76,8 +76,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var subsidiaryDividendPayableId = Guid.NewGuid();
         var subsidiaryShareCapitalId = Guid.NewGuid();
         var subsidiaryShareSubscriptionReceivableId = Guid.NewGuid();
+        var unclassifiedDividendId = Guid.NewGuid();
 
-        const string permissions = """["group.consolidation.read","reports.financial.read","reports.export"]""";
+        const string permissions = """["group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage"]""";
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.AddRange(
@@ -219,6 +220,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                     Amount = 2m, Currency = "EUR", DeclarationJournalEntryId = unmatchedIntraGroupDividendJournal,
                     RecipientClassification = DividendRecipientClassification.IntraGroupCompany,
                     RecipientCompanyId = parentId
+                },
+                new DividendDeclaration
+                {
+                    Id = unclassifiedDividendId, CompanyId = parentId,
+                    DeclarationDate = new DateTime(2026, 1, 25), Amount = 1m, Currency = "USD"
                 });
 
             // A parent-to-subsidiary settlement is represented by linked, opposite cash journals.
@@ -287,13 +293,26 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         client.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", AccessToken(tenantId, parentId, permissions));
 
+        var classifyDividendResponse = await client.PostAsJsonAsync(
+            $"/api/v1/equity/dividends/{unclassifiedDividendId}/classify-recipient",
+            new { recipientClassification = (int)DividendRecipientClassification.ParentOwners });
+        Assert.Equal(HttpStatusCode.OK, classifyDividendResponse.StatusCode);
+        var classifiedDividend = await classifyDividendResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal((int)DividendRecipientClassification.ParentOwners,
+            classifiedDividend.GetProperty("recipientClassification").GetInt32());
+        var crossTenantDividendRecipient = await client.PostAsJsonAsync(
+            $"/api/v1/equity/dividends/{unclassifiedDividendId}/classify-recipient",
+            new { recipientClassification = (int)DividendRecipientClassification.IntraGroupCompany,
+                recipientCompanyId = outsideCompanyId });
+        Assert.Equal(HttpStatusCode.BadRequest, crossTenantDividendRecipient.StatusCode);
+
         var positionResponse = await client.GetAsync("/api/v1/group/consolidated-statements?asOf=2026-01-31");
         Assert.Equal(HttpStatusCode.OK, positionResponse.StatusCode);
         var position = await positionResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("USD", position.GetProperty("groupPresentationCurrency").GetString());
         var statement = position.GetProperty("statementOfFinancialPosition");
         Assert.True(statement.GetProperty("isBalanced").GetBoolean());
-        Assert.Equal(392.5m, statement.GetProperty("totalAssets").GetDecimal());
+        Assert.Equal(407.5m, statement.GetProperty("totalAssets").GetDecimal());
         Assert.Equal(52.5m, statement.GetProperty("totalNonControllingInterest").GetDecimal());
         Assert.Equal(0m, statement.GetProperty("reconciliationDifference").GetDecimal());
 
