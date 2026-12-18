@@ -150,6 +150,9 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
 
         Assert.False(report.Comparable);
         Assert.Equal(0m, report.TotalBudget);
+        var excluded = Assert.Single(report.Lines);
+        Assert.Equal("6200", excluded.AccountCode);
+        Assert.Equal(0m, excluded.Budget);
         Assert.Contains("cannot be prorated", report.BasisNote, StringComparison.OrdinalIgnoreCase);
     }
 }
