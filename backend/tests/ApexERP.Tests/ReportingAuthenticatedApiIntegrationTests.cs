@@ -538,14 +538,14 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             {
                 Id = unpostedArInvoiceId, CompanyId = subsidiaryId, CustomerId = subsidiaryCustomerId,
                 InvoiceNo = "AR-NOTE-UNPOSTED", InvoiceDate = new DateTime(2026, 1, 10),
-                DueDate = new DateTime(2026, 1, 31), Currency = "EUR", Total = 100m,
+                DueDate = new DateTime(2026, 1, 31), Currency = "EUR", Subtotal = 100m, Total = 100m,
                 Outstanding = 80m, Status = InvoiceStatus.Posted
             });
             unpostedSettlementSeed.ApInvoices.Add(new ApInvoice
             {
                 Id = unpostedApInvoiceId, CompanyId = subsidiaryId, SupplierId = subsidiarySupplierId,
                 InvoiceNo = "AP-NOTE-UNPOSTED", InvoiceDate = new DateTime(2026, 1, 10),
-                DueDate = new DateTime(2026, 1, 31), Currency = "EUR", Total = 60m,
+                DueDate = new DateTime(2026, 1, 31), Currency = "EUR", Subtotal = 60m, Total = 60m,
                 Outstanding = 50m, Status = InvoiceStatus.Posted
             });
             unpostedSettlementSeed.ArReceipts.Add(new ArReceipt
