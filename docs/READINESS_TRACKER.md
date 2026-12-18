@@ -1474,3 +1474,5 @@ No production deployment, production financial-data mutation, statutory filing o
 - [x] Add PostgreSQL append-only, group-scope and authenticated API/export-permission acceptance tests.
 - [ ] Pass backend/PostgreSQL, migration/hardening/recovery, frontend and browser checks on the exact final PR head; update this tracker with actual results.
 - [ ] Complete prepared/reviewed/approved/published issuance workflow and independent reviewer controls before treating a snapshot as an approved report.
+
+- [x] Serialize snapshot creation with group-tree mutations using the existing tenant-scoped advisory transaction lock; require `reports.export` in addition to group-read for sealing and exports; hide those UI actions without export permission.
