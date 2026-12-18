@@ -61,10 +61,14 @@ public sealed class FrameworkAccountingRuleIntegrationTests
         await service.PublishAsync(companyId, "ZW", "IFRS", "ppe", 2, localPublisher);
 
         var coverage = await service.GetCoverageAsync(companyId, "ZW", "IFRS", new DateTime(2026, 12, 31));
-        Assert.False(coverage.CoverageComplete);\n        Assert.False(coverage.RecognitionMeasurementEngineComplete);\n        Assert.False(coverage.PresentationEngineComplete);\n        Assert.False(coverage.DisclosureTemplateEngineComplete);
+        Assert.False(coverage.CoverageComplete);
+        Assert.False(coverage.RecognitionMeasurementEngineComplete);
+        Assert.False(coverage.PresentationEngineComplete);
+        Assert.False(coverage.DisclosureTemplateEngineComplete);
         var ppe = Assert.Single(coverage.Requirements.Where(x => x.TopicCode == "ppe"));
         Assert.Equal("Policy configured — accounting engine integration and independent validation pending", ppe.Status);
-        Assert.Equal(localRule.RuleId, ppe.EffectiveRule!.RuleId);\n        Assert.True(ppe.EffectiveRule.IsLocalOverride);
+        Assert.Equal(localRule.RuleId, ppe.EffectiveRule!.RuleId);
+        Assert.True(ppe.EffectiveRule.IsLocalOverride);
         Assert.Contains("SI 137 of 2026", coverage.ComplianceBoundary);
         var policies = await service.ListAsync(companyId, "ZW", "IFRS", "ppe");
         Assert.Equal(2, policies.Count);
