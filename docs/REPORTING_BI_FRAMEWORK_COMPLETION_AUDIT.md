@@ -500,3 +500,41 @@ All new code remains subject to exact-head backend/PostgreSQL, migration drift/c
 - Added an assumption-driven management scenario API and Reporting & BI screen. It uses the trailing three calendar months of posted GL income/expense as a baseline and compounds user-supplied monthly growth assumptions for up to 24 months. It is explicitly not an approved budget, statistical forecast, full cash forecast or accounting measurement.
 - Reconciliation now blocks historical inventory, fixed-asset and bank reconciliations when only current-position registers are available. Payroll reconciliation is restricted to same-company posted payroll journals and periods on or before the as-of month.
 - Still required: periodised commercial/NGO budgets, approved forecast versions, dimension-level budget/actual comparisons, quantified variance explanations, seasonal/backlog/capacity/working-capital/FX assumptions and complete historical inventory/fixed-asset/bank source snapshots. Historical payroll liabilities, PAYE/NSSA, tax, projects, grants and public-sector commitment bridges need dedicated control-account acceptance.
+
+## Exact-head and production evidence update — 18 December 2026
+
+### Group issuance and independent review
+The active branch implements a group snapshot lifecycle with Prepared, Reviewed, Approved and Published events. The event trail is append-only and hash-chained; review, approval and publication require distinct actor IDs and separate permissions. A group lifecycle PostgreSQL test exercises four distinct actors and reopening the event chain. Approval/publication are fail-closed while the snapshot reports incomplete reconciliation or policy coverage. This is software maker-checker evidence, not an accounting opinion.
+
+Added [GROUP_REPORT_INDEPENDENT_ACCOUNTING_REVIEW_CHECKLIST.md](GROUP_REPORT_INDEPENDENT_ACCOUNTING_REVIEW_CHECKLIST.md) to prepare a qualified independent review. The reviewer must verify competence, independence, consolidation perimeter, FX, eliminations, NCI, equity, cash flows, notes, source bridges, framework and issuance evidence, and sign a conclusion. No independent review has yet been performed or signed.
+
+### Framework-specific matrix boundary
+The four-framework reference matrix and effective-dated entity policy register now enumerate topic references, version/effective-date controls, recognition, measurement, presentation and disclosure policy fields, and a separate Zimbabwe PAAB local-override layer. This is requirements governance, not four completed accounting engines. RecognitionMeasurementEngineComplete, PresentationEngineComplete, DisclosureTemplateEngineComplete and CoverageComplete remain false by design until executable topic treatments, source mappings, transition/comparative behaviour, disclosure schedules and independent validation exist. IFRS, IFRS for SMEs, US GAAP and IPSAS compliance must not be claimed.
+
+### Management reporting and source-to-GL bridges
+The Reporting & BI workspace now exposes the existing public-sector approved fiscal-year budget vs posted GL actual, grant-to-date budget vs grant-tagged posted GL actual, project-to-date approved timesheet billable value vs project budget, user-assumption management scenarios and posted-GL dimension drill-down for cost centre, segment, fund centre and grant. The grant/project measures are not selected-period GL actuals; the scenario is a management what-if, not an approved forecast or cash-flow forecast. The current reconciliation areas remain AP, AR, Inventory, FixedAssets, Payroll and Bank. Periodised commercial/NGO budgets, approved forecast versions, dimension-level budget/actual comparisons, quantified variance explanations, seasonality/backlog/capacity/working-capital/FX modelling and complete historical source snapshots remain open. Tax, grant, project, procurement, manufacturing, public-sector commitment and other specialist bridges still need explicit control-account definitions and acceptance.
+
+### Production Neon read-only inspection
+Read-only inspection of production project apexerp-ms, branch production, on 18 December 2026 confirmed:
+- PostgreSQL 18; 66 rows in __EFMigrationsHistory, latest 20261213110000_VersionDeploymentProfileApplications. The active engineering branch contains 69 migration IDs; three branch migrations have not been applied to production.
+- 164 public base tables; 163 have RLS enabled and forced. The only table without RLS is PostGIS spatial_ref_sys. ApexRlsContextSigningKeys and __EFMigrationsHistory have RLS forced but no policies; the runtime role has no SELECT/INSERT privilege on either. spatial_ref_sys is readable by the runtime role.
+- 161 public tables have explicit RLS policies. apex_app is a login role without superuser, BYPASSRLS, CREATEROLE, CREATEDB or replication privileges and has no role memberships.
+- Production branch protection is disabled; project IP allowlist is empty and public connections are enabled.
+- Automatic snapshot schedule is empty. One manual snapshot is listed, dated 9 December 2026. PITR/history retention is 21,600 seconds (six hours).
+- The Neon management SQL session reported pg_stat_ssl.ssl=false; this is not proof of the deployed application's connection TLS state. Application-side TLS evidence remains required.
+- No production settings, schema, rows, branches or credentials were changed during this inspection.
+
+### Verification
+The prior exact-head run 50260037931 passed frontend and migration jobs but failed one backend group-note assertion: it expected a GBP/USD exception before the test fixture introduced the GBP transaction. The assertion was corrected to verify the PPE reconciliation exception already present in that initial snapshot; the later missing-rate scenario continues to assert the future-only GBP/USD exception. The corrected code head is subject to a new exact-head run. No test is accepted from a superseded commit.
+
+### Remaining release gates
+- [ ] Green backend/PostgreSQL, frontend, migration/rollback/recovery and browser tests on the final documentation-inclusive SHA.
+- [ ] Complete executable framework recognition/measurement, presentation and disclosure engines and independent technical accounting validation.
+- [ ] Complete periodised budget/forecast baselines, scenario drivers and dimension-level budget/actual comparisons.
+- [ ] Complete tax, grants, projects, procurement, manufacturing, public-sector and other applicable subledger-to-GL bridges.
+- [ ] Obtain and record a qualified independent accounting review.
+- [ ] Apply the three pending migrations only through a rehearsed, approved production release.
+- [ ] Obtain owner-approved IP allowlist, public-connection restriction and MFA/access plan without locking out the deployed application.
+- [ ] Establish an affordable current backup schedule/off-platform backup, verify app-connection TLS, and perform a witnessed current-schema recovery drill with approved RPO/RTO and sign-off.
+
+No production deployment, framework compliance certification or independent accounting opinion is claimed.
