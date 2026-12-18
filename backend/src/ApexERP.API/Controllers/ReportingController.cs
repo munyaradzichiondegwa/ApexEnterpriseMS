@@ -527,7 +527,8 @@ namespace ApexERP.API.Controllers
                 notes = pack.Notes,
                 managementPerformanceMeasures = pack.ManagementPerformanceMeasures,
                 ifrs18ProfitOrLossPresentation = pack.Ifrs18ProfitOrLossPresentation,
-                ifrs18OperatingExpensePresentation = pack.Ifrs18OperatingExpensePresentation
+                ifrs18OperatingExpensePresentation = pack.Ifrs18OperatingExpensePresentation,
+                reconciliation = pack.Reconciliation
             });
         }
 
@@ -562,6 +563,8 @@ namespace ApexERP.API.Controllers
                 comparativeReportingContext,
                 ifrs18OperatingExpenseComparativeBridge,
                 ifrs18ProfitOrLossComparativeBridge,
+                currentReconciliation = current.Reconciliation,
+                comparativeReconciliation = comparative.Reconciliation,
                 current,
                 comparative
             });
@@ -606,6 +609,7 @@ namespace ApexERP.API.Controllers
                 ToSheet("Current IFRS18 MPMs", current.ManagementPerformanceMeasures),
                 ToSheet("Current IFRS18 P&L", current.Ifrs18ProfitOrLossPresentation),
                 ToSheet("Current IFRS18 Expenses", current.Ifrs18OperatingExpensePresentation),
+                ToSheet("Current Reconciliation", current.Reconciliation),
                 ToSheet("Comparative Position", comparative.BalanceSheet),
                 ToSheet("Comparative Profit Loss", comparative.IncomeStatement),
                 ToSheet("Comparative Equity", comparative.StatementOfChangesInEquity),
@@ -614,6 +618,7 @@ namespace ApexERP.API.Controllers
                 ToSheet("Comparative IFRS18 MPMs", comparative.ManagementPerformanceMeasures),
                 ToSheet("Comparative IFRS18 P&L", comparative.Ifrs18ProfitOrLossPresentation),
                 ToSheet("Comparative IFRS18 Expenses", comparative.Ifrs18OperatingExpensePresentation),
+                ToSheet("Comparative Reconciliation", comparative.Reconciliation),
                 ToSheet("Original IFRS18 P&L", profitOrLossBridge.OriginallyReported),
                 ToSheet(profitOrLossBridge.ComparativeMustRemainAsReported ? "IFRS18 Assessment Impact" : "Restated IFRS18 P&L", profitOrLossAnalysis),
                 ToSheet("IFRS18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
@@ -631,6 +636,8 @@ namespace ApexERP.API.Controllers
                     profitOrLossBridgeStatus = profitOrLossBridge.Status,
                     profitOrLossBridgeFingerprint = profitOrLossBridge.SourceFingerprint,
                     businessActivityAssessmentChange = profitOrLossBridge.BusinessActivityAssessmentChange,
+                    currentReconciliation = current.Reconciliation,
+                    comparativeReconciliation = comparative.Reconciliation,
                     generatedAtUtc = DateTime.UtcNow })
             };
             var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
@@ -677,6 +684,7 @@ namespace ApexERP.API.Controllers
                 ("Current IFRS 18 Management Performance Measures", current.ManagementPerformanceMeasures),
                 ("Current IFRS 18 Profit or Loss", current.Ifrs18ProfitOrLossPresentation),
                 ("Current IFRS 18 Operating Expenses", current.Ifrs18OperatingExpensePresentation),
+                ("Current Statement Reconciliation", current.Reconciliation),
                 ("Comparative Financial Position", comparative.BalanceSheet),
                 ("Comparative Profit or Loss", comparative.IncomeStatement),
                 ("Comparative Changes in Equity", comparative.StatementOfChangesInEquity),
@@ -685,6 +693,7 @@ namespace ApexERP.API.Controllers
                 ("Comparative IFRS 18 Management Performance Measures", comparative.ManagementPerformanceMeasures),
                 ("Comparative IFRS 18 Profit or Loss", comparative.Ifrs18ProfitOrLossPresentation),
                 ("Comparative IFRS 18 Operating Expenses", comparative.Ifrs18OperatingExpensePresentation),
+                ("Comparative Statement Reconciliation", comparative.Reconciliation),
                 ("Originally Reported IFRS 18 Profit or Loss", profitOrLossBridge.OriginallyReported),
                 (profitOrLossBridge.ComparativeMustRemainAsReported ? "IFRS 18 Assessment Impact" : "Restated IFRS 18 Profit or Loss", profitOrLossAnalysis),
                 ("IFRS 18 Category Reclassification", profitOrLossBridge.CategoryAdjustments),
@@ -731,6 +740,7 @@ namespace ApexERP.API.Controllers
                 ToSheet("IFRS 18 MPMs", pack.ManagementPerformanceMeasures),
                 ToSheet("IFRS 18 Profit or Loss", pack.Ifrs18ProfitOrLossPresentation),
                 ToSheet("IFRS 18 Operating Expenses", pack.Ifrs18OperatingExpensePresentation),
+                ToSheet("Statement Reconciliation", pack.Reconciliation),
                 ToSheet("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
             };
             var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
@@ -757,6 +767,7 @@ namespace ApexERP.API.Controllers
                 ("IFRS 18 MPMs", pack.ManagementPerformanceMeasures),
                 ("IFRS 18 Profit or Loss", pack.Ifrs18ProfitOrLossPresentation),
                 ("IFRS 18 Operating Expenses", pack.Ifrs18OperatingExpensePresentation),
+                ("Statement Reconciliation", pack.Reconciliation),
                 ("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
             };
             var lines = new List<(string Field, string Value)>();
@@ -783,8 +794,11 @@ namespace ApexERP.API.Controllers
             var managementPerformanceMeasures = await _managementPerformanceMeasures.ListAsync(CompanyId, from, to, ct);
             var ifrs18ProfitOrLossPresentation = await _ifrs18Presentation.GetPresentationAsync(CompanyId, from, to, ct);
             var ifrs18OperatingExpensePresentation = await _ifrs18ExpensePresentation.GetPresentationAsync(CompanyId, from, to, ct);
+            var trialBalance = await _reports.GetTrialBalanceAsync(CompanyId, to, ct);
+            var reconciliation = FinancialStatementReconciliationService.Evaluate(
+                trialBalance, balanceSheet, incomeStatement, equity, cashFlow);
             return new StatementPack(balanceSheet, incomeStatement, equity, cashFlow, notes, managementPerformanceMeasures,
-                ifrs18ProfitOrLossPresentation, ifrs18OperatingExpensePresentation);
+                ifrs18ProfitOrLossPresentation, ifrs18OperatingExpensePresentation, reconciliation);
         }
 
         private sealed record StatementPack(
@@ -795,7 +809,8 @@ namespace ApexERP.API.Controllers
             NotesToFinancialStatementsResult Notes,
             IReadOnlyList<ManagementPerformanceMeasureDocument> ManagementPerformanceMeasures,
             Ifrs18ProfitOrLossPresentation Ifrs18ProfitOrLossPresentation,
-            Ifrs18OperatingExpensePresentation Ifrs18OperatingExpensePresentation);
+            Ifrs18OperatingExpensePresentation Ifrs18OperatingExpensePresentation,
+            FinancialStatementReconciliationResult Reconciliation);
 
         private static bool IsValidPeriod(DateTime from, DateTime to) =>
             from != default && to != default && from.Date <= to.Date &&
