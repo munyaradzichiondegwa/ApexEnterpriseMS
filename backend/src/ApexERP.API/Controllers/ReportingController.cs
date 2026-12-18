@@ -636,6 +636,20 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        [HttpPost("framework-accounting-policies/execute")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> ExecuteFrameworkAccountingTreatment(
+            [FromBody] FrameworkAccountingExecutionRequest request, CancellationToken ct)
+        {
+            try
+            {
+                return Ok(await _frameworkAccountingRules.ExecuteAsync(CompanyId,
+                    request.JurisdictionCode, request.FrameworkCode, request.TopicCode,
+                    request.AsOfDate, request.Input, ct));
+            }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
         [HttpPost("framework-accounting-policies")]
         [HasPermission(Permissions.ReportsAccountingPoliciesManage)]
         public async Task<IActionResult> CreateFrameworkAccountingPolicy(
