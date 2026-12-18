@@ -6406,7 +6406,16 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("CreatedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("CostCentreId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("FundCentreId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("GrantId")
                         .HasColumnType("uuid");
 
                     b.Property<decimal>("GrossPay")
@@ -6439,6 +6448,10 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasKey("Id");
 
                     b.HasIndex("PayrollRunId");
+
+                    b.HasIndex("CostCentreId");
+                    b.HasIndex("FundCentreId");
+                    b.HasIndex("GrantId");
 
                     b.ToTable("PayrollLines");
                 });
@@ -8585,6 +8598,21 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
             modelBuilder.Entity("ApexERP.Domain.Entities.PayrollLine", b =>
                 {
+                    b.HasOne("ApexERP.Domain.Entities.CostCentre", null)
+                        .WithMany()
+                        .HasForeignKey("CostCentreId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ApexERP.Domain.Entities.FundCentre", null)
+                        .WithMany()
+                        .HasForeignKey("FundCentreId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ApexERP.Domain.Entities.Grant", null)
+                        .WithMany()
+                        .HasForeignKey("GrantId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ApexERP.Domain.Entities.PayrollRun", null)
                         .WithMany("Lines")
                         .HasForeignKey("PayrollRunId")
