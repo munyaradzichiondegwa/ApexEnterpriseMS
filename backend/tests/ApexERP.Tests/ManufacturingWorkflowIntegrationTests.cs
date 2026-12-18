@@ -58,33 +58,43 @@ public sealed class ManufacturingWorkflowIntegrationTests
     public async Task Work_order_completion_receives_finished_goods_at_actual_material_labour_and_overhead_cost()
     {
         await using var db = await TestDb.CreateAsync();
-        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.InProgress);
+        var scenario = await SeedScenarioAsync(db, secondComponentQuantity: 10m, workOrderStatus: WorkOrderStatus.Draft);
 
         await using (var ctx = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId))
         {
             var service = CreateService(ctx);
+            await service.ReleaseAsync(scenario.CompanyId, scenario.WorkOrderId, new DateTime(2026, 12, 15));
             var completed = await service.CompleteAsync(
-                scenario.CompanyId, scenario.WorkOrderId, 2m, 5m, 3m, new DateTime(2026, 12, 16));
+                scenario.CompanyId, scenario.WorkOrderId, 1m, 5m, 3m, new DateTime(2026, 12, 16));
             Assert.Equal(WorkOrderStatus.Completed, completed.Status);
-            Assert.Equal(2m, completed.QtyProduced);
+            Assert.Equal(1m, completed.QtyProduced);
             Assert.Equal(8m, completed.TotalLabourCost + completed.TotalOverheadCost);
+            var reconciliation = await service.GetWipReconciliationAsync(scenario.CompanyId, scenario.WorkOrderId);
+            Assert.True(reconciliation.Reconciled, string.Join("; ", reconciliation.Exceptions));
+            Assert.Equal(5m, reconciliation.MaterialIssues);
+            Assert.Equal(5m, reconciliation.LabourAbsorbed);
+            Assert.Equal(3m, reconciliation.OverheadAbsorbed);
+            Assert.Equal(13m, reconciliation.FinishedGoodsReceived);
+            Assert.Equal(0m, reconciliation.ExpectedWip);
+            Assert.Equal(0m, reconciliation.LedgerWip);
+            Assert.Equal(0m, reconciliation.Variance);
         }
 
         await using var verify = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
         var finished = await verify.InventoryItems.SingleAsync(i => i.Id == scenario.FinishedItemId);
-        Assert.Equal(2m, finished.QuantityOnHand);
-        Assert.Equal(9m, finished.AverageCost);
+        Assert.Equal(1m, finished.QuantityOnHand);
+        Assert.Equal(13m, finished.AverageCost);
         var movement = await verify.InventoryMovements.SingleAsync(m => m.InventoryItemId == scenario.FinishedItemId);
         Assert.Equal(MovementType.ProductionReceipt, movement.MovementType);
-        Assert.Equal(9m, movement.UnitCost);
+        Assert.Equal(13m, movement.UnitCost);
         var journals = await verify.JournalEntries.Include(x => x.Lines).ToListAsync();
-        Assert.Equal(2, journals.Count);
+        Assert.Equal(4, journals.Count);
         var absorption = journals.Single(x => x.Source == JournalSource.Manufacturing &&
-            x.Lines.Any(line => line.Narrative.Contains("Capitalise direct manufacturing labour")));
+            x.Reference == $"MFG-ABSORB-WO-2026-00001");
         Assert.Equal(8m, absorption.Lines.Where(x => x.GlAccountId == scenario.WipAccountId).Sum(x => x.BaseDebit));
-        Assert.Equal(5m, absorption.Lines.Where(x => x.GlAccountId == scenario.ExpenseAccountId).Sum(x => x.BaseCredit));
-        Assert.Equal(3m, absorption.Lines.Where(x => x.GlAccountId == scenario.ExpenseAccountId).Sum(x => x.BaseCredit) -
-            absorption.Lines.Where(x => x.Narrative.Contains("Apply direct manufacturing labour")).Sum(x => x.BaseCredit));
+        Assert.Equal(8m, absorption.Lines.Where(x => x.GlAccountId == scenario.ExpenseAccountId).Sum(x => x.BaseCredit));
+        Assert.Equal(5m, absorption.Lines.Where(x => x.Narrative == "Apply direct manufacturing labour to WIP").Sum(x => x.BaseCredit));
+        Assert.Equal(3m, absorption.Lines.Where(x => x.Narrative == "Apply manufacturing overhead to WIP").Sum(x => x.BaseCredit));
     }
 
     private static ManufacturingService CreateService(ApexErpDbContext db)
