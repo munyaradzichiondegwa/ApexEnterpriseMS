@@ -865,3 +865,6 @@ The current follow-up also tightens subsidiary inventory note retrieval under th
 
 ### Exact-head verification corrections — 18 December 2026
 The latest review corrected two PostgreSQL acceptance defects before merge: group PPE note source schedules now read subsidiary asset categories, fixed assets, revaluations and depreciation under the explicit group-company scope, so the functional carrying amount can reconcile to the same entity's fixed-asset register; AP commitment realisation reversal now persists the compensated commitment aggregate inside the enclosing transaction before appending its trigger-validated negative ledger event. The reporting API regression asserts no PPE carrying-value reconciliation exception and retains the expected EUR 110 / USD 165 translated balance. These fixes are committed on the AP reversal branch; final backend, frontend, migration, RLS/recovery and browser checks are still pending. No merge or production release is claimed.
+
+
+Final verification baseline: documentation and the group PPE/AP commitment reversal corrections are included in the current branch head. Merge remains blocked until the exact-head GitHub Actions workflow completes successfully.
