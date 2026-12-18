@@ -29,18 +29,20 @@ namespace ApexERP.API.Controllers
         private readonly ConsolidationService _consolidation;
         private readonly GroupCashFlowStatementService _groupCashFlow;
         private readonly GroupFinancialStatementPackService _groupStatementPack;
+        private readonly GroupFinancialStatementSnapshotService _groupSnapshots;
         private readonly GroupScopeService _scope;
         private readonly AuditService _audit;
 
         public GroupController(ApexErpDbContext db, InterCompanyService interCompany, ConsolidationService consolidation,
             GroupCashFlowStatementService groupCashFlow, GroupFinancialStatementPackService groupStatementPack,
-            GroupScopeService scope, AuditService audit)
+            GroupFinancialStatementSnapshotService groupSnapshots, GroupScopeService scope, AuditService audit)
         {
             _db = db;
             _interCompany = interCompany;
             _consolidation = consolidation;
             _groupCashFlow = groupCashFlow;
             _groupStatementPack = groupStatementPack;
+            _groupSnapshots = groupSnapshots;
             _scope = scope;
             _audit = audit;
         }
@@ -367,6 +369,138 @@ namespace ApexERP.API.Controllers
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
             catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Seals the current group pack and freezes its exact group membership and source payload.</summary>
+        [HttpPost("financial-statement-pack/snapshots")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> SealGroupFinancialStatementPack(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        {
+            if (from == default || to == default || from.Date > to.Date ||
+                (to.Date - from.Date).TotalDays > 3660)
+                return BadRequest(new { error = "A valid group financial statement-pack period is required." });
+            try
+            {
+                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
+                var reportJson = JsonSerializer.Serialize(pack, GroupStatementPackJsonOptions);
+                var groupCompanyIds = await _scope.GetVisibleCompanyIdsAsync(CompanyId);
+                var snapshot = await _groupSnapshots.CreateAsync(
+                    CompanyId, UserId, from, to, groupCompanyIds, reportJson, ct);
+                return Ok(new
+                {
+                    snapshotId = snapshot.SnapshotId,
+                    snapshotHash = snapshot.SnapshotHash,
+                    snapshot.CreatedAtUtc,
+                    snapshot.PeriodStart,
+                    snapshot.PeriodEnd,
+                    snapshot.GroupCompanyIds,
+                    report = JsonDocument.Parse(snapshot.ReportJson).RootElement.Clone(),
+                    issueStatus = pack.Reconciliation.IsComplete
+                        ? "Complete — subject to approval"
+                        : "DRAFT — outstanding reconciliation or disclosure limitations"
+                });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Lists sealed group packs for the current root company.</summary>
+        [HttpGet("financial-statement-pack/snapshots")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> ListGroupFinancialStatementSnapshots(
+            [FromQuery] int take = 25, CancellationToken ct = default)
+        {
+            try
+            {
+                var snapshots = await _groupSnapshots.ListAsync(CompanyId, take, ct);
+                return Ok(snapshots.Select(x => new
+                {
+                    snapshotId = x.SnapshotId, snapshotHash = x.SnapshotHash,
+                    x.CreatedBy, x.CreatedAtUtc, x.PeriodStart, x.PeriodEnd,
+                    x.GroupCompanyIds
+                }));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Reopens an exact sealed group payload after verifying its hash and root-company scope.</summary>
+        [HttpGet("financial-statement-pack/snapshots/{snapshotHash}")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetGroupFinancialStatementSnapshot(string snapshotHash, CancellationToken ct)
+        {
+            try
+            {
+                var snapshot = await _groupSnapshots.GetAsync(CompanyId, snapshotHash, ct);
+                if (snapshot == null) return NotFound();
+                return Ok(new
+                {
+                    snapshotId = snapshot.SnapshotId, snapshotHash = snapshot.SnapshotHash,
+                    snapshot.CreatedBy, snapshot.CreatedAtUtc, snapshot.PeriodStart,
+                    snapshot.PeriodEnd, snapshot.GroupCompanyIds,
+                    report = JsonDocument.Parse(snapshot.ReportJson).RootElement.Clone()
+                });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Exports a previously sealed group pack; it never recalculates against current ledger data.</summary>
+        [HttpGet("financial-statement-pack/snapshots/{snapshotHash}.pdf")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportGroupFinancialStatementSnapshotPdf(string snapshotHash, CancellationToken ct)
+        {
+            try
+            {
+                var snapshot = await _groupSnapshots.GetAsync(CompanyId, snapshotHash, ct);
+                if (snapshot == null) return NotFound();
+                using var document = JsonDocument.Parse(snapshot.ReportJson);
+                var rows = ReportingDocumentExportService.Flatten(document.RootElement)
+                    .Select(x => (x.Field, x.Value)).ToList();
+                rows.Insert(0, ("SnapshotHash", snapshot.SnapshotHash));
+                var bytes = ReportingDocumentExportService.CreatePdf(
+                    "APEXERP GROUP FINANCIAL STATEMENT SNAPSHOT", rows, snapshot.PeriodEnd);
+                return File(bytes, "application/pdf",
+                    $"ApexERP-Group-Statement-Snapshot-{snapshot.PeriodEnd:yyyyMMdd}.pdf");
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        /// <summary>Exports a previously sealed group pack to reproducible multi-sheet XLSX.</summary>
+        [HttpGet("financial-statement-pack/snapshots/{snapshotHash}.xlsx")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> ExportGroupFinancialStatementSnapshotXlsx(string snapshotHash, CancellationToken ct)
+        {
+            try
+            {
+                var snapshot = await _groupSnapshots.GetAsync(CompanyId, snapshotHash, ct);
+                if (snapshot == null) return NotFound();
+                using var document = JsonDocument.Parse(snapshot.ReportJson);
+                var root = document.RootElement;
+                static IReadOnlyList<(string Field, string Value, bool IsNumber)> Rows(JsonElement section, string hash)
+                {
+                    var rows = ReportingDocumentExportService.Flatten(section).ToList();
+                    rows.Insert(0, ("SnapshotHash", hash, false));
+                    return rows;
+                }
+                var sheets = new[]
+                {
+                    new ReportingExportSheet("Position", Rows(root.GetProperty("statementOfFinancialPosition"), snapshot.SnapshotHash)),
+                    new ReportingExportSheet("Profit or Loss", Rows(root.GetProperty("incomeStatement"), snapshot.SnapshotHash)),
+                    new ReportingExportSheet("Cash Flow", Rows(root.GetProperty("cashFlowStatement"), snapshot.SnapshotHash)),
+                    new ReportingExportSheet("Changes in Equity", Rows(root.GetProperty("changesInEquity"), snapshot.SnapshotHash)),
+                    new ReportingExportSheet("Notes", Rows(root.GetProperty("notes"), snapshot.SnapshotHash)),
+                    new ReportingExportSheet("Reconciliation", Rows(root.GetProperty("reconciliation"), snapshot.SnapshotHash))
+                };
+                var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
+                return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    $"ApexERP-Group-Statement-Snapshot-{snapshot.PeriodEnd:yyyyMMdd}.xlsx");
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (KeyNotFoundException ex) { return BadRequest(new { error = "The stored group snapshot is missing a required statement section." }); }
         }
 
         /// <summary>Exports the current group statement pack as a deterministic draft PDF. Both group-read and export permissions are required.</summary>
