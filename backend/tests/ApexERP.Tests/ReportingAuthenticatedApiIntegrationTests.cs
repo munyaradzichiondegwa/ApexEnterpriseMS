@@ -58,6 +58,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var subsidiaryId = Guid.NewGuid();
         var outsideCompanyId = Guid.NewGuid();
         var userId = Guid.NewGuid();
+        var issuanceReviewerId = Guid.NewGuid();
+        var issuanceApproverId = Guid.NewGuid();
+        var issuancePublisherId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
         var readOnlyRoleId = Guid.NewGuid();
         var parentPeriod2025 = Guid.NewGuid();
@@ -353,11 +356,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        string AccessToken(Guid tenantClaim, Guid companyClaim, string permissionClaim, Guid? roleClaim = null, string roleName = "Reporting Reviewer")
+        string AccessToken(Guid tenantClaim, Guid companyClaim, string permissionClaim, Guid? roleClaim = null, string roleName = "Reporting Reviewer", Guid? actorId = null)
         {
             var claims = new[]
             {
-                new Claim("sub", userId.ToString()),
+                new Claim("sub", (actorId ?? userId).ToString()),
                 new Claim("tenant_id", tenantClaim.ToString()),
                 new Claim("company_id", companyClaim.ToString()),
                 new Claim("role_id", (roleClaim ?? roleId).ToString()),
@@ -551,6 +554,57 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         using var sealedGroupSnapshot = JsonDocument.Parse(await sealGroupSnapshotResponse.Content.ReadAsStringAsync());
         var groupSnapshotHash = sealedGroupSnapshot.RootElement.GetProperty("snapshotHash").GetString()!;
         Assert.Equal(64, groupSnapshotHash.Length);
+
+        // Authenticated group issuance must preserve maker-checker separation and fail closed
+        // for an incomplete accounting/disclosure pack.
+        var issuanceUrl = $"/api/v1/group/financial-statement-pack/snapshots/{groupSnapshotHash}/issuance";
+        var preparedIssuance = await client.GetFromJsonAsync<JsonElement>(issuanceUrl);
+        Assert.Equal("Prepared", preparedIssuance.GetProperty("status").GetString());
+        var preparerSelfReview = await client.PostAsJsonAsync(issuanceUrl + "/review",
+            new { note = "Preparer cannot independently review this group report." });
+        Assert.Equal(HttpStatusCode.Conflict, preparerSelfReview.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId,
+                """["group.consolidation.read","reports.issuance.review"]""",
+                roleId, "Independent Group Reviewer", issuanceReviewerId));
+        var reviewResponse = await client.PostAsJsonAsync(issuanceUrl + "/review",
+            new { note = "Independent group accounting review recorded for acceptance testing." });
+        Assert.Equal(HttpStatusCode.OK, reviewResponse.StatusCode);
+        using var reviewedIssuance = JsonDocument.Parse(await reviewResponse.Content.ReadAsStringAsync());
+        Assert.Equal("Reviewed", reviewedIssuance.RootElement.GetProperty("status").GetString());
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId,
+                """["group.consolidation.read","reports.issuance.approve"]""",
+                roleId, "Group Approver", issuanceReviewerId));
+        var reviewerSelfApproval = await client.PostAsJsonAsync(issuanceUrl + "/approve",
+            new { note = "Reviewer cannot approve their own review." });
+        Assert.Equal(HttpStatusCode.Conflict, reviewerSelfApproval.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId,
+                """["group.consolidation.read","reports.issuance.approve"]""",
+                roleId, "Group Approver", issuanceApproverId));
+        var incompletePackApproval = await client.PostAsJsonAsync(issuanceUrl + "/approve",
+            new { note = "Approval must remain blocked while disclosure translation exceptions remain." });
+        Assert.Equal(HttpStatusCode.Conflict, incompletePackApproval.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId,
+                """["group.consolidation.read","reports.issuance.publish"]""",
+                roleId, "Group Publisher", issuancePublisherId));
+        var prematurePublication = await client.PostAsJsonAsync(issuanceUrl + "/publish",
+            new { note = "Publication cannot precede an approved report." });
+        Assert.Equal(HttpStatusCode.Conflict, prematurePublication.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(outsideTenantId, outsideCompanyId, """["group.consolidation.read"]""",
+                roleId, "Outside Group Reviewer"));
+        var crossTenantIssuanceRead = await client.GetAsync(issuanceUrl);
+        Assert.Equal(HttpStatusCode.Conflict, crossTenantIssuanceRead.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", AccessToken(tenantId, parentId, permissions));
         var frozenGroupMembers = sealedGroupSnapshot.RootElement.GetProperty("groupCompanyIds")
             .EnumerateArray().Select(x => x.GetGuid()).ToHashSet();
         Assert.Contains(parentId, frozenGroupMembers);
