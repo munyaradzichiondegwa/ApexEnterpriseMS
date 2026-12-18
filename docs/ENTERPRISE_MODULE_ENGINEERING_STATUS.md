@@ -123,3 +123,16 @@ The current PR #139 head `18e5a3ff92664cbf6d4b5d1085567c7e79320c71` passed GitHu
 The Playwright run includes Organisation branch administration and Platform Administration dedicated-token, plan/tenant provisioning and tenant-admin rejection. PostgreSQL coverage includes concurrent Group hierarchy changes, Exception source refresh/closure and Public Sector original-budget creation, plus authenticated Organisation/Platform API and tenant-boundary tests.
 
 This is exact-head CI evidence for the commit above. PR #139 remains draft/unmerged; Vercel remains blocked by the Free-plan build-rate quota. The ten module families retain the capability-level gaps listed in the readiness tracker; no blanket module-completion or production-readiness claim is made. Live production tenant isolation, API/browser, RLS/runtime role, backup/PITR, deployment-gate and operational approval checks remain outstanding. This documentation update must itself receive a fresh exact-head CI run.
+
+
+## Reporting & BI — consolidation and management reporting increment — 18 December 2026
+
+The current PR #141 branch now adds a consolidated statement-of-financial-position presentation with an explicit accounting-equation reconciliation, parent functional-currency label, NCI and account-level comparative movement. It adds a period-specific consolidated profit-or-loss service that translates subsidiary income/expense at posting-date FX rates, retains source/rate evidence, eliminates only validated linked source/mirror journals, and surfaces unmatched, mismatched and orphaned intercompany P&L activity. NCI profit attribution uses compounded effective ownership.
+
+A period-based management performance service and UI now compare GL revenue, expenses and operating result, show monthly/account detail, exclude year-end transfer journals, enforce company/tenant query scope and include management metrics in the CSV export. The comparative periods are explicitly selected and validated independently.
+
+Export generation now fixes XLSX ZIP entry timestamps and uses the sealed snapshot's original timestamp in the PDF, with byte-for-byte deterministic export tests. New browser workflows exercise management reporting, comparative consolidated position and consolidated P&L. New permission assertions cover the management and group reporting routes.
+
+**Current evidence status:** CI run [#50205284043](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50205284043) is pending for head 986a6a7acde89c1291072dac853cfc02b1e25c7b; these changes remain unverified until all jobs pass on the final documentation-inclusive head.
+
+**Remaining acceptance:** consolidated cash flow, changes in equity, notes and framework-specific consolidated disclosures; comparative consolidated P&L; full authenticated HTTP and cross-tenant API acceptance for these new routes; sealed-snapshot controller export parity; and exact-head CI. The statement-position and P&L workbooks are not yet a complete consolidated statutory statement pack. No production data/settings or mainline deployment were changed.
