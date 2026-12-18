@@ -61,6 +61,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var issuanceReviewerId = Guid.NewGuid();
         var issuanceApproverId = Guid.NewGuid();
         var issuancePublisherId = Guid.NewGuid();
+        var policyPreparerId = Guid.NewGuid();
+        var policyReviewerId = Guid.NewGuid();
+        var policyApproverId = Guid.NewGuid();
+        var policyPublisherId = Guid.NewGuid();
         var readOnlyUserId = Guid.NewGuid();
         var groupReaderUserId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
@@ -652,10 +656,6 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var deniedPolicyDraft = await client.PostAsJsonAsync(policyUrl, policyDraft);
         Assert.Equal(HttpStatusCode.Forbidden, deniedPolicyDraft.StatusCode);
 
-        var policyPreparerId = Guid.NewGuid();
-        var policyReviewerId = Guid.NewGuid();
-        var policyApproverId = Guid.NewGuid();
-        var policyPublisherId = Guid.NewGuid();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId, permissions,
                 roleId, "Reporting Reviewer", policyPreparerId));
