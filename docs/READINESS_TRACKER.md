@@ -1529,3 +1529,20 @@ Production uses PostgreSQL 18.7 and has 66 migrations through 20261213110000_Ver
 - Added an assumption-driven management scenario API and Reporting & BI screen. It uses the trailing three calendar months of posted GL income/expense as a baseline and compounds user-supplied monthly growth assumptions for up to 24 months. It is explicitly not an approved budget, statistical forecast, full cash forecast or accounting measurement.
 - Reconciliation now blocks historical inventory, fixed-asset and bank reconciliations when only current-position registers are available. Payroll reconciliation is restricted to same-company posted payroll journals and periods on or before the as-of month.
 - Still required: periodised commercial/NGO budgets, approved forecast versions, dimension-level budget/actual comparisons, quantified variance explanations, seasonal/backlog/capacity/working-capital/FX assumptions and complete historical inventory/fixed-asset/bank source snapshots. Historical payroll liabilities, PAYE/NSSA, tax, projects, grants and public-sector commitment bridges need dedicated control-account acceptance.
+
+## Reporting & BI / Group release gate refresh — 18 December 2026
+
+- [x] Group snapshot issuance workflow implemented: Prepared → Reviewed → Approved → Published, distinct authenticated actors, separate permissions, append-only hash-chained evidence, saved snapshot reopen and PDF/XLSX export.
+- [x] Added a group independent accounting review checklist for a qualified human reviewer.
+- [x] Added four-framework topic reference matrix and effective-dated policy configuration. The framework engine completeness flags remain false; no framework compliance claim is permitted.
+- [x] Added budget-performance facade, management scenario analysis and posted-GL dimension drill-down with source-basis limitations.
+- [ ] Complete periodised commercial/NGO budgets, approved forecast versions, dimension-level budget/actual and quantified variance explanations.
+- [ ] Complete subledger bridges beyond the current AP, AR, Inventory, FixedAssets, Payroll and Bank reconciliation areas, including tax, grants, projects, procurement/manufacturing and public-sector commitments.
+- [ ] Obtain signed independent accounting review; the checklist is preparation only.
+
+### Current production Neon evidence (read-only)
+Production branch production is on PostgreSQL 18 with 66 applied migrations through 20261213110000_VersionDeploymentProfileApplications; the active branch has 69 migration IDs. 163/164 public tables have RLS enabled and forced. spatial_ref_sys is the sole non-RLS table. The apex_app runtime role has no superuser/BYPASSRLS/role/database/replication privileges and no role memberships. ApexRlsContextSigningKeys and __EFMigrationsHistory have forced RLS with no policies and no runtime-role table privileges. 161 public tables have explicit policies.
+
+Production has no automatic snapshot schedule, one manual snapshot dated 9 December 2026 and six-hour PITR history. The production branch is unprotected; IP allowlist is empty and public connections are enabled. pg_stat_ssl on the Neon management session reported ssl=false, which does not establish application-connection TLS. No production changes were made.
+
+Release blockers: current exact-head CI; controlled application of three pending migrations; affordable current backup/off-platform retention; witnessed recovery from current schema with approved RPO/RTO; application TLS proof; owner-approved IP/public-access restrictions and MFA/access plan; independent accounting review; framework engine and subledger bridge completion. Do not deploy or certify until these gates are evidenced.
