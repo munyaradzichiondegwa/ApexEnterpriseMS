@@ -238,9 +238,9 @@ public sealed class BudgetPerformanceReportingService
     }
 
     /// <summary>
-    /// Reconciles a project budget to posted expense GL activity only when the project's
-    /// cost centre is exclusive to that project. JournalLine has no ProjectId dimension;
-    /// shared cost-centre activity is therefore never apportioned or presented as project cost.
+    /// Reconciles a project budget to directly tagged posted expense GL activity, with a
+    /// backwards-compatible fallback for untagged lines on an exclusive project cost centre.
+    /// Shared cost-centre activity is never apportioned or presented as project cost.
     /// Approved timesheet billable value is returned separately and is not treated as GL cost.
     /// </summary>
     public async Task<ProjectGlBridgeReport> GetProjectGlBridgeAsync(
@@ -313,6 +313,10 @@ public sealed class BudgetPerformanceReportingService
         else if (project.CostCentreId.HasValue)
         {
             allocationStatus = "SharedCostCentreNotAllocated";
+        }
+        else
+        {
+            allocationStatus = "NoProjectCostCentre";
         }
 
         var basis = comparable
