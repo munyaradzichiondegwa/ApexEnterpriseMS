@@ -711,7 +711,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.False(policyCoverage.GetProperty("disclosureTemplateEngineComplete").GetBoolean());
         Assert.Contains(policyCoverage.GetProperty("requirements").EnumerateArray(),
             x => x.GetProperty("topicCode").GetString() == "revenue" &&
-                 x.GetProperty("status").GetString() == "Policy configured — accounting engine integration and independent validation pending");
+                 x.GetProperty("status").GetString() == "Policy configured — executable accounting treatment not yet linked");
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
