@@ -39,6 +39,7 @@ namespace ApexERP.API.Controllers
     public sealed record ApproveIfrs18OperatingExpensePolicyRequest(Guid PolicyId);
     public sealed record CreateIfrs18ExpenseDisclosureSnapshotRequest(DateTime CompareFrom, DateTime CompareTo, DateTime CurrentFrom, DateTime CurrentTo);
     public sealed record CreateFinancialStatementSnapshotRequest(DateTime From, DateTime To);
+    public sealed record ReportIssuanceDecisionRequest(string Note);
 
 
     public sealed record ApproveManagementPerformanceMeasureRequest(
@@ -59,6 +60,7 @@ namespace ApexERP.API.Controllers
         private readonly Ifrs18PresentationService _ifrs18Presentation;
         private readonly Ifrs18OperatingExpensePresentationService _ifrs18ExpensePresentation;
         private readonly FinancialStatementSnapshotService _statementSnapshots;
+        private readonly ReportIssuanceService _reportIssuance;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
@@ -66,7 +68,7 @@ namespace ApexERP.API.Controllers
             ReconciliationService reconciliation, ManagementPerformanceMeasureService managementPerformanceMeasures,
             Ifrs18PresentationService ifrs18Presentation,
             Ifrs18OperatingExpensePresentationService ifrs18ExpensePresentation,
-            FinancialStatementSnapshotService statementSnapshots, ApexErpDbContext db)
+            FinancialStatementSnapshotService statementSnapshots, ReportIssuanceService reportIssuance, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
@@ -79,6 +81,7 @@ namespace ApexERP.API.Controllers
             _ifrs18Presentation = ifrs18Presentation;
             _ifrs18ExpensePresentation = ifrs18ExpensePresentation;
             _statementSnapshots = statementSnapshots;
+            _reportIssuance = reportIssuance;
             _db = db;
         }
 
@@ -550,6 +553,7 @@ namespace ApexERP.API.Controllers
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             var snapshot = await _statementSnapshots.CreateAsync(
                 CompanyId, UserId, request.From, request.To, reportJson, ct);
+            var issuance = await _reportIssuance.PrepareAsync(CompanyId, "company", snapshot.SnapshotHash, UserId, ct);
             using var document = JsonDocument.Parse(snapshot.ReportJson);
             return Ok(new
             {
@@ -559,6 +563,7 @@ namespace ApexERP.API.Controllers
                 periodStart = snapshot.PeriodStart,
                 periodEnd = snapshot.PeriodEnd,
                 snapshotHash = snapshot.SnapshotHash,
+                issuance,
                 issueStatus = StatementPackIssueStatus(pack),
                 report = document.RootElement.Clone()
             });
@@ -592,6 +597,38 @@ namespace ApexERP.API.Controllers
                 snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.SnapshotHash,
                 report = document.RootElement.Clone()
             });
+        }
+
+        [HttpGet("full-statement-snapshots/{snapshotHash}/issuance")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetFullStatementSnapshotIssuance(string snapshotHash, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.GetAsync(CompanyId, "company", snapshotHash, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("full-statement-snapshots/{snapshotHash}/issuance/review")]
+        [HasPermission(Permissions.ReportsIssuanceReview)]
+        public async Task<IActionResult> ReviewFullStatementSnapshot(string snapshotHash, [FromBody] ReportIssuanceDecisionRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.ReviewAsync(CompanyId, "company", snapshotHash, UserId, request.Note, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("full-statement-snapshots/{snapshotHash}/issuance/approve")]
+        [HasPermission(Permissions.ReportsIssuanceApprove)]
+        public async Task<IActionResult> ApproveFullStatementSnapshot(string snapshotHash, [FromBody] ReportIssuanceDecisionRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.ApproveAsync(CompanyId, "company", snapshotHash, UserId, request.Note, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("full-statement-snapshots/{snapshotHash}/issuance/publish")]
+        [HasPermission(Permissions.ReportsIssuancePublish)]
+        public async Task<IActionResult> PublishFullStatementSnapshot(string snapshotHash, [FromBody] ReportIssuanceDecisionRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _reportIssuance.PublishAsync(CompanyId, "company", snapshotHash, UserId, request.Note, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         /// <summary>Full financial statement pack for a selected reporting period.</summary>
