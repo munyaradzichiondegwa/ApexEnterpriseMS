@@ -686,9 +686,13 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var policyCoverage = await client.GetFromJsonAsync<JsonElement>(
             policyUrl + "/coverage?jurisdictionCode=ZW&frameworkCode=IFRS&asOfDate=2026-12-31");
         Assert.False(policyCoverage.GetProperty("coverageComplete").GetBoolean());
+        Assert.False(policyCoverage.GetProperty("policyConfigurationComplete").GetBoolean());
+        Assert.False(policyCoverage.GetProperty("recognitionMeasurementEngineComplete").GetBoolean());
+        Assert.False(policyCoverage.GetProperty("presentationEngineComplete").GetBoolean());
+        Assert.False(policyCoverage.GetProperty("disclosureTemplateEngineComplete").GetBoolean());
         Assert.Contains(policyCoverage.GetProperty("requirements").EnumerateArray(),
             x => x.GetProperty("topicCode").GetString() == "revenue" &&
-                 x.GetProperty("status").GetString() == "Published entity policy");
+                 x.GetProperty("status").GetString() == "Policy configured — accounting engine integration and independent validation pending");
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
