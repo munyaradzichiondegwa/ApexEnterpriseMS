@@ -64,6 +64,7 @@ namespace ApexERP.API.Controllers
         private readonly ReportingDimensionDrilldownService _dimensionDrilldown;
         private readonly FrameworkAccountingRuleService _frameworkAccountingRules;
         private readonly BudgetPerformanceReportingService _budgetPerformance;
+        private readonly ManagementScenarioAnalysisService _scenarioAnalysis;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
@@ -74,7 +75,8 @@ namespace ApexERP.API.Controllers
             FinancialStatementSnapshotService statementSnapshots, ReportIssuanceService reportIssuance,
             ReportingDimensionDrilldownService dimensionDrilldown,
             FrameworkAccountingRuleService frameworkAccountingRules,
-            BudgetPerformanceReportingService budgetPerformance, ApexErpDbContext db)
+            BudgetPerformanceReportingService budgetPerformance,
+            ManagementScenarioAnalysisService scenarioAnalysis, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
@@ -91,6 +93,7 @@ namespace ApexERP.API.Controllers
             _dimensionDrilldown = dimensionDrilldown;
             _frameworkAccountingRules = frameworkAccountingRules;
             _budgetPerformance = budgetPerformance;
+            _scenarioAnalysis = scenarioAnalysis;
             _db = db;
         }
 
@@ -559,6 +562,16 @@ namespace ApexERP.API.Controllers
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> GetZimbabweAdoptionRegister(CancellationToken ct) =>
             Ok(await _frameworkAccountingRules.GetZimbabweAdoptionRegisterAsync(CompanyId, ct));
+
+        [HttpPost("scenario-analysis")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> RunManagementScenarioAnalysis(
+            [FromBody] ManagementScenarioAnalysisRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _scenarioAnalysis.RunAsync(CompanyId, request, ct)); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
 
         [HttpGet("budget-performance/public-sector")]
         [HasPermission(Permissions.ReportsFinancialRead)]
