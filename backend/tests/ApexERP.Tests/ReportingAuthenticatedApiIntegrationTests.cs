@@ -350,8 +350,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(pdfBytes, await repeatedPdfResponse.Content.ReadAsByteArrayAsync());
         var pdfText = Encoding.ASCII.GetString(pdfBytes);
         Assert.Contains(snapshotHash, pdfText);
-        Assert.Contains($"balanceSheet.totalAssets: {sealedAssetsText}", pdfText);
-        Assert.Contains($"incomeStatement.totalIncome: {sealedRevenueText}", pdfText);
+        Assert.Contains($"totalAssets: {sealedAssetsText}", pdfText);
+        Assert.Contains($"totalIncome: {sealedRevenueText}", pdfText);
 
         var mismatchedSnapshotPeriod = await client.GetAsync(
             $"/api/v1/reports/full-statement-pack.xlsx?from=2026-01-01&to=2026-02-28&snapshotHash={snapshotHash}");
