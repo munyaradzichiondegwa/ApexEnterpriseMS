@@ -40,6 +40,7 @@ export default function ReportsPage() {
   const [ifrs18Snapshot, setIfrs18Snapshot] = useState<any>(null);
   const [savedIfrs18Snapshots, setSavedIfrs18Snapshots] = useState<any[]>([]);
   const [operational, setOperational] = useState<any>(null);
+  const [managementPerformance, setManagementPerformance] = useState<any>(null);
   const [dataCoverage, setDataCoverage] = useState<any[]>([]);
   const [cashForecast, setCashForecast] = useState<any>(null);
   const [reconciliationPack, setReconciliationPack] = useState<any>(null);
@@ -91,6 +92,7 @@ export default function ReportsPage() {
     setComparative(null);
     setIfrs18Snapshot(null);
     setOperational(null);
+    setManagementPerformance(null);
     setDataCoverage([]);
     setCashForecast(null);
     setReconciliationPack(null);
@@ -443,7 +445,7 @@ export default function ReportsPage() {
     if (t === "cashflow") setCashFlow(null);
     if (t === "notes") setNotes(null);
     if (t === "comparative") { setComparative(null); setIfrs18Snapshot(null); setSavedIfrs18Snapshots([]); }
-    if (t === "operations") setOperational(null);
+    if (t === "operations") { setOperational(null); setManagementPerformance(null); }
     if (t === "coverage") setDataCoverage([]);
     if (t === "forecast") setCashForecast(null);
     if (t === "reconciliation") setReconciliationPack(null);
@@ -463,7 +465,12 @@ export default function ReportsPage() {
         setSavedIfrs18Snapshots(snapshotsResponse.data);
       }
       if (t === "operations") {
-        setOperational((await api.get("/reports/operational-summary")).data);
+        const [summary, performance] = await Promise.all([
+          api.get("/reports/operational-summary"),
+          api.get(`/reports/management-performance?from=${range.from}&to=${range.to}&compareFrom=${compareRange.from}&compareTo=${compareRange.to}`)
+        ]);
+        setOperational(summary.data);
+        setManagementPerformance(performance.data);
       }
       if (t === "coverage") {
         setDataCoverage((await api.get("/reports/data-coverage")).data);
@@ -634,6 +641,35 @@ export default function ReportsPage() {
 
       {tab === "operations" && operational && (
         <div className="space-y-5">
+          {managementPerformance && (
+            <div className="card overflow-x-auto">
+              <h2 className="font-semibold mb-1">Management financial performance</h2>
+              <p className="text-xs text-slate-500 mb-3">Posted General Ledger income and expense activity · {managementPerformance.current.functionalCurrency} · Year-end transfer journals excluded.</p>
+              <table className="table-base">
+                <thead><tr><th>Measure</th><th className="text-right">Current period</th><th className="text-right">Comparative</th><th className="text-right">Movement</th></tr></thead>
+                <tbody>
+                  {[
+                    ["Revenue", managementPerformance.current.revenue, managementPerformance.comparative.revenue, managementPerformance.revenueMovement],
+                    ["Expenses", managementPerformance.current.expenses, managementPerformance.comparative.expenses, managementPerformance.expenseMovement],
+                    ["Operating result", managementPerformance.current.operatingResult, managementPerformance.comparative.operatingResult, managementPerformance.operatingResultMovement]
+                  ].map(([label, current, prior, movement]: any) => <tr key={label}><td>{label}</td><td className="text-right">{fmt(current)}</td><td className="text-right">{fmt(prior)}</td><td className="text-right">{fmt(movement)}</td></tr>)}
+                </tbody>
+              </table>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+                <div>
+                  <h3 className="font-medium mb-2">Monthly operating result</h3>
+                  <table className="table-base"><thead><tr><th>Month</th><th className="text-right">Revenue</th><th className="text-right">Expenses</th><th className="text-right">Result</th></tr></thead>
+                    <tbody>{managementPerformance.current.monthlyTrend.map((m: any) => <tr key={m.year + "-" + m.month}><td>{m.year}-{String(m.month).padStart(2, "0")}</td><td className="text-right">{fmt(m.revenue)}</td><td className="text-right">{fmt(m.expenses)}</td><td className="text-right">{fmt(m.operatingResult)}</td></tr>)}</tbody></table>
+                </div>
+                <div>
+                  <h3 className="font-medium mb-2">GL account performance detail</h3>
+                  <table className="table-base"><thead><tr><th>Account</th><th>Type</th><th className="text-right">Amount</th></tr></thead>
+                    <tbody>{managementPerformance.current.accountBreakdown.map((line: any) => <tr key={line.accountCode}><td>{line.accountCode} — {line.accountName}</td><td>{line.accountType}</td><td className="text-right">{fmt(line.amount)}</td></tr>)}</tbody></table>
+                </div>
+              </div>
+              <p className="text-xs text-slate-500 mt-3">Current: {String(managementPerformance.current.from).slice(0, 10)} to {String(managementPerformance.current.to).slice(0, 10)} · Comparative: {String(managementPerformance.comparative.from).slice(0, 10)} to {String(managementPerformance.comparative.to).slice(0, 10)} · Current posted journals: {managementPerformance.current.postedJournalCount} · Comparative posted journals: {managementPerformance.comparative.postedJournalCount}</p>
+            </div>
+          )}
           <div className="text-xs text-slate-500">Current snapshot generated {new Date(operational.generatedAtUtc).toLocaleString()} · Monetary totals labelled {operational.functionalCurrency} are in the company's functional currency. Procurement, payroll and grant awards remain grouped by their own currencies.</div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {[
