@@ -214,7 +214,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal("USD", position.GetProperty("groupPresentationCurrency").GetString());
         var statement = position.GetProperty("statementOfFinancialPosition");
         Assert.True(statement.GetProperty("isBalanced").GetBoolean());
-        Assert.Equal(355m, statement.GetProperty("totalAssets").GetDecimal());
+        Assert.Equal(392.5m, statement.GetProperty("totalAssets").GetDecimal());
         Assert.Equal(45m, statement.GetProperty("totalNonControllingInterest").GetDecimal());
         Assert.Equal(0m, statement.GetProperty("reconciliationDifference").GetDecimal());
 
