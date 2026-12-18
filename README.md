@@ -795,3 +795,7 @@ A production-derived encrypted Neon backup and isolated restore/migration rehear
 
 ### Tax return posting-evidence control — 18 December 2026
 VAT and WHT period reports now require source invoices to link to a same-company Posted journal. PostgreSQL acceptance excludes invoice rows with no journal, a draft-linked journal, out-of-period activity and other-tenant activity. This is a source eligibility control, not proof of ZIMRA filing/payment and not a substitute for the tax-control-account bridge or complete reversal/credit-note treatment.
+
+
+### NGO grant budget cost-centre reporting — 18 December 2026
+Grant budget lines now support an optional company-owned cost centre, and the budget-line API validates the account and cost centre against the authenticated company. The selected-period grant budget report matches budget and posted/reversed grant-tagged journal actuals by GL account and cost centre, retains unallocated and actual-only combinations, and requires complete month coverage for each account/cost-centre schedule. A PostgreSQL unique dimension-period index prevents duplicate annual/monthly budget keys, including duplicate null (unallocated) dimensions. Migration: `20261218150000_AddGrantBudgetCostCentreDimension`. This is operational dimensional budget reporting, not yet a versioned approved forecast workflow.
