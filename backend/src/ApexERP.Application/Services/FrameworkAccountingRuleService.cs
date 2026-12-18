@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace ApexERP.Application.Services;
 
 public sealed record FrameworkAccountingPolicyRule(
-    Guid RuleId, Guid CompanyId, string FrameworkCode, string JurisdictionCode, string StandardEdition,
+    Guid RuleId, Guid CompanyId, string FrameworkCode, string JurisdictionCode, string StandardEdition, int Version,
     string TopicCode, string StandardReference, DateTime EffectiveFrom, DateTime? EffectiveTo,
     string RecognitionPolicy, string MeasurementPolicy, string PresentationPolicy,
     string DisclosureTemplateJson, string PolicyRationale, string SourceUrl,
@@ -160,7 +160,7 @@ public sealed class FrameworkAccountingRuleService
             if (await _db.CompanySettings.AnyAsync(x => x.CompanyId == companyId && x.Key == key, token))
                 throw new InvalidOperationException("This framework policy topic version already exists.");
             var rule = new FrameworkAccountingPolicyRule(
-                Guid.NewGuid(), companyId, framework, jurisdiction, request.StandardEdition.Trim(),
+                Guid.NewGuid(), companyId, framework, jurisdiction, request.StandardEdition.Trim(), request.Version,
                 topic, request.StandardReference.Trim(), request.EffectiveFrom.Date, request.EffectiveTo?.Date,
                 request.RecognitionPolicy.Trim(), request.MeasurementPolicy.Trim(), request.PresentationPolicy.Trim(),
                 request.DisclosureTemplateJson, request.PolicyRationale.Trim(), sourceUri.AbsoluteUri,
