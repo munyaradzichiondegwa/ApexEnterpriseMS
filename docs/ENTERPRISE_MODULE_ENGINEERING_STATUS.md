@@ -290,3 +290,10 @@ The production-derived encrypted backup, isolated restore, full 69-migration reh
 - PITR remains unverified; six-hour history is available but was not exercised. Production public connections remain enabled, IP allowlist empty, branch unprotected and application TLS unproven.
 - Framework matrix expanded across IFRS, IFRS for SMEs, US GAAP and IPSAS to include specialist share-based payment, held-for-sale/discontinued operations, insurance, EPS, interim, hyperinflation, extractive and social-benefit topics. No-equivalent cases are explicit; executable engines and independent review remain open.
 - Evidence: docs/release-evidence/neon-production-recovery-2026-12-18.md and the accompanying recovery/migration JSON records.
+
+
+### Project GL bridge — 18 December 2026
+Added GET /api/v1/reports/budget-performance/projects/{projectId}/gl-bridge. It compares project budget to posted/reversed expense GL activity only when the cost centre is exclusive to one project in the company. Shared/unassigned cost centres are explicitly non-comparable; timesheet billable value remains a separate operational amount. This avoids presenting shared cost-centre activity as project-specific cost without a journal-line ProjectId. Backend/PostgreSQL and authenticated API acceptance on the exact head remain pending.
+
+### Commercial planning and subledger bridge gaps — 18 December 2026
+Commercial periodised budget versioning and maker-checker approval, approved forecast versioning and scenario governance, common commercial/NGO dimension reporting, procurement PO/receipt/AP/commitment-to-GL reconciliation, manufacturing WIP/material/labour/overhead bridges, and full public-sector budget execution-to-GL reconciliation remain open. Existing IPSAS 24 budget versions are not a substitute for commercial budget versions. Existing posted-GL management scenarios are not approved forecasts. Framework policy registers and matrices are configuration/reference controls, not executable IFRS, IFRS for SMEs, US GAAP or IPSAS accounting engines.
