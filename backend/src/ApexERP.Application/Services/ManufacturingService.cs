@@ -187,7 +187,7 @@ namespace ApexERP.Application.Services
                             "manufacturing labour absorption", token);
                         lines.Add(new GlLineRequest(wipAccountId, labourCost, 0m, company.FunctionalCurrency,
                             1m, wo.CostCentreId, "Capitalise direct manufacturing labour into WIP",
-                            ProjectId: wo.ProjectId));
+                            ProjectId: wo.ProjectId, GrantId: completionGrantId));
                         lines.Add(new GlLineRequest(labourAbsorptionAccountId, 0m, labourCost, company.BaseCurrency,
                             1m, wo.CostCentreId, "Apply direct manufacturing labour to WIP",
                             ProjectId: wo.ProjectId));
@@ -210,7 +210,7 @@ namespace ApexERP.Application.Services
                 }
 
                 await _inventory.ReceiveAsync(companyId, finishedItem.Id, null, qtyProduced, unitCost, date,
-                    MovementType.ProductionReceipt, wo.WoNo, wo.CostCentreId, token, wo.ProjectId);
+                    MovementType.ProductionReceipt, wo.WoNo, wo.CostCentreId, token, wo.ProjectId, grantId: completionGrantId);
 
                 wo.TotalLabourCost = labourCost;
                 wo.TotalOverheadCost = overheadCost;
