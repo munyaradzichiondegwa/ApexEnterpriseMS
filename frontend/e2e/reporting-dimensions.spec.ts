@@ -103,7 +103,7 @@ test("authenticated reporting users can drill into posted GL by company branch a
   await page.getByRole("button", { name: "Dimension Drill-down", exact: true }).click();
 
   await expect(page.getByLabel("Reporting dimension")).toBeVisible();
-  await page.getByLabel("Dimension").selectOption("branch");
+  await page.getByLabel("Dimension", { exact: true }).selectOption("branch");
   await page.getByLabel("Reporting dimension").selectOption(branchId);
   await page.getByRole("button", { name: "Run ledger drill-down" }).click();
 
