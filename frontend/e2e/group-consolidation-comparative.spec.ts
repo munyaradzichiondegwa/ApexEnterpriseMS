@@ -1,0 +1,66 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const companyId = "b0f3a7aa-4a1c-4c4d-9d4f-4d8e9f3f0001";
+
+async function prepareGroupReviewer(page: Page) {
+  await page.addInitScript(({ companyId }) => {
+    localStorage.setItem("apexerp_user", JSON.stringify({
+      userId: "e9fcaef2-6c4c-4d80-8c84-4dfbc49b0001",
+      companyId,
+      email: "group-reviewer@example.test",
+      role: "GroupReviewer",
+      permissions: ["group.consolidation.read"],
+      expiresAt: "2027-12-31T23:59:59Z",
+    }));
+  }, { companyId });
+
+  let comparativeUrl = "";
+  await page.route("**/backend/api/v1/**", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.replace("/backend/api/v1", "");
+    if (path === "/auth/refresh" && request.method() === "POST") {
+      return route.fulfill({ json: {
+        accessToken: "group-e2e-access-token", userId: "e9fcaef2-6c4c-4d80-8c84-4dfbc49b0001",
+        companyId, role: "GroupReviewer", permissions: ["group.consolidation.read"],
+        expiresAt: "2027-12-31T23:59:59Z"
+      }});
+    }
+    if (path === "/auth/companies") return route.fulfill({ json: [{ id: companyId, name: "Group Parent", isActive: true }] });
+    if (path === "/group/companies") return route.fulfill({ json: [
+      { id: companyId, name: "Group Parent", parentCompanyId: null, ownershipPercentage: null }
+    ]});
+    if (path === "/group/consolidated-statements/comparative") {
+      comparativeUrl = request.url();
+      return route.fulfill({ json: {
+        currentBalanced: true, comparativeBalanced: true,
+        current: { groupPresentationCurrency: "USD" },
+        comparative: { groupPresentationCurrency: "USD" },
+        accountMovements: [
+          { code: "1000", name: "Cash", current: 150, comparative: 100, movement: 50 },
+          { code: "3000", name: "Retained earnings", current: -150, comparative: -100, movement: -50 }
+        ]
+      }});
+    }
+    return route.fulfill({ json: [] });
+  });
+  return { getComparativeUrl: () => comparativeUrl };
+}
+
+test("authenticated group reviewer can run a comparative consolidated position report", async ({ page }) => {
+  const api = await prepareGroupReviewer(page);
+  await page.goto("/group");
+  await page.getByRole("button", { name: "Consolidated Statements", exact: true }).click();
+
+  const dates = page.locator('input[type="date"]');
+  await dates.nth(0).fill("2026-12-31");
+  await dates.nth(1).fill("2025-12-31");
+  await page.getByRole("button", { name: "Run comparative consolidation" }).click();
+
+  await expect(page.getByRole("heading", { name: "Comparative consolidated statement of financial position" })).toBeVisible();
+  await expect(page.getByText("Both periods reconciled")).toBeVisible();
+  await expect(page.getByText("1000 — Cash")).toBeVisible();
+  await expect(page.getByText("50.00", { exact: true })).toBeVisible();
+  await expect.poll(api.getComparativeUrl).toContain("currentAsOf=2026-12-31");
+  await expect.poll(api.getComparativeUrl).toContain("comparativeAsOf=2025-12-31");
+});
