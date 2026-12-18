@@ -545,7 +545,8 @@ namespace ApexERP.API.Controllers
                 periodEnd = request.To.Date,
                 reportingContext,
                 statementPack = pack,
-                reconciliation = pack.Reconciliation
+                reconciliation = pack.Reconciliation,
+                issueStatus = StatementPackIssueStatus(pack)
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             var snapshot = await _statementSnapshots.CreateAsync(
                 CompanyId, UserId, request.From, request.To, reportJson, ct);
@@ -558,6 +559,7 @@ namespace ApexERP.API.Controllers
                 periodStart = snapshot.PeriodStart,
                 periodEnd = snapshot.PeriodEnd,
                 snapshotHash = snapshot.SnapshotHash,
+                issueStatus = StatementPackIssueStatus(pack),
                 report = document.RootElement.Clone()
             });
         }
@@ -606,6 +608,7 @@ namespace ApexERP.API.Controllers
                 periodStart = from.Date,
                 periodEnd = to.Date,
                 generatedAtUtc = DateTime.UtcNow,
+                issueStatus = StatementPackIssueStatus(pack),
                 reportingContext,
                 balanceSheet = pack.BalanceSheet,
                 incomeStatement = pack.IncomeStatement,
@@ -833,7 +836,7 @@ namespace ApexERP.API.Controllers
                 ToSheet("IFRS 18 Profit or Loss", pack.Ifrs18ProfitOrLossPresentation),
                 ToSheet("IFRS 18 Operating Expenses", pack.Ifrs18OperatingExpensePresentation),
                 ToSheet("Statement Reconciliation", pack.Reconciliation),
-                ToSheet("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc, snapshotHash = source.Snapshot?.SnapshotHash, reportingContext = context })
+                ToSheet("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc, issueStatus = StatementPackIssueStatus(pack), snapshotHash = source.Snapshot?.SnapshotHash, reportingContext = context })
             };
             var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
             return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -865,7 +868,8 @@ namespace ApexERP.API.Controllers
                 ("IFRS 18 Profit or Loss", pack.Ifrs18ProfitOrLossPresentation),
                 ("IFRS 18 Operating Expenses", pack.Ifrs18OperatingExpensePresentation),
                 ("Statement Reconciliation", pack.Reconciliation),
-                ("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc, snapshotHash = source.Snapshot?.SnapshotHash, reportingContext = context })
+                ("Issue Status", StatementPackIssueStatus(pack)),
+                ("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc, issueStatus = StatementPackIssueStatus(pack), snapshotHash = source.Snapshot?.SnapshotHash, reportingContext = context })
             };
             var lines = new List<(string Field, string Value)>();
             foreach (var (name, data) in sections)
@@ -936,6 +940,11 @@ namespace ApexERP.API.Controllers
             return new StatementPack(balanceSheet, incomeStatement, equity, cashFlow, notes, managementPerformanceMeasures,
                 ifrs18ProfitOrLossPresentation, ifrs18OperatingExpensePresentation, reconciliation);
         }
+
+        private static string StatementPackIssueStatus(StatementPack pack) =>
+            pack.Reconciliation.IsReconciled
+                ? "RECONCILED — subject to approval"
+                : "DRAFT — reconciliation exceptions require review";
 
         private sealed record StatementPack(
             BalanceSheetResult BalanceSheet,
