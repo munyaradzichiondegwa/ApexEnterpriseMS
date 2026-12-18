@@ -69,6 +69,8 @@ public sealed class OperationalReportingService
             compareFrom == default || compareTo == default ||
             from.Date > to.Date || compareFrom.Date > compareTo.Date)
             throw new ArgumentException("Current and comparative management-reporting periods must both be valid.");
+        if (_db.CurrentCompanyId.HasValue && _db.CurrentCompanyId.Value != companyId)
+            throw new InvalidOperationException("Management reporting is restricted to the authenticated legal company.");
 
         var currency = await _db.Companies.Where(c => c.Id == companyId)
             .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(ct)
