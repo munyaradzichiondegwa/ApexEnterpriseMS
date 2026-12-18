@@ -15,7 +15,7 @@ public sealed record ReportingDimensionDrilldownResult(
     IReadOnlyList<ReportingDimensionDrilldownRow> Rows);
 
 /// <summary>
-/// Company-scoped, posted-ledger drill-down for cost centre, segment, fund-centre and grant
+/// Company-scoped, posted-ledger drill-down for branch, cost centre, segment, fund-centre and grant
 /// dimensions. It returns the journal/account evidence behind a reporting dimension; it does
 /// not substitute for a source-subledger reconciliation or infer missing dimension allocations.
 /// </summary>
@@ -49,6 +49,12 @@ public sealed class ReportingDimensionDrilldownService
                 costCentreIds = await _db.CostCentres.Where(x => x.CompanyId == companyId && x.SegmentId == dimensionId)
                     .Select(x => x.Id).ToListAsync(ct);
                 break;
+            case "branch":
+                if (!await _db.OrganisationalBranches.AnyAsync(x => x.Id == dimensionId && x.CompanyId == companyId, ct))
+                    throw new InvalidOperationException("The branch was not found in the authenticated company.");
+                costCentreIds = await _db.CostCentres.Where(x => x.CompanyId == companyId && x.BranchId == dimensionId)
+                    .Select(x => x.Id).ToListAsync(ct);
+                break;
             case "fund-centre":
                 if (!await _db.FundCentres.AnyAsync(x => x.Id == dimensionId && x.CompanyId == companyId, ct))
                     throw new InvalidOperationException("The fund centre was not found in the authenticated company.");
@@ -72,7 +78,7 @@ public sealed class ReportingDimensionDrilldownService
 
         lines = kind switch
         {
-            "cost-centre" or "segment" => lines.Where(x => x.line.CostCentreId.HasValue && costCentreIds.Contains(x.line.CostCentreId.Value)),
+            "cost-centre" or "segment" or "branch" => lines.Where(x => x.line.CostCentreId.HasValue && costCentreIds.Contains(x.line.CostCentreId.Value)),
             "fund-centre" => lines.Where(x => x.line.FundCentreId == dimensionId),
             "grant" => lines.Where(x => x.line.GrantId == dimensionId),
             _ => lines
