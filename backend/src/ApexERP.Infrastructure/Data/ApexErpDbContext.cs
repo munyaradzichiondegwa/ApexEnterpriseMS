@@ -852,6 +852,12 @@ namespace ApexERP.Infrastructure.Data
                 .HasForeignKey(x => x.FundCentreId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<PayrollLine>().HasOne<Grant>().WithMany()
                 .HasForeignKey(x => x.GrantId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<PayrollLine>().HasIndex(x => x.ProjectId);
+            modelBuilder.Entity<PayrollLine>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<Department>().HasIndex(x => x.ProjectId);
+            modelBuilder.Entity<Department>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<Project>()
                 .HasMany(p => p.Tasks)
