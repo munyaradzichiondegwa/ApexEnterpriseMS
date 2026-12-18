@@ -6,6 +6,7 @@ using ApexERP.Domain.Entities;
 using ApexERP.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace ApexERP.API.Controllers
 {
@@ -37,6 +38,7 @@ namespace ApexERP.API.Controllers
         string Basis, DateTime EffectiveFrom, DateTime? EffectiveTo, string Rationale);
     public sealed record ApproveIfrs18OperatingExpensePolicyRequest(Guid PolicyId);
     public sealed record CreateIfrs18ExpenseDisclosureSnapshotRequest(DateTime CompareFrom, DateTime CompareTo, DateTime CurrentFrom, DateTime CurrentTo);
+    public sealed record CreateFinancialStatementSnapshotRequest(DateTime From, DateTime To);
 
 
     public sealed record ApproveManagementPerformanceMeasureRequest(
@@ -56,13 +58,15 @@ namespace ApexERP.API.Controllers
         private readonly ManagementPerformanceMeasureService _managementPerformanceMeasures;
         private readonly Ifrs18PresentationService _ifrs18Presentation;
         private readonly Ifrs18OperatingExpensePresentationService _ifrs18ExpensePresentation;
+        private readonly FinancialStatementSnapshotService _statementSnapshots;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
             OperationalReportingService operational, ReportingFrameworkProfileService frameworkProfiles,
             ReconciliationService reconciliation, ManagementPerformanceMeasureService managementPerformanceMeasures,
             Ifrs18PresentationService ifrs18Presentation,
-            Ifrs18OperatingExpensePresentationService ifrs18ExpensePresentation, ApexErpDbContext db)
+            Ifrs18OperatingExpensePresentationService ifrs18ExpensePresentation,
+            FinancialStatementSnapshotService statementSnapshots, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
@@ -74,6 +78,7 @@ namespace ApexERP.API.Controllers
             _managementPerformanceMeasures = managementPerformanceMeasures;
             _ifrs18Presentation = ifrs18Presentation;
             _ifrs18ExpensePresentation = ifrs18ExpensePresentation;
+            _statementSnapshots = statementSnapshots;
             _db = db;
         }
 
@@ -505,6 +510,69 @@ namespace ApexERP.API.Controllers
             return Ok(await _reports.GetFinancialTrendAsync(CompanyId, from, to, ct));
         }
 
+        /// <summary>Seals the full company-scoped statement pack as immutable, hash-verifiable report evidence.</summary>
+        [HttpPost("full-statement-snapshots")]
+        [HasPermission(Permissions.ReportsExport)]
+        public async Task<IActionResult> CreateFullStatementSnapshot(
+            [FromBody] CreateFinancialStatementSnapshotRequest request, CancellationToken ct)
+        {
+            if (!IsValidPeriod(request.From, request.To))
+                return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
+
+            var pack = await BuildStatementPackAsync(request.From, request.To, ct);
+            var reportingContext = await BuildReportingContextAsync(request.To.Date, ct);
+            var reportJson = JsonSerializer.Serialize(new
+            {
+                periodStart = request.From.Date,
+                periodEnd = request.To.Date,
+                reportingContext,
+                statementPack = pack
+            }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            var snapshot = await _statementSnapshots.CreateAsync(
+                CompanyId, UserId, request.From, request.To, reportJson, ct);
+            using var document = JsonDocument.Parse(snapshot.ReportJson);
+            return Ok(new
+            {
+                snapshotId = snapshot.SnapshotId,
+                companyId = snapshot.CompanyId,
+                createdAtUtc = snapshot.CreatedAtUtc,
+                periodStart = snapshot.PeriodStart,
+                periodEnd = snapshot.PeriodEnd,
+                snapshotHash = snapshot.SnapshotHash,
+                report = document.RootElement.Clone()
+            });
+        }
+
+        /// <summary>Lists immutable financial statement snapshots for the authenticated company.</summary>
+        [HttpGet("full-statement-snapshots")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> ListFullStatementSnapshots(
+            [FromQuery] int take = 25, CancellationToken ct = default)
+        {
+            var snapshots = await _statementSnapshots.ListAsync(CompanyId, take, ct);
+            return Ok(snapshots.Select(x => new
+            {
+                x.SnapshotId, x.CompanyId, x.CreatedBy, x.CreatedAtUtc,
+                x.PeriodStart, x.PeriodEnd, x.SnapshotHash
+            }));
+        }
+
+        /// <summary>Retrieves a sealed full statement pack and verifies its SHA-256 integrity.</summary>
+        [HttpGet("full-statement-snapshots/{snapshotHash}")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetFullStatementSnapshot(string snapshotHash, CancellationToken ct)
+        {
+            var snapshot = await _statementSnapshots.GetAsync(CompanyId, snapshotHash, ct);
+            if (snapshot == null) return NotFound();
+            using var document = JsonDocument.Parse(snapshot.ReportJson);
+            return Ok(new
+            {
+                snapshot.SnapshotId, snapshot.CompanyId, snapshot.CreatedBy, snapshot.CreatedAtUtc,
+                snapshot.PeriodStart, snapshot.PeriodEnd, snapshot.SnapshotHash,
+                report = document.RootElement.Clone()
+            });
+        }
+
         /// <summary>Full financial statement pack for a selected reporting period.</summary>
         [HttpGet("full-statement-pack")]
         [HasPermission(Permissions.ReportsFinancialRead)]
@@ -724,12 +792,17 @@ namespace ApexERP.API.Controllers
         /// <summary>Exports the selected company-scoped financial statement pack as a genuine Office Open XML workbook.</summary>
         [HttpGet("full-statement-pack.xlsx")]
         [HasPermission(Permissions.ReportsExport)]
-        public async Task<IActionResult> ExportFullStatementPackXlsx([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        public async Task<IActionResult> ExportFullStatementPackXlsx(
+            [FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromQuery] string? snapshotHash, CancellationToken ct)
         {
             if (!IsValidPeriod(from, to))
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
-            var pack = await BuildStatementPackAsync(from, to, ct);
-            var context = await BuildReportingContextAsync(to.Date, ct);
+            var source = await ResolveFullStatementExportSourceAsync(from, to, snapshotHash, ct);
+            if (source.Error != null) return source.Error;
+            var pack = source.Pack!;
+            var context = source.Context!;
+            var generatedAtUtc = source.Snapshot?.CreatedAtUtc ?? DateTime.UtcNow;
             var sheets = new List<ReportingExportSheet>
             {
                 ToSheet("Financial Position", pack.BalanceSheet),
@@ -741,7 +814,7 @@ namespace ApexERP.API.Controllers
                 ToSheet("IFRS 18 Profit or Loss", pack.Ifrs18ProfitOrLossPresentation),
                 ToSheet("IFRS 18 Operating Expenses", pack.Ifrs18OperatingExpensePresentation),
                 ToSheet("Statement Reconciliation", pack.Reconciliation),
-                ToSheet("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
+                ToSheet("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc, snapshotHash = source.Snapshot?.SnapshotHash, reportingContext = context })
             };
             var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
             return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -751,12 +824,17 @@ namespace ApexERP.API.Controllers
         /// <summary>Exports the same company-scoped financial statement pack as a readable PDF document.</summary>
         [HttpGet("full-statement-pack.pdf")]
         [HasPermission(Permissions.ReportsExport)]
-        public async Task<IActionResult> ExportFullStatementPackPdf([FromQuery] DateTime from, [FromQuery] DateTime to, CancellationToken ct)
+        public async Task<IActionResult> ExportFullStatementPackPdf(
+            [FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromQuery] string? snapshotHash, CancellationToken ct)
         {
             if (!IsValidPeriod(from, to))
                 return BadRequest(new { error = "A valid from/to date range of no more than ten years is required." });
-            var pack = await BuildStatementPackAsync(from, to, ct);
-            var context = await BuildReportingContextAsync(to.Date, ct);
+            var source = await ResolveFullStatementExportSourceAsync(from, to, snapshotHash, ct);
+            if (source.Error != null) return source.Error;
+            var pack = source.Pack!;
+            var context = source.Context!;
+            var generatedAtUtc = source.Snapshot?.CreatedAtUtc ?? DateTime.UtcNow;
             var sections = new[]
             {
                 ("Financial Position", (object)pack.BalanceSheet),
@@ -768,7 +846,7 @@ namespace ApexERP.API.Controllers
                 ("IFRS 18 Profit or Loss", pack.Ifrs18ProfitOrLossPresentation),
                 ("IFRS 18 Operating Expenses", pack.Ifrs18OperatingExpensePresentation),
                 ("Statement Reconciliation", pack.Reconciliation),
-                ("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc = DateTime.UtcNow, reportingContext = context })
+                ("Report Metadata", new { periodStart = from.Date, periodEnd = to.Date, generatedAtUtc, snapshotHash = source.Snapshot?.SnapshotHash, reportingContext = context })
             };
             var lines = new List<(string Field, string Value)>();
             foreach (var (name, data) in sections)
@@ -783,6 +861,27 @@ namespace ApexERP.API.Controllers
 
         private static ReportingExportSheet ToSheet<T>(string name, T data) =>
             new(name, ReportingDocumentExportService.Flatten(System.Text.Json.JsonSerializer.SerializeToElement(data)));
+
+        private async Task<(StatementPack? Pack, object? Context, FinancialStatementReportSnapshot? Snapshot, IActionResult? Error)> ResolveFullStatementExportSourceAsync(
+            DateTime from, DateTime to, string? snapshotHash, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(snapshotHash))
+                return (await BuildStatementPackAsync(from, to, ct),
+                    await BuildReportingContextAsync(to.Date, ct), null, null);
+
+            var snapshot = await _statementSnapshots.GetAsync(CompanyId, snapshotHash, ct);
+            if (snapshot == null) return (null, null, null, NotFound());
+            if (snapshot.PeriodStart != from.Date || snapshot.PeriodEnd != to.Date)
+                return (null, null, snapshot, BadRequest(new { error = "The sealed report snapshot periods do not match the requested export period." }));
+
+            using var document = JsonDocument.Parse(snapshot.ReportJson);
+            var packJson = document.RootElement.GetProperty("statementPack").GetRawText();
+            var pack = JsonSerializer.Deserialize<StatementPack>(packJson,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            if (pack == null) throw new InvalidOperationException("The sealed statement pack payload is invalid.");
+            var context = document.RootElement.GetProperty("reportingContext").Clone();
+            return (pack, context, snapshot, null);
+        }
 
         private async Task<StatementPack> BuildStatementPackAsync(DateTime from, DateTime to, CancellationToken ct)
         {
