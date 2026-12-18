@@ -220,10 +220,15 @@ public sealed class OperationalReportingServiceIntegrationTests
             otherCompanyId,
             new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
             new DateTime(2025, 1, 1), new DateTime(2025, 3, 31)));
-        await Assert.ThrowsAsync<ArgumentException>(() => service.GetManagementPerformanceAsync(
+        var unequalLengthComparison = await service.GetManagementPerformanceAsync(
             companyId,
             new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
-            new DateTime(2025, 1, 1), new DateTime(2025, 3, 30)));
+            new DateTime(2025, 1, 1), new DateTime(2025, 3, 30));
+        Assert.Equal(80m, unequalLengthComparison.Comparative.Revenue);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.GetManagementPerformanceAsync(
+            companyId,
+            new DateTime(2026, 3, 31), new DateTime(2026, 1, 1),
+            new DateTime(2025, 1, 1), new DateTime(2025, 3, 31)));
     }
 
 }
