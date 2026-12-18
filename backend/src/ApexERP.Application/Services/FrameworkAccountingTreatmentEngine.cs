@@ -22,7 +22,16 @@ public sealed record FrameworkAccountingEngineInput(
     decimal DiscountRate = 0m,
     decimal SettlementYears = 0m,
     bool DiscountingMaterial = false,
-    bool UnderlyingConditionExists = false);
+    bool UnderlyingConditionExists = false,
+    bool ContractExists = false,
+    bool CollectabilityProbable = false,
+    bool PerformanceObligationSatisfied = false,
+    bool OverTimeRecognition = false,
+    bool ControlTransferred = false,
+    decimal ProgressPercentage = 0m,
+    decimal TransactionPrice = 0m,
+    decimal BillingToDate = 0m,
+    bool VariableConsiderationConstrained = true);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -41,7 +50,10 @@ public sealed record FrameworkAccountingExecutionResult(
     string PresentationClassification,
     string Currency,
     string DisclosureScheduleJson,
-    string ValidationBoundary);
+    string ValidationBoundary,
+    decimal RecognisedAmount = 0m,
+    decimal ContractAsset = 0m,
+    decimal ContractLiability = 0m);
 
 /// <summary>
 /// Deterministic first-slice framework engine. Only the explicit framework/topic treatment
@@ -57,6 +69,14 @@ public static class FrameworkAccountingTreatmentEngine
         "us-gaap.inventory.non-lifo.lower-cost-nrv",
         "ipsas.inventory.exchange.lower-cost-nrv",
         "ipsas.inventory.nonexchange.lower-cost-current-replacement-cost"
+    };
+
+    private static readonly HashSet<string> RevenueTreatments = new(StringComparer.Ordinal)
+    {
+        "ifrs.revenue.ifrs15.performance-obligation",
+        "ifrs-sme.revenue.section23.performance-obligation",
+        "us-gaap.revenue.asc606.performance-obligation",
+        "ipsas.revenue.ipsas47.exchange-performance-obligation"
     };
 
     private static readonly HashSet<string> ProvisionTreatments = new(StringComparer.Ordinal)
@@ -81,6 +101,11 @@ public static class FrameworkAccountingTreatmentEngine
              (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
              (framework == "US_GAAP" && treatmentCode.StartsWith("us-gaap.", StringComparison.Ordinal)) ||
              (framework == "IPSAS_ACCRUAL" && treatmentCode.StartsWith("ipsas.inventory.", StringComparison.Ordinal))) ||
+        topic == "revenue" && RevenueTreatments.Contains(treatmentCode) &&
+            ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.revenue.", StringComparison.Ordinal)) ||
+             (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.revenue.", StringComparison.Ordinal)) ||
+             (framework == "US_GAAP" && treatmentCode.StartsWith("us-gaap.revenue.", StringComparison.Ordinal)) ||
+             (framework == "IPSAS_ACCRUAL" && treatmentCode.StartsWith("ipsas.revenue.", StringComparison.Ordinal))) ||
         topic == "provisions" && ProvisionTreatments.Contains(treatmentCode) &&
             ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.", StringComparison.Ordinal)) ||
              (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
@@ -112,6 +137,9 @@ public static class FrameworkAccountingTreatmentEngine
         var depreciation = 0m;
         var impairment = 0m;
         var carryingAmount = 0m;
+        var recognisedAmount = 0m;
+        var contractAsset = 0m;
+        var contractLiability = 0m;
         var presentation = string.Empty;
         object disclosure;
 
@@ -211,6 +239,63 @@ public static class FrameworkAccountingTreatmentEngine
                 policyVersion = rule.Version
             };
         }
+        else if (rule.TopicCode == "revenue")
+        {
+            if (input.TransactionPrice <= 0m || input.BillingToDate < 0m ||
+                input.ProgressPercentage < 0m || input.ProgressPercentage > 100m)
+                throw new InvalidOperationException("Revenue measurement requires a positive transaction price, non-negative billings and progress from 0 to 100 percent.");
+            if (!input.VariableConsiderationConstrained)
+                throw new InvalidOperationException("Variable consideration must be constrained by approved evidence before it is included in the executable transaction price.");
+            var transferCriteriaMet = input.PerformanceObligationSatisfied &&
+                (input.OverTimeRecognition ? input.ProgressPercentage > 0m : input.ControlTransferred);
+            recognised = input.ContractExists && input.CollectabilityProbable && transferCriteriaMet;
+            recognitionBasis = rule.FrameworkCode == "IPSAS_ACCRUAL"
+                ? "IPSAS 47 exchange-revenue recognition requires an enforceable arrangement, probable inflow and satisfaction of the applicable performance obligation; the approved policy determines the applicable transfer-of-control or over-time assessment."
+                : "Revenue is recognised only for an evidenced customer contract when collectability is probable and the performance obligation is satisfied by transfer of control, either over time using the approved progress measure or at a point in time.";
+            presentation = "Revenue from contracts with customers";
+            if (recognised)
+            {
+                recognisedAmount = Math.Round(input.TransactionPrice *
+                    (input.OverTimeRecognition ? input.ProgressPercentage / 100m : 1m),
+                    scale, MidpointRounding.AwayFromZero);
+                contractAsset = Math.Max(0m, Math.Round(recognisedAmount - input.BillingToDate,
+                    scale, MidpointRounding.AwayFromZero));
+                contractLiability = Math.Max(0m, Math.Round(input.BillingToDate - recognisedAmount,
+                    scale, MidpointRounding.AwayFromZero));
+                carryingAmount = contractAsset;
+            }
+            else
+            {
+                recognisedAmount = 0m;
+                contractAsset = 0m;
+                contractLiability = input.BillingToDate;
+                carryingAmount = 0m;
+            }
+            disclosure = new
+            {
+                topic = "revenue-from-contracts-with-customers",
+                currency = input.Currency.Trim().ToUpperInvariant(),
+                contract = new { exists = input.ContractExists, collectabilityProbable = input.CollectabilityProbable },
+                performanceObligation = new
+                {
+                    satisfied = input.PerformanceObligationSatisfied,
+                    recognisedOverTime = input.OverTimeRecognition,
+                    controlTransferred = input.ControlTransferred,
+                    progressPercentage = input.ProgressPercentage
+                },
+                transactionPrice = input.TransactionPrice,
+                variableConsiderationConstrained = input.VariableConsiderationConstrained,
+                recognition = new { recognised, basis = recognitionBasis },
+                recognisedRevenue = recognisedAmount,
+                billingsToDate = input.BillingToDate,
+                contractAsset,
+                contractLiability,
+                presentation,
+                policyReference = rule.StandardReference,
+                policyEdition = rule.StandardEdition,
+                policyVersion = rule.Version
+            };
+        }
         else if (rule.TopicCode == "provisions")
         {
             if (input.SettlementYears < 0m || input.DiscountRate < 0m || input.DiscountRate >= 1m)
@@ -272,7 +357,8 @@ public static class FrameworkAccountingTreatmentEngine
             recognised, recognitionBasis, input.Cost, depreciation, impairment,
             carryingAmount, presentation, input.Currency.Trim().ToUpperInvariant(),
             JsonSerializer.Serialize(disclosure, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
-            "Executable calculation for this explicitly mapped topic only. It is not a complete framework engine, statutory compliance opinion or independent accounting certification.");
+            "Executable calculation for this explicitly mapped topic only. It is not a complete framework engine, statutory compliance opinion or independent accounting certification.",
+            recognisedAmount, contractAsset, contractLiability);
     }
 
     private static int ReadRoundingScale(string? parametersJson)
