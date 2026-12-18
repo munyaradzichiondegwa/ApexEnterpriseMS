@@ -509,7 +509,10 @@ public sealed class SupplyChainIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var ctx = db.NewContext(companyId, Guid.NewGuid());
+        // This fixture intentionally uses a legacy company without a tenant assignment.
+        // Keep the service context aligned with the seeded company rather than inventing
+        // a tenant id that would hide the company behind the tenant query filter.
+        await using var ctx = db.NewContext(companyId);
         var audit = new AuditService(ctx);
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         var publicSector = new PublicSectorService(ctx, audit);
