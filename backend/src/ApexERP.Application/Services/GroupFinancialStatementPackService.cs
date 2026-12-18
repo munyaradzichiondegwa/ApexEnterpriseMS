@@ -139,10 +139,12 @@ public sealed class GroupFinancialStatementPackService
             limitations.AddRange(equity.ReviewExceptions);
         if (cashFlow.IntercompanyCashEliminations.Count == 0)
             limitations.Add("No matched internal cash-settlement pair was identified in the period; this does not establish that no intercompany cash activity occurred.");
+        limitations.Add("Framework-specific consolidated note matrices, approved group accounting policies and independent accounting review remain outstanding; this output is a management draft.");
 
         var complete = numerical && notes.AmountsTranslatedToPresentationCurrency &&
             cashFlow.ClassificationExceptions.Count == 0 && income.Exceptions.Count == 0 &&
-            closing.IntercompanyExceptions.Count == 0 && equity.ReviewExceptions.Count == 0;
+            closing.IntercompanyExceptions.Count == 0 && equity.ReviewExceptions.Count == 0 &&
+            limitations.Count == 0;
         var reconciliation = new GroupStatementReconciliationResult(
             positionBalanced, cashBalanced, cashTies, equityBalanced, equityTies, profitBalanced,
             cashDifference, cashToPositionDifference, equityDifference, equityToPositionDifference,
