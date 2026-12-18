@@ -130,7 +130,7 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         Assert.Equal(2533.34m, baseline.TotalProjectedRevenue);
         Assert.Equal(1500m, baseline.TotalProjectedOperatingExpense);
         Assert.Equal(1033.34m, baseline.TotalProjectedOperatingResult);
-        Assert.Contains("not an approved budget", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("not an approved forecast", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("payroll commitments", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
     }
 
