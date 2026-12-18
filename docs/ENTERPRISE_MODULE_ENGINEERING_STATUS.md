@@ -114,3 +114,12 @@ The PostgreSQL log contains deliberate constraint-violation messages from negati
 **Release boundary:** PR #139 remains open and draft; no merge or production deployment was performed. The Vercel preview remains subject to the previously observed Free-plan build-rate quota. The CI recovery measurements are isolated rehearsal results, not a claim that the live Neon production environment has independently achieved those RPO/RTO figures. Live production RLS activation, production backup/restore evidence and operational approvals must still be verified against the actual production environment before release.
 
 The module-family acceptance work is materially advanced but is not a blanket certification of every CRM, Grants, Group, Public Sector, Tax, Reporting, Governance, Exceptions or administration workflow. The remaining acceptance matrix above remains open where coverage is not yet exhaustive. The documentation commit itself must pass the same exact-head workflow before this record is considered final.
+
+
+## Exact-head verification update — 18 December 2026
+
+The current PR #139 head `18e5a3ff92664cbf6d4b5d1085567c7e79320c71` passed GitHub Actions [#50199615816](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50199615816): backend/PostgreSQL **722 passed, 0 failed, 0 skipped**; frontend typecheck/tests/build and dependency audits passed; Playwright **13 passed**; migration drift, clean install, 66-migration lifecycle, rollback/reapply, hardening, runtime-role and isolated recovery checks passed.
+
+The Playwright run includes Organisation branch administration and Platform Administration dedicated-token, plan/tenant provisioning and tenant-admin rejection. PostgreSQL coverage includes concurrent Group hierarchy changes, Exception source refresh/closure and Public Sector original-budget creation, plus authenticated Organisation/Platform API and tenant-boundary tests.
+
+This is exact-head CI evidence for the commit above. PR #139 remains draft/unmerged; Vercel remains blocked by the Free-plan build-rate quota. The ten module families retain the capability-level gaps listed in the readiness tracker; no blanket module-completion or production-readiness claim is made. Live production tenant isolation, API/browser, RLS/runtime role, backup/PITR, deployment-gate and operational approval checks remain outstanding. This documentation update must itself receive a fresh exact-head CI run.
