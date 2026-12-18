@@ -59,17 +59,30 @@ namespace ApexERP.Application.Services
             return grant;
         }
 
-        public async Task<GrantBudgetLine> SetBudgetLineAsync(Guid companyId, Guid grantId, Guid glAccountId, int year, int? month, decimal amount, CancellationToken ct = default)
+        public Task<GrantBudgetLine> SetBudgetLineAsync(Guid companyId, Guid grantId, Guid glAccountId, int year, int? month, decimal amount, CancellationToken ct = default) =>
+            SetBudgetLineAsync(companyId, grantId, glAccountId, year, month, amount, null, ct);
+
+        public async Task<GrantBudgetLine> SetBudgetLineAsync(Guid companyId, Guid grantId, Guid glAccountId,
+            int year, int? month, decimal amount, Guid? costCentreId, CancellationToken ct = default)
         {
             if (year is < 2000 or > 2200 || month is < 1 or > 12 || amount < 0m)
                 throw new InvalidOperationException("A valid budget year, optional month and non-negative amount are required.");
-            var grant = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
+            _ = await _db.Grants.FirstOrDefaultAsync(g => g.Id == grantId && g.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Grant not found.");
             if (!await _db.GlAccounts.AnyAsync(a => a.Id == glAccountId && a.CompanyId == companyId && a.IsActive, ct))
                 throw new InvalidOperationException("The budget account must be active and belong to this company.");
-            if (await _db.GrantBudgetLines.AnyAsync(l => l.GrantId == grantId && l.GlAccountId == glAccountId && l.PeriodYear == year && l.PeriodMonth == month, ct))
-                throw new InvalidOperationException("A budget line already exists for this grant, account and period.");
-            var line = new GrantBudgetLine { GrantId = grantId, GlAccountId = glAccountId, PeriodYear = year, PeriodMonth = month, BudgetAmount = amount };
+            if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
+                    x.Id == costCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
+                throw new InvalidOperationException("The budget cost centre must be active and belong to this company.");
+            if (await _db.GrantBudgetLines.AnyAsync(l => l.GrantId == grantId &&
+                    l.GlAccountId == glAccountId && l.CostCentreId == costCentreId &&
+                    l.PeriodYear == year && l.PeriodMonth == month, ct))
+                throw new InvalidOperationException("A budget line already exists for this grant, account, cost centre and period.");
+            var line = new GrantBudgetLine
+            {
+                GrantId = grantId, GlAccountId = glAccountId, CostCentreId = costCentreId,
+                PeriodYear = year, PeriodMonth = month, BudgetAmount = amount
+            };
             _db.GrantBudgetLines.Add(line);
             await _db.SaveChangesAsync(ct);
             return line;
