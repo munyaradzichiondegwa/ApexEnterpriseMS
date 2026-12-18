@@ -5,6 +5,12 @@ import AppShell from "@/components/AppShell";
 import { api, extractErrorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 
+const dateInput = (date: Date) => date.toISOString().slice(0, 10);
+const todayUtc = new Date();
+const defaultPeriodStart = dateInput(new Date(Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth(), 1)));
+const defaultPeriodEnd = dateInput(new Date(Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth() + 1, 0)));
+const defaultComparativeEnd = dateInput(new Date(Date.UTC(todayUtc.getUTCFullYear() - 1, todayUtc.getUTCMonth() + 1, 0)));
+
 export default function GroupPage() {
   const [tab, setTab] = useState<"structure" | "intercompany" | "consolidated">("structure");
   const { user, can } = useAuth();
@@ -13,10 +19,10 @@ export default function GroupPage() {
   const [consolidated, setConsolidated] = useState<any>(null);
   const [comparativeConsolidated, setComparativeConsolidated] = useState<any>(null);
   const [consolidatedIncome, setConsolidatedIncome] = useState<any>(null);
-  const [incomeFrom, setIncomeFrom] = useState(new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10));
-  const [incomeTo, setIncomeTo] = useState(new Date().toISOString().slice(0, 10));
-  const [currentAsOf, setCurrentAsOf] = useState(new Date().toISOString().slice(0, 10));
-  const [comparativeAsOf, setComparativeAsOf] = useState(new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10));
+  const [incomeFrom, setIncomeFrom] = useState(defaultPeriodStart);
+  const [incomeTo, setIncomeTo] = useState(defaultPeriodEnd);
+  const [currentAsOf, setCurrentAsOf] = useState(defaultPeriodEnd);
+  const [comparativeAsOf, setComparativeAsOf] = useState(defaultComparativeEnd);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [structureForm, setStructureForm] = useState({ companyId: "", parentCompanyId: "", ownershipPercentage: 100 });
@@ -204,6 +210,20 @@ export default function GroupPage() {
                 </tbody>
               </table>
               {consolidatedIncome.exceptions.length > 0 && <div className="mt-3 text-sm text-amber-700">Intercompany exceptions: {consolidatedIncome.exceptions.length}. These balances have not been eliminated.</div>}
+              {consolidatedIncome.rateEvidence.length > 0 && (
+                <details className="mt-3 border-t pt-3">
+                  <summary className="cursor-pointer text-sm font-medium">Foreign-exchange translation evidence ({consolidatedIncome.rateEvidence.length})</summary>
+                  <table className="table-base mt-2">
+                    <thead><tr><th>Entity</th><th>Currency pair</th><th>Posting date</th><th>Rate date</th><th className="text-right">Quoted rate</th><th className="text-right">Applied rate</th><th>Source</th><th>Reference</th></tr></thead>
+                    <tbody>{consolidatedIncome.rateEvidence.map((rate: any) => <tr key={rate.companyId + "-" + rate.effectiveDate}>
+                      <td>{rate.companyName}</td><td>{rate.fromCurrency}/{rate.toCurrency}</td>
+                      <td>{String(rate.effectiveDate).slice(0, 10)}</td><td>{String(rate.rateDate).slice(0, 10)}</td>
+                      <td className="text-right">{fmt(rate.quotedRate)}</td><td className="text-right">{fmt(rate.appliedRate)}</td>
+                      <td>{rate.rateSource}{rate.isManualOverride ? " · Manual override" : ""}{rate.isInverse ? " · Inverse" : ""}</td><td>{rate.sourceReference || "—"}</td>
+                    </tr>)}</tbody>
+                  </table>
+                </details>
+              )}
               <p className="text-xs text-slate-500 mt-2">Foreign-operation income and expenses are translated using effective posting-date rates. Review the rate evidence and unresolved intercompany exceptions before issuing.</p>
             </div>
           )}
