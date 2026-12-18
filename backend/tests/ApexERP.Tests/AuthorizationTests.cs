@@ -178,7 +178,34 @@ namespace ApexERP.Tests
                 Assert.Equal(expected, method!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
             }
 
-            Assert.False(PermissionEvaluator.Has("[\\"reports.financial.read\\"]", Permissions.ReportsExport));
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead }, Permissions.ReportsExport));
+        }
+    }
+
+    public class ConsolidatedAndManagementReportingPermissionTests
+    {
+        [Fact]
+        public void Consolidated_statement_comparison_requires_group_consolidation_read()
+        {
+            var current = typeof(GroupController).GetMethod("GetConsolidatedStatements");
+            var comparative = typeof(GroupController).GetMethod("GetComparativeConsolidatedStatements");
+            Assert.NotNull(current);
+            Assert.NotNull(comparative);
+            Assert.Equal(Permissions.GroupConsolidationRead,
+                current!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.GroupConsolidationRead,
+                comparative!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead },
+                Permissions.GroupConsolidationRead));
+        }
+
+        [Fact]
+        public void Management_performance_is_read_only_financial_reporting()
+        {
+            var method = typeof(ReportingController).GetMethod("GetManagementPerformance");
+            Assert.NotNull(method);
+            Assert.Equal(Permissions.ReportsFinancialRead,
+                method!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
         }
     }
 
