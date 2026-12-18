@@ -1339,3 +1339,21 @@ The requested Payroll & HR implementation scope is delivered on PR #127. The rem
 This run verifies the implementation head only. The subsequent documentation-only commit must receive a fresh exact-head run before the updated readiness record is treated as final.
 
 **Still outstanding before production release:** complete the remaining module-family acceptance matrix where workflows are not yet exhaustive; independently verify live-production RLS/runtime-role activation and production recovery evidence; clear the existing Vercel Free-plan build-rate quota without introducing a paid dependency; complete required environment approvals and deployment controls; and review/approve PR #139. No production database, production tenant data, merge or deployment was changed by this verification cycle. Do not infer live Neon RPO/RTO from the isolated CI rehearsal.
+
+
+## Enterprise module exact-head verification update — 18 December 2026
+
+**Current PR head verified:** `18e5a3ff92664cbf6d4b5d1085567c7e79320c71`  
+**PR:** [#139](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/139) (open, draft, not merged)  
+**Exact-head GitHub Actions:** [run #50199615816](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50199615816) — all three jobs succeeded on this commit.
+
+- Backend Release build and PostgreSQL integration suite: **722 passed, 0 failed, 0 skipped**.
+- Frontend typecheck, unit tests, production build and production/full dependency audits: passed.
+- Playwright: **13 passed**. The run includes Organisation branch administration, Platform Administration plan/tenant provisioning and rejection of tenant-admin credentials, plus the existing GL close, period close, AP/AR, IFRS 18 and Payroll & HR browser scenarios.
+- Migration lifecycle: model/migration drift check passed; **66** migrations applied to a clean database; rollback/reapply passed (63 then 66 migration records, PostGIS removed then restored).
+- RLS/runtime-role, append-only hardening, production migration guard, backup/restore and isolated CI PITR checks: passed.
+- The exact-head CI run is test evidence only. It does not establish that every workflow in all ten module families is exhaustive or independently accepted.
+
+**Module acceptance disposition:** CRM, Grants, Group, Exceptions, Organisation, Platform Administration, Tax, Reporting, Governance and Public Sector have targeted implementation and regression coverage. The ten workstreams are **not declared complete**. Remaining capability-level acceptance includes full CRM quote/fulfilment/returns lifecycle; complete Grants award/restriction/sub-award/beneficiary/closeout lifecycle; Group intercompany matching, consolidation/elimination and NCI reconciliation; Public Sector tender-to-GRN and IPSAS 24/cash-basis statutory lifecycle; Tax AR/AP posting, DSWT/ECOT registers, remittance/filing and jurisdictional review; Reporting full framework-specific statement/disclosure tie-outs, exports and reproducibility; Governance delegation, approval matrix, recertification and emergency-access expiry; Exceptions source-linked safe retry/idempotency and full resolution evidence; Organisation invitation/membership, capacity, activation/deactivation and subscription lifecycle; and Platform Administration support grants, tenant lifecycle, plan enforcement, operational checks and recovery.
+
+**Release boundary:** PR #139 remains draft and unmerged. The Vercel check is still blocked by the Free-plan build-rate quota. Live production API/browser acceptance, production tenant A/B isolation, live RLS/runtime-role verification, production recovery/PITR, provider deployment-gate verification and operational approvals remain separate release blockers. No production records/settings were changed. The next documentation-inclusive commit must pass the same exact-head workflow before this update is treated as final.
