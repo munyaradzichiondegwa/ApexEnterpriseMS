@@ -781,3 +781,6 @@ No IFRS, IFRS for SMEs, US GAAP, IPSAS or Zimbabwe statutory compliance certific
 
 ### Periodised grant budget reporting — 18 December 2026
 The Reporting & BI API now includes selected-period grant budget reporting. Monthly grant budget rows are compared with posted/reversed grant-tagged GL actuals for the same company and date range. Annual grant budgets are not prorated into partial years; excluded annual budget accounts remain visible and the report flags non-comparable periods. PostgreSQL acceptance tests have been added, pending exact-head CI confirmation. This does not yet complete periodised commercial/project budgets, approved forecast versions or dimension-level budget/actual comparisons.
+
+### Payroll statutory reconciliation — 18 December 2026
+The Controls reconciliation service now includes a PAYE/NSSA/AIDS Levy bridge from posted payroll detail to the exact liability lines in posted Payroll journals. It validates company-owned Liability accounts, source currency, exchange-rate and functional-currency values, and blocks missing/duplicate posting legs and unposted payroll runs. This is a ledger bridge, not proof that statutory returns were filed or liabilities paid; filing and payment evidence remain separate controls. PostgreSQL acceptance tests have been added and await exact-head CI confirmation.
