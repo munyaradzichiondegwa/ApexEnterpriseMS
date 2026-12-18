@@ -560,6 +560,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var issuanceUrl = $"/api/v1/group/financial-statement-pack/snapshots/{groupSnapshotHash}/issuance";
         var preparedIssuance = await client.GetFromJsonAsync<JsonElement>(issuanceUrl);
         Assert.Equal("Prepared", preparedIssuance.GetProperty("status").GetString());
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId,
+                """["group.consolidation.read","reports.issuance.review"]""",
+                roleId, "Group Preparer", userId));
         var preparerSelfReview = await client.PostAsJsonAsync(issuanceUrl + "/review",
             new { note = "Preparer cannot independently review this group report." });
         Assert.Equal(HttpStatusCode.Conflict, preparerSelfReview.StatusCode);
