@@ -132,6 +132,49 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Project_gl_bridge_withholds_shared_or_missing_cost_centre_actuals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var costCentreId = Guid.NewGuid();
+        var sharedProjectId = Guid.NewGuid();
+        var secondSharedProjectId = Guid.NewGuid();
+        var unallocatedProjectId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project GL tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Project GL company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Users.Add(new User { Id = managerId, CompanyId = companyId, Email = "project-gl-manager@example.test", PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project", LastName = "Manager" });
+            seed.CostCentres.Add(new CostCentre { Id = costCentreId, CompanyId = companyId, Code = "SHARED", Name = "Shared delivery centre" });
+            seed.Projects.AddRange(
+                new Project { Id = sharedProjectId, CompanyId = companyId, ProjectNo = "PRJ-S1", Name = "Shared project one", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1), Budget = 1000m, CostCentreId = costCentreId },
+                new Project { Id = secondSharedProjectId, CompanyId = companyId, ProjectNo = "PRJ-S2", Name = "Shared project two", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1), Budget = 2000m, CostCentreId = costCentreId },
+                new Project { Id = unallocatedProjectId, CompanyId = companyId, ProjectNo = "PRJ-U1", Name = "Unallocated project", ManagerId = managerId, StartDate = new DateTime(2026, 1, 1), Budget = 3000m });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var reporting = new BudgetPerformanceReportingService(ctx, null!, null!, null!);
+        var shared = await reporting.GetProjectGlBridgeAsync(companyId, sharedProjectId);
+        Assert.False(shared.Comparable);
+        Assert.Equal("SharedCostCentreNotAllocated", shared.AllocationStatus);
+        Assert.Null(shared.PostedGlExpense);
+        Assert.Null(shared.BudgetVariance);
+        Assert.Empty(shared.PostedExpenseByAccount);
+
+        var unallocated = await reporting.GetProjectGlBridgeAsync(companyId, unallocatedProjectId);
+        Assert.False(unallocated.Comparable);
+        Assert.Equal("NoProjectCostCentre", unallocated.AllocationStatus);
+        Assert.Null(unallocated.PostedGlExpense);
+        Assert.Null(unallocated.BudgetVariance);
+    }
+
+    [PostgresFact]
     public async Task Monthly_depreciation_posts_once_and_updates_asset_and_ledger_atomically()
     {
         await using var db = await TestDb.CreateAsync();
