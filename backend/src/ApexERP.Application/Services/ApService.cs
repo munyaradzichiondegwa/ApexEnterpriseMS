@@ -437,6 +437,45 @@ namespace ApexERP.Application.Services
             }, ct);
         }
 
+        /// <summary>Atomically reverses an unpaid posted AP invoice and its commitment realisation.</summary>
+        public Task<ApInvoice> ReverseInvoiceAsync(Guid companyId, Guid invoiceId, DateTime reversalDate, string reason, Guid? userId = null, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000)
+                throw new InvalidOperationException("A reversal reason between 1 and 1000 characters is required.");
+            return _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"ap-invoice-reversal:{companyId:N}:{invoiceId:N}", token);
+                await _db.TryAcquireTransactionLockAsync($"ap-settlement:{companyId:N}:{invoiceId:N}", token);
+                var invoice = await _db.ApInvoices.Include(x => x.Lines).FirstOrDefaultAsync(x => x.CompanyId == companyId && x.Id == invoiceId, token)
+                    ?? throw new InvalidOperationException("AP invoice not found.");
+                if (invoice.Status == InvoiceStatus.Cancelled || invoice.ReversalJournalEntryId.HasValue)
+                    throw new InvalidOperationException("This AP invoice has already been reversed.");
+                if (invoice.Status != InvoiceStatus.Posted || !invoice.JournalEntryId.HasValue)
+                    throw new InvalidOperationException("Only a posted, unpaid AP invoice with its original GL journal can be reversed.");
+                var hasPayments = await _db.ApPaymentAllocations.AnyAsync(x => x.ApInvoiceId == invoiceId, token);
+                var hasComponentSettlements = await _db.SettlementComponentAllocations.AnyAsync(x => x.CompanyId == companyId && x.SettlementKind == "AP" && x.InvoiceId == invoiceId, token);
+                if (hasPayments || hasComponentSettlements || invoice.Outstanding != invoice.Total - invoice.WhtAmount)
+                    throw new InvalidOperationException("An AP invoice cannot be reversed after any supplier payment or settlement-component allocation. Unwind the settlement through its own controlled workflow first.");
+                var actorId = userId ?? _db.CurrentUserId ?? throw new InvalidOperationException("An authenticated actor is required to reverse an AP invoice.");
+                var reversal = await _gl.ReverseAsync(companyId, invoice.JournalEntryId.Value, reversalDate,
+                    $"AP invoice {invoice.InvoiceNo} reversal: {reason.Trim()}", token, actorId);
+                if (invoice.CommitmentId.HasValue)
+                {
+                    if (_publicSector == null) throw new InvalidOperationException("Public-sector commitment reversal is not configured; the invoice reversal has been rolled back.");
+                    await _publicSector.ReverseCommitmentRealisationAsync(companyId, invoice.CommitmentId.Value,
+                        $"AP:{invoice.InvoiceNo}:{invoice.Id:D}", $"Reversal of AP invoice {invoice.InvoiceNo}: {reason.Trim()}", actorId, token);
+                }
+                invoice.ReversalJournalEntryId = reversal.Id;
+                invoice.ReversedAtUtc = DateTime.UtcNow;
+                invoice.ReversedBy = actorId;
+                invoice.ReversalReason = reason.Trim();
+                invoice.Status = InvoiceStatus.Cancelled;
+                invoice.Outstanding = 0m;
+                await _db.SaveChangesAsync(token);
+                return invoice;
+            }, ct);
+        }
+
         public Task<ApPayment> PayAndAllocateAsync(Guid companyId, Guid supplierId, DateTime paymentDate,
             string currency, decimal amount, PaymentMethod method, Guid bankGlAccountId, Guid apControlAccountId,
             Dictionary<Guid, decimal> allocations, CancellationToken ct = default,
