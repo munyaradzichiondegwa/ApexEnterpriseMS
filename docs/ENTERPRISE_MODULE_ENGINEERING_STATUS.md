@@ -219,3 +219,7 @@ Workflow [#50247719054](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS
 - Live production tenant/RLS/runtime-role and recovery evidence, approvals and deployment gates.
 
 This is an implementation candidate, not a completed statutory reporting module or framework certification. PR #141 remains draft/open/unmerged pending exact-head green CI.
+
+
+### Group and Reporting & BI — immutable group snapshot increment (18 December 2026)
+The Group workspace now includes root-scoped immutable five-statement snapshot issuance, frozen group membership, hash-verified listing/retrieval and snapshot-based PDF/XLSX exports. The frontend exposes the lifecycle controls. PostgreSQL tests cover append-only protection and group-root isolation; authenticated API tests cover snapshot lifecycle and independent export permission. These are newly added acceptance tests and remain pending the exact-head CI result. The module remains an implementation candidate, not a certified reporting product: prepared/reviewed/approved/published issuance states, independent framework-specific accounting and disclosure matrices, broader subledger bridges, complete production recovery/security evidence and independent accounting review remain open.
