@@ -409,6 +409,20 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             new { recipientClassification = (int)DividendRecipientClassification.IntraGroupCompany,
                 recipientCompanyId = outsideCompanyId });
         Assert.Equal(HttpStatusCode.BadRequest, crossTenantDividendRecipient.StatusCode);
+        var unknownDividendClassification = await client.PostAsJsonAsync(
+            $"/api/v1/equity/dividends/{unclassifiedDividendId}/classify-recipient",
+            new { recipientClassification = 999 });
+        Assert.Equal(HttpStatusCode.BadRequest, unknownDividendClassification.StatusCode);
+        var parentOwnerWithCompanyRecipient = await client.PostAsJsonAsync(
+            $"/api/v1/equity/dividends/{unclassifiedDividendId}/classify-recipient",
+            new { recipientClassification = (int)DividendRecipientClassification.ParentOwners,
+                recipientCompanyId = subsidiaryId });
+        Assert.Equal(HttpStatusCode.BadRequest, parentOwnerWithCompanyRecipient.StatusCode);
+        var nciWithCompanyRecipient = await client.PostAsJsonAsync(
+            $"/api/v1/equity/dividends/{unclassifiedDividendId}/classify-recipient",
+            new { recipientClassification = (int)DividendRecipientClassification.NonControllingInterests,
+                recipientCompanyId = subsidiaryId });
+        Assert.Equal(HttpStatusCode.BadRequest, nciWithCompanyRecipient.StatusCode);
 
         var positionResponse = await client.GetAsync("/api/v1/group/consolidated-statements?asOf=2026-01-31");
         Assert.Equal(HttpStatusCode.OK, positionResponse.StatusCode);
