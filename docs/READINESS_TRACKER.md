@@ -1560,3 +1560,7 @@ Release blockers: current exact-head CI; controlled application of three pending
 - [x] Add PostgreSQL positive and mismatch acceptance coverage.
 - [ ] Confirm the new bridge tests on exact-head CI and add authenticated API/browser permission and negative-case coverage.
 - [ ] Extend tax reconciliation to PAYE/NSSA filing return and payment evidence, and complete withholding filing liabilities and other specialist bridges.
+
+
+### Reporting & BI follow-up — periodised grant isolation acceptance — 18 December 2026
+The periodised grant budget PostgreSQL suite now includes a negative-case fixture for actual-only account visibility and exclusion of draft, out-of-period and other-grant journal activity. The report must remain non-comparable when an actual-only account has no matching period budget. This test is committed on the active PR #141 branch; no passing status is claimed until CI completes on the exact commit. Commercial budgets, approved forecast versions and dimension-level budget/actual variances remain open.
