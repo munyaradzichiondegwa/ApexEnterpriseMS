@@ -68,10 +68,17 @@ namespace ApexERP.API.Controllers
 
         [HttpPost("dividends/declare")]
         [HasPermission(Permissions.EquityDividendsManage)]
-        public async Task<IActionResult> Declare(DeclareDividendRequest req) =>
-            Ok(await _dividends.DeclareAsync(CompanyId, req.DeclarationDate, req.Amount, req.Currency,
-                req.RetainedEarningsAccountId, req.DividendsPayableAccountId,
-                recipientClassification: req.RecipientClassification, recipientCompanyId: req.RecipientCompanyId));
+        public async Task<IActionResult> Declare(DeclareDividendRequest req)
+        {
+            try
+            {
+                return Ok(await _dividends.DeclareAsync(CompanyId, req.DeclarationDate, req.Amount, req.Currency,
+                    req.RetainedEarningsAccountId, req.DividendsPayableAccountId,
+                    recipientClassification: req.RecipientClassification, recipientCompanyId: req.RecipientCompanyId));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
+        }
 
         [HttpPost("dividends/{id}/classify-recipient")]
         [HasPermission(Permissions.EquityDividendsManage)]
