@@ -57,6 +57,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var roleId = Guid.NewGuid();
         var parentPeriod2025 = Guid.NewGuid();
         var parentPeriod2026 = Guid.NewGuid();
+        var subsidiaryPeriod2025 = Guid.NewGuid();
         var subsidiaryPeriod2026 = Guid.NewGuid();
         var parentCashId = Guid.NewGuid();
         var parentEquityId = Guid.NewGuid();
@@ -87,6 +88,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                     StartDate = new DateTime(2025, 1, 1), EndDate = new DateTime(2025, 1, 31), Status = PeriodStatus.Closed },
                 new AccountingPeriod { Id = parentPeriod2026, CompanyId = parentId, Year = 2026, PeriodNo = 1,
                     StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Closed },
+                new AccountingPeriod { Id = subsidiaryPeriod2025, CompanyId = subsidiaryId, Year = 2025, PeriodNo = 1,
+                    StartDate = new DateTime(2025, 1, 1), EndDate = new DateTime(2025, 1, 31), Status = PeriodStatus.Closed },
                 new AccountingPeriod { Id = subsidiaryPeriod2026, CompanyId = subsidiaryId, Year = 2026, PeriodNo = 1,
                     StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31), Status = PeriodStatus.Closed });
             seed.GlAccounts.AddRange(
@@ -96,12 +99,19 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new GlAccount { Id = subsidiaryCashId, CompanyId = subsidiaryId, Code = "1000", Name = "Subsidiary cash", Type = GlAccountType.Asset, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryEquityId, CompanyId = subsidiaryId, Code = "3000", Name = "Subsidiary capital", Type = GlAccountType.Equity, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryRevenueId, CompanyId = subsidiaryId, Code = "4000", Name = "Subsidiary revenue", Type = GlAccountType.Income, Currency = "EUR" });
-            seed.ExchangeRates.Add(new ExchangeRate
-            {
-                CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
-                RateDate = new DateTime(2026, 1, 1), Rate = 1.5m,
-                RateSource = "Authenticated API test rate", SourceReference = "API/FX/2026-01-01"
-            });
+            seed.ExchangeRates.AddRange(
+                new ExchangeRate
+                {
+                    CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
+                    RateDate = new DateTime(2024, 12, 31), Rate = 1.4m,
+                    RateSource = "Authenticated API comparative rate", SourceReference = "API/FX/2024-12-31"
+                },
+                new ExchangeRate
+                {
+                    CompanyId = subsidiaryId, FromCurrency = "EUR", ToCurrency = "USD",
+                    RateDate = new DateTime(2026, 1, 1), Rate = 1.5m,
+                    RateSource = "Authenticated API test rate", SourceReference = "API/FX/2026-01-01"
+                });
 
             void AddJournal(Guid companyId, Guid periodId, string number, DateTime date,
                 Guid debitAccountId, decimal debit, Guid creditAccountId, decimal credit)
@@ -181,6 +191,15 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(355m, statement.GetProperty("totalAssets").GetDecimal());
         Assert.Equal(45m, statement.GetProperty("totalNonControllingInterest").GetDecimal());
         Assert.Equal(0m, statement.GetProperty("reconciliationDifference").GetDecimal());
+
+        var comparativeResponse = await client.GetAsync(
+            "/api/v1/group/consolidated-statements/comparative?currentAsOf=2026-01-31&comparativeAsOf=2025-01-31");
+        Assert.Equal(HttpStatusCode.OK, comparativeResponse.StatusCode);
+        var comparative = await comparativeResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.True(comparative.GetProperty("currentBalanced").GetBoolean());
+        Assert.True(comparative.GetProperty("comparativeBalanced").GetBoolean());
+        Assert.Contains(comparative.GetProperty("accountMovements").EnumerateArray(),
+            x => x.GetProperty("code").GetString() == "1000");
 
         var incomeResponse = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement?from=2026-01-01&to=2026-01-31");
