@@ -17,6 +17,7 @@ async function prepareGroupReviewer(page: Page) {
   let comparativeUrl = "";
   let comparativeIncomeUrl = "";
   let cashFlowUrl = "";
+  let groupPackUrl = "";
   await page.route("**/backend/api/v1/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -43,6 +44,60 @@ async function prepareGroupReviewer(page: Page) {
           { code: "3000", name: "Retained earnings", current: -150, comparative: -100, movement: -50 }
         ]
       }});
+    }
+    if (path === "/group/financial-statement-pack") {
+      groupPackUrl = request.url();
+      return route.fulfill({ json: { reportHash: "group-pack-sha256-e2e", report: {
+        parentCompanyId: companyId, periodStart: "2026-01-01", periodEnd: "2026-01-31",
+        presentationCurrency: "USD",
+        statementOfFinancialPosition: {},
+        incomeStatement: {},
+        cashFlowStatement: {},
+        changesInEquity: {
+          isReconciled: true, reconciliationDifference: 0,
+          movements: [
+            { description: "Opening total group equity including NCI", amount: 100 },
+            { description: "Group profit for the period", amount: 95 },
+            { description: "CTA attributable to parent owners", amount: 30 },
+            { description: "CTA attributable to non-controlling interests", amount: 7.5 },
+            { description: "Closing total group equity including NCI", amount: 232.5 }
+          ],
+          ownershipAttribution: {
+            openingOwnersEquity: 80, profitAttributableToOwners: 80, closingOwnersEquity: 190,
+            openingNonControllingInterest: 20, profitAttributableToNonControllingInterests: 15,
+            closingNonControllingInterest: 42.5, foreignCurrencyTranslationReserveAttributableToOwners: 30,
+            foreignCurrencyTranslationReserveAttributableToNci: 7.5,
+            otherOwnersMovement: 0, otherNciMovement: 0
+          },
+          reviewExceptions: []
+        },
+        notes: {
+          amountsTranslatedToPresentationCurrency: false,
+          entitySchedules: [
+            { companyId, companyName: "Group Parent", functionalCurrency: "USD",
+              notes: { propertyPlantEquipment: [], inventory: [], relatedPartyTransactions: [] } },
+            { companyId: "b0f3a7aa-4a1c-4c4d-9d4f-4d8e9f3f0002", companyName: "EUR Subsidiary", functionalCurrency: "EUR",
+              notes: { propertyPlantEquipment: [], inventory: [], relatedPartyTransactions: [] } }
+          ],
+          intraGroupTransactions: [{ transactionId: "transaction-1" }]
+        },
+        reconciliation: {
+          isComplete: false, statementOfFinancialPositionBalanced: true,
+          cashFlowReconciled: true, cashFlowTiesToPosition: true,
+          changesInEquityReconciled: true, equityTiesToPosition: true,
+          profitAttributionReconciled: true, cashFlowDifference: 0, cashToPositionDifference: 0,
+          equityDifference: 0, equityToPositionDifference: 0, profitAttributionDifference: 0,
+          isNumericallyReconciled: true
+        },
+        completionLimitations: ["Group notes remain in each entity's functional currency."]
+      } }});
+    }
+    if (path === "/group/financial-statement-pack.pdf") {
+      return route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.4 e2e group pack" });
+    }
+    if (path === "/group/financial-statement-pack.xlsx") {
+      return route.fulfill({ status: 200,
+        contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: "e2e-group-xlsx" });
     }
     if (path === "/group/consolidated-cash-flow-statement") {
       cashFlowUrl = request.url();
@@ -86,7 +141,8 @@ async function prepareGroupReviewer(page: Page) {
   return {
     getComparativeUrl: () => comparativeUrl,
     getComparativeIncomeUrl: () => comparativeIncomeUrl,
-    getCashFlowUrl: () => cashFlowUrl
+    getCashFlowUrl: () => cashFlowUrl,
+    getGroupPackUrl: () => groupPackUrl
   };
 }
 
@@ -160,4 +216,31 @@ test("authenticated group reviewer can inspect transaction-date translated conso
   await expect(page.getByText("7.50", { exact: true })).toBeVisible();
   await expect.poll(api.getCashFlowUrl).toContain("from=2026-01-01");
   await expect.poll(api.getCashFlowUrl).toContain("to=2026-01-31");
+});
+
+
+test("authenticated group reviewer can inspect the five-statement pack and download PDF/XLSX", async ({ page }) => {
+  const api = await prepareGroupReviewer(page);
+  await page.goto("/group");
+  await page.getByRole("button", { name: "Consolidated Statements", exact: true }).click();
+  await page.locator('input[type="date"]').nth(2).fill("2026-01-01");
+  await page.locator('input[type="date"]').nth(3).fill("2026-01-31");
+  await page.getByRole("button", { name: "Run full group statement pack" }).click();
+
+  await expect(page.getByRole("heading", { name: "Full consolidated group financial statement pack" })).toBeVisible();
+  await expect(page.getByText("DRAFT — outstanding issues")).toBeVisible();
+  await expect(page.getByText("CTA attributable to non-controlling interests")).toBeVisible();
+  await expect(page.getByText("EUR Subsidiary")).toBeVisible();
+  await expect(page.getByText("Notes translated to presentation currency: No.")).toBeVisible();
+  await expect(page.getByText("group-pack-sha256-e2e")).toBeVisible();
+  await expect.poll(api.getGroupPackUrl).toContain("from=2026-01-01");
+  await expect.poll(api.getGroupPackUrl).toContain("to=2026-01-31");
+
+  const pdfDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export group PDF" }).click();
+  expect((await pdfDownload).suggestedFilename()).toContain(".pdf");
+
+  const xlsxDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export group Excel" }).click();
+  expect((await xlsxDownload).suggestedFilename()).toContain(".xlsx");
 });
