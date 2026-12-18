@@ -116,9 +116,14 @@ public static class FrameworkAccountingTreatmentEngine
                         ?? throw new InvalidOperationException("Inventory measurement requires a documented net realisable value.");
                     if (comparisonCeiling < 0m)
                         throw new InvalidOperationException("Net realisable value cannot be negative.");
-                    if (rule.ExecutableTreatmentCode == "us-gaap.inventory.non-lifo.lower-cost-nrv" &&
-                        string.Equals(input.InventoryCostingMethod, "LIFO", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("US GAAP LIFO inventory is outside this non-LIFO lower-of-cost-and-NRV treatment; use the separately validated lower-of-cost-or-market treatment.");
+                    var costingMethod = input.InventoryCostingMethod.Trim();
+                    if (rule.FrameworkCode != "US_GAAP" &&
+                        string.Equals(costingMethod, "LIFO", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("LIFO is not supported by the selected framework's inventory costing treatment.");
+                    if (rule.FrameworkCode == "US_GAAP" &&
+                        (string.Equals(costingMethod, "LIFO", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(costingMethod, "Retail", StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidOperationException("US GAAP LIFO and retail-method inventory are outside this non-LIFO lower-of-cost-and-NRV treatment; use a separately validated lower-of-cost-or-market treatment.");
                 }
 
                 carryingAmount = Math.Round(Math.Min(input.Cost, comparisonCeiling), scale, MidpointRounding.AwayFromZero);
