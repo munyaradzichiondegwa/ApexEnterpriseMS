@@ -175,8 +175,6 @@ namespace ApexERP.Application.Services
                 var closingIds = closingAssets.Select(x => x.Id).ToHashSet();
                 var disposedIds = disposedInPeriod.Select(x => x.Id).ToHashSet();
 
-                var openingRevaluations = revaluations.Where(x => openingIds.Contains(x.FixedAssetId) &&
-                    x.RevaluationDate.Date < periodStart.Date).ToList();
                 var periodRevaluations = revaluations.Where(x => categoryIds.Contains(x.FixedAssetId) &&
                     x.RevaluationDate.Date >= periodStart.Date && x.RevaluationDate.Date <= periodEnd.Date).ToList();
                 var openingDepreciation = depreciation.Where(x => openingIds.Contains(x.FixedAssetId) &&
@@ -190,14 +188,12 @@ namespace ApexERP.Application.Services
                     x.PeriodDate.Date <= disposedInPeriod.First(a => a.Id == x.FixedAssetId).DisposalDate!.Value.Date)
                     .GroupBy(x => x.FixedAssetId).Sum(g => g.Sum(x => x.Amount));
 
-                var openingCost = openingAssets.Sum(x => x.AcquisitionCost) +
-                    openingRevaluations.Sum(x => x.SurplusAmount);
+                var openingCost = openingAssets.Sum(x => x.AcquisitionCost);
                 var additions = inCategory.Where(x => x.AcquisitionDate.Date >= periodStart.Date &&
                     x.AcquisitionDate.Date <= periodEnd.Date).Sum(x => x.AcquisitionCost);
                 var disposalsAtCost = disposedInPeriod.Sum(x => x.AcquisitionCost);
                 var revaluationMovement = periodRevaluations.Sum(x => x.SurplusAmount);
-                var closingCost = closingAssets.Sum(x => x.AcquisitionCost) +
-                    revaluations.Where(x => closingIds.Contains(x.FixedAssetId)).Sum(x => x.SurplusAmount);
+                var closingCost = closingAssets.Sum(x => x.AcquisitionCost);
                 var closingAccDep = depreciation.Where(x => closingIds.Contains(x.FixedAssetId)).Sum(x => x.Amount);
                 decimal closingNbv = 0m;
                 foreach (var asset in closingAssets)
