@@ -55,6 +55,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var outsideCompanyId = Guid.NewGuid();
         var userId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
+        var readOnlyRoleId = Guid.NewGuid();
         var parentPeriod2025 = Guid.NewGuid();
         var parentPeriod2026 = Guid.NewGuid();
         var subsidiaryPeriod2025 = Guid.NewGuid();
@@ -76,7 +77,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new Company { Id = parentId, TenantId = tenantId, Name = "Reporting Parent", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
                 new Company { Id = subsidiaryId, TenantId = tenantId, Name = "Reporting EUR Subsidiary", BaseCurrency = "EUR", FunctionalCurrency = "EUR", ParentCompanyId = parentId, OwnershipPercentage = 80m, IsActive = true },
                 new Company { Id = outsideCompanyId, TenantId = outsideTenantId, Name = "Outside Reporting Company", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
-            seed.Roles.Add(new Role { Id = roleId, CompanyId = parentId, Name = "Reporting Reviewer", PermissionsJson = permissions });
+            seed.Roles.AddRange(
+                new Role { Id = roleId, CompanyId = parentId, Name = "Reporting Reviewer", PermissionsJson = permissions },
+                new Role { Id = readOnlyRoleId, CompanyId = parentId, Name = "Financial Report Reader", PermissionsJson = """["reports.financial.read"]""" });
             seed.Users.Add(new User
             {
                 Id = userId, CompanyId = parentId, Email = "reporting-api@example.test",
@@ -145,14 +148,14 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        string AccessToken(Guid tenantClaim, Guid companyClaim, string permissionClaim)
+        string AccessToken(Guid tenantClaim, Guid companyClaim, string permissionClaim, Guid? roleClaim = null)
         {
             var claims = new[]
             {
                 new Claim("sub", userId.ToString()),
                 new Claim("tenant_id", tenantClaim.ToString()),
                 new Claim("company_id", companyClaim.ToString()),
-                new Claim("role_id", roleId.ToString()),
+                new Claim("role_id", (roleClaim ?? roleId).ToString()),
                 new Claim("role", "Reporting Reviewer"),
                 new Claim("permissions", permissionClaim)
             };
@@ -223,7 +226,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(10m, management.GetProperty("comparative").GetProperty("netResult").GetDecimal());
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]"""));
+            "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]""", readOnlyRoleId));
         var deniedGroup = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement?from=2026-01-01&to=2026-01-31");
         Assert.Equal(HttpStatusCode.Forbidden, deniedGroup.StatusCode);
