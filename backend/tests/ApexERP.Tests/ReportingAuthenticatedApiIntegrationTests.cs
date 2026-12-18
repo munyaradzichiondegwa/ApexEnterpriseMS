@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -69,7 +70,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var subsidiaryEquityId = Guid.NewGuid();
         var subsidiaryRevenueId = Guid.NewGuid();
 
-        const string permissions = """["group.consolidation.read","reports.financial.read"]""";
+        const string permissions = """["group.consolidation.read","reports.financial.read","reports.export"]""";
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.AddRange(
@@ -259,6 +260,93 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var reversedPeriod = await client.GetAsync(
             "/api/v1/reports/management-performance?from=2026-02-01&to=2026-01-01&compareFrom=2025-01-01&compareTo=2025-01-31");
         Assert.Equal(HttpStatusCode.BadRequest, reversedPeriod.StatusCode);
+
+        // Seal one full statement pack, then prove both document controllers export that
+        // immutable payload rather than rebuilding figures from subsequently changed ledger data.
+        var snapshotResponse = await client.PostAsJsonAsync("/api/v1/reports/full-statement-snapshots",
+            new { from = new DateTime(2026, 1, 1), to = new DateTime(2026, 1, 31) });
+        Assert.Equal(HttpStatusCode.OK, snapshotResponse.StatusCode);
+        var snapshotEnvelope = await snapshotResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var snapshotHash = snapshotEnvelope.GetProperty("snapshotHash").GetString()!;
+        var snapshotPack = snapshotEnvelope.GetProperty("report").GetProperty("statementPack");
+        var sealedAssets = snapshotPack.GetProperty("balanceSheet").GetProperty("totalAssets").GetDecimal();
+        var sealedRevenue = snapshotPack.GetProperty("incomeStatement").GetProperty("totalRevenue").GetDecimal();
+
+        var snapshotRead = await client.GetAsync($"/api/v1/reports/full-statement-snapshots/{snapshotHash}");
+        Assert.Equal(HttpStatusCode.OK, snapshotRead.StatusCode);
+        var retrievedSnapshot = await snapshotRead.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal(snapshotHash, retrievedSnapshot.GetProperty("snapshotHash").GetString());
+        Assert.Equal(sealedAssets,
+            retrievedSnapshot.GetProperty("report").GetProperty("statementPack")
+                .GetProperty("balanceSheet").GetProperty("totalAssets").GetDecimal());
+
+        // Add a later-posted journal inside the same report period. Live reporting changes;
+        // snapshot-based PDF/XLSX must retain the sealed figures and original snapshot hash.
+        await using (var postSnapshot = db.NewContext(parentId, tenantId: tenantId))
+        {
+            var journal = new JournalEntry
+            {
+                CompanyId = parentId, EntryNo = "P-2026-POST-SNAPSHOT",
+                Description = "Post-snapshot export parity regression",
+                EntryDate = new DateTime(2026, 1, 20), PeriodId = parentPeriod2026,
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            postSnapshot.JournalEntries.Add(journal);
+            postSnapshot.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = parentCashId,
+                    Debit = 5m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m, BaseCredit = 0m },
+                new JournalLine { JournalEntryId = journal.Id, GlAccountId = parentRevenueId,
+                    Debit = 0m, Credit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 5m });
+            await postSnapshot.SaveChangesAsync();
+        }
+
+        var livePackResponse = await client.GetAsync(
+            "/api/v1/reports/full-statement-pack?from=2026-01-01&to=2026-01-31");
+        Assert.Equal(HttpStatusCode.OK, livePackResponse.StatusCode);
+        var livePack = await livePackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.NotEqual(sealedRevenue,
+            livePack.GetProperty("incomeStatement").GetProperty("totalRevenue").GetDecimal());
+
+        var exportQuery = $"from=2026-01-01&to=2026-01-31&snapshotHash={snapshotHash}";
+        var xlsxResponse = await client.GetAsync($"/api/v1/reports/full-statement-pack.xlsx?{exportQuery}");
+        Assert.Equal(HttpStatusCode.OK, xlsxResponse.StatusCode);
+        Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            xlsxResponse.Content.Headers.ContentType?.MediaType);
+        var xlsxBytes = await xlsxResponse.Content.ReadAsByteArrayAsync();
+        var repeatedXlsxResponse = await client.GetAsync($"/api/v1/reports/full-statement-pack.xlsx?{exportQuery}");
+        Assert.Equal(HttpStatusCode.OK, repeatedXlsxResponse.StatusCode);
+        Assert.Equal(xlsxBytes, await repeatedXlsxResponse.Content.ReadAsByteArrayAsync());
+
+        string workbookText;
+        using (var archive = new ZipArchive(new MemoryStream(xlsxBytes), ZipArchiveMode.Read))
+        {
+            workbookText = string.Join("\n", archive.Entries
+                .Where(entry => entry.FullName.StartsWith("xl/worksheets/", StringComparison.Ordinal))
+                .Select(entry =>
+                {
+                    using var reader = new StreamReader(entry.Open());
+                    return reader.ReadToEnd();
+                }));
+        }
+        Assert.Contains(snapshotHash, workbookText);
+        Assert.Contains(sealedAssets.ToString(System.Globalization.CultureInfo.InvariantCulture), workbookText);
+        Assert.Contains(sealedRevenue.ToString(System.Globalization.CultureInfo.InvariantCulture), workbookText);
+
+        var pdfResponse = await client.GetAsync($"/api/v1/reports/full-statement-pack.pdf?{exportQuery}");
+        Assert.Equal(HttpStatusCode.OK, pdfResponse.StatusCode);
+        Assert.Equal("application/pdf", pdfResponse.Content.Headers.ContentType?.MediaType);
+        var pdfBytes = await pdfResponse.Content.ReadAsByteArrayAsync();
+        var repeatedPdfResponse = await client.GetAsync($"/api/v1/reports/full-statement-pack.pdf?{exportQuery}");
+        Assert.Equal(HttpStatusCode.OK, repeatedPdfResponse.StatusCode);
+        Assert.Equal(pdfBytes, await repeatedPdfResponse.Content.ReadAsByteArrayAsync());
+        var pdfText = Encoding.ASCII.GetString(pdfBytes);
+        Assert.Contains(snapshotHash, pdfText);
+        Assert.Contains($"balanceSheet.totalAssets: {sealedAssets.ToString(System.Globalization.CultureInfo.InvariantCulture)}", pdfText);
+        Assert.Contains($"incomeStatement.totalRevenue: {sealedRevenue.ToString(System.Globalization.CultureInfo.InvariantCulture)}", pdfText);
+
+        var mismatchedSnapshotPeriod = await client.GetAsync(
+            $"/api/v1/reports/full-statement-pack.xlsx?from=2026-01-01&to=2026-02-28&snapshotHash={snapshotHash}");
+        Assert.Equal(HttpStatusCode.BadRequest, mismatchedSnapshotPeriod.StatusCode);
 
         // A tenant member cannot switch the company claim to a sibling legal entity.
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
