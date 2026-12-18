@@ -20,6 +20,7 @@ using Xunit;
 namespace ApexERP.Tests;
 
 [Collection("Authenticated API host")]
+[Collection("API host integration")]
 public sealed class OrganisationAuthenticatedApiIntegrationTests
 {
     private const string JwtSecret = "ci-only-tenant-api-test-signing-key-0123456789-abcdef";
@@ -120,6 +121,18 @@ public sealed class OrganisationAuthenticatedApiIntegrationTests
             ["Jwt__Secret"] = JwtSecret,
             ["Jwt__Issuer"] = JwtIssuer,
             ["ConnectionStrings__Default"] = db.ConnectionString,
+            ["Frontend__Origin"] = "http://localhost:3000",
+            ["Database__ApplyMigrationsOnStartup"] = "false",
+            ["Security__RowLevelSecurity__Enabled"] = "false",
+            ["Jobs__Enabled"] = "false"
+        });
+        using var hostEnvironment = new ApiHostEnvironment(new Dictionary<string, string?>
+        {
+            ["ASPNETCORE_ENVIRONMENT"] = "Development",
+            ["DOTNET_ENVIRONMENT"] = "Development",
+            ["ConnectionStrings__Default"] = db.ConnectionString,
+            ["Jwt__Secret"] = JwtSecret,
+            ["Jwt__Issuer"] = JwtIssuer,
             ["Frontend__Origin"] = "http://localhost:3000",
             ["Database__ApplyMigrationsOnStartup"] = "false",
             ["Security__RowLevelSecurity__Enabled"] = "false",
