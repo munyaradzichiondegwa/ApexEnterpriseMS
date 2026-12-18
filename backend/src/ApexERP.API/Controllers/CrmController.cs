@@ -17,11 +17,13 @@ namespace ApexERP.API.Controllers
     {
         private readonly ApexErpDbContext _db;
         private readonly CrmService _crm;
+        private readonly AuditService _audit;
 
-        public CrmController(ApexErpDbContext db, CrmService crm)
+        public CrmController(ApexErpDbContext db, CrmService crm, AuditService audit)
         {
             _db = db;
             _crm = crm;
+            _audit = audit;
         }
 
         [HttpGet("leads")]
@@ -48,6 +50,8 @@ namespace ApexERP.API.Controllers
                 Status = LeadStatus.New
             };
             _db.CrmLeads.Add(lead);
+            _audit.Record(CompanyId, UserId, "CRM.LeadCreated", "CRM", nameof(CrmLead),
+                lead.Id, null, new { lead.Name, lead.Email, lead.CompanyName, lead.Source, lead.ValueEstimate });
             await _db.SaveChangesAsync();
             return Ok(lead);
         }
@@ -57,7 +61,13 @@ namespace ApexERP.API.Controllers
         {
             try
             {
+                var existing = await _db.CrmLeads.FirstOrDefaultAsync(l => l.Id == id && l.CompanyId == CompanyId);
+                if (existing == null) return NotFound(new { error = "Lead not found." });
+                var previousStatus = existing.Status;
                 var lead = await _crm.ConvertLeadStatusAsync(CompanyId, id, status);
+                _audit.Record(CompanyId, UserId, "CRM.LeadStatusChanged", "CRM", nameof(CrmLead),
+                    lead.Id, new { status = previousStatus }, new { status = lead.Status });
+                await _db.SaveChangesAsync();
                 return Ok(lead);
             }
             catch (InvalidOperationException ex) { return NotFound(new { error = ex.Message }); }
@@ -77,7 +87,11 @@ namespace ApexERP.API.Controllers
                 var order = await _db.InTransactionAsync(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"sales-order-create:{CompanyId:N}", token);
-                    return await _crm.CreateSalesOrderAsync(CompanyId, req.CustomerId, req.OrderDate, req.Lines, token);
+                    var created = await _crm.CreateSalesOrderAsync(CompanyId, req.CustomerId, req.OrderDate, req.Lines, token);
+                    _audit.Record(CompanyId, UserId, "CRM.SalesOrderCreated", "CRM", nameof(SalesOrder),
+                        created.Id, null, new { created.OrderNo, created.CustomerId, created.OrderDate, created.Total });
+                    await _db.SaveChangesAsync(token);
+                    return created;
                 });
                 return Ok(order);
             }
@@ -96,7 +110,10 @@ namespace ApexERP.API.Controllers
                     if (current == null) return null;
                     if (current.Status != SalesOrderStatus.Draft)
                         throw new InvalidOperationException("Only draft sales orders can be confirmed.");
+                    var previousStatus = current.Status;
                     current.Status = SalesOrderStatus.Confirmed;
+                    _audit.Record(CompanyId, UserId, "CRM.SalesOrderConfirmed", "CRM", nameof(SalesOrder),
+                        current.Id, new { status = previousStatus }, new { status = current.Status });
                     await _db.SaveChangesAsync(token);
                     return current;
                 });
@@ -113,7 +130,19 @@ namespace ApexERP.API.Controllers
                 var invoice = await _db.InTransactionAsync(async token =>
                 {
                     await _db.AcquireTransactionLockAsync($"sales-order-invoice:{CompanyId:N}:{id:N}", token);
-                    return await _crm.ConvertToInvoiceAsync(CompanyId, id, req.IncomeAccountId, req.VatControlAccountId, token);
+                    var wasAlreadyInvoiced = await _db.SalesOrders.AnyAsync(o =>
+                        o.Id == id && o.CompanyId == CompanyId &&
+                        o.Status == SalesOrderStatus.Invoiced && o.ArInvoiceId != null, token);
+                    var invoice = await _crm.ConvertToInvoiceAsync(
+                        CompanyId, id, req.IncomeAccountId, req.VatControlAccountId, token);
+                    if (!wasAlreadyInvoiced)
+                    {
+                        _audit.Record(CompanyId, UserId, "CRM.SalesOrderInvoiced", "CRM", nameof(SalesOrder),
+                            id, new { status = SalesOrderStatus.Confirmed.ToString() },
+                            new { status = SalesOrderStatus.Invoiced.ToString(), invoiceId = invoice.Id });
+                        await _db.SaveChangesAsync(token);
+                    }
+                    return invoice;
                 });
                 return Ok(invoice);
             }
