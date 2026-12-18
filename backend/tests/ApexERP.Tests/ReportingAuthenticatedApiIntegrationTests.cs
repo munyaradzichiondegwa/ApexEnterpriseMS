@@ -791,6 +791,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var snapshotEnvelope = await snapshotResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         var snapshotHash = snapshotEnvelope.GetProperty("snapshotHash").GetString()!;
         var snapshotPack = snapshotEnvelope.GetProperty("report").GetProperty("statementPack");
+        var snapshotIssueStatus = snapshotEnvelope.GetProperty("issueStatus").GetString()!;
+        Assert.Equal(snapshotPack.GetProperty("reconciliation").GetProperty("isReconciled").GetBoolean()
+            ? "RECONCILED — subject to approval"
+            : "DRAFT — reconciliation exceptions require review", snapshotIssueStatus);
         var sealedAssets = snapshotPack.GetProperty("balanceSheet").GetProperty("totalAssets").GetDecimal();
         var statementPackFields = string.Join(", ", snapshotPack.EnumerateObject().Select(x => x.Name));
         var incomeStatementProperty = snapshotPack.EnumerateObject()
@@ -805,6 +809,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(HttpStatusCode.OK, snapshotRead.StatusCode);
         var retrievedSnapshot = await snapshotRead.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal(snapshotHash, retrievedSnapshot.GetProperty("snapshotHash").GetString());
+        Assert.Equal(snapshotIssueStatus, retrievedSnapshot.GetProperty("issueStatus").GetString());
         Assert.Equal(sealedAssets,
             retrievedSnapshot.GetProperty("report").GetProperty("statementPack")
                 .GetProperty("balanceSheet").GetProperty("totalAssets").GetDecimal());
@@ -858,6 +863,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 }));
         }
         Assert.Contains(snapshotHash, workbookText);
+        Assert.Contains(snapshotIssueStatus, workbookText);
         var sealedAssetsText = sealedAssets.ToString("G29", System.Globalization.CultureInfo.InvariantCulture);
         var sealedRevenueText = sealedRevenue.ToString("G29", System.Globalization.CultureInfo.InvariantCulture);
         Assert.Contains(sealedAssetsText, workbookText);
@@ -872,6 +878,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(pdfBytes, await repeatedPdfResponse.Content.ReadAsByteArrayAsync());
         var pdfText = Encoding.ASCII.GetString(pdfBytes);
         Assert.Contains(snapshotHash, pdfText);
+        Assert.Contains(snapshotIssueStatus, pdfText);
         Assert.Contains($"TotalAssets: {sealedAssetsText}", pdfText);
         Assert.Contains($"TotalIncome: {sealedRevenueText}", pdfText);
 
