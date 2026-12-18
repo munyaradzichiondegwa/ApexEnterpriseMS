@@ -348,6 +348,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             "Bearer", AccessToken(tenantId, parentId, """["group.consolidation.read"]""", roleId, "Group Reviewer"));
         var deniedGroupPdfWithoutExport = await client.GetAsync(groupPdfUrl);
         Assert.Equal(HttpStatusCode.Forbidden, deniedGroupPdfWithoutExport.StatusCode);
+        var deniedGroupXlsxWithoutExport = await client.GetAsync(groupXlsxUrl);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedGroupXlsxWithoutExport.StatusCode);
+        // Read access remains independent from the export permission.
+        var readableGroupPackWithoutExport = await client.GetAsync(groupPackUrl);
+        Assert.Equal(HttpStatusCode.OK, readableGroupPackWithoutExport.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
 
