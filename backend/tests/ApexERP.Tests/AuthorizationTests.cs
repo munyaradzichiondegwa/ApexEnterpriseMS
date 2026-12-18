@@ -644,5 +644,21 @@ namespace ApexERP.Tests
             var options = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<MvcOptions>>().Value;
             Assert.Contains(options.Filters, f => f is TypeFilterAttribute t && t.ImplementationType == typeof(TransactionalActionFilter));
         }
+
+        [Fact]
+        public void CRM_grants_tax_exceptions_and_governance_endpoints_require_their_module_permissions()
+        {
+            Assert.Contains("perm:crm.read", Policies(Find(typeof(CrmController), nameof(CrmController.GetLeads))));
+            Assert.Contains("perm:crm.write", Policies(Find(typeof(CrmController), nameof(CrmController.CreateLead))));
+            Assert.Contains("perm:grants.read", Policies(Find(typeof(GrantsController), nameof(GrantsController.GetGrants))));
+            Assert.Contains("perm:grants.write", Policies(Find(typeof(GrantsController), nameof(GrantsController.CreateGrant))));
+            Assert.Contains("perm:tax.read", Policies(Find(typeof(TaxController), nameof(TaxController.GetTaxCodes))));
+            Assert.Contains("perm:tax.write", Policies(Find(typeof(TaxController), nameof(TaxController.CreateTaxCode))));
+            Assert.Contains("perm:exceptions.read", Policies(Find(typeof(ExceptionsController), nameof(ExceptionsController.List))));
+            Assert.Contains("perm:exceptions.manage", Policies(Find(typeof(ExceptionsController), nameof(ExceptionsController.Close))));
+            Assert.Equal(Permissions.ControlsExceptionsReview,
+                Permission(Find(typeof(ControlsController), nameof(ControlsController.Review))));
+        }
     }
+
 }

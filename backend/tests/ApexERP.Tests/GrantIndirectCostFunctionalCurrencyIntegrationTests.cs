@@ -1,0 +1,159 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
+{
+    [PostgresFact]
+    public async Task Indirect_cost_recovery_uses_functional_currency_for_base_currency_costs()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
+        var grantId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var incomeId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var sourceJournalId = Guid.NewGuid();
+        var recoveryDate = new DateTime(2026, 11, 30);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+            {
+                Id = tenantId, Name = "Grant functional-currency tenant", IsActive = true
+            });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Grant functional-currency company",
+                FunctionalCurrency = "ZWG", BaseCurrency = "ZWG", IsActive = true
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = donorId, CompanyId = companyId, Code = "DONOR-FX",
+                Name = "Grant donor", Currency = "ZWG", IsActive = true
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount
+                {
+                    Id = expenseId, CompanyId = companyId, Code = "6100",
+                    Name = "Indirect cost expense", Type = GlAccountType.Expense, IsActive = true
+                },
+                new GlAccount
+                {
+                    Id = incomeId, CompanyId = companyId, Code = "4100",
+                    Name = "Overhead recovery income", Type = GlAccountType.Income, IsActive = true
+                });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 11,
+                StartDate = new DateTime(2026, 11, 1), EndDate = recoveryDate,
+                Status = PeriodStatus.Open
+            });
+            seed.Grants.Add(new Grant
+            {
+                Id = grantId, CompanyId = companyId, GrantNo = "GRANT-ZWG-001",
+                Title = "Functional currency grant", DonorCustomerId = donorId,
+                AwardAmount = 1000m, Currency = "USD",
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31),
+                IndirectCostRatePct = 10m, RestrictionsJson = "{}", EnforceRestriction = true,
+                Status = GrantStatus.Active
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = sourceJournalId, CompanyId = companyId, EntryNo = "GRANT-DIRECT-COST-001",
+                Description = "Direct grant costs", EntryDate = new DateTime(2026, 11, 15),
+                PeriodId = periodId, Source = JournalSource.Manual, Status = JournalStatus.Posted
+            });
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = sourceJournalId, GlAccountId = expenseId, GrantId = grantId,
+                    Debit = 100m, Credit = 0m, Currency = "ZWG", ExchangeRate = 1m,
+                    BaseDebit = 100m, BaseCredit = 0m
+                },
+                new JournalLine
+                {
+                    JournalEntryId = sourceJournalId, GlAccountId = incomeId, GrantId = grantId,
+                    Debit = 0m, Credit = 100m, Currency = "ZWG", ExchangeRate = 1m,
+                    BaseDebit = 0m, BaseCredit = 100m
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var grants = new GrantService(context, gl, new TaxComplianceService(context));
+
+        var recovery = await grants.CalculateAndPostIndirectCostRecoveryAsync(
+            companyId, grantId, recoveryDate, expenseId, incomeId);
+
+        var postedLines = await context.JournalLines
+            .Where(x => x.JournalEntryId == recovery.Id)
+            .ToListAsync();
+        Assert.Equal(2, postedLines.Count);
+        Assert.All(postedLines, line =>
+        {
+            Assert.Equal("ZWG", line.Currency);
+            Assert.Equal(1m, line.ExchangeRate);
+        });
+        Assert.Equal(10m, postedLines.Sum(x => x.BaseDebit));
+        Assert.Equal(10m, postedLines.Sum(x => x.BaseCredit));
+    }
+
+    [PostgresFact]
+    public async Task Grant_operations_reject_a_grant_owned_by_another_tenant()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantAId = Guid.NewGuid();
+        var tenantBId = Guid.NewGuid();
+        var companyAId = Guid.NewGuid();
+        var companyBId = Guid.NewGuid();
+        var donorBId = Guid.NewGuid();
+        var foreignGrantId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantAId, Name = "Grant tenant A", IsActive = true },
+                new CustomerOrganisation { Id = tenantBId, Name = "Grant tenant B", IsActive = true });
+            seed.Companies.AddRange(
+                new Company { Id = companyAId, TenantId = tenantAId, Name = "Grant company A", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = companyBId, TenantId = tenantBId, Name = "Grant company B", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            seed.Customers.Add(new Customer
+            {
+                Id = donorBId, CompanyId = companyBId, Code = "FOREIGN-DONOR",
+                Name = "Foreign donor", Currency = "USD", IsActive = true
+            });
+            seed.Grants.Add(new Grant
+            {
+                Id = foreignGrantId, CompanyId = companyBId, GrantNo = "FOREIGN-GRANT-001",
+                Title = "Foreign tenant grant", DonorCustomerId = donorBId, AwardAmount = 1000m,
+                Currency = "USD", StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2026, 12, 31), IndirectCostRatePct = 10m,
+                RestrictionsJson = "{}", EnforceRestriction = true, Status = GrantStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyAId, tenantId: tenantAId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var grants = new GrantService(context, gl, new TaxComplianceService(context));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            grants.CalculateAndPostIndirectCostRecoveryAsync(companyAId, foreignGrantId,
+                new DateTime(2026, 11, 30), Guid.NewGuid(), Guid.NewGuid()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            grants.CreateSubAwardAsync(companyAId, foreignGrantId, "Foreign sub-awardee",
+                null, 100m, "USD", new DateTime(2026, 1, 1),
+                new DateTime(2026, 12, 31), "Quarterly reporting"));
+        Assert.Empty(await context.JournalEntries.ToListAsync());
+        Assert.Empty(await context.SubAwards.ToListAsync());
+    }
+}

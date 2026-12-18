@@ -93,6 +93,13 @@ namespace ApexERP.Application.Services
             Guid actorId, CancellationToken ct = default,
             PublicSectorBudgetAmendmentNature? amendmentNature = null)
         {
+            return await _db.InTransactionAsync(async token =>
+            {
+                // Serialize the existence check and version-number allocation. Two concurrent
+                // submissions must not both create the original version or allocate the same revision.
+                await _db.AcquireTransactionLockAsync(
+                    $"public-sector-budget-version:{companyId:N}:{financialYear}:{kind}", token);
+
             if (financialYear < 2000 || financialYear > 2200 || periodStart >= periodEnd ||
                 periodStart.Year > financialYear || periodEnd.Year < financialYear ||
                 string.IsNullOrWhiteSpace(currency) || currency.Trim().Length != 3 ||
@@ -116,12 +123,12 @@ namespace ApexERP.Application.Services
             var originalExists = await _db.PublicSectorBudgetVersions.AnyAsync(x =>
                 x.CompanyId == companyId && x.FinancialYear == financialYear &&
                 x.Kind == PublicSectorBudgetVersionKind.Original &&
-                x.Status != PublicSectorBudgetVersionStatus.Rejected, ct);
+                x.Status != PublicSectorBudgetVersionStatus.Rejected, token);
             if (kind == PublicSectorBudgetVersionKind.Original && originalExists)
                 throw new InvalidOperationException("Only one original budget version is permitted for a company and financial year.");
             if (kind == PublicSectorBudgetVersionKind.Revised && !await _db.PublicSectorBudgetVersions.AnyAsync(x =>
                 x.CompanyId == companyId && x.FinancialYear == financialYear &&
-                x.Kind == PublicSectorBudgetVersionKind.Original && x.Status == PublicSectorBudgetVersionStatus.Approved, ct))
+                x.Kind == PublicSectorBudgetVersionKind.Original && x.Status == PublicSectorBudgetVersionStatus.Approved, token))
                 throw new InvalidOperationException("A revised budget can only be created after the original budget has been approved.");
 
             var duplicateDimension = lines.GroupBy(x =>
@@ -132,12 +139,12 @@ namespace ApexERP.Application.Services
 
             var versionNumber = (await _db.PublicSectorBudgetVersions
                 .Where(x => x.CompanyId == companyId && x.FinancialYear == financialYear && x.Kind == kind)
-                .Select(x => (int?)x.VersionNumber).MaxAsync(ct) ?? 0) + 1;
+                .Select(x => (int?)x.VersionNumber).MaxAsync(token) ?? 0) + 1;
 
             foreach (var line in lines)
             {
                 if (!await _db.FundCentres.AnyAsync(x => x.Id == line.FundCentreId &&
-                    x.CompanyId == companyId && x.FinancialYear == financialYear, ct))
+                    x.CompanyId == companyId && x.FinancialYear == financialYear, token))
                     throw new InvalidOperationException("Every budget line must reference a fund centre in the same company and financial year.");
                 var account = await _db.GlAccounts.FirstOrDefaultAsync(x => x.Id == line.GlAccountId &&
                     x.CompanyId == companyId && x.IsActive &&
@@ -145,7 +152,7 @@ namespace ApexERP.Application.Services
                      (accountingBasis == AccountingBasis.Cash &&
                       (x.CashFlowCategory == CashFlowCategory.Operating ||
                        x.CashFlowCategory == CashFlowCategory.Investing ||
-                       x.CashFlowCategory == CashFlowCategory.Financing))), ct)
+                       x.CashFlowCategory == CashFlowCategory.Financing))), token)
                     ?? throw new InvalidOperationException("Budget lines must map to an active income/expense GL account, or for cash-basis budgets an active account classified to operating, investing or financing cash flows, in the same company.");
                 if (string.IsNullOrWhiteSpace(account.SubType) ||
                     !string.Equals(account.SubType.Trim(), line.ClassificationCode.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -154,7 +161,7 @@ namespace ApexERP.Application.Services
                     account.Type != GlAccountType.Income && account.Type != GlAccountType.Expense)
                     throw new InvalidOperationException("ZFRM Appendix 5 budget lines must map to income or expense GL accounts.");
                 if (line.CostCentreId.HasValue && !await _db.CostCentres.AnyAsync(x =>
-                    x.Id == line.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, ct))
+                    x.Id == line.CostCentreId.Value && x.CompanyId == companyId && x.IsActive, token))
                     throw new InvalidOperationException("A budget line references an inactive or foreign cost centre.");
             }
 
@@ -182,8 +189,9 @@ namespace ApexERP.Application.Services
                 new { version.FinancialYear, version.Kind, version.VersionNumber, version.Currency,
                     version.AccountingBasis, version.ClassificationBasis, version.EntityScope,
                     version.AuthorityReference, LineCount = version.Lines.Count });
-            await _db.SaveChangesAsync(ct);
-            return version;
+                await _db.SaveChangesAsync(token);
+                return version;
+            }, ct);
         }
 
         public async Task MarkBudgetVersionPendingAsync(Guid companyId, Guid versionId, Guid workflowId,
