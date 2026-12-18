@@ -2723,6 +2723,10 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
     }
 }
 
+
+namespace ApexERP.Tests
+{
+
     /// <summary>
     /// Concurrency acceptance for transaction-scoped advisory locks used by the
     /// Group, Exceptions and Public Sector mutation workflows. These tests run
@@ -2864,3 +2868,5 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
                     x.Action == "Exception.Resolved").ToListAsync());
         }
     }
+
+}
