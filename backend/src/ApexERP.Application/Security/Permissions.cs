@@ -51,6 +51,10 @@ namespace ApexERP.Application.Security
         public const string ReportsIssuanceReview = "reports.issuance.review";
         public const string ReportsIssuanceApprove = "reports.issuance.approve";
         public const string ReportsIssuancePublish = "reports.issuance.publish";
+        public const string ReportsAccountingPoliciesManage = "reports.accounting-policies.manage";
+        public const string ReportsAccountingPoliciesReview = "reports.accounting-policies.review";
+        public const string ReportsAccountingPoliciesApprove = "reports.accounting-policies.approve";
+        public const string ReportsAccountingPoliciesPublish = "reports.accounting-policies.publish";
 
         // ---- Sub-ledger posting ---------------------------------------------------------------
         public const string ArInvoicesPost = "ar.invoices.post";
@@ -112,7 +116,9 @@ namespace ApexERP.Application.Security
             GlAccountsRead, GlAccountsManage, GlStructureManage, GlJournalsRead, GlJournalsCreate,
             GlJournalsApprove, GlJournalsPost, GlJournalsReverse, AccountingPeriodClose, AccountingPeriodReopen,
             ReportsFinancialRead, ReportsExport, ReportsDisclosuresManage, ReportsFrameworksManage,
-            ReportsIssuanceReview, ReportsIssuanceApprove, ReportsIssuancePublish, ArInvoicesPost, ApInvoicesPost, ApPaymentsCreate, PayrollRunsPost, PayrollConfigManage,
+            ReportsIssuanceReview, ReportsIssuanceApprove, ReportsIssuancePublish,
+            ReportsAccountingPoliciesManage, ReportsAccountingPoliciesReview, ReportsAccountingPoliciesApprove,
+            ReportsAccountingPoliciesPublish, ArInvoicesPost, ApInvoicesPost, ApPaymentsCreate, PayrollRunsPost, PayrollConfigManage,
             EquityDividendsManage, PublicSectorBudgetOverride, PublicSectorYearEndClose, PublicSectorTendersAward,
             PublicSectorTendersBidsSubmit, PublicSectorEvaluationReportSubmit, PublicSectorEvaluationReportReview,
             PublicSectorProcurementFilesCommercialRead, PublicSectorProcurementFilesConfidentialRead,
