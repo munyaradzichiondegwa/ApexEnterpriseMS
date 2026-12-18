@@ -183,7 +183,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             var settlementBatchId = Guid.NewGuid();
             seed.IntercompanyTransactions.Add(new IntercompanyTransaction
             {
-                CompanyId = parentId, TenantId = tenantId,
+                CompanyId = parentId,
                 FromCompanyId = parentId, ToCompanyId = subsidiaryId,
                 TransactionDate = new DateTime(2026, 1, 20),
                 Description = "Matched group cash settlement", Amount = 15m, Currency = "USD",
@@ -194,7 +194,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             // recognise the identical journal pair and eliminate it once without a false duplicate.
             seed.NettingBatches.Add(new NettingBatch
             {
-                Id = settlementBatchId, CompanyId = parentId, TenantId = tenantId,
+                Id = settlementBatchId, CompanyId = parentId,
                 CompanyAId = parentId, CompanyBId = subsidiaryId,
                 BatchDate = new DateTime(2026, 1, 20), NetAmount = 15m, PayerCompanyId = parentId,
                 SettlementJournalEntryIdPayer = sourceSettlement,
