@@ -30,8 +30,9 @@ namespace ApexERP.Application.Services
         public async Task<decimal> GlDebitBalanceAsync(Guid companyId, IReadOnlyCollection<Guid> accountIds, DateTime asOf, CancellationToken ct = default)
         {
             if (accountIds.Count == 0) return 0m;
+            var endExclusive = ReportingDates.EndExclusive(asOf);
             var lines = _db.JournalEntries
-                .Where(j => j.CompanyId == companyId && (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) && j.EntryDate <= asOf)
+                .Where(j => j.CompanyId == companyId && (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed) && j.EntryDate < endExclusive)
                 .SelectMany(j => j.Lines).Where(l => accountIds.Contains(l.GlAccountId));
             var d = await lines.SumAsync(l => (decimal?)l.BaseDebit, ct) ?? 0m;
             var c = await lines.SumAsync(l => (decimal?)l.BaseCredit, ct) ?? 0m;
@@ -43,8 +44,24 @@ namespace ApexERP.Application.Services
         {
             var configured = await _settings.GetAsync(companyId, $"recon.{area.ToLowerInvariant()}.accounts", ct);
             if (!string.IsNullOrWhiteSpace(configured))
-                return configured.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(Guid.Parse).ToList();
-            var q = _db.JournalEntries.Where(j => j.CompanyId == companyId && j.Source == source && j.Status != JournalStatus.Draft).SelectMany(j => j.Lines);
+            {
+                var configuredIds = new List<Guid>();
+                foreach (var token in configured.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!Guid.TryParse(token, out var id) || id == Guid.Empty)
+                        throw new InvalidOperationException($"The configured {area} control-account list contains an invalid account ID.");
+                    if (!configuredIds.Contains(id)) configuredIds.Add(id);
+                }
+                var configuredAccounts = await _db.GlAccounts
+                    .Where(a => a.CompanyId == companyId && configuredIds.Contains(a.Id))
+                    .Select(a => new { a.Id, a.Type, a.IsActive }).ToListAsync(ct);
+                if (configuredAccounts.Count != configuredIds.Count ||
+                    configuredAccounts.Any(a => a.Type != type || !a.IsActive))
+                    throw new InvalidOperationException($"Every configured {area} control account must be active, belong to this company and have account type {type}.");
+                return configuredIds;
+            }
+            var q = _db.JournalEntries.Where(j => j.CompanyId == companyId && j.Source == source &&
+                (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed)).SelectMany(j => j.Lines);
             q = creditSide ? q.Where(l => l.BaseCredit > 0) : q.Where(l => l.BaseDebit > 0);
             var typed = _db.GlAccounts.Where(a => a.CompanyId == companyId && a.Type == type).Select(a => a.Id);
             var top = await q.Where(l => typed.Contains(l.GlAccountId)).GroupBy(l => l.GlAccountId).Select(g => new { g.Key, N = g.Count() }).OrderByDescending(x => x.N).Take(1).ToListAsync(ct);
@@ -63,28 +80,70 @@ namespace ApexERP.Application.Services
             {
                 case "AP":
                 {
-                    var invoices = await _db.ApInvoices.Where(i => i.CompanyId == companyId && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled && i.InvoiceDate <= asOf).ToListAsync(ct);
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var invoices = await (from invoice in _db.ApInvoices
+                        join journal in _db.JournalEntries on invoice.JournalEntryId equals journal.Id
+                        where invoice.CompanyId == companyId && invoice.Status != InvoiceStatus.Draft &&
+                            invoice.Status != InvoiceStatus.Cancelled && invoice.InvoiceDate < endExclusive &&
+                            journal.CompanyId == companyId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select invoice).ToListAsync(ct);
                     var ids = invoices.Select(i => i.Id).ToList();
-                    var allocs = await _db.ApPaymentAllocations.Where(a => ids.Contains(a.ApInvoiceId))
-                        .Join(_db.ApPayments.Where(p => p.PaymentDate <= asOf), a => a.ApPaymentId, p => p.Id, (a, p) => new { a.ApInvoiceId, a.AmountApplied }).ToListAsync(ct);
+                    var postedPaymentIds = await (from payment in _db.ApPayments
+                        join journal in _db.JournalEntries on payment.JournalEntryId equals journal.Id
+                        where payment.CompanyId == companyId && payment.PaymentDate < endExclusive &&
+                            journal.CompanyId == companyId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select payment.Id).ToListAsync(ct);
+                    var allocs = await _db.ApPaymentAllocations
+                        .Where(a => ids.Contains(a.ApInvoiceId) && postedPaymentIds.Contains(a.ApPaymentId))
+                        .Select(a => new { a.ApInvoiceId, a.AmountApplied }).ToListAsync(ct);
                     sub = invoices.Sum(i => (i.Total - i.WhtAmount) * i.ExchangeRate) - allocs.Sum(a => a.AmountApplied * (invoices.First(i => i.Id == a.ApInvoiceId).ExchangeRate));
                     var accts = await ControlAccountsAsync(companyId, "ap", JournalSource.AP, true, GlAccountType.Liability, ct);
                     gl = -await GlDebitBalanceAsync(companyId, accts, asOf, ct);
-                    basis = $"AP control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}";
+                    hasBlockingExceptions = accts.Count == 0;
+                    basis = accts.Count == 0 ? "No active AP control account is configured or supported by posted AP journals; reconciliation is blocked."
+                        : $"AP control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}";
                     break;
                 }
                 case "AR":
                 {
-                    var invoices = await _db.ArInvoices.Where(i => i.CompanyId == companyId && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled && i.InvoiceDate <= asOf).ToListAsync(ct);
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var invoices = await (from invoice in _db.ArInvoices
+                        join journal in _db.JournalEntries on invoice.JournalEntryId equals journal.Id
+                        where invoice.CompanyId == companyId && invoice.Status != InvoiceStatus.Draft &&
+                            invoice.Status != InvoiceStatus.Cancelled && invoice.InvoiceDate < endExclusive &&
+                            journal.CompanyId == companyId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select invoice).ToListAsync(ct);
                     var ids = invoices.Select(i => i.Id).ToList();
-                    var allocs = await _db.ArReceiptAllocations.Where(a => ids.Contains(a.ArInvoiceId))
-                        .Join(_db.ArReceipts.Where(r => r.ReceiptDate <= asOf), a => a.ArReceiptId, r => r.Id, (a, r) => new { a.ArInvoiceId, a.AmountApplied }).ToListAsync(ct);
-                    var credited = await _db.ArCreditNotes.Where(n => n.CompanyId == companyId && n.Status == "Posted").ToListAsync(ct);
+                    var postedReceiptIds = await (from receipt in _db.ArReceipts
+                        join journal in _db.JournalEntries on receipt.JournalEntryId equals journal.Id
+                        where receipt.CompanyId == companyId && receipt.ReceiptDate < endExclusive &&
+                            journal.CompanyId == companyId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select receipt.Id).ToListAsync(ct);
+                    var allocs = await _db.ArReceiptAllocations
+                        .Where(a => ids.Contains(a.ArInvoiceId) && postedReceiptIds.Contains(a.ArReceiptId))
+                        .Select(a => new { a.ArInvoiceId, a.AmountApplied }).ToListAsync(ct);
+                    var credited = await (from note in _db.ArCreditNotes
+                        join journal in _db.JournalEntries on note.JournalEntryId equals journal.Id
+                        where note.CompanyId == companyId && note.Status == "Posted" &&
+                            note.CreatedAt < endExclusive && journal.CompanyId == companyId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select note).ToListAsync(ct);
                     sub = invoices.Sum(i => i.Total * i.ExchangeRate) - allocs.Sum(a => a.AmountApplied * invoices.First(i => i.Id == a.ArInvoiceId).ExchangeRate)
                           - credited.Where(n => ids.Contains(n.ArInvoiceId)).Sum(n => n.Amount * invoices.First(i => i.Id == n.ArInvoiceId).ExchangeRate);
                     var accts = await ControlAccountsAsync(companyId, "ar", JournalSource.AR, false, GlAccountType.Asset, ct);
                     gl = await GlDebitBalanceAsync(companyId, accts, asOf, ct);
-                    basis = $"AR control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}";
+                    hasBlockingExceptions = accts.Count == 0;
+                    basis = accts.Count == 0 ? "No active AR control account is configured or supported by posted AR journals; reconciliation is blocked."
+                        : $"AR control account(s): {string.Join(",", accts.Select(a => a.ToString("N")[..8]))}";
                     break;
                 }
                 case "Inventory":
@@ -271,7 +330,7 @@ namespace ApexERP.Application.Services
                 var decision = await _gov.CheckApprovalAuthorityAsync(companyId, approver, "PettyCash", v.Amount, v.PreparedBy, token);
                 if (!decision.Allowed) throw new InvalidOperationException(decision.Reason ?? "Not authorised.");
                 var fund = await _db.PettyCashFunds.FirstAsync(f => f.Id == v.PettyCashFundId && f.CompanyId == companyId, token);
-                var onHand = await GlDebitBalanceAsync(companyId, new[] { fund.GlAccountId }, DateTime.UtcNow.Date.AddDays(1), token);
+                var onHand = await GlDebitBalanceAsync(companyId, new[] { fund.GlAccountId }, DateTime.UtcNow.Date, token);
                 if (onHand < v.Amount) throw new InvalidOperationException($"The fund holds only {onHand:N2}. Replenish it first.");
                 var je = await _gl.PostAsync(companyId, v.VoucherDate, JournalSource.Bank, $"Petty cash: {v.Description}", $"PCV-{v.Id.ToString("N")[..8]}",
                     new[] { new GlLineRequest(v.ExpenseAccountId, v.Amount, 0, "USD", 1m, null, v.Description), new GlLineRequest(fund.GlAccountId, 0, v.Amount, "USD", 1m, null, "Petty cash paid out") }, token, approver);
