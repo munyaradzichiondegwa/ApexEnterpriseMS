@@ -271,7 +271,7 @@ public sealed class GroupFinancialStatementPackService
             var hasPostedDeclaration = dividend.DeclarationJournalEntryId.HasValue &&
                 declarationJournals.TryGetValue(dividend.DeclarationJournalEntryId.Value, out var declarationJournal) &&
                 declarationJournal.CompanyId == dividend.CompanyId &&
-                (declarationJournal.Status == JournalStatus.Posted || declarationJournal.Status == JournalStatus.Reversed) &&
+                declarationJournal.Status == JournalStatus.Posted &&
                 declarationJournal.EntryDate.Date == dividend.DeclarationDate.Date &&
                 declarationLines.Count >= 2 &&
                 declarationLines.All(x => x.Currency.Equals(dividend.Currency, StringComparison.OrdinalIgnoreCase)) &&
