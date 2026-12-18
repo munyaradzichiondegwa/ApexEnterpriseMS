@@ -581,5 +581,4 @@ public sealed class GroupFinancialStatementPackService
         return new GroupNotesDisclosureResult(presentationCurrency, schedules, internalNotes, translated,
             rateEvidence, exceptions, disclosures, exceptions.Count == 0);
     }
-    }
 }
