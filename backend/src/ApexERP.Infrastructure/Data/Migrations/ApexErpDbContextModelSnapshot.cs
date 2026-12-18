@@ -5287,8 +5287,6 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.HasKey("Id");
 
-                    b.HasIndex("GrantId");
-
                     b.HasIndex("CostCentreId");
 
                     b.HasIndex("GrantId", "GlAccountId", "CostCentreId", "PeriodYear", "PeriodMonth")
