@@ -818,8 +818,8 @@ export default function ReportsPage() {
         <div className="space-y-4">
           <div className="card flex flex-wrap items-end gap-3">
             <div>
-              <label className="label">Dimension</label>
-              <select className="input min-w-44" value={dimensionType} onChange={e => {
+              <label className="label" htmlFor="report-dimension-type">Dimension</label>
+              <select id="report-dimension-type" className="input min-w-44" value={dimensionType} onChange={e => {
                 const next = e.target.value;
                 setDimensionType(next);
                 setDimensionId((dimensionOptions[next] ?? [])[0]?.id ?? "");
@@ -833,8 +833,8 @@ export default function ReportsPage() {
               </select>
             </div>
             <div>
-              <label className="label">Reporting dimension</label>
-              <select className="input min-w-64" value={dimensionId} onChange={e => setDimensionId(e.target.value)}>
+              <label className="label" htmlFor="report-dimension-id">Reporting dimension</label>
+              <select id="report-dimension-id" className="input min-w-64" value={dimensionId} onChange={e => setDimensionId(e.target.value)}>
                 <option value="">Select a dimension</option>
                 {(dimensionOptions[dimensionType] ?? []).map((option: any) => (
                   <option key={option.id} value={option.id}>{dimensionOptionLabel(option)}</option>
