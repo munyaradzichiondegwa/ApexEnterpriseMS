@@ -67,9 +67,8 @@ public sealed class OperationalReportingService
     {
         if (companyId == Guid.Empty || from == default || to == default ||
             compareFrom == default || compareTo == default ||
-            from.Date > to.Date || compareFrom.Date > compareTo.Date ||
-            to.Date - from.Date != compareTo.Date - compareFrom.Date)
-            throw new ArgumentException("Current and comparative management-reporting periods must be valid and have equal duration.");
+            from.Date > to.Date || compareFrom.Date > compareTo.Date)
+            throw new ArgumentException("Current and comparative management-reporting periods must both be valid.");
 
         var currency = await _db.Companies.Where(c => c.Id == companyId)
             .Select(c => c.FunctionalCurrency).SingleOrDefaultAsync(ct)
