@@ -148,7 +148,7 @@ jq --arg now "$now" --arg backup_ago "$backup_ago" --arg expiry "$expiry" --arg 
     workflowRunUrl:"https://github.com/example/apexerp/actions/runs/12345",
     backupArtifactDigest:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     backupCompletedAtUtc:$backup_ago,measuredRpoSeconds:3600,measuredRtoSeconds:120,
-    migrationCount:66,reconciledMigrationCount:9} |
+    migrationCount:67,reconciledMigrationCount:9} |
   .controls.neonHistoryWindow={status:"accepted",evidenceReference:"ci:neon-history",evidenceFile:"neonHistoryWindow.json",
     evidenceSha256:$history_digest,verifiedAtUtc:$now,expiresAtUtc:$expiry,
     verificationMethod:"synthetic-ci-fixture",testRunReference:"ci:deployment-gate-self-test",historyWindowHours:6}
