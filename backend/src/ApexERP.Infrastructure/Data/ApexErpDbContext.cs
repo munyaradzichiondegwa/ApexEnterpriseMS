@@ -809,6 +809,9 @@ namespace ApexERP.Infrastructure.Data
                 .WithOne()
                 .HasForeignKey(l => l.ApInvoiceId)
                 .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<ApInvoice>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_ApInvoices_Projects_ProjectId");
 
             modelBuilder.Entity<BomHeader>()
                 .HasMany(b => b.Lines)
@@ -823,6 +826,9 @@ namespace ApexERP.Infrastructure.Data
                 .WithOne()
                 .HasForeignKey(l => l.PurchaseOrderId)
                 .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<PurchaseOrder>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_PurchaseOrders_Projects_ProjectId");
 
             modelBuilder.Entity<SalesOrder>()
                 .HasMany(o => o.Lines)
