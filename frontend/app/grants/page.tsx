@@ -10,6 +10,8 @@ export default function GrantsPage() {
   const [beneficiaries, setBeneficiaries] = useState<any[]>([]);
   const [selectedGrant, setSelectedGrant] = useState<any>(null);
   const [budgetVsActual, setBudgetVsActual] = useState<any[]>([]);
+  const [budgetPeriodBasis, setBudgetPeriodBasis] = useState<string>("");
+  const [budgetPeriodComparable, setBudgetPeriodComparable] = useState<boolean>(false);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [costCentres, setCostCentres] = useState<any[]>([]);
   const [subAwards, setSubAwards] = useState<any[]>([]);
@@ -57,14 +59,26 @@ export default function GrantsPage() {
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
+  async function loadGrantBudgetPeriod(grant: any) {
+    const response = await api.get(`/reports/budget-performance/grants/${grant.id}/period`, {
+      params: { from: reportPeriod.from, to: reportPeriod.to }
+    });
+    setBudgetVsActual((response.data.lines || []).map((line: any) => ({
+      ...line,
+      percentConsumed: line.budget === 0 ? 0 : Number(((line.actual / line.budget) * 100).toFixed(2))
+    })));
+    setBudgetPeriodBasis(response.data.basisNote || "");
+    setBudgetPeriodComparable(Boolean(response.data.comparable));
+  }
+
   async function viewGrant(grant: any) {
     setSelectedGrant(grant);
     try {
-      const [budget, awards] = await Promise.all([
-        api.get(`/grants/${grant.id}/budget-vs-actual`),
+      const [_, awards] = await Promise.all([
+        loadGrantBudgetPeriod(grant),
         api.get(`/grants/${grant.id}/sub-awards`)
       ]);
-      setBudgetVsActual(budget.data); setSubAwards(awards.data);
+      setSubAwards(awards.data);
       setSelectedSubAwardId(awards.data[0]?.id || "");
       setCloseout(null); setDonorReport(null);
     } catch (err) { setError(extractErrorMessage(err)); }
@@ -168,7 +182,13 @@ export default function GrantsPage() {
             </div>
             {selectedGrant && (
               <div className="card overflow-x-auto space-y-4">
-                <h2 className="font-semibold mb-3">Budget vs Actual — {selectedGrant.title}</h2>
+                <h2 className="font-semibold mb-3">Period Budget vs Actual — {selectedGrant.title}</h2>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end border-b pb-3">
+                  <div><label className="label">Period from</label><input className="input" type="date" value={reportPeriod.from} onChange={e=>setReportPeriod({...reportPeriod,from:e.target.value})}/></div>
+                  <div><label className="label">Period to</label><input className="input" type="date" value={reportPeriod.to} onChange={e=>setReportPeriod({...reportPeriod,to:e.target.value})}/></div>
+                  <button type="button" className="btn-secondary" onClick={()=>loadGrantBudgetPeriod(selectedGrant).catch(e=>setError(extractErrorMessage(e)))}>Refresh period report</button>
+                </div>
+                <p className={budgetPeriodComparable ? "text-sm text-emerald-700" : "text-sm text-amber-700"}>{budgetPeriodComparable ? "Comparable period budget and actuals." : "Comparison limitations: "}{budgetPeriodBasis}</p>
                 <form onSubmit={saveBudgetLine} className="grid grid-cols-1 md:grid-cols-4 gap-2 border-b pb-4">
                   <div><label className="label">GL account</label><select className="input" required value={budgetForm.glAccountId} onChange={e=>setBudgetForm({...budgetForm,glAccountId:e.target.value})}><option value="">Select account</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}</select></div>
                   <div><label className="label">Cost centre (optional)</label><select className="input" value={budgetForm.costCentreId} onChange={e=>setBudgetForm({...budgetForm,costCentreId:e.target.value})}><option value="">Unallocated</option>{costCentres.map(c=><option key={c.id} value={c.id}>{c.code} — {c.name}</option>)}</select></div>
