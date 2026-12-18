@@ -47,7 +47,7 @@ public sealed class ProtectFinancialStatementReportSnapshots : Migration
             BEGIN
                 IF EXISTS (
                     SELECT 1 FROM "CompanySettings"
-                    WHERE "Key" LIKE 'reporting.financial-statement-snapshot.v1.%'
+                    WHERE "Key" LIKE 'reporting.%snapshot.v1.%'
                 ) THEN
                     RAISE EXCEPTION 'Cannot remove immutable reporting snapshot protection while financial statement snapshots exist'
                         USING ERRCODE = '23514';
