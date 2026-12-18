@@ -1,0 +1,106 @@
+using ApexERP.Domain.Common;
+using ApexERP.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace ApexERP.Application.Services;
+
+public sealed record ReportingDimensionDrilldownRow(
+    DateTime Month, Guid AccountId, string AccountCode, string AccountName,
+    string JournalSource, string Currency, decimal Debit, decimal Credit, decimal Net,
+    int JournalCount, int LineCount);
+
+public sealed record ReportingDimensionDrilldownResult(
+    Guid CompanyId, string DimensionType, Guid DimensionId, DateTime PeriodStart, DateTime PeriodEnd,
+    string FunctionalCurrency, decimal TotalDebit, decimal TotalCredit, decimal TotalNet,
+    IReadOnlyList<ReportingDimensionDrilldownRow> Rows);
+
+/// <summary>
+/// Company-scoped, posted-ledger drill-down for cost centre, segment, fund-centre and grant
+/// dimensions. It returns the journal/account evidence behind a reporting dimension; it does
+/// not substitute for a source-subledger reconciliation or infer missing dimension allocations.
+/// </summary>
+public sealed class ReportingDimensionDrilldownService
+{
+    private readonly ApexErpDbContext _db;
+
+    public ReportingDimensionDrilldownService(ApexErpDbContext db) => _db = db;
+
+    public async Task<ReportingDimensionDrilldownResult> GetAsync(
+        Guid companyId, string dimensionType, Guid dimensionId,
+        DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        if (companyId == Guid.Empty || dimensionId == Guid.Empty ||
+            from == default || to == default || from.Date > to.Date ||
+            (to.Date - from.Date).TotalDays > 3660)
+            throw new ArgumentException("A company, dimension, and valid reporting period of no more than ten years are required.");
+
+        var kind = dimensionType.Trim().ToLowerInvariant();
+        var costCentreIds = new List<Guid>();
+        switch (kind)
+        {
+            case "cost-centre":
+                if (!await _db.CostCentres.AnyAsync(x => x.Id == dimensionId && x.CompanyId == companyId, ct))
+                    throw new InvalidOperationException("The cost centre was not found in the authenticated company.");
+                costCentreIds.Add(dimensionId);
+                break;
+            case "segment":
+                if (!await _db.Segments.AnyAsync(x => x.Id == dimensionId && x.CompanyId == companyId, ct))
+                    throw new InvalidOperationException("The segment was not found in the authenticated company.");
+                costCentreIds = await _db.CostCentres.Where(x => x.CompanyId == companyId && x.SegmentId == dimensionId)
+                    .Select(x => x.Id).ToListAsync(ct);
+                break;
+            case "fund-centre":
+                if (!await _db.FundCentres.AnyAsync(x => x.Id == dimensionId && x.CompanyId == companyId, ct))
+                    throw new InvalidOperationException("The fund centre was not found in the authenticated company.");
+                break;
+            case "grant":
+                if (!await _db.Grants.AnyAsync(x => x.Id == dimensionId && x.CompanyId == companyId, ct))
+                    throw new InvalidOperationException("The grant was not found in the authenticated company.");
+                break;
+            default:
+                throw new ArgumentException("Dimension type must be cost-centre, segment, fund-centre or grant.");
+        }
+
+        var endExclusive = ReportingDates.EndExclusive(to);
+        var lines = from line in _db.JournalLines.AsNoTracking()
+                    join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                        journal.EntryDate >= ReportingDates.StartInclusive(from) && journal.EntryDate < endExclusive
+                    select new { line, journal, account };
+
+        lines = kind switch
+        {
+            "cost-centre" or "segment" => lines.Where(x => x.line.CostCentreId.HasValue && costCentreIds.Contains(x.line.CostCentreId.Value)),
+            "fund-centre" => lines.Where(x => x.line.FundCentreId == dimensionId),
+            "grant" => lines.Where(x => x.line.GrantId == dimensionId),
+            _ => lines
+        };
+
+        var rows = await lines
+            .GroupBy(x => new
+            {
+                x.journal.EntryDate.Year,
+                x.journal.EntryDate.Month,
+                x.account.Id,
+                x.account.Code,
+                x.account.Name,
+                x.journal.Source,
+                x.line.Currency
+            })
+            .Select(g => new ReportingDimensionDrilldownRow(
+                new DateTime(g.Key.Year, g.Key.Month, 1), g.Key.Id, g.Key.Code, g.Key.Name,
+                g.Key.Source.ToString(), g.Key.Currency,
+                g.Sum(x => x.line.BaseDebit), g.Sum(x => x.line.BaseCredit),
+                g.Sum(x => x.line.BaseDebit - x.line.BaseCredit),
+                g.Select(x => x.journal.Id).Distinct().Count(), g.Count()))
+            .OrderBy(x => x.Month).ThenBy(x => x.AccountCode).ThenBy(x => x.JournalSource)
+            .ToListAsync(ct);
+
+        var company = await _db.Companies.AsNoTracking().FirstAsync(x => x.Id == companyId, ct);
+        return new ReportingDimensionDrilldownResult(companyId, kind, dimensionId, from.Date, to.Date,
+            company.FunctionalCurrency, rows.Sum(x => x.Debit), rows.Sum(x => x.Credit),
+            rows.Sum(x => x.Net), rows);
+    }
+}
