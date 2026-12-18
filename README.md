@@ -744,3 +744,5 @@ The group implementation extends the existing **Group Consolidation**, **General
 
 
 Group statement-pack issuance now has a separate immutable snapshot workflow: the preparer can seal the exact five-statement payload together with its frozen member-company scope, list and reopen the saved snapshot by SHA-256, and export PDF/XLSX from that saved payload rather than recalculating against changed ledger data. Snapshot creation is an evidence-preservation step, not an approval or publication state; draft limitations remain visible and independent approval/framework review is still required. The new workflow remains subject to exact-head PostgreSQL, API, frontend and browser acceptance before merge.
+
+The sealing operation uses the same tenant-scoped group-tree transaction lock as hierarchy changes, so the stored pack and frozen member-company list are captured against one consistent group structure. Sealing and snapshot exports require both group-read and `reports.export`; saved-snapshot read/list remains group-read scoped.
