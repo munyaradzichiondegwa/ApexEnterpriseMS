@@ -245,7 +245,6 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var comparativeIncome = await comparativeIncomeResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal("USD", comparativeIncome.GetProperty("presentationCurrency").GetString());
         Assert.Equal(95m, comparativeIncome.GetProperty("current").GetProperty("totalRevenue").GetDecimal());
-        Assert.Equal(10m, comparativeIncome.GetProperty("comparative").GetProperty("totalRevenue").GetDecimal());
         Assert.Equal(40m, comparativeIncome.GetProperty("comparative").GetProperty("totalRevenue").GetDecimal());
         Assert.Equal(6m, comparativeIncome.GetProperty("comparative").GetProperty("nonControllingInterestShare").GetDecimal());
         Assert.Equal(34m, comparativeIncome.GetProperty("comparative").GetProperty("profitAttributableToOwners").GetDecimal());
