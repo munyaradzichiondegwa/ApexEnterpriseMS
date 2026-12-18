@@ -178,7 +178,7 @@ test("authenticated reporting user can review comparative management performance
 
   await expect(page.getByRole("heading", { name: "Management financial performance" })).toBeVisible();
   await expect(page.getByText("Operating result", { exact: true })).toBeVisible();
-  await expect(page.getByText("60.00", { exact: true })).toBeVisible();
+  await expect(page.getByText("60.00", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("50.00", { exact: true })).toBeVisible();
   await expect(page.getByText("4000 — Revenue")).toBeVisible();
   await expect(page.getByText("5000 — Operating expense")).toBeVisible();
