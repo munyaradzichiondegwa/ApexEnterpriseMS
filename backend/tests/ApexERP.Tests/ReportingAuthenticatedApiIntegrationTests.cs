@@ -602,7 +602,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             AccessToken(outsideTenantId, outsideCompanyId, """["group.consolidation.read"]""",
                 roleId, "Outside Group Reviewer"));
         var crossTenantIssuanceRead = await client.GetAsync(issuanceUrl);
-        Assert.Equal(HttpStatusCode.Conflict, crossTenantIssuanceRead.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, crossTenantIssuanceRead.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
         var frozenGroupMembers = sealedGroupSnapshot.RootElement.GetProperty("groupCompanyIds")
