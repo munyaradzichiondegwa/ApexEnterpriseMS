@@ -127,6 +127,8 @@ public sealed class OperationalReportingServiceIntegrationTests
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
         var otherCompanyId = Guid.NewGuid();
+        var outsideTenantId = Guid.NewGuid();
+        var outsideCompanyId = Guid.NewGuid();
         var cashId = Guid.NewGuid();
         var revenueId = Guid.NewGuid();
         var expenseId = Guid.NewGuid();
@@ -135,7 +137,9 @@ public sealed class OperationalReportingServiceIntegrationTests
 
         await using (var seed = db.NewContext(null))
         {
-            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Management KPI Tenant" });
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantId, Name = "Management KPI Tenant" },
+                new CustomerOrganisation { Id = outsideTenantId, Name = "Outside Management KPI Tenant" });
             seed.Companies.AddRange(
                 new Company
                 {
@@ -145,6 +149,11 @@ public sealed class OperationalReportingServiceIntegrationTests
                 new Company
                 {
                     Id = otherCompanyId, TenantId = tenantId, Name = "Other Legal Entity",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                },
+                new Company
+                {
+                    Id = outsideCompanyId, TenantId = outsideTenantId, Name = "Outside Tenant Entity",
                     BaseCurrency = "USD", FunctionalCurrency = "USD"
                 });
             seed.GlAccounts.AddRange(
@@ -218,6 +227,10 @@ public sealed class OperationalReportingServiceIntegrationTests
         Assert.Equal(60m, result.Current.MonthlyTrend[0].OperatingResult);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetManagementPerformanceAsync(
             otherCompanyId,
+            new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
+            new DateTime(2025, 1, 1), new DateTime(2025, 3, 31)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetManagementPerformanceAsync(
+            outsideCompanyId,
             new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
             new DateTime(2025, 1, 1), new DateTime(2025, 3, 31)));
         var unequalLengthComparison = await service.GetManagementPerformanceAsync(
