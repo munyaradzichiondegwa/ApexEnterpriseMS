@@ -145,7 +145,7 @@ public sealed class PlatformAdministrationController : ControllerBase
         _db.TenantAdministratorInvitations.Add(adminInvitation);
         await _db.SaveChangesAsync(ct);
         await AuditAsync("tenant.provisioned", "CustomerOrganisation", tenant.Id.ToString(),
-            new { companyId = company.Id, planId = plan.Id }, ct);
+            new { companyId = company.Id, planId = plan.Id }, ct, tenant.Id);
         if (transaction is not null) await transaction.CommitAsync(ct);
 
         var emailSent = false;
