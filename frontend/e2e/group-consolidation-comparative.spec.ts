@@ -240,7 +240,7 @@ test("authenticated group reviewer can inspect the five-statement pack and downl
   await expect(page.getByText("DRAFT — outstanding issues")).toBeVisible();
   await expect(page.getByText("CTA attributable to non-controlling interests")).toBeVisible();
   await expect(page.getByText("EUR Subsidiary")).toBeVisible();
-  await expect(page.getByText("Notes translated to presentation currency: No.")).toBeVisible();
+  await expect(page.getByText("Notes translated to presentation currency: Incomplete — see translation exceptions.")).toBeVisible();
   await expect(page.getByText("group-pack-sha256-e2e")).toBeVisible();
   await expect.poll(api.getGroupPackUrl).toContain("from=2026-01-01");
   await expect.poll(api.getGroupPackUrl).toContain("to=2026-01-31");
