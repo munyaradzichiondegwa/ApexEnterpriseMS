@@ -217,8 +217,8 @@ test("authenticated reporting user can run transparent management scenarios from
   await page.getByRole("button", { name: "Management Scenarios", exact: true }).click();
   await page.getByRole("button", { name: "Run scenario analysis", exact: true }).click();
 
-  await expect(page.getByText("Baseline", { exact: true })).toBeVisible();
-  await expect(page.getByText("User scenario", { exact: true })).toBeVisible();
+  await expect(page.getByText("Baseline", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("User scenario", { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Monthly scenario comparison (USD)" })).toBeVisible();
   await expect(page.getByText("not an approved budget", { exact: false })).toBeVisible();
   await expect.poll(api.getScenarioRequest).toMatchObject({
