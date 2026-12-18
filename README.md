@@ -861,3 +861,7 @@ ApexERP now contains bounded executable accounting treatments for inventory, PPE
 
 
 The current follow-up also tightens subsidiary inventory note retrieval under the controlled group-reporting scope and serialises approved-timesheet payroll labour allocations by employee/payroll period to prevent concurrent over-allocation. A PostgreSQL concurrency regression is included. Exact-head workflow #50337928627 is pending on `8a8e0be69daabe95a1cbfa94f5bc7f6d932df799`; these changes are not yet verified or production-certified.
+
+
+### Exact-head verification corrections — 18 December 2026
+The latest review corrected two PostgreSQL acceptance defects before merge: group PPE note source schedules now read subsidiary asset categories, fixed assets, revaluations and depreciation under the explicit group-company scope, so the functional carrying amount can reconcile to the same entity's fixed-asset register; AP commitment realisation reversal now persists the compensated commitment aggregate inside the enclosing transaction before appending its trigger-validated negative ledger event. The reporting API regression asserts no PPE carrying-value reconciliation exception and retains the expected EUR 110 / USD 165 translated balance. These fixes are committed on the AP reversal branch; final backend, frontend, migration, RLS/recovery and browser checks are still pending. No merge or production release is claimed.
