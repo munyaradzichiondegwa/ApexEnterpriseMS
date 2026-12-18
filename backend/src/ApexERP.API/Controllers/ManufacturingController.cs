@@ -196,5 +196,12 @@ namespace ApexERP.API.Controllers
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
+
+        [HttpGet("work-orders/{id}/wip-reconciliation")]
+        public async Task<IActionResult> GetWorkOrderWipReconciliation(Guid id, CancellationToken ct)
+        {
+            try { return Ok(await _mfg.GetWipReconciliationAsync(CompanyId, id, ct)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
     }
 }
