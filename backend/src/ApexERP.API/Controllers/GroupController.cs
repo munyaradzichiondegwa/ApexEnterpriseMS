@@ -180,6 +180,57 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        /// <summary>
+        /// Returns two independently period-aligned consolidated statements of financial position
+        /// and account-level movement. It deliberately does not treat a point-in-time balance
+        /// comparison as a statement of profit or loss or cash flows.
+        /// </summary>
+        [HttpGet("consolidated-statements/comparative")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetComparativeConsolidatedStatements(
+            [FromQuery] DateTime currentAsOf, [FromQuery] DateTime comparativeAsOf,
+            CancellationToken ct)
+        {
+            if (currentAsOf == default || comparativeAsOf == default ||
+                currentAsOf.Date <= comparativeAsOf.Date)
+                return BadRequest(new { error = "Current and comparative dates are required, and the current date must be later." });
+
+            try
+            {
+                var current = await _consolidation.ConsolidateAsync(CompanyId, currentAsOf, ct);
+                var comparative = await _consolidation.ConsolidateAsync(CompanyId, comparativeAsOf, ct);
+                var currentByCode = current.Lines.ToDictionary(x => x.Code, StringComparer.OrdinalIgnoreCase);
+                var comparativeByCode = comparative.Lines.ToDictionary(x => x.Code, StringComparer.OrdinalIgnoreCase);
+                var codes = currentByCode.Keys.Union(comparativeByCode.Keys, StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(x => x, StringComparer.OrdinalIgnoreCase);
+                var movements = codes.Select(code =>
+                {
+                    currentByCode.TryGetValue(code, out var currentLine);
+                    comparativeByCode.TryGetValue(code, out var comparativeLine);
+                    return new
+                    {
+                        Code = code,
+                        Name = currentLine?.Name ?? comparativeLine?.Name ?? code,
+                        Type = currentLine?.Type ?? comparativeLine?.Type,
+                        Current = currentLine?.ConsolidatedAmount ?? 0m,
+                        Comparative = comparativeLine?.ConsolidatedAmount ?? 0m,
+                        Movement = (currentLine?.ConsolidatedAmount ?? 0m) -
+                            (comparativeLine?.ConsolidatedAmount ?? 0m)
+                    };
+                }).ToList();
+
+                return Ok(new
+                {
+                    Current = current,
+                    Comparative = comparative,
+                    AccountMovements = movements,
+                    CurrentBalanced = current.StatementOfFinancialPosition.IsBalanced,
+                    ComparativeBalanced = comparative.StatementOfFinancialPosition.IsBalanced
+                });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
         /// <summary>Consolidated Balance Sheet + eliminations + non-controlling interest for the
         /// group rooted at this company (must be a parent).</summary>
         [HttpGet("consolidated-statements")]
