@@ -428,6 +428,7 @@ public sealed class GroupFinancialStatementPackService
         bool TryTranslate(Guid companyId, string companyName, string sourceCurrency, DateTime effectiveDate,
             decimal amount, string schedule, string description, string rateBasis)
         {
+            if (amount == 0m) return true;
             var from = sourceCurrency.Trim().ToUpperInvariant();
             var to = presentationCurrency.Trim().ToUpperInvariant();
             decimal rate;
