@@ -43,6 +43,12 @@ async function prepareReportingDimensionBrowser(page: Page, permissions: string[
         functionalCurrency: "USD",
       }});
     }
+    if (path === "/reports/balance-sheet") {
+      return route.fulfill({ json: {
+        assets: [], liabilities: [], equity: [],
+        totalAssets: 0, totalLiabilities: 0, totalEquity: 0,
+      }});
+    }
     if (path === `/organisation/companies/${companyId}/branches`) {
       return route.fulfill({ json: [{ id: branchId, code: "HAR", name: "Harare Branch", isActive: true }] });
     }
