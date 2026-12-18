@@ -275,8 +275,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             .FirstOrDefault(x => string.Equals(x.Name, "incomeStatement", StringComparison.OrdinalIgnoreCase));
         Assert.True(incomeStatementProperty.Value.ValueKind != System.Text.Json.JsonValueKind.Undefined,
             $"Snapshot is missing the incomeStatement payload. Statement-pack fields: {statementPackFields}");
-        Assert.True(incomeStatementProperty.Value.TryGetProperty("totalRevenue", out var totalRevenue),
-            $"Snapshot income-statement payload is missing totalRevenue. Statement-pack fields: {statementPackFields}");
+        Assert.True(incomeStatementProperty.Value.TryGetProperty("totalIncome", out var totalRevenue),
+            $"Snapshot income-statement payload is missing totalIncome. Statement-pack fields: {statementPackFields}");
         var sealedRevenue = totalRevenue.GetDecimal();
 
         var snapshotRead = await client.GetAsync($"/api/v1/reports/full-statement-snapshots/{snapshotHash}");
@@ -312,7 +312,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(HttpStatusCode.OK, livePackResponse.StatusCode);
         var livePack = await livePackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.NotEqual(sealedRevenue,
-            livePack.GetProperty("incomeStatement").GetProperty("totalRevenue").GetDecimal());
+            livePack.GetProperty("incomeStatement").GetProperty("totalIncome").GetDecimal());
 
         var exportQuery = $"from=2026-01-01&to=2026-01-31&snapshotHash={snapshotHash}";
         var xlsxResponse = await client.GetAsync($"/api/v1/reports/full-statement-pack.xlsx?{exportQuery}");
@@ -349,7 +349,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var pdfText = Encoding.ASCII.GetString(pdfBytes);
         Assert.Contains(snapshotHash, pdfText);
         Assert.Contains($"balanceSheet.totalAssets: {sealedAssets.ToString(System.Globalization.CultureInfo.InvariantCulture)}", pdfText);
-        Assert.Contains($"incomeStatement.totalRevenue: {sealedRevenue.ToString(System.Globalization.CultureInfo.InvariantCulture)}", pdfText);
+        Assert.Contains($"incomeStatement.totalIncome: {sealedRevenue.ToString(System.Globalization.CultureInfo.InvariantCulture)}", pdfText);
 
         var mismatchedSnapshotPeriod = await client.GetAsync(
             $"/api/v1/reports/full-statement-pack.xlsx?from=2026-01-01&to=2026-02-28&snapshotHash={snapshotHash}");
