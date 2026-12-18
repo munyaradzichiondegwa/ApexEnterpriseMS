@@ -799,3 +799,7 @@ VAT and WHT period reports now require source invoices to link to a same-company
 
 ### NGO grant budget cost-centre reporting — 18 December 2026
 Grant budget lines now support an optional company-owned cost centre, and the budget-line API validates the account and cost centre against the authenticated company. The selected-period grant budget report matches budget and posted/reversed grant-tagged journal actuals by GL account and cost centre, retains unallocated and actual-only combinations, and requires complete month coverage for each account/cost-centre schedule. A PostgreSQL unique dimension-period index prevents duplicate annual/monthly budget keys, including duplicate null (unallocated) dimensions. Migration: `20261218150000_AddGrantBudgetCostCentreDimension`. This is operational dimensional budget reporting, not yet a versioned approved forecast workflow.
+
+
+### Grant budget cost-centre dimension — 18 December 2026
+Grant budget lines now optionally carry a company-owned cost centre, with an FK, restricted deletion, a unique grant/account/cost-centre/year/month key (including unallocated/null cost centres), and a period reporting service that separates actuals and variances by cost centre and GL account. Annual budget rows are not prorated into partial years; monthly schedules must cover the selected months; actual-only combinations remain visible and make the comparison non-comparable. Added PostgreSQL acceptance for separate cost-centre variances. Exact-head verification is required; this feature is not yet release-approved.
