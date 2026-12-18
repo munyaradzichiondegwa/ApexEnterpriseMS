@@ -360,13 +360,18 @@ public sealed class GroupFinancialStatementPackService
             nciCtaMovement += (closingCta - openingCta) * (1m - ownership.Value);
         }
         var ownersCtaMovement = ctaMovement - nciCtaMovement;
-        var otherOwners = closingOwners - openingOwners - income.ProfitAttributableToOwners -
-            ownersCtaMovement - shareCapitalMovement + parentOwnerDistributions;
-        var otherNci = closingNci - openingNci - income.NonControllingInterestShare - nciCtaMovement + nciDistributions;
-        var otherMovement = otherOwners + otherNci;
-        var difference = Math.Round(closingTotal -
-            (openingTotal + income.NetProfit + ctaMovement + shareCapitalMovement -
-             parentOwnerDistributions - nciDistributions + otherMovement), 6);
+        // Do not derive "other" movements as a residual from closing equity. That makes the
+        // reconciliation tautological and can hide unrecorded or misclassified equity activity.
+        // Until a separately evidenced movement source is available for each reserve/transaction,
+        // disclose no unsupported movement and let the unexplained difference fail reconciliation.
+        const decimal otherOwners = 0m;
+        const decimal otherNci = 0m;
+        const decimal otherMovement = 0m;
+        var expectedClosingTotal = openingTotal + income.NetProfit + ctaMovement +
+            shareCapitalMovement - parentOwnerDistributions - nciDistributions;
+        var difference = Math.Round(closingTotal - expectedClosingTotal, 6);
+        if (difference != 0m)
+            review.Add($"Group equity contains {difference.ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture)} {closing.GroupPresentationCurrency} of movements not supported by independently evidenced equity transactions; the schedule is not reconciled.");
 
         var attributedCta = group.Where(x => x.Id != closing.ParentCompanyId)
             .Sum(subsidiary => closing.ForeignCurrencyTranslationReserveByCompany.GetValueOrDefault(subsidiary.Id) -
