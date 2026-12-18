@@ -52,7 +52,7 @@ namespace ApexERP.Application.Services
             var policies = BuildAccountingPoliciesNote(company);
             var ppe = await BuildPpeMovementAsync(companyId, periodStart, periodEnd, ct);
             var inventoryItems = await _db.InventoryItems
-                .Where(i => i.CompanyId == companyId && i.IsActive)
+                .Where(i => i.CompanyId == companyId)
                 .ToListAsync(ct);
             var inventoryEndExclusive = ReportingDates.EndExclusive(periodEnd);
             var inventoryMovements = await _db.InventoryMovements
