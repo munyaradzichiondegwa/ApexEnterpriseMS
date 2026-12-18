@@ -274,8 +274,8 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Equal(liabilityAfterTwelve, result.LeaseLiability);
         Assert.Equal(result.RightOfUseAsset, result.MeasuredCarryingAmount);
         Assert.True(result.LeaseInterestExpense > 0m);
-        Assert.Contains("\\"currentLeaseLiability\\"", result.DisclosureScheduleJson);
-        Assert.Contains("\\"nonCurrentLeaseLiability\\"", result.DisclosureScheduleJson);
+        Assert.Contains("\"currentLeaseLiability\"", result.DisclosureScheduleJson);
+        Assert.Contains("\"nonCurrentLeaseLiability\"", result.DisclosureScheduleJson);
     }
 
     [Fact]
