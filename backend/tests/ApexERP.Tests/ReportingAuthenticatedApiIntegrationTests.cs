@@ -180,14 +180,25 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new DateTime(2026, 1, 20), parentIntercompanyReceivableId, 15m, parentCashId, 15m);
             var mirrorSettlement = AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-IC-CASH",
                 new DateTime(2026, 1, 20), subsidiaryCashId, 10m, subsidiaryIntercompanyPayableId, 10m);
+            var settlementBatchId = Guid.NewGuid();
             seed.IntercompanyTransactions.Add(new IntercompanyTransaction
             {
                 CompanyId = parentId, TenantId = tenantId,
                 FromCompanyId = parentId, ToCompanyId = subsidiaryId,
                 TransactionDate = new DateTime(2026, 1, 20),
                 Description = "Matched group cash settlement", Amount = 15m, Currency = "USD",
-                Status = IntercompanyStatus.Matched,
+                Status = IntercompanyStatus.Matched, NettingBatchId = settlementBatchId,
                 SourceJournalEntryId = sourceSettlement, MirrorJournalEntryId = mirrorSettlement
+            });
+            // The same settlement is also traceable through the netting batch. Consolidation must
+            // recognise the identical journal pair and eliminate it once without a false duplicate.
+            seed.NettingBatches.Add(new NettingBatch
+            {
+                Id = settlementBatchId, CompanyId = parentId, TenantId = tenantId,
+                CompanyAId = parentId, CompanyBId = subsidiaryId,
+                BatchDate = new DateTime(2026, 1, 20), NetAmount = 15m, PayerCompanyId = parentId,
+                SettlementJournalEntryIdPayer = sourceSettlement,
+                SettlementJournalEntryIdPayee = mirrorSettlement
             });
             await seed.SaveChangesAsync();
         }
