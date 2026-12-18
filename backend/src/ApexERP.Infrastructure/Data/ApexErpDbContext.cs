@@ -748,6 +748,11 @@ namespace ApexERP.Infrastructure.Data
                     "\"Debit\" >= 0 AND \"Credit\" >= 0 AND NOT (\"Debit\" > 0 AND \"Credit\" > 0)");
                 t.HasCheckConstraint("CK_JournalLines_ExchangeRate", "\"ExchangeRate\" > 0");
             });
+            modelBuilder.Entity<JournalLine>().HasIndex(x => x.ProjectId)
+                .HasDatabaseName("IX_JournalLines_ProjectId");
+            modelBuilder.Entity<JournalLine>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_JournalLines_Projects_ProjectId");
 
             // ---- Relationships (delete behaviour Restrict to protect financial history) ----
             modelBuilder.Entity<PublicSectorCashSourceReconciliationLine>().ToTable(t =>
