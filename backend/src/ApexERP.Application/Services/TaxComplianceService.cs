@@ -25,11 +25,17 @@ namespace ApexERP.Application.Services
             var (start, endExclusive) = PeriodBounds(periodStart, periodEnd);
             var outputVat = await _db.ArInvoices
                 .Where(i => i.CompanyId == companyId && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled
+                            && i.JournalEntryId.HasValue
+                            && _db.JournalEntries.Any(j => j.Id == i.JournalEntryId.Value &&
+                                j.CompanyId == companyId && j.Status == JournalStatus.Posted)
                             && i.InvoiceDate >= start && i.InvoiceDate < endExclusive)
                 .SumAsync(i => i.VatAmount, ct);
 
             var inputVat = await _db.ApInvoices
                 .Where(i => i.CompanyId == companyId && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled
+                            && i.JournalEntryId.HasValue
+                            && _db.JournalEntries.Any(j => j.Id == i.JournalEntryId.Value &&
+                                j.CompanyId == companyId && j.Status == JournalStatus.Posted)
                             && i.InvoiceDate >= start && i.InvoiceDate < endExclusive)
                 .SumAsync(i => i.VatAmount, ct);
 
@@ -43,7 +49,10 @@ namespace ApexERP.Application.Services
                 .Include(i => i.Supplier)
                 .Where(i => i.CompanyId == companyId && i.WhtAmount > 0
                             && i.InvoiceDate >= start && i.InvoiceDate < endExclusive
-                            && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled)
+                            && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled
+                            && i.JournalEntryId.HasValue
+                            && _db.JournalEntries.Any(j => j.Id == i.JournalEntryId.Value &&
+                                j.CompanyId == companyId && j.Status == JournalStatus.Posted))
                 .ToListAsync(ct);
 
             return invoices.Select(i => new WhtReportLine(
