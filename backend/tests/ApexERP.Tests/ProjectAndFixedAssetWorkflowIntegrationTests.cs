@@ -159,15 +159,6 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         }
 
         await using var ctx = db.NewContext(companyId, tenantId: tenantId);
-        var audit = new AuditService(ctx);
-        var posting = new GlPostingService(ctx, audit, new JournalControlOptions());
-        await posting.PostAsync(companyId, new DateTime(2026, 3, 15), JournalSource.Manual,
-            "Direct project expense", "PROJECT-DIRECT-001",
-            new[]
-            {
-                new GlLineRequest(expenseId, 250m, 0m, "USD", 1m, ProjectId: projectId),
-                new GlLineRequest(clearingId, 0m, 250m, "USD", 1m)
-            });
         var reporting = new BudgetPerformanceReportingService(ctx, null!, null!, null!);
         var shared = await reporting.GetProjectGlBridgeAsync(companyId, sharedProjectId);
         Assert.False(shared.Comparable);
@@ -220,6 +211,15 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         }
 
         await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var audit = new AuditService(ctx);
+        var posting = new GlPostingService(ctx, audit, new JournalControlOptions());
+        await posting.PostAsync(companyId, new DateTime(2026, 3, 15), JournalSource.Manual,
+            "Direct project expense", "PROJECT-DIRECT-001",
+            new[]
+            {
+                new GlLineRequest(expenseId, 250m, 0m, "USD", 1m, ProjectId: projectId),
+                new GlLineRequest(clearingId, 0m, 250m, "USD", 1m)
+            });
         var reporting = new BudgetPerformanceReportingService(ctx, null!, null!, null!);
         var report = await reporting.GetProjectGlBridgeAsync(companyId, projectId);
 
