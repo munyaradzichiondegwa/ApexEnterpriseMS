@@ -42,6 +42,13 @@ async function prepareGroupReviewer(page: Page) {
         ]
       }});
     }
+    if (path === "/group/consolidated-income-statement") return route.fulfill({ json: {
+      periodStart: "2026-01-01", periodEnd: "2026-12-18", presentationCurrency: "USD",
+      totalRevenue: 0, totalExpenses: 0, netProfit: 0, nonControllingInterestShare: 0,
+      profitAttributableToOwners: 0, exceptions: [], rateEvidence: [],
+      revenueLines: [{ code: "4000", name: "Intercompany revenue", type: 1, groupAmount: 100, eliminatedAmount: 100, consolidatedAmount: 0 }],
+      expenseLines: [{ code: "5000", name: "Intercompany expense", type: 2, groupAmount: 100, eliminatedAmount: 100, consolidatedAmount: 0 }]
+    }});
     return route.fulfill({ json: [] });
   });
   return { getComparativeUrl: () => comparativeUrl };
@@ -63,4 +70,16 @@ test("authenticated group reviewer can run a comparative consolidated position r
   await expect(page.getByText("50.00", { exact: true })).toBeVisible();
   await expect.poll(api.getComparativeUrl).toContain("currentAsOf=2026-12-31");
   await expect.poll(api.getComparativeUrl).toContain("comparativeAsOf=2025-12-31");
+});
+
+test("authenticated group reviewer can review translated consolidated profit or loss", async ({ page }) => {
+  await prepareGroupReviewer(page);
+  await page.goto("/group");
+  await page.getByRole("button", { name: "Consolidated Statements", exact: true }).click();
+  await page.getByRole("button", { name: "Run consolidated profit or loss" }).click();
+
+  await expect(page.getByRole("heading", { name: "Consolidated statement of profit or loss" })).toBeVisible();
+  await expect(page.getByText("Intercompany revenue")).toBeVisible();
+  await expect(page.getByText("Intercompany expense")).toBeVisible();
+  await expect(page.getByText("USD", { exact: true })).toBeVisible();
 });
