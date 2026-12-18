@@ -75,7 +75,7 @@ namespace ApexERP.Tests
         {
             Assert.Contains(Permissions.ReportsFrameworksManage, Permissions.Catalogue);
             Assert.True(Permissions.IsKnown(Permissions.ReportsFrameworksManage));
-            Assert.False(PermissionEvaluator.Has("""["reports.financial.read"]""", Permissions.ReportsExport));
+            Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead }, Permissions.ReportsExport));
             Assert.True(PermissionEvaluator.Has("[\"reports.frameworks.manage\"]", Permissions.ReportsFrameworksManage));
         }
     }
