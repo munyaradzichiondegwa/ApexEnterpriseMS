@@ -392,24 +392,24 @@ public sealed class GroupFinancialStatementPackService
             var source = schedules.Single(x => x.CompanyId == company.Id).Notes;
             var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
 
-            // Monetary receivable/payable ageing is translated at the reporting-date closing rate.
-            if (source.TradeReceivablesAgeing is IEnumerable<(Guid CustomerId, string CustomerName,
-                decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)> receivables)
-            {
-                foreach (var row in receivables)
-                    TryTranslate(company.Id, company.Name, functionalCurrency, periodEnd, row.Total,
-                        "Trade receivables ageing", row.CustomerName, "Closing rate at reporting date");
-            }
-            else exceptions.Add($"Trade receivables ageing for {company.Name} has an unsupported source shape and was not translated.");
+            // AR/AP outstanding balances retain their invoice denomination. Translate each
+            // open monetary item at the reporting-date closing rate, not the company functional
+            // currency rate and not an average invoice-date rate.
+            var receivables = await _db.ArInvoices.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id && x.Outstanding > 0m && x.Status != InvoiceStatus.Cancelled)
+                .Select(x => new { x.InvoiceNo, x.Currency, x.Outstanding })
+                .ToListAsync(ct);
+            foreach (var invoice in receivables)
+                TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, invoice.Outstanding,
+                    "Trade receivables ageing", invoice.InvoiceNo, "Closing rate at reporting date");
 
-            if (source.TradePayablesAgeing is IEnumerable<(Guid SupplierId, string SupplierName,
-                decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)> payables)
-            {
-                foreach (var row in payables)
-                    TryTranslate(company.Id, company.Name, functionalCurrency, periodEnd, row.Total,
-                        "Trade payables ageing", row.SupplierName, "Closing rate at reporting date");
-            }
-            else exceptions.Add($"Trade payables ageing for {company.Name} has an unsupported source shape and was not translated.");
+            var payables = await _db.ApInvoices.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id && x.Outstanding > 0m && x.Status != InvoiceStatus.Cancelled)
+                .Select(x => new { x.InvoiceNo, x.Currency, x.Outstanding })
+                .ToListAsync(ct);
+            foreach (var invoice in payables)
+                TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, invoice.Outstanding,
+                    "Trade payables ageing", invoice.InvoiceNo, "Closing rate at reporting date");
 
             foreach (var line in source.ShareCapital)
                 TryTranslate(company.Id, company.Name, functionalCurrency, line.Date, line.Amount,
