@@ -61,6 +61,9 @@ namespace ApexERP.Domain.Entities
         public decimal AidsLevy { get; set; }
         public decimal OtherDeductions { get; set; }
         public decimal NetPay { get; set; }
+        public Guid? CostCentreId { get; set; }
+        public Guid? FundCentreId { get; set; }
+        public Guid? GrantId { get; set; }
     }
 
     public class LeaveRequest : TenantEntity
