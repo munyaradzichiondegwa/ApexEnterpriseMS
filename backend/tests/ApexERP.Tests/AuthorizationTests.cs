@@ -156,6 +156,32 @@ namespace ApexERP.Tests
         }
     }
 
+    public class FinancialStatementSnapshotPermissionTests
+    {
+        [Fact]
+        public void Full_statement_snapshot_and_export_routes_have_separate_read_and_export_permissions()
+        {
+            var checks = new[]
+            {
+                ("CreateFullStatementSnapshot", Permissions.ReportsExport),
+                ("ExportFullStatementPackXlsx", Permissions.ReportsExport),
+                ("ExportFullStatementPackPdf", Permissions.ReportsExport),
+                ("GetFullStatementPack", Permissions.ReportsFinancialRead),
+                ("ListFullStatementSnapshots", Permissions.ReportsFinancialRead),
+                ("GetFullStatementSnapshot", Permissions.ReportsFinancialRead)
+            };
+
+            foreach (var (actionName, expected) in checks)
+            {
+                var method = typeof(ReportingController).GetMethod(actionName);
+                Assert.NotNull(method);
+                Assert.Equal(expected, method!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            }
+
+            Assert.False(PermissionEvaluator.Has("[\\"reports.financial.read\\"]", Permissions.ReportsExport));
+        }
+    }
+
     public class ReportingMpmPermissionTests
     {
         [Fact]
