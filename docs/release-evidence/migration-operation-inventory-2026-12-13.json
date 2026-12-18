@@ -1692,7 +1692,8 @@
         "AddColumn": 4,
         "CreateIndex": 1,
         "DropCheckConstraint": 1,
-        "AddCheckConstraint": 1
+        "AddCheckConstraint": 1,
+        "Sql": 1
       },
       "referencedIdentifiers": [
         "ApInvoices",
