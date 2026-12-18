@@ -1546,3 +1546,10 @@ Production branch production is on PostgreSQL 18 with 66 applied migrations thro
 Production has no automatic snapshot schedule, one manual snapshot dated 9 December 2026 and six-hour PITR history. The production branch is unprotected; IP allowlist is empty and public connections are enabled. pg_stat_ssl on the Neon management session reported ssl=false, which does not establish application-connection TLS. No production changes were made.
 
 Release blockers: current exact-head CI; controlled application of three pending migrations; affordable current backup/off-platform retention; witnessed recovery from current schema with approved RPO/RTO; application TLS proof; owner-approved IP/public-access restrictions and MFA/access plan; independent accounting review; framework engine and subledger bridge completion. Do not deploy or certify until these gates are evidenced.
+
+### Periodised grant budget reporting — 18 December 2026
+- [x] Add a selected-period grant budget reporting API using month-specific budget lines and grant-tagged posted/reversed GL actuals from the same company and date range.
+- [x] Prevent annual grant budget rows from being prorated into partial calendar years; retain excluded annual-budget accounts in the report and mark the comparison non-comparable.
+- [x] Add PostgreSQL acceptance coverage for month cut-off, posted actuals and annual-budget non-proration.
+- [ ] Confirm the new tests and endpoint on exact-head CI; add authenticated API permission and cross-tenant negative coverage.
+- [ ] Extend periodised budgets to commercial departments and project cost budgets; add approved forecast versions and period-aligned dimension-level budget/actual comparisons.
