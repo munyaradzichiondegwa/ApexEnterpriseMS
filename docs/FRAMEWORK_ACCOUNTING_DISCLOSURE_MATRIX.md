@@ -1,0 +1,78 @@
+# Framework accounting and disclosure matrix — controlled reference baseline
+
+**Baseline date:** 18 December 2026  
+**Purpose:** establish a framework-specific requirements index for IFRS Accounting Standards, IFRS for SMEs, US GAAP and accrual IPSAS. This is a controlled engineering reference, not a substitute for licensed standards, a technical accounting manual, statutory adoption advice, an audit opinion or certification.
+
+## Interpretation and control rules
+
+1. The four frameworks are separate recognition, measurement, presentation and disclosure systems. A mapping in this matrix is a reference to the relevant authoritative topic; it does **not** mean that the accounting treatment or disclosure is equivalent across columns.
+2. The standard-set edition, amendment, effective date, transition provision, entity eligibility and jurisdictional adoption must be resolved for each reporting period. A standard's issue date is not its effective date.
+3. Where a framework has no directly equivalent requirement, the matrix says so. The engine must not silently borrow another framework's rule.
+4. Each topic requires an approved entity policy, account/source mappings, applicability assessment, evidence, comparative/transition handling and a tested disclosure checklist before it can be marked supported.
+5. Store identifiers, dates, status, approved mappings and official HTTPS references. Do not redistribute licensed IFRS standard text or taxonomy content without the required commercial integration licence. Respect the separate FASB and IPSASB content-use terms.
+6. A published framework profile selects a reporting basis; it does not certify the statements. baseline-only and partial remain the only self-declared coverage states.
+
+## Version and effective-date controls
+
+| Framework | Reference baseline | Required version controls |
+|---|---|---|
+| IFRS Accounting Standards | IFRS Accounting Standards—Required 2026, plus later amendments | Store issue/effective dates per pronouncement; include IFRS 18 and IFRS 19 transition where applicable; retain the reporting-period-specific standard set and local endorsement status. |
+| IFRS for SMEs | 2015 second edition and 2025 third edition, including November 2026 amendments | Keep editions distinct. Third edition is effective for periods beginning on/after 1 January 2027; early application and transition disclosures must be explicit. |
+| US GAAP | FASB Accounting Standards Codification (ASC), with applicable SEC rules for registrants | ASC is the authoritative nongovernmental GAAP source. Track ASUs as amendment vehicles with entity-specific effective dates; an ASU is not itself the Codification. |
+| IPSAS accrual | 2026 IPSASB Handbook (pronouncements published through 31 January 2026), plus later 2026 pronouncements | Add post-handbook updates, including Volume 10 improvements and amendments to IPSAS 22 and IPSAS 31; resolve each effective date and jurisdictional adoption. |
+
+## Topic-by-topic framework reference matrix
+
+The references below identify the authoritative topic area. The engine and disclosure acceptance column is the minimum implementation work required; it is not a reproduction of the standards' detailed paragraphs.
+
+| Topic | IFRS Accounting Standards | IFRS for SMEs | US GAAP (FASB ASC) | Accrual IPSAS | Engine and disclosure acceptance |
+|---|---|---|---|---|---|
+| Financial statement presentation and subtotals | IAS 1; IFRS 18; IAS 7 | Sections 3–8 | 205, 210, 220, 230, 235 | IPSAS 1, 2, 24 | Complete statement set, classification, subtotals, comparatives, materiality, aggregation/disaggregation and framework-specific note checklist. IFRS 18 transition and MPM controls are separate. |
+| Accounting policies, estimates and errors | IAS 8 | Section 10 | 250 | IPSAS 3 | Approved policy elections, estimate changes, retrospective/prospective treatment, error correction, prior-period restatement and movement disclosures. |
+| Revenue and customer contracts | IFRS 15 | Section 23 (edition-specific) | 606 | IPSAS 47 | Contract/performance-obligation model, variable consideration, timing, contract assets/liabilities, disaggregation and contract-balance disclosures. Do not reuse one framework's model in another. |
+| Financial instruments and expected credit losses | IFRS 9; IFRS 7; IAS 32 | Sections 11 and 12 | 310, 326, 320, 405, 470, 815, 825 | IPSAS 41 | Classification, measurement, impairment/ECL, hedge accounting where applicable, credit/liquidity/market risk and reconciliation of allowance movements. |
+| Inventories | IAS 2 | Section 13 | 330 | IPSAS 12 | Cost formula, cost components, NRV/write-downs, reversals, quantity/value roll-forward and GL reconciliation. |
+| Property, plant and equipment | IAS 16 | Section 17 | 360 | IPSAS 45; IPSAS 46 | Recognition, componentisation, cost/revaluation model, depreciation, impairment, disposals, measurement basis and class-by-class roll-forward. |
+| Intangible assets | IAS 38 | Section 18 | 350 | IPSAS 31; IPSAS 46 | Recognition and research/development distinctions, useful lives, amortisation, impairment, revaluation where permitted, measurement basis and roll-forward. |
+| Investment property | IAS 40 | Section 16 | 970 | IPSAS 16; IPSAS 46 | Classification, measurement model, valuation inputs, rental income, expenses, transfers and reconciliation. |
+| Impairment of non-financial assets | IAS 36 | Section 27 | 350, 360 | IPSAS 21, 26 | Impairment indicators, CGU/service-unit or cash-generating-unit basis as applicable, recoverable/service amount, assumptions, sensitivity and reversal controls. |
+| Leases | IFRS 16 | Section 20 | 842 | IPSAS 43 | Lessee/lessor model, right-of-use/lease liability or framework-specific treatment, term/discount assumptions, maturity analysis and expense/asset reconciliations. |
+| Employee benefits | IAS 19 | Section 28 | 710, 712, 715 | IPSAS 39 | Short-term, post-employment, other long-term and termination benefits; actuarial inputs where relevant; expense/liability roll-forward and sensitivity disclosures. |
+| Provisions, contingencies and commitments | IAS 37 | Section 21 | 410, 420, 450 | IPSAS 19 | Recognition thresholds, measurement, discounting, reimbursement, movements, uncertainty, contingent liabilities/assets and commitments. |
+| Income taxes and deferred taxes | IAS 12 | Section 29 | 740 | No direct one-to-one corporate income-tax equivalent in the IPSAS suite; assess the entity's tax law and applicable IPSAS revenue requirements separately. | Current/deferred tax reconciliation and rate bridge where the framework requires it. Public-sector tax revenue is not a substitute for corporate income-tax accounting. |
+| Business combinations | IFRS 3 | Section 19 | 805 | IPSAS 40 | Acquisition/combination scope, consideration, identifiable net assets, goodwill/gain, measurement period, public-sector combination classification and disclosures. |
+| Consolidated and separate financial statements | IFRS 10; IAS 27; IFRS 12 | Section 9 | 810 | IPSAS 34, 35, 36, 37, 38, 40 | Control/interest assessment, consolidation perimeter, uniform policies, NCI, eliminations, investment accounting, structured entities and ownership-change disclosures. |
+| Foreign currency and translation | IAS 21 | Section 30 | 830 | IPSAS 4 | Functional currency, transaction-date/closing/historical rates, monetary remeasurement, foreign operations, CTA, rate provenance and sensitivity. |
+| Related parties | IAS 24 | Section 33 | 850 | IPSAS 20 | Related-party identification, key management, relationships, transactions, balances, terms and public-sector controlled-entity disclosures. |
+| Segment information | IFRS 8 | No dedicated equivalent segment standard; apply other legal/regulatory requirements where applicable. | 280 | IPSAS 18 | Determine applicability and operating/management approach before mapping segments. Do not label every entity's cost centres as IFRS 8 segments. |
+| Agriculture and biological assets | IAS 41 | Section 34 | 905 | IPSAS 27 | Biological-asset classes, measurement basis, physical quantities, fair-value/cost assumptions, produce and movement reconciliation. |
+| Government grants, transfers and non-exchange income | IAS 20 | Section 24 | 958-605 for applicable not-for-profit entities; assess other entity-specific authoritative GAAP guidance and policy requirements. | IPSAS 47; IPSAS 48; legacy IPSAS 23 only where still applicable under the selected effective-date profile | Distinguish grants received, transfer expenses, conditions/restrictions, deferred income/liabilities, eligible expenditure, unspent balances and donor/appropriation disclosures. |
+| Fair value and measurement | IFRS 13 | Sections 11, 12, 17 (topic-specific requirements) | 820 | IPSAS 46 | Measurement basis, valuation technique, inputs, hierarchy/uncertainty disclosures, valuation date, independent evidence and sensitivity. |
+| Cash flow statements | IAS 7 | Section 7 | 230 | IPSAS 2 | Operating/investing/financing classification, cash equivalents, restricted cash, interest/tax policy where applicable, non-cash items, FX effects and opening-to-closing reconciliation. |
+| Events after reporting period | IAS 10 | Section 32 | 855 | IPSAS 14 | Adjusting/non-adjusting assessment, authorisation date, material event description and estimated financial effect. |
+| Borrowing costs | IAS 23 | Section 25 | 835-20 | IPSAS 5 | Qualifying-asset policy, capitalised amounts, commencement/suspension/cessation, rates and reconciliation. |
+| Investment in associates and joint ventures | IAS 28; IFRS 11; IFRS 12 | Section 14 | 323, 810 | IPSAS 36, 37, 38 | Significant influence/joint control, equity method or applicable alternative, ownership and summarised financial information. |
+| Public-sector budget comparison | Not a general IFRS financial-statement substitute; disclose other legal requirements separately. | Not a general SME requirement; apply local law where required. | Governmental fund budget rules are not represented by nongovernmental GAAP ASC alone. | IPSAS 24 | Original/final budget, comparable basis, actuals, variance explanations, basis/entity/timing reconciliation and approved budget evidence. |
+
+## Mandatory matrix record fields
+
+Every entity/framework/period matrix instance must persist or resolve:
+
+- Framework code, edition, standard-set cut-off and jurisdiction.
+- Standard identifier, amendment identifier, issue date, effective-from/to, superseded-by and authoritative source URL.
+- Topic, applicability (applicable, not-applicable, conditional, not-assessed) and rationale/evidence.
+- Recognition and measurement policy reference, approved account mappings and any framework adjustment layer.
+- Presentation line, disclosure requirement, required source schedules, comparative/transition requirement and materiality assessment.
+- Preparation, independent technical review, approval, effective date and immutable change history.
+- Implementation status (not-implemented, partial, implemented-unvalidated, independently-validated) and linked tests/evidence.
+- Licensing and local-adoption/endorsement status. No supported or complete status without independent accounting review and exact-period acceptance.
+
+## Current known implementation boundaries
+
+- IFRS 18: primary P&L category mapping, MPM governance and operating-expense nature/function foundations exist; full statement presentation, transition, all required disclosures and independent validation remain open.
+- IFRS for SMEs: the 2015/2025 edition distinction and effective-date metadata are required; third-edition recognition/measurement, consolidation-exception and transition acceptance remain open.
+- US GAAP: ASC references can be registered; the distinct recognition/measurement, SEC overlays where applicable, and disclosure implementation remain open.
+- IPSAS: IPSAS 24 budget comparison and several public-sector schedules exist; the full IPSAS statement, measurement and disclosure suite is not complete.
+- Zimbabwe: the international standard-set is not automatically the local statutory profile. The PAAB prescription/adoption register, local precedence, Treasury requirements and sector-specific instructions require independent current-year confirmation.
+
+**Release rule:** this matrix is a reference/coverage baseline only. Do not claim IFRS, IFRS for SMEs, US GAAP or IPSAS compliance from a profile, a standard-code list, generated notes or a green build. A framework is supported only after all applicable rows have approved treatment and disclosure evidence, executable acceptance, independent accounting review, and required licensing/adoption confirmation.
