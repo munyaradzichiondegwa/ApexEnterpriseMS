@@ -1537,7 +1537,7 @@ Production uses PostgreSQL 18.7 and has 66 migrations through 20261213110000_Ver
 - [x] Added four-framework topic reference matrix and effective-dated policy configuration. The framework engine completeness flags remain false; no framework compliance claim is permitted.
 - [x] Added budget-performance facade, management scenario analysis and posted-GL dimension drill-down for branch, cost centre, segment, fund centre and grant with source-basis limitations.
 - [ ] Complete periodised commercial/NGO budgets, approved forecast versions, dimension-level budget/actual and quantified variance explanations.
-- [ ] Complete subledger bridges beyond the current AP, AR, Inventory, FixedAssets, Payroll and Bank reconciliation areas, including tax, grants, projects, procurement/manufacturing and public-sector commitments.
+- [ ] Complete subledger bridges beyond the current AP, AR, Inventory, FixedAssets, Payroll, Bank and invoice VAT/WHT tax control-account reconciliation areas, including PAYE/NSSA, withholding filing liabilities, grants, projects, procurement/manufacturing and public-sector commitments.
 - [ ] Obtain signed independent accounting review; the checklist is preparation only.
 
 ### Current production Neon evidence (read-only)
