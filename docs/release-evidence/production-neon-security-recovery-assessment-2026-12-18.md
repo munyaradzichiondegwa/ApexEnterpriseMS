@@ -88,7 +88,7 @@ However, the live production catalog query found no active `apex_app` sessions a
 
 ## 5. Attestation status
 
-<badge color="success">Technical recovery rehearsal passed</badge>
+**Technical recovery rehearsal passed.**
 
 This record is a technical evidence summary of the successful CI run and read-only production observations. The backup's source metadata and archive were SHA-256/HMAC verified, and the GitHub artifacts have recorded SHA-256 digests. The document itself is **not a cryptographic signature or independent reviewer sign-off**. The accountable security/recovery reviewer must complete the final approval after the outstanding gates above are closed.
 
