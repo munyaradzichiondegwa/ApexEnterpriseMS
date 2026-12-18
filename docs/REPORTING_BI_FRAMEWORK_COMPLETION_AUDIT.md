@@ -696,3 +696,7 @@ The final-head run passed all frontend/browser and migration/RLS/recovery checks
 
 ### 18 December 2026 — maker-checker API test identity correction
 The authenticated group report issuance test's final backend failure was traced to fixture identity claims. TenantMembershipValidator deliberately requires the signed subject, tenant, company, role ID, role name and full permission set to match active database membership. The test had generated distinct actor IDs without seeding users and had supplied descriptive role names/permission subsets that did not match the single stored role. The correction seeds the distinct issuance and accounting-policy actors as active company users, signs the exact stored role name and permission set, and uses separate exact-match roles/users for group-reader and financial-reader negative-permission cases. No production authorization checks were relaxed. Exact-head CI remains the merge gate.
+
+
+### 18 December 2026 — framework policy coverage test status correction
+The latest authenticated reporting test run reached the policy coverage stage after the maker-checker fixture correction. Its final failure was a stale status-string expectation: current service output is “Policy configured — executable accounting treatment not yet linked”, while the test still expected a prior label. The test expectation has been aligned to the live service contract. Coverage completeness and engine-completeness assertions remain false, so no framework certification is implied. Exact-head CI remains required.

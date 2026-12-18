@@ -378,3 +378,7 @@ undefined
 
 ### 18 December 2026 — final authenticated reporting acceptance correction
 The 794/795 backend run isolated one remaining issue to test identity fixtures for report issuance and accounting-policy maker-checker workflows. Signed tokens must match active database users, the exact persisted role name and the complete permission set; the fixture now seeds each independent actor and uses dedicated least-privilege group-reader and financial-reader roles for denial cases. The tenant membership validator and production authorization path are unchanged. A new full exact-head run is required.
+
+
+### 18 December 2026 — framework coverage acceptance follow-up
+The latest backend run passed 794/795 tests; the sole remaining failure was an obsolete expected label for a configured-but-not-linked revenue accounting treatment. The test now matches the service's current “Policy configured — executable accounting treatment not yet linked” status and continues to assert incomplete framework and engine coverage. Final exact-head CI is pending.
