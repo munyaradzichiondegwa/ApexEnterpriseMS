@@ -25,6 +25,10 @@ public sealed record FrameworkAccountingPolicyDraftRequest(
     string? LocalInstrumentReference = null, string? LocalPronouncementReference = null,
     string? ExecutableTreatmentCode = null, string? TreatmentParametersJson = null);
 
+public sealed record FrameworkAccountingExecutionRequest(
+    string JurisdictionCode, string FrameworkCode, string TopicCode, DateTime AsOfDate,
+    FrameworkAccountingEngineInput Input);
+
 public sealed record FrameworkRequirementCoverage(
     string TopicCode, string TopicName, string StandardReference, string Status,
     FrameworkAccountingPolicyRule? EffectiveRule);
