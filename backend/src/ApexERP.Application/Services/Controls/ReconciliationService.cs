@@ -172,6 +172,11 @@ namespace ApexERP.Application.Services
                         basis = $"FIFO remaining cost layers plus AVCO moving-average valuation; {valuationExceptionCount} item(s) have quantity/cost-layer valuation exceptions.";
                     else
                         basis = "FIFO remaining cost layers plus AVCO moving-average valuation (current position).";
+                    if (asOf.Date < DateTime.UtcNow.Date)
+                    {
+                        hasBlockingExceptions = true;
+                        basis += " Historical inventory valuation is not reconstructed from dated movements; the current stock register cannot support a historical as-of reconciliation.";
+                    }
 
                     gl = await GlDebitBalanceAsync(companyId, items.Select(i => i.AssetAccountId).Distinct().ToList(), asOf, ct);
                     if (valuationExceptionCount > 0)
@@ -185,16 +190,30 @@ namespace ApexERP.Application.Services
                     var cost = assets.Where(a => a.Category != null).Select(a => a.Category!.AssetAccountId).Distinct().ToList();
                     var dep = assets.Where(a => a.Category != null).Select(a => a.Category!.AccumulatedDepreciationAccountId).Distinct().ToList();
                     gl = await GlDebitBalanceAsync(companyId, cost, asOf, ct) + await GlDebitBalanceAsync(companyId, dep, asOf, ct);
-                    basis = "Net book value of active assets (current position) against cost less accumulated depreciation accounts";
+                    basis = "Net book value of active assets (current position) against cost less accumulated depreciation accounts.";
+                    if (asOf.Date < DateTime.UtcNow.Date)
+                    {
+                        hasBlockingExceptions = true;
+                        basis += " Historical NBV is not reconstructed from dated acquisition, depreciation, revaluation and disposal events; current NBV cannot support a historical as-of reconciliation.";
+                    }
                     break;
                 }
                 case "Payroll":
                 {
-                    var runs = await _db.PayrollRuns.Include(r => r.Lines).Where(r => r.CompanyId == companyId && r.JournalEntryId != null).ToListAsync(ct);
+                    var endExclusive = ReportingDates.EndExclusive(asOf);
+                    var runs = await (from run in _db.PayrollRuns.Include(r => r.Lines)
+                        join journal in _db.JournalEntries on run.JournalEntryId equals journal.Id
+                        where run.CompanyId == companyId && run.JournalEntryId.HasValue &&
+                            (run.PeriodYear < asOf.Year || (run.PeriodYear == asOf.Year && run.PeriodMonth <= asOf.Month)) &&
+                            journal.CompanyId == companyId && journal.EntryDate < endExclusive &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                        select run).ToListAsync(ct);
                     sub = runs.Sum(r => r.Lines.Sum(l => l.GrossPay + l.NssaEmployer));
-                    var jids = runs.Select(r => r.JournalEntryId!.Value).ToList();
-                    gl = await _db.JournalEntries.Where(j => jids.Contains(j.Id)).SelectMany(j => j.Lines).SumAsync(l => (decimal?)l.BaseDebit, ct) ?? 0m;
-                    basis = "Gross pay plus employer NSSA on posted runs against the debits of their journals";
+                    var jids = runs.Select(r => r.JournalEntryId!.Value).Distinct().ToList();
+                    gl = await _db.JournalEntries.Where(j => j.CompanyId == companyId && jids.Contains(j.Id) &&
+                            (j.Status == JournalStatus.Posted || j.Status == JournalStatus.Reversed))
+                        .SelectMany(j => j.Lines).SumAsync(l => (decimal?)l.BaseDebit, ct) ?? 0m;
+                    basis = "Gross pay plus employer NSSA for payroll periods on or before the as-of month, matched only to same-company posted payroll journals and their debit-side expense postings.";
                     break;
                 }
                 case "Bank":
@@ -202,7 +221,12 @@ namespace ApexERP.Application.Services
                     var banks = await _db.BankAccounts.Where(b => b.CompanyId == companyId).ToListAsync(ct);
                     sub = banks.Sum(b => b.CurrentBalance);
                     gl = await GlDebitBalanceAsync(companyId, banks.Select(b => b.GlAccountId).Distinct().ToList(), asOf, ct);
-                    basis = "Bank account balances against their GL accounts";
+                    basis = "Current bank-account register balances against same-company posted GL control accounts.";
+                    if (asOf.Date < DateTime.UtcNow.Date)
+                    {
+                        hasBlockingExceptions = true;
+                        basis += " Historical bank-account balances are not reconstructed from dated statement/transaction snapshots; current balances cannot support a historical as-of reconciliation.";
+                    }
                     break;
                 }
                 default: throw new InvalidOperationException("Area must be one of: " + string.Join(", ", Areas));
