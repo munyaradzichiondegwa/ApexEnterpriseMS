@@ -212,9 +212,11 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         var consolidatedProfitLoss = await service.ConsolidateIncomeStatementAsync(
             group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
         Assert.Equal("USD", consolidatedProfitLoss.PresentationCurrency);
-        Assert.Equal(100m, consolidatedProfitLoss.TotalRevenue);
-        Assert.Equal(50m, consolidatedProfitLoss.TotalExpenses);
-        Assert.Equal(50m, consolidatedProfitLoss.NetProfit);
+        Assert.Equal(0m, consolidatedProfitLoss.TotalRevenue);
+        Assert.Equal(0m, consolidatedProfitLoss.TotalExpenses);
+        Assert.Equal(0m, consolidatedProfitLoss.NetProfit);
+        Assert.Equal(100m, Assert.Single(consolidatedProfitLoss.RevenueLines).GroupAmount);
+        Assert.Equal(100m, Assert.Single(consolidatedProfitLoss.ExpenseLines).GroupAmount);
         Assert.Empty(consolidatedProfitLoss.Exceptions);
         Assert.Equal(0m, Assert.Single(consolidatedProfitLoss.RevenueLines).ConsolidatedAmount);
         Assert.Equal(0m, Assert.Single(consolidatedProfitLoss.ExpenseLines).ConsolidatedAmount);
