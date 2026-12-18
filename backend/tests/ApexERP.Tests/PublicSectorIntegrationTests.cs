@@ -6360,6 +6360,8 @@ namespace ApexERP.Tests
 }
 
 
+namespace ApexERP.Tests
+{
     /// <summary>Direct service-level race acceptance for original public-sector budget version allocation.</summary>
     public sealed class PublicSectorBudgetVersionConcurrencyAcceptanceTests
     {
@@ -6430,3 +6432,5 @@ namespace ApexERP.Tests
             Assert.Equal(PublicSectorBudgetVersionStatus.Draft, version.Status);
         }
     }
+
+}
