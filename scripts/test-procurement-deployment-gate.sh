@@ -121,7 +121,7 @@ jq -n --arg now "$now" --arg backup_ago "$backup_ago" --arg restore_started "$re
 jq -n --arg backup_ago "$backup_ago" '{
   migrationRehearsalSucceeded:true,productionDatabaseModified:false,restoredCloneModified:true,
   sourceRestoreSucceeded:true,sourceExtensionsMatched:true,sourceMigrationHistoryCount:10,
-  reconciledMigrationCount:9,expectedMigrationCount:66,migrationCount:66,
+  reconciledMigrationCount:9,expectedMigrationCount:67,migrationCount:67,
   payrollRowsBeforeMigration:0,invoiceCompanyReferenceMismatches:0,
   companyCount:4,distinctTenantCount:4,missingTenantAssignments:0,crossTenantParentLinks:0,
   companyTenantAssignmentsComplete:true,tenantKeyTableCount:139,rlsEnabledTables:163,
