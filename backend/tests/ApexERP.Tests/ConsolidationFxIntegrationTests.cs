@@ -249,6 +249,12 @@ public sealed class ConsolidationFxIntegrationTests
         Assert.Equal(0m, Math.Round(
             result.TotalAssets - result.TotalLiabilities - result.TotalGroupEquity -
             result.TotalNonControllingInterest, 6));
+        var statement = result.StatementOfFinancialPosition;
+        Assert.True(statement.IsBalanced);
+        Assert.Equal(44m, statement.TotalNonControllingInterest);
+        Assert.Equal(100m, statement.TotalAssets);
+        Assert.Equal(100m, statement.TotalEquityAndNci);
+        Assert.Equal(0m, statement.ReconciliationDifference);
         Assert.All(result.PeriodEvidence, evidence => Assert.True(evidence.IsGroupPeriodAligned));
     }
 
