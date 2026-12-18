@@ -759,7 +759,9 @@ public sealed class GroupFinancialStatementPackService
             ).ToListAsync(ct);
             foreach (var row in segmentRows)
             {
-                var signed = row.BaseCredit - row.BaseDebit;
+                var signed = row.Type == GlAccountType.Income
+                    ? row.BaseCredit - row.BaseDebit
+                    : row.BaseDebit - row.BaseCredit;
                 TryTranslate(company.Id, company.Name, functionalCurrency, row.EntryDate, signed,
                     "Segment reporting", row.Name + (row.Type == GlAccountType.Income ? " revenue" : " expense"),
                     "Underlying journal transaction-date rate");
