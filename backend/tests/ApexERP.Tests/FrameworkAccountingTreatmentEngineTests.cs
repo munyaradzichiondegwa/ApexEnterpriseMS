@@ -105,6 +105,62 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Equal("Non-current assets — property, plant and equipment", result.PresentationClassification);
     }
 
+    [Theory]
+    [InlineData("IFRS", "ifrs.provisions.best-estimate-present-value")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.provisions.best-estimate-present-value")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.provisions.best-estimate-present-value")]
+    public void Provision_treatments_measure_discounted_best_estimate_when_time_value_is_material(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "provisions", treatmentCode), new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                CostReliablyMeasurable: true, PresentObligationExists: true,
+                ProbableOutflow: true, ProvisionBestEstimate: 1000m,
+                DiscountRate: 0.10m, SettlementYears: 2m, DiscountingMaterial: true));
+
+        Assert.True(result.Recognised);
+        Assert.Equal(826.45m, result.MeasuredCarryingAmount);
+        Assert.Equal("Non-current liabilities — provisions", result.PresentationClassification);
+        Assert.Contains("\"discountingApplied\":true", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void US_GAAP_provision_uses_undiscounted_probable_and_estimable_model()
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy("US_GAAP", "provisions", "us-gaap.provisions.probable-estimable-undiscounted"),
+            new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                CostReliablyMeasurable: true, PresentObligationExists: true,
+                ProbableOutflow: true, ProvisionBestEstimate: 1000m));
+
+        Assert.True(result.Recognised);
+        Assert.Equal(1000m, result.MeasuredCarryingAmount);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(
+                Policy("US_GAAP", "provisions", "us-gaap.provisions.probable-estimable-undiscounted"),
+                new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD",
+                    CostReliablyMeasurable: true, PresentObligationExists: true,
+                    ProbableOutflow: true, ProvisionBestEstimate: 1000m,
+                    DiscountRate: 0.10m, SettlementYears: 2m, DiscountingMaterial: true)));
+    }
+
+    [Fact]
+    public void Provision_is_not_recognised_without_a_present_obligation()
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy("IFRS", "provisions", "ifrs.provisions.best-estimate-present-value"),
+            new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                CostReliablyMeasurable: true, PresentObligationExists: false,
+                ProbableOutflow: true, ProvisionBestEstimate: 1000m));
+
+        Assert.False(result.Recognised);
+        Assert.Equal(0m, result.MeasuredCarryingAmount);
+    }
+
     [Fact]
     public void Engine_rejects_unmapped_topics_instead_of_falling_back_to_narrative_policy()
     {
