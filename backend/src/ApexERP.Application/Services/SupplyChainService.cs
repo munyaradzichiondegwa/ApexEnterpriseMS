@@ -212,7 +212,8 @@ namespace ApexERP.Application.Services
                         projectCostCentreId = project.CostCentreId;
                     }
                     await _inventory.ReceiveAsync(companyId, lr.InventoryItemId, warehouseId, lr.QuantityReceived,
-                        lr.UnitCost, receiptDate, MovementType.GRN, grnNo, projectCostCentreId, token, po.ProjectId);
+                        lr.UnitCost, receiptDate, MovementType.GRN, grnNo, projectCostCentreId, token,
+                        po.ProjectId, po.FundCentreId, po.GrantId);
                 }
 
                 po.Status = po.Lines.All(l => l.QuantityReceived >= l.QuantityOrdered)
