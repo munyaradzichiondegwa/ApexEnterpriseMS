@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record CreatePoRequest(Guid VendorId, DateTime IssueDate, DateTime? ExpectedDelivery, List<PoLineRequest> Lines, Guid? FundCentreId, Guid? GrantId);
+    public record CreatePoRequest(Guid VendorId, DateTime IssueDate, DateTime? ExpectedDelivery, List<PoLineRequest> Lines, Guid? FundCentreId, Guid? GrantId, Guid? ProjectId = null);
     public record ReceiveGoodsRequest(DateTime ReceiptDate, Guid? WarehouseId, List<GrnLineRequest> Lines);
 
     [Route("api/v1/supply-chain")]
@@ -116,7 +116,7 @@ namespace ApexERP.API.Controllers
             {
                 var po = await _db.InTransactionAsync(token =>
                     _sc.CreatePurchaseOrderAsync(CompanyId, req.VendorId, req.IssueDate, req.ExpectedDelivery,
-                        req.Lines, req.FundCentreId, req.GrantId, token), ct);
+                        req.Lines, req.FundCentreId, req.GrantId, token, req.ProjectId), ct);
                 return Ok(po);
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
