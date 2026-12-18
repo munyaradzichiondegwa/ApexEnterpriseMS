@@ -348,7 +348,6 @@ export default function ReportsPage() {
         section: "Comparative Statement Pack", name, amount: currentValue - priorValue,
         details: `Current ${currentValue}; comparative ${priorValue}; variance ${currentValue - priorValue}`
       }));
-    }
     } else if (tab === "dimensions" && dimensionDrilldown) {
       rows.push(
         { section: "Dimension Drill-down", name: "Dimension type", details: dimensionDrilldown.dimensionType },
