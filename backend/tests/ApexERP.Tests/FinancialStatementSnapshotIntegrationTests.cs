@@ -81,6 +81,68 @@ public sealed class FinancialStatementSnapshotIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Group_statement_snapshot_freezes_membership_is_root_scoped_and_append_only()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var rootId = Guid.NewGuid();
+        var subsidiaryId = Guid.NewGuid();
+        var otherCompanyId = Guid.NewGuid();
+        var actorId = Guid.NewGuid();
+        var from = new DateTime(2026, 1, 1);
+        var to = new DateTime(2026, 12, 31);
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Group Snapshot Tenant" });
+            seed.Companies.AddRange(
+                new Company { Id = rootId, TenantId = tenantId, Name = "Group Root", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = subsidiaryId, TenantId = tenantId, ParentCompanyId = rootId, Name = "Group Subsidiary", BaseCurrency = "EUR", FunctionalCurrency = "EUR" },
+                new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other Group", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            await seed.SaveChangesAsync();
+        }
+
+        const string reportJson = "{\\"statementOfFinancialPosition\\":{\\"totalAssets\\":100},\\"reconciliation\\":{\\"isComplete\\":false}}";
+        string hash;
+        string key;
+        await using (var rootContext = db.NewContext(rootId, tenantId: tenantId))
+        {
+            var service = new GroupFinancialStatementSnapshotService(rootContext, new AuditService(rootContext));
+            var created = await service.CreateAsync(rootId, actorId, from, to,
+                new[] { subsidiaryId, rootId, subsidiaryId }, reportJson);
+            hash = created.SnapshotHash;
+            key = "reporting.group-financial-statement-snapshot.v1." + hash;
+            Assert.Equal(64, hash.Length);
+            Assert.Equal(new[] { rootId, subsidiaryId }, created.GroupCompanyIds);
+            Assert.Equal(reportJson, created.ReportJson);
+
+            var retrieved = await service.GetAsync(rootId, hash);
+            Assert.NotNull(retrieved);
+            Assert.Equal(hash, retrieved!.SnapshotHash);
+            Assert.Equal(created.GroupCompanyIds, retrieved.GroupCompanyIds);
+            var listed = await service.ListAsync(rootId);
+            Assert.Single(listed);
+            Assert.Equal(hash, listed[0].SnapshotHash);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateAsync(
+                rootId, actorId, from, to, new[] { subsidiaryId }, reportJson));
+        }
+
+        await using (var otherContext = db.NewContext(otherCompanyId, tenantId: tenantId))
+        {
+            var otherService = new GroupFinancialStatementSnapshotService(otherContext, new AuditService(otherContext));
+            Assert.Null(await otherService.GetAsync(otherCompanyId, hash));
+            Assert.Empty(await otherService.ListAsync(otherCompanyId));
+        }
+
+        await using (var rootContext = db.NewContext(rootId, tenantId: tenantId))
+        {
+            await Assert.ThrowsAsync<PostgresException>(() => rootContext.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE \\"CompanySettings\\" SET \\"Value\\" = 'tampered' WHERE \\"CompanyId\\" = {rootId} AND \\"Key\\" = {key}"));
+            await Assert.ThrowsAsync<PostgresException>(() => rootContext.Database.ExecuteSqlInterpolatedAsync(
+                $"DELETE FROM \\"CompanySettings\\" WHERE \\"CompanyId\\" = {rootId} AND \\"Key\\" = {key}"));
+        }
+    }
+
+    [PostgresFact]
     public async Task Snapshot_service_rejects_invalid_periods_and_non_json_payloads()
     {
         await using var db = await TestDb.CreateAsync();
