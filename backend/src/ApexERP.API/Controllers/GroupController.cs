@@ -231,6 +231,68 @@ namespace ApexERP.API.Controllers
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
         }
 
+        /// <summary>Comparative consolidated profit-or-loss with account-level movements, period-specific eliminations and FX evidence.</summary>
+        [HttpGet("consolidated-income-statement/comparative")]
+        [HasPermission(Permissions.GroupConsolidationRead)]
+        public async Task<IActionResult> GetComparativeConsolidatedIncomeStatement(
+            [FromQuery] DateTime currentFrom, [FromQuery] DateTime currentTo,
+            [FromQuery] DateTime comparativeFrom, [FromQuery] DateTime comparativeTo,
+            CancellationToken ct)
+        {
+            bool Valid(DateTime from, DateTime to) => from != default && to != default &&
+                from.Date <= to.Date && (to.Date - from.Date).TotalDays <= 3660;
+            if (!Valid(currentFrom, currentTo) || !Valid(comparativeFrom, comparativeTo) ||
+                currentTo.Date <= comparativeTo.Date)
+                return BadRequest(new { error = "Both consolidated profit-or-loss periods must be valid, and the current period must end after the comparative period." });
+
+            try
+            {
+                var current = await _consolidation.ConsolidateIncomeStatementAsync(
+                    CompanyId, currentFrom, currentTo, ct);
+                var comparative = await _consolidation.ConsolidateIncomeStatementAsync(
+                    CompanyId, comparativeFrom, comparativeTo, ct);
+                if (!string.Equals(current.PresentationCurrency, comparative.PresentationCurrency,
+                    StringComparison.OrdinalIgnoreCase))
+                    return Conflict(new { error = "Comparative consolidated statements must use the same group presentation currency." });
+
+                var currentLines = current.RevenueLines.Concat(current.ExpenseLines)
+                    .ToDictionary(x => (x.Code, x.Type));
+                var comparativeLines = comparative.RevenueLines.Concat(comparative.ExpenseLines)
+                    .ToDictionary(x => (x.Code, x.Type));
+                var movements = currentLines.Keys.Union(comparativeLines.Keys)
+                    .OrderBy(x => x.Code, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(x => x.Type)
+                    .Select(key =>
+                    {
+                        currentLines.TryGetValue(key, out var currentLine);
+                        comparativeLines.TryGetValue(key, out var comparativeLine);
+                        var currentAmount = currentLine?.ConsolidatedAmount ?? 0m;
+                        var comparativeAmount = comparativeLine?.ConsolidatedAmount ?? 0m;
+                        return new
+                        {
+                            key.Code,
+                            Name = currentLine?.Name ?? comparativeLine?.Name ?? key.Code,
+                            key.Type,
+                            Current = currentAmount,
+                            Comparative = comparativeAmount,
+                            Movement = currentAmount - comparativeAmount
+                        };
+                    }).ToArray();
+
+                return Ok(new
+                {
+                    Current = current,
+                    Comparative = comparative,
+                    AccountMovements = movements,
+                    RevenueMovement = current.TotalRevenue - comparative.TotalRevenue,
+                    ExpenseMovement = current.TotalExpenses - comparative.TotalExpenses,
+                    NetProfitMovement = current.NetProfit - comparative.NetProfit,
+                    PresentationCurrency = current.PresentationCurrency
+                });
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
         /// <summary>Consolidated period profit-or-loss statement, including posting-date FX translation and validated intercompany eliminations.</summary>
         [HttpGet("consolidated-income-statement")]
         [HasPermission(Permissions.GroupConsolidationRead)]
