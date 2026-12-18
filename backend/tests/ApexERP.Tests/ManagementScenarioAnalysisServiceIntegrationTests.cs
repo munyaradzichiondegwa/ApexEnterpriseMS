@@ -1,0 +1,173 @@
+using ApexERP.Application.Services;
+using ApexERP.Domain.Common;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class ManagementScenarioAnalysisServiceIntegrationTests
+{
+    [PostgresFact]
+    public async Task Scenarios_use_three_month_posted_gl_actuals_and_exclude_activity_after_the_as_of_date()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var revenueId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var asOf = DateTime.UtcNow.Date;
+        var actualsStart = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-2);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Scenario Analysis Tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Scenario Analysis Company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4000", Name = "Revenue", Type = GlAccountType.Income },
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "5000", Name = "Operating expense", Type = GlAccountType.Expense },
+                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000", Name = "Cash", Type = GlAccountType.Asset });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = asOf.Year, PeriodNo = 1,
+                StartDate = actualsStart, EndDate = asOf.AddDays(1), Status = PeriodStatus.Open
+            });
+
+            void AddJournal(DateTime date, string number, decimal revenue, decimal expense,
+                JournalStatus status = JournalStatus.Posted, Guid? reversalOfId = null, bool reversedRevenue = false)
+            {
+                var journal = new JournalEntry
+                {
+                    Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = number, Description = number,
+                    EntryDate = date, PeriodId = periodId, Source = JournalSource.Manual,
+                    Status = status, ReversalOfId = reversalOfId
+                };
+                seed.JournalEntries.Add(journal);
+                if (revenue != 0m)
+                {
+                    seed.JournalLines.Add(new JournalLine
+                    {
+                        JournalEntryId = journal.Id, GlAccountId = cashId,
+                        Debit = reversedRevenue ? 0m : revenue, Credit = reversedRevenue ? revenue : 0m,
+                        Currency = "USD", ExchangeRate = 1m,
+                        BaseDebit = reversedRevenue ? 0m : revenue, BaseCredit = reversedRevenue ? revenue : 0m
+                    });
+                    seed.JournalLines.Add(new JournalLine
+                    {
+                        JournalEntryId = journal.Id, GlAccountId = revenueId,
+                        Debit = reversedRevenue ? revenue : 0m, Credit = reversedRevenue ? 0m : revenue,
+                        Currency = "USD", ExchangeRate = 1m,
+                        BaseDebit = reversedRevenue ? revenue : 0m, BaseCredit = reversedRevenue ? 0m : revenue
+                    });
+                }
+                if (expense != 0m)
+                {
+                    seed.JournalLines.Add(new JournalLine
+                    {
+                        JournalEntryId = journal.Id, GlAccountId = expenseId,
+                        Debit = reversedRevenue ? 0m : expense, Credit = reversedRevenue ? expense : 0m,
+                        Currency = "USD", ExchangeRate = 1m,
+                        BaseDebit = reversedRevenue ? 0m : expense, BaseCredit = reversedRevenue ? expense : 0m
+                    });
+                    seed.JournalLines.Add(new JournalLine
+                    {
+                        JournalEntryId = journal.Id, GlAccountId = cashId,
+                        Debit = reversedRevenue ? expense : 0m, Credit = reversedRevenue ? 0m : expense,
+                        Currency = "USD", ExchangeRate = 1m,
+                        BaseDebit = reversedRevenue ? expense : 0m, BaseCredit = reversedRevenue ? 0m : expense
+                    });
+                }
+            }
+
+            AddJournal(actualsStart.AddDays(14), "SCN-OCT", 1000m, 600m);
+            AddJournal(actualsStart.AddMonths(1).AddDays(14), "SCN-NOV", 1100m, 650m);
+            AddJournal(asOf, "SCN-DEC", 1200m, 700m);
+
+            var reversedBeforeAsOf = Guid.NewGuid();
+            AddJournal(actualsStart.AddDays(4), "SCN-REV-BEFORE", 400m, 200m, JournalStatus.Reversed);
+            AddJournal(actualsStart.AddDays(5), "SCN-REV-BEFORE-POST", 400m, 200m,
+                JournalStatus.Posted, reversedBeforeAsOf, reversedRevenue: true);
+
+            var reversedAfterAsOf = Guid.NewGuid();
+            AddJournal(actualsStart.AddMonths(1).AddDays(20), "SCN-REV-AFTER", 500m, 300m,
+                JournalStatus.Reversed);
+            AddJournal(asOf.AddDays(1), "SCN-REV-AFTER-POST", 500m, 300m,
+                JournalStatus.Posted, reversedAfterAsOf, reversedRevenue: true);
+            AddJournal(asOf.AddDays(1), "SCN-FUTURE", 700m, 350m);
+            AddJournal(asOf.AddDays(-1), "SCN-DRAFT", 900m, 450m, JournalStatus.Draft);
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ManagementScenarioAnalysisService(context);
+        var result = await service.RunAsync(companyId, new ManagementScenarioAnalysisRequest(
+            asOf, 2,
+            new[]
+            {
+                new ManagementScenarioAssumption("Baseline", 0m, 0m),
+                new ManagementScenarioAssumption("Upside", 10m, 5m)
+            }));
+
+        Assert.Equal("USD", result.FunctionalCurrency);
+        Assert.Equal(actualsStart, result.ActualsPeriodStart);
+        Assert.Equal(asOf, result.ActualsPeriodEnd);
+        Assert.Equal(3, result.ActualsMonths);
+        Assert.Equal(3800m, result.ActualRevenue);
+        Assert.Equal(2250m, result.ActualOperatingExpense);
+        Assert.Equal(1266.67m, result.AverageMonthlyRevenue);
+        Assert.Equal(750m, result.AverageMonthlyOperatingExpense);
+        Assert.Equal(new DateTime(asOf.Year, asOf.Month, 1).AddMonths(1), result.ForecastStart);
+        Assert.Equal(2, result.HorizonMonths);
+
+        var baseline = result.Scenarios.Single(x => x.Name == "Baseline");
+        Assert.Equal(2533.34m, baseline.TotalProjectedRevenue);
+        Assert.Equal(1500m, baseline.TotalProjectedOperatingExpense);
+        Assert.Equal(1033.34m, baseline.TotalProjectedOperatingResult);
+        Assert.Contains("not an approved budget", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("payroll commitments", result.BasisAndLimitations, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
+    public async Task Scenario_analysis_rejects_invalid_horizons_assumptions_and_future_actuals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Scenario Validation Tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Scenario Validation Company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ManagementScenarioAnalysisService(context);
+        var asOf = DateTime.UtcNow.Date;
+        var valid = new ManagementScenarioAnalysisRequest(asOf, 12,
+            new[] { new ManagementScenarioAssumption("Base", 0m, 0m) });
+
+        await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
+            valid with { HorizonMonths = 25 }));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
+            valid with { AsOfDate = asOf.AddDays(1) }));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
+            valid with { Scenarios = new[] { new ManagementScenarioAssumption("Invalid", 101m, 0m) } }));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.RunAsync(companyId,
+            valid with { Scenarios = new[]
+            {
+                new ManagementScenarioAssumption("Duplicate", 0m, 0m),
+                new ManagementScenarioAssumption(" duplicate ", 1m, 1m)
+            } }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RunAsync(companyId, valid));
+    }
+}
