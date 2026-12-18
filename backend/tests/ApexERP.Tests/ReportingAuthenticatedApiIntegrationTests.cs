@@ -434,10 +434,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(HttpStatusCode.OK, incomeResponse.StatusCode);
         var income = await incomeResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal(95m, income.GetProperty("totalRevenue").GetDecimal());
-        Assert.Equal(0m, income.GetProperty("totalExpenses").GetDecimal());
+        Assert.Equal(15m, income.GetProperty("totalExpenses").GetDecimal());
         Assert.Equal(80m, income.GetProperty("netProfit").GetDecimal());
         Assert.Equal(15m, income.GetProperty("nonControllingInterestShare").GetDecimal());
-        Assert.Equal(68m, income.GetProperty("profitAttributableToOwners").GetDecimal());
+        Assert.Equal(65m, income.GetProperty("profitAttributableToOwners").GetDecimal());
         Assert.Contains(income.GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
 
