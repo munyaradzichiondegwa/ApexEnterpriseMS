@@ -512,7 +512,9 @@ public sealed class SupplyChainIntegrationTests
         // This fixture intentionally uses a legacy company without a tenant assignment.
         // Keep the service context aligned with the seeded company rather than inventing
         // a tenant id that would hide the company behind the tenant query filter.
-        await using var ctx = db.NewContext(companyId);
+        // Commitment realisation is an audited posting event and must carry the authenticated
+        // actor from the AP request context, just as the production API does.
+        await using var ctx = db.NewContext(companyId, managerId);
         var audit = new AuditService(ctx);
         var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
         var publicSector = new PublicSectorService(ctx, audit);

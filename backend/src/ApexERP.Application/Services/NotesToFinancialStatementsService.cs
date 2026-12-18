@@ -46,16 +46,21 @@ namespace ApexERP.Application.Services
 
         public async Task<NotesToFinancialStatementsResult> GetNotesAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
+            // Group reporting calls this service for each controlled legal entity while the request
+            // remains authenticated as the parent company. Scope the subsidiary read explicitly and
+            // retain company predicates on every query; PostgreSQL RLS is bypassed only for this
+            // deliberate group-note operation, never by IgnoreQueryFilters alone.
+            using var crossTenant = _db.CrossTenantScope();
             var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
                 ?? throw new InvalidOperationException("Company not found.");
 
             var policies = BuildAccountingPoliciesNote(company);
             var ppe = await BuildPpeMovementAsync(companyId, periodStart, periodEnd, ct);
-            var inventoryItems = await _db.InventoryItems
+            var inventoryItems = await _db.InventoryItems.IgnoreQueryFilters()
                 .Where(i => i.CompanyId == companyId)
                 .ToListAsync(ct);
             var inventoryEndExclusive = ReportingDates.EndExclusive(periodEnd);
-            var inventoryMovements = await _db.InventoryMovements
+            var inventoryMovements = await _db.InventoryMovements.IgnoreQueryFilters()
                 .Where(m => m.CompanyId == companyId && m.MovementDate < inventoryEndExclusive)
                 .OrderBy(m => m.MovementDate).ThenBy(m => m.Id)
                 .ToListAsync(ct);
