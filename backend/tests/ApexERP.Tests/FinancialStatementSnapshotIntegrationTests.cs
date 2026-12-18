@@ -16,6 +16,8 @@ public sealed class FinancialStatementSnapshotIntegrationTests
         var tenantId = Guid.NewGuid();
         var companyId = Guid.NewGuid();
         var otherCompanyId = Guid.NewGuid();
+        var otherTenantId = Guid.NewGuid();
+        var otherTenantCompanyId = Guid.NewGuid();
         var actorId = Guid.NewGuid();
         var from = new DateTime(2026, 1, 1);
         var to = new DateTime(2026, 12, 31);
@@ -93,11 +95,14 @@ public sealed class FinancialStatementSnapshotIntegrationTests
         var to = new DateTime(2026, 12, 31);
         await using (var seed = db.NewContext(null))
         {
-            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Group Snapshot Tenant" });
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantId, Name = "Group Snapshot Tenant" },
+                new CustomerOrganisation { Id = otherTenantId, Name = "Separate Snapshot Tenant" });
             seed.Companies.AddRange(
                 new Company { Id = rootId, TenantId = tenantId, Name = "Group Root", BaseCurrency = "USD", FunctionalCurrency = "USD" },
                 new Company { Id = subsidiaryId, TenantId = tenantId, ParentCompanyId = rootId, Name = "Group Subsidiary", BaseCurrency = "EUR", FunctionalCurrency = "EUR" },
-                new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other Group", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+                new Company { Id = otherCompanyId, TenantId = tenantId, Name = "Other Group", BaseCurrency = "USD", FunctionalCurrency = "USD" },
+                new Company { Id = otherTenantCompanyId, TenantId = otherTenantId, Name = "Other Tenant Group", BaseCurrency = "USD", FunctionalCurrency = "USD" });
             await seed.SaveChangesAsync();
         }
 
@@ -147,6 +152,13 @@ public sealed class FinancialStatementSnapshotIntegrationTests
             var otherService = new GroupFinancialStatementSnapshotService(otherContext, new AuditService(otherContext));
             Assert.Null(await otherService.GetAsync(otherCompanyId, hash));
             Assert.Empty(await otherService.ListAsync(otherCompanyId));
+        }
+        await using (var otherTenantContext = db.NewContext(otherTenantCompanyId, tenantId: otherTenantId))
+        {
+            var otherTenantService = new GroupFinancialStatementSnapshotService(
+                otherTenantContext, new AuditService(otherTenantContext));
+            Assert.Null(await otherTenantService.GetAsync(otherTenantCompanyId, hash));
+            Assert.Empty(await otherTenantService.ListAsync(otherTenantCompanyId));
         }
 
         await using (var rootContext = db.NewContext(rootId, tenantId: tenantId))
