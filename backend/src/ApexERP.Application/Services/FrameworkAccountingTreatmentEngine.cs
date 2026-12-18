@@ -8,13 +8,14 @@ public sealed record FrameworkAccountingEngineInput(
     bool ControlObtained = false,
     bool ProbableFutureBenefitsOrServicePotential = false,
     bool CostReliablyMeasurable = false,
-    decimal NetRealisableValue = 0m,
+    decimal? NetRealisableValue = null,
     decimal? CurrentReplacementCost = null,
     decimal ResidualValue = 0m,
     int UsefulLifeMonths = 0,
     int ElapsedMonths = 0,
     decimal AccumulatedDepreciation = 0m,
-    decimal ImpairmentLoss = 0m);
+    decimal ImpairmentLoss = 0m,
+    string InventoryCostingMethod = "FIFO");
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -46,7 +47,7 @@ public static class FrameworkAccountingTreatmentEngine
     {
         "ifrs.inventory.lower-cost-nrv",
         "ifrs-sme.inventory.lower-cost-nrv",
-        "us-gaap.inventory.lower-cost-nrv",
+        "us-gaap.inventory.non-lifo.lower-cost-nrv",
         "ipsas.inventory.exchange.lower-cost-nrv",
         "ipsas.inventory.nonexchange.lower-cost-current-replacement-cost"
     };
@@ -111,9 +112,13 @@ public static class FrameworkAccountingTreatmentEngine
                 }
                 else
                 {
-                    comparisonCeiling = input.NetRealisableValue;
+                    comparisonCeiling = input.NetRealisableValue
+                        ?? throw new InvalidOperationException("Inventory measurement requires a documented net realisable value.");
                     if (comparisonCeiling < 0m)
                         throw new InvalidOperationException("Net realisable value cannot be negative.");
+                    if (rule.ExecutableTreatmentCode == "us-gaap.inventory.non-lifo.lower-cost-nrv" &&
+                        string.Equals(input.InventoryCostingMethod, "LIFO", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("US GAAP LIFO inventory is outside this non-LIFO lower-of-cost-and-NRV treatment; use the separately validated lower-of-cost-or-market treatment.");
                 }
 
                 carryingAmount = Math.Round(Math.Min(input.Cost, comparisonCeiling), scale, MidpointRounding.AwayFromZero);
@@ -129,7 +134,7 @@ public static class FrameworkAccountingTreatmentEngine
                     cost = input.Cost,
                     comparisonBasis = rule.ExecutableTreatmentCode.Contains("nonexchange", StringComparison.Ordinal)
                         ? "current-replacement-cost" : "net-realisable-value",
-                    netRealisableValue = (decimal?)input.NetRealisableValue,
+                    netRealisableValue = input.NetRealisableValue,
                     currentReplacementCost = input.CurrentReplacementCost,
                     carryingAmount,
                     writeDown = impairment
