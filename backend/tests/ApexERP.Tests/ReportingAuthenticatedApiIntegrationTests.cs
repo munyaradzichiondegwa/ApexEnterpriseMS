@@ -69,6 +69,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var subsidiaryCashId = Guid.NewGuid();
         var subsidiaryEquityId = Guid.NewGuid();
         var subsidiaryRevenueId = Guid.NewGuid();
+        var parentIntercompanyReceivableId = Guid.NewGuid();
+        var subsidiaryIntercompanyPayableId = Guid.NewGuid();
 
         const string permissions = """["group.consolidation.read","reports.financial.read","reports.export"]""";
         await using (var seed = db.NewContext(null))
@@ -116,7 +118,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new GlAccount { Id = parentRevenueId, CompanyId = parentId, Code = "4000", Name = "Parent revenue", Type = GlAccountType.Income, Currency = "USD", CashFlowCategory = CashFlowCategory.Operating },
                 new GlAccount { Id = subsidiaryCashId, CompanyId = subsidiaryId, Code = "1000", Name = "Subsidiary cash", Type = GlAccountType.Asset, Currency = "EUR", CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
                 new GlAccount { Id = subsidiaryEquityId, CompanyId = subsidiaryId, Code = "3000", Name = "Subsidiary capital", Type = GlAccountType.Equity, Currency = "EUR" },
-                new GlAccount { Id = subsidiaryRevenueId, CompanyId = subsidiaryId, Code = "4000", Name = "Subsidiary revenue", Type = GlAccountType.Income, Currency = "EUR", CashFlowCategory = CashFlowCategory.Operating });
+                new GlAccount { Id = subsidiaryRevenueId, CompanyId = subsidiaryId, Code = "4000", Name = "Subsidiary revenue", Type = GlAccountType.Income, Currency = "EUR", CashFlowCategory = CashFlowCategory.Operating },
+                new GlAccount { Id = parentIntercompanyReceivableId, CompanyId = parentId, Code = "1500", Name = "Due from group entity", Type = GlAccountType.Asset, Currency = "USD", CashFlowCategory = CashFlowCategory.Investing },
+                new GlAccount { Id = subsidiaryIntercompanyPayableId, CompanyId = subsidiaryId, Code = "2500", Name = "Due to group entity", Type = GlAccountType.Liability, Currency = "EUR", CashFlowCategory = CashFlowCategory.Investing });
             seed.ExchangeRates.AddRange(
                 new ExchangeRate
                 {
@@ -137,7 +141,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                     RateSource = "Authenticated API test rate", SourceReference = "API/FX/2026-01-01"
                 });
 
-            void AddJournal(Guid companyId, Guid periodId, string number, DateTime date,
+            Guid AddJournal(Guid companyId, Guid periodId, string number, DateTime date,
                 Guid debitAccountId, decimal debit, Guid creditAccountId, decimal credit)
             {
                 var journal = new JournalEntry
@@ -154,6 +158,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                     new JournalLine { JournalEntryId = journal.Id, GlAccountId = creditAccountId,
                         Debit = 0m, Credit = credit, Currency = companyId == subsidiaryId ? "EUR" : "USD",
                         ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = credit });
+                return journal.Id;
             }
 
             AddJournal(parentId, parentPeriod2025, "P-2025-SALE", new DateTime(2025, 1, 15),
@@ -168,6 +173,22 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 subsidiaryCashId, 100m, subsidiaryEquityId, 100m);
             AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-SALE", new DateTime(2026, 1, 15),
                 subsidiaryCashId, 50m, subsidiaryRevenueId, 50m);
+
+            // A parent-to-subsidiary settlement is represented by linked, opposite cash journals.
+            // EUR 10 translated at the 1.5 transaction-date rate offsets USD 15 exactly.
+            var sourceSettlement = AddJournal(parentId, parentPeriod2026, "P-2026-IC-CASH",
+                new DateTime(2026, 1, 20), parentIntercompanyReceivableId, 15m, parentCashId, 15m);
+            var mirrorSettlement = AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-IC-CASH",
+                new DateTime(2026, 1, 20), subsidiaryCashId, 10m, subsidiaryIntercompanyPayableId, 10m);
+            seed.IntercompanyTransactions.Add(new IntercompanyTransaction
+            {
+                CompanyId = parentId, TenantId = tenantId,
+                FromCompanyId = parentId, ToCompanyId = subsidiaryId,
+                TransactionDate = new DateTime(2026, 1, 20),
+                Description = "Matched group cash settlement", Amount = 15m, Currency = "USD",
+                Status = IntercompanyStatus.Matched,
+                SourceJournalEntryId = sourceSettlement, MirrorJournalEntryId = mirrorSettlement
+            });
             await seed.SaveChangesAsync();
         }
 
@@ -251,6 +272,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(392.5m, groupCashFlow.GetProperty("cashAtEnd").GetDecimal());
         Assert.Equal(7.5m, groupCashFlow.GetProperty("fxEffectOnCash").GetDecimal());
         Assert.Equal(0m, groupCashFlow.GetProperty("reconciliationDifference").GetDecimal());
+        Assert.Equal(0m, groupCashFlow.GetProperty("netCashFromInvesting").GetDecimal());
+        var cashElimination = Assert.Single(groupCashFlow.GetProperty("intercompanyCashEliminations").EnumerateArray());
+        Assert.Equal(-15m, cashElimination.GetProperty("firstAmount").GetDecimal());
+        Assert.Equal(15m, cashElimination.GetProperty("secondAmount").GetDecimal());
+        Assert.Empty(groupCashFlow.GetProperty("classificationExceptions").EnumerateArray());
         Assert.Contains(groupCashFlow.GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
 
