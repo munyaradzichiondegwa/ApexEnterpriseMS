@@ -244,4 +244,77 @@ public sealed class FrameworkAccountingTreatmentEngineTests
                     TransactionPrice: 900m)));
     }
 
+    [Theory]
+    [InlineData("IFRS", "ifrs.leases.lessee.right-of-use")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.leases.finance-lease")]
+    [InlineData("US_GAAP", "us-gaap.leases.finance-lease")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.leases.lessee.right-of-use")]
+    public void Lease_engine_measures_right_of_use_asset_and_amortised_lease_liability(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "leases", treatmentCode), new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                LeaseMonthlyPayment: 100m, LeaseTermMonths: 60, LeaseElapsedMonths: 12,
+                LeaseAnnualDiscountRate: 0.12m, LeaseInitialDirectCosts: 50m,
+                LeaseIncentives: 10m, LeaseRestorationObligation: 20m,
+                LeaseFinanceClassification: true));
+
+        var monthlyRate = 0.01m;
+        var growth = (decimal)Math.Pow((double)(1m + monthlyRate), 60);
+        var initialLiability = Math.Round(100m * (1m - 1m / growth) / monthlyRate, 2);
+        var liabilityAfterTwelve = Math.Round(initialLiability *
+            (decimal)Math.Pow((double)(1m + monthlyRate), 12) -
+            100m * ((decimal)Math.Pow((double)(1m + monthlyRate), 12) - 1m) / monthlyRate, 2);
+        var initialRou = initialLiability + 50m + 20m - 10m;
+        var expectedRou = initialRou - Math.Round(initialRou * 12m / 60m, 2);
+
+        Assert.True(result.Recognised);
+        Assert.Equal(expectedRou, result.RightOfUseAsset);
+        Assert.Equal(liabilityAfterTwelve, result.LeaseLiability);
+        Assert.Equal(result.RightOfUseAsset, result.MeasuredCarryingAmount);
+        Assert.True(result.LeaseInterestExpense > 0m);
+        Assert.Contains("\\"currentLeaseLiability\\"", result.DisclosureScheduleJson);
+        Assert.Contains("\\"nonCurrentLeaseLiability\\"", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void Lease_engine_rejects_unclassified_operating_lease_for_sme_and_us_gaap()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(
+                Policy("IFRS_FOR_SME", "leases", "ifrs-sme.leases.finance-lease"),
+                new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD",
+                    LeaseMonthlyPayment: 100m, LeaseTermMonths: 36,
+                    LeaseAnnualDiscountRate: 0.08m)));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(
+                Policy("US_GAAP", "leases", "us-gaap.leases.finance-lease"),
+                new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD",
+                    LeaseMonthlyPayment: 100m, LeaseTermMonths: 36,
+                    LeaseAnnualDiscountRate: 0.08m)));
+    }
+
+    [Fact]
+    public void Lease_engine_fails_closed_for_exemptions_variable_payments_and_invalid_terms()
+    {
+        var policy = Policy("IFRS", "leases", "ifrs.leases.lessee.right-of-use");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD", LeaseMonthlyPayment: 100m,
+                    LeaseTermMonths: 36, LeaseAnnualDiscountRate: 0.08m,
+                    LeaseExemptionApplied: true)));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD", LeaseMonthlyPayment: 100m,
+                    LeaseTermMonths: 36, LeaseAnnualDiscountRate: 0.08m,
+                    LeaseVariablePayments: true)));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD", LeaseMonthlyPayment: 100m,
+                    LeaseTermMonths: 0, LeaseAnnualDiscountRate: 0.08m)));
+    }
+
 }
