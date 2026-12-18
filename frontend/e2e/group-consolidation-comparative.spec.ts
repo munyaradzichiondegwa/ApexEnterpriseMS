@@ -123,7 +123,8 @@ test("authenticated group reviewer can run comparative consolidated profit or lo
 
   await expect(page.getByRole("heading", { name: "Comparative consolidated profit or loss" })).toBeVisible();
   await expect(page.getByText("4000 — Sales")).toBeVisible();
-  await expect(page.getByText("20.00", { exact: true })).toBeVisible();
+  const salesMovementRow = page.getByRole("row").filter({ hasText: "4000 — Sales" });
+  await expect(salesMovementRow.getByText("20.00", { exact: true })).toBeVisible();
   await expect.poll(api.getComparativeIncomeUrl).toContain("currentFrom=2026-01-01");
   await expect.poll(api.getComparativeIncomeUrl).toContain("comparativeTo=2025-01-31");
 });
