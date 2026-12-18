@@ -78,7 +78,7 @@ public sealed class FinancialStatementSnapshotIntegrationTests
         }
     }
 
-    [Fact]
+    [PostgresFact]
     public async Task Snapshot_service_rejects_invalid_periods_and_non_json_payloads()
     {
         await using var db = await TestDb.CreateAsync();
