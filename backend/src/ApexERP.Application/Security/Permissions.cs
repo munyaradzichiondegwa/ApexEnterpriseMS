@@ -48,6 +48,9 @@ namespace ApexERP.Application.Security
         public const string ReportsExport = "reports.export"; // export financial statement packs
         public const string ReportsDisclosuresManage = "reports.disclosures.manage"; // create and maintain financial-statement disclosures
         public const string ReportsFrameworksManage = "reports.frameworks.manage"; // prepare, review, approve and publish framework profiles
+        public const string ReportsIssuanceReview = "reports.issuance.review";
+        public const string ReportsIssuanceApprove = "reports.issuance.approve";
+        public const string ReportsIssuancePublish = "reports.issuance.publish";
 
         // ---- Sub-ledger posting ---------------------------------------------------------------
         public const string ArInvoicesPost = "ar.invoices.post";
@@ -108,7 +111,8 @@ namespace ApexERP.Application.Security
         {
             GlAccountsRead, GlAccountsManage, GlStructureManage, GlJournalsRead, GlJournalsCreate,
             GlJournalsApprove, GlJournalsPost, GlJournalsReverse, AccountingPeriodClose, AccountingPeriodReopen,
-            ReportsFinancialRead, ReportsExport, ReportsDisclosuresManage, ReportsFrameworksManage, ArInvoicesPost, ApInvoicesPost, ApPaymentsCreate, PayrollRunsPost, PayrollConfigManage,
+            ReportsFinancialRead, ReportsExport, ReportsDisclosuresManage, ReportsFrameworksManage,
+            ReportsIssuanceReview, ReportsIssuanceApprove, ReportsIssuancePublish, ArInvoicesPost, ApInvoicesPost, ApPaymentsCreate, PayrollRunsPost, PayrollConfigManage,
             EquityDividendsManage, PublicSectorBudgetOverride, PublicSectorYearEndClose, PublicSectorTendersAward,
             PublicSectorTendersBidsSubmit, PublicSectorEvaluationReportSubmit, PublicSectorEvaluationReportReview,
             PublicSectorProcurementFilesCommercialRead, PublicSectorProcurementFilesConfidentialRead,
