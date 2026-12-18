@@ -524,7 +524,7 @@ namespace ApexERP.API.Controllers
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
             catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
-            catch (KeyNotFoundException ex) { return BadRequest(new { error = "The stored group snapshot is missing a required statement section." }); }
+            catch (KeyNotFoundException) { return BadRequest(new { error = "The stored group snapshot is missing a required statement section." }); }
         }
 
         /// <summary>Exports the current group statement pack as a deterministic draft PDF. Both group-read and export permissions are required.</summary>
