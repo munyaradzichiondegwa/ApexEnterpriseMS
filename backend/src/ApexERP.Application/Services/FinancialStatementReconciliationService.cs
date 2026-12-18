@@ -50,7 +50,7 @@ public static class FinancialStatementReconciliationService
             Sum(incomeStatement.TotalIncome - incomeStatement.IncomeLines.Sum(x => x.Credit - x.Debit)),
             "Income statement lines equal total income.");
         Add("PL-002", "Income statement expense lines cross-cast",
-            Sum(incomeStatement.TotalExpense - incomeStatement.ExpenseLines.Sum(x => x => x.Debit - x.Credit)),
+            Sum(incomeStatement.TotalExpense - incomeStatement.ExpenseLines.Sum(x => x.Debit - x.Credit)),
             "Expense statement lines equal total expenses.");
         Add("PL-003", "Net profit or loss calculation",
             Sum(incomeStatement.NetProfit - incomeStatement.TotalIncome + incomeStatement.TotalExpense),
