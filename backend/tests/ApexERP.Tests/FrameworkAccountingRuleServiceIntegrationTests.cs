@@ -101,5 +101,10 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         Assert.Contains(sme.Requirements, x => x.TopicCode == "revenue" && x.StandardReference.Contains("Section 23"));
         Assert.Contains(usGaap.Requirements, x => x.TopicCode == "revenue" && x.StandardReference.Contains("606"));
         Assert.Contains(ipsas.Requirements, x => x.TopicCode == "budget-comparison" && x.StandardReference == "IPSAS 24");
+        Assert.Contains(ifrs.Requirements, x => x.TopicCode == "intangible-assets" && x.StandardReference == "IAS 38");
+        Assert.Contains(sme.Requirements, x => x.TopicCode == "government-grants-transfers" && x.StandardReference.Contains("Section 24"));
+        Assert.Contains(usGaap.Requirements, x => x.TopicCode == "business-combinations" && x.StandardReference.Contains("805"));
+        Assert.Contains(ipsas.Requirements, x => x.TopicCode == "government-grants-transfers" && x.StandardReference.Contains("IPSAS 48"));
+        Assert.Contains(ipsas.Requirements, x => x.TopicCode == "subsequent-events" && x.StandardReference == "IPSAS 14");
     }
 }
