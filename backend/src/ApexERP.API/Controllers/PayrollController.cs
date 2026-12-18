@@ -18,7 +18,7 @@ namespace ApexERP.API.Controllers
         Guid PayeControlAccountId, Guid NssaControlAccountId, Guid AidsLevyControlAccountId, Guid NetPayControlAccountId);
     public record CreateLeaveRequest(Guid EmployeeId, DateTime StartDate, DateTime EndDate, string LeaveType = "Annual", string? Reason = null);
     public record DecideLeaveRequest(bool Approve, string? Reason = null);
-    public record UpdatePayrollDepartmentRequest(string Name, Guid? ManagerId, Guid? CostCentreId, Guid? BranchId, Guid? FundCentreId, Guid? GrantId, bool IsActive);
+    public record UpdatePayrollDepartmentRequest(string Name, Guid? ManagerId, Guid? CostCentreId, Guid? BranchId, Guid? FundCentreId, Guid? GrantId, bool IsActive, Guid? ProjectId = null);
     public record UpdateEmployeeRequest(string EmployeeNo, string FirstName, string LastName, string? IdNo, string? NssaNo, string? Tin,
         Guid? DepartmentId, string? Position, DateTime StartDate, decimal BasicSalary, string Currency, string? BankAccountNo, int LeaveDaysBalance);
     public record SetEmployeeActiveRequest(bool IsActive);
@@ -75,6 +75,17 @@ namespace ApexERP.API.Controllers
                 return BadRequest(new { error = "The fund centre must belong to this company." });
             if (d.GrantId.HasValue && !await _db.Grants.AnyAsync(x => x.Id == d.GrantId && x.CompanyId == CompanyId, ct))
                 return BadRequest(new { error = "The grant must belong to this company." });
+            if (d.ProjectId.HasValue)
+            {
+                var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                    x.Id == d.ProjectId.Value && x.CompanyId == CompanyId &&
+                    (x.Status == ProjectStatus.Planning || x.Status == ProjectStatus.Active), ct);
+                if (project == null) return BadRequest(new { error = "The department project must be in planning/active status and belong to this company." });
+                if (project.CostCentreId.HasValue && project.CostCentreId != d.CostCentreId)
+                    return BadRequest(new { error = "The department cost centre must match its dedicated project's cost centre." });
+                if (project.GrantId.HasValue && project.GrantId != d.GrantId)
+                    return BadRequest(new { error = "The department grant must match its dedicated project's grant." });
+            }
             try
             {
                 await _db.InTransactionAsync(async token =>
@@ -85,7 +96,7 @@ namespace ApexERP.API.Controllers
                     d.Id = Guid.NewGuid(); d.CompanyId = CompanyId; d.Name = name;
                     _db.Departments.Add(d);
                     _audit.Record(CompanyId, UserId, "Payroll.Department.Created", "Payroll", "Department", d.Id, null,
-                        new { d.Name, d.ManagerId, d.CostCentreId, d.BranchId, d.FundCentreId, d.GrantId, d.IsActive });
+                        new { d.Name, d.ManagerId, d.CostCentreId, d.BranchId, d.FundCentreId, d.GrantId, d.ProjectId, d.IsActive });
                     await _db.SaveChangesAsync(token);
                 }, ct);
                 return Ok(d);
@@ -119,14 +130,25 @@ namespace ApexERP.API.Controllers
                         throw new InvalidOperationException("The fund centre must belong to this company.");
                     if (request.GrantId.HasValue && !await _db.Grants.AnyAsync(x => x.Id == request.GrantId && x.CompanyId == CompanyId, token))
                         throw new InvalidOperationException("The grant must belong to this company.");
+                    if (request.ProjectId.HasValue)
+                    {
+                        var project = await _db.Projects.FirstOrDefaultAsync(x =>
+                            x.Id == request.ProjectId.Value && x.CompanyId == CompanyId &&
+                            (x.Status == ProjectStatus.Planning || x.Status == ProjectStatus.Active), token)
+                            ?? throw new InvalidOperationException("The department project must be in planning/active status and belong to this company.");
+                        if (project.CostCentreId.HasValue && project.CostCentreId != request.CostCentreId)
+                            throw new InvalidOperationException("The department cost centre must match its dedicated project's cost centre.");
+                        if (project.GrantId.HasValue && project.GrantId != request.GrantId)
+                            throw new InvalidOperationException("The department grant must match its dedicated project's grant.");
+                    }
                     if (!request.IsActive && request.ManagerId.HasValue)
                         throw new InvalidOperationException("Remove or reassign the department manager before deactivating this department.");
                     if (!request.IsActive && await _db.Employees.AnyAsync(x => x.CompanyId == CompanyId && x.DepartmentId == id && x.IsActive, token))
                         throw new InvalidOperationException("Reassign or deactivate active employees before deactivating this department.");
-                    var before = new { current.Name, current.ManagerId, current.CostCentreId, current.BranchId, current.FundCentreId, current.GrantId, current.IsActive };
+                    var before = new { current.Name, current.ManagerId, current.CostCentreId, current.BranchId, current.FundCentreId, current.GrantId, current.ProjectId, current.IsActive };
                     current.Name = name; current.ManagerId = request.ManagerId; current.CostCentreId = request.CostCentreId;
                     current.BranchId = request.BranchId; current.FundCentreId = request.FundCentreId;
-                    current.GrantId = request.GrantId; current.IsActive = request.IsActive; current.UpdatedBy = UserId;
+                    current.GrantId = request.GrantId; current.ProjectId = request.ProjectId; current.IsActive = request.IsActive; current.UpdatedBy = UserId;
                     var after = new { current.Name, current.ManagerId, current.CostCentreId, current.BranchId, current.FundCentreId, current.GrantId, current.IsActive };
                     _audit.Record(CompanyId, UserId, "Payroll.Department.Updated", "Payroll", "Department", id, before, after);
                     await _db.SaveChangesAsync(token);
