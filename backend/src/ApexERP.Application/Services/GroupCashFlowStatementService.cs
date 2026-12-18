@@ -161,9 +161,15 @@ public sealed class GroupCashFlowStatementService
                 exceptions.Add($"{source}: linked cash movements do not offset in presentation currency; neither side was eliminated.");
                 return;
             }
-            if (eliminated.Contains(firstId.Value) || eliminated.Contains(secondId.Value))
+            // A settled intercompany transaction may also be represented by its netting batch.
+            // The exact same journal pair is one economic cash movement and must be eliminated once,
+            // not reported as a duplicate-pair exception. Partial overlap remains an exception.
+            var firstAlreadyEliminated = eliminated.Contains(firstId.Value);
+            var secondAlreadyEliminated = eliminated.Contains(secondId.Value);
+            if (firstAlreadyEliminated && secondAlreadyEliminated) return;
+            if (firstAlreadyEliminated || secondAlreadyEliminated)
             {
-                exceptions.Add($"{source}: a journal is assigned to more than one elimination pair.");
+                exceptions.Add($"{source}: a journal is assigned to more than one distinct elimination pair.");
                 return;
             }
             eliminated.Add(firstId.Value);
