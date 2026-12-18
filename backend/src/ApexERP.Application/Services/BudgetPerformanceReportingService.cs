@@ -15,6 +15,14 @@ public sealed record BudgetPerformanceReport(
     decimal TotalBudget, decimal TotalActual, decimal TotalVariance,
     IReadOnlyList<BudgetPerformanceLine> Lines);
 
+public sealed record ProjectGlBridgeAccountLine(string AccountCode, string AccountName, decimal PostedExpense);
+public sealed record ProjectGlBridgeReport(
+    Guid CompanyId, Guid ProjectId, string ProjectNumber, string ProjectName, string FunctionalCurrency,
+    DateTime PeriodStart, DateTime PeriodEnd, Guid? CostCentreId, decimal ProjectBudget,
+    decimal? PostedGlExpense, decimal? BudgetVariance, decimal ApprovedTimesheetBillableValue,
+    bool Comparable, string AllocationStatus, string BasisNote,
+    IReadOnlyList<ProjectGlBridgeAccountLine> PostedExpenseByAccount);
+
 /// <summary>
 /// Reporting facade over existing approved budget ledgers. It deliberately preserves each
 /// module's real period and actual basis instead of presenting lifetime grant/project measures
@@ -222,6 +230,76 @@ public sealed class BudgetPerformanceReportingService
             null, null, null, false,
             "Project actual is approved timesheet billable value. It is not payroll cost, project cost or a ledger actual. Periodised budget, cost actual, commitments and forecast remain separate work.",
             rows);
+    }
+
+    /// <summary>
+    /// Reconciles a project budget to posted expense GL activity only when the project's
+    /// cost centre is exclusive to that project. JournalLine has no ProjectId dimension;
+    /// shared cost-centre activity is therefore never apportioned or presented as project cost.
+    /// Approved timesheet billable value is returned separately and is not treated as GL cost.
+    /// </summary>
+    public async Task<ProjectGlBridgeReport> GetProjectGlBridgeAsync(
+        Guid companyId, Guid projectId, CancellationToken ct = default)
+    {
+        var project = await _db.Projects.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, ct)
+            ?? throw new InvalidOperationException("Project not found in the authenticated company.");
+        var periodStart = project.StartDate.Date;
+        var periodEnd = (project.EndDate?.Date ?? DateTime.UtcNow.Date);
+        if (periodEnd < periodStart)
+            throw new InvalidOperationException("The project end date precedes its start date; project GL reconciliation is unavailable.");
+        var endExclusive = periodEnd.AddDays(1);
+        var billable = await _db.Timesheets.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && x.ProjectId == projectId && x.IsApproved &&
+                x.Date >= periodStart && x.Date < endExclusive)
+            .SumAsync(x => x.Hours * (x.BillRate ?? 0m), ct);
+
+        var company = await _db.Companies.AsNoTracking()
+            .FirstAsync(x => x.Id == companyId, ct);
+        var allocationStatus = "NoProjectCostCentre";
+        var comparable = false;
+        decimal? postedExpense = null;
+        decimal? variance = null;
+        var accountLines = new List<ProjectGlBridgeAccountLine>();
+
+        if (project.CostCentreId.HasValue)
+        {
+            var projectCount = await _db.Projects.AsNoTracking().CountAsync(x =>
+                x.CompanyId == companyId && x.CostCentreId == project.CostCentreId.Value, ct);
+            if (projectCount == 1)
+            {
+                var actuals = await (from line in _db.JournalLines.AsNoTracking()
+                    join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
+                    join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
+                    where journal.CompanyId == companyId && account.CompanyId == companyId &&
+                        line.CostCentreId == project.CostCentreId.Value &&
+                        journal.EntryDate >= periodStart && journal.EntryDate < endExclusive &&
+                        (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                        account.Type == GlAccountType.Expense
+                    group line by new { account.Code, account.Name } into grouped
+                    select new ProjectGlBridgeAccountLine(grouped.Key.Code, grouped.Key.Name,
+                        grouped.Sum(x => x.BaseDebit - x.BaseCredit))).ToListAsync(ct);
+                accountLines = actuals.OrderBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
+                postedExpense = accountLines.Sum(x => x.PostedExpense);
+                variance = project.Budget - postedExpense.Value;
+                comparable = true;
+                allocationStatus = "ExclusiveProjectCostCentre";
+            }
+            else
+            {
+                allocationStatus = "SharedCostCentreNotAllocated";
+            }
+        }
+
+        var basis = comparable
+            ? "Project budget compared with posted/reversed expense GL lines assigned to the project's exclusive company cost centre for the project period. Approved timesheet billable value is a separate operational measure, not payroll or GL cost."
+            : allocationStatus == "SharedCostCentreNotAllocated"
+                ? "Not comparable: the cost centre is assigned to multiple projects and JournalLine has no ProjectId. Shared GL expense is deliberately not apportioned. Add explicit project-level journal allocation before claiming project cost actuals."
+                : "Not comparable: the project has no cost centre, so project-specific posted GL expense cannot be isolated. Approved timesheet billable value is not substituted for GL cost.";
+
+        return new ProjectGlBridgeReport(companyId, projectId, project.ProjectNo, project.Name,
+            company.FunctionalCurrency, periodStart, periodEnd, project.CostCentreId, project.Budget,
+            postedExpense, variance, billable, comparable, allocationStatus, basis, accountLines);
     }
 
     private static BudgetPerformanceReport Build(
