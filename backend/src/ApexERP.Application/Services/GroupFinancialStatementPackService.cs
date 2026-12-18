@@ -447,7 +447,10 @@ public sealed class GroupFinancialStatementPackService
                 .ToListAsync(ct);
             foreach (var item in inventoryItems)
             {
-                var expectedFunctionalValue = item.QuantityOnHand * item.AverageCost;
+                var sourceInventoryValue = source.Inventory.Where(x =>
+                    string.Equals(x.ItemName, item.Name, StringComparison.OrdinalIgnoreCase)).Sum(x => x.TotalValue);
+                var expectedFunctionalValue = item.ValuationMethod == ValuationMethod.FIFO
+                    ? sourceInventoryValue : item.QuantityOnHand * item.AverageCost;
                 if (item.ValuationMethod == ValuationMethod.FIFO)
                 {
                     var itemLayers = fifoLayers.Where(x => x.InventoryItemId == item.Id).ToList();
