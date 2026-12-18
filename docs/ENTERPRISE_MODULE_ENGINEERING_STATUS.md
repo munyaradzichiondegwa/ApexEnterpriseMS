@@ -141,3 +141,15 @@ Export generation now fixes XLSX ZIP entry timestamps and uses the sealed snapsh
 ### Authenticated Reporting & BI API integration coverage — 18 December 2026
 
 Added a PostgreSQL-backed authenticated HTTP test that exercises consolidated position, comparative consolidated position, consolidated profit or loss and management performance using a parent company with a foreign-currency subsidiary. It checks translation evidence, balance-sheet reconciliation, NCI, current/comparative management KPIs, read-only role denial and cross-tenant token rejection. This supersedes the earlier note that no authenticated HTTP acceptance existed for the new routes, but does not certify every endpoint or negative case. The new test is awaiting exact-head CI execution.
+
+
+
+### Reporting & BI — final consolidation, security and CI verification — 18 December 2026
+
+The consolidation/FX increment now includes the consolidated statement of financial position with balance reconciliation and NCI, a comparative position report with account-level movements, and consolidated profit-or-loss translation using posting-date FX rates. Intercompany elimination requires linked source/mirror journals and matching GL-account ownership; unmatched, mismatched and orphaned activity remains visible as exceptions. FX rate date, quote, applied rate, source and reference are exposed in the Group UI. Management performance is sourced from posted GL activity, compares selected periods, shows monthly/account detail and excludes year-end transfer journals. Sealed-snapshot PDF and XLSX generation is deterministic for identical snapshot data.
+
+Management reporting now explicitly rejects a requested company different from the authenticated company context. Authenticated API acceptance covers the consolidated position, comparative position, consolidated P&L and management performance, with negative cases for reversed periods, sibling-company claims, cross-tenant claims, group permission denial and export permission denial. The tenant test fixture includes an active plan/subscription so the HTTP assertions reach the intended authorisation layer.
+
+**Exact-head verification:** code commit `1219bbf723355f512e5b26276c7ebadeb0b3f08b`, Actions [#50211913922](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50211913922): backend/PostgreSQL **733/733 passed**; frontend build/typecheck/unit tests and dependency audits passed; Playwright **19/19 passed**; migration drift, clean install, rollback/reapply, signed RLS runtime-role, backup/restore, PITR fixture and fail-closed deployment gate passed.
+
+**Remaining:** full consolidated cash-flow, changes-in-equity and notes/disclosures; comparative consolidated P&L; framework-specific consolidated presentation; full statutory statement/disclosure acceptance for IFRS, IFRS for SMEs, US GAAP and IPSAS; and controller-level PDF/XLSX export-content parity tests from a sealed snapshot. Accordingly, this is a verified consolidation/FX increment, not a completed statutory Reporting & BI module. PR #141 remains draft and unmerged. The documentation commit itself still needs exact-head CI.
