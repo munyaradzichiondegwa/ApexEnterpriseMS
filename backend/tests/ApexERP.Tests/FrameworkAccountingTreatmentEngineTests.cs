@@ -317,4 +317,62 @@ public sealed class FrameworkAccountingTreatmentEngineTests
                     LeaseTermMonths: 0, LeaseAnnualDiscountRate: 0.08m)));
     }
 
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.impairment.ias36.recoverable-amount")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.impairment.section27.recoverable-amount")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.impairment.ipsas21-26.recoverable-service-amount")]
+    public void Impairment_engine_measures_recoverable_amount_for_ifrs_sme_and_ipsas(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "impairment", treatmentCode), new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                ImpairmentCarryingAmount: 1000m,
+                ImpairmentFairValueLessCostsOfDisposal: 700m,
+                ImpairmentValueInUse: 750m,
+                ImpairmentAssetIsCashGenerating: framework != "IPSAS_ACCRUAL"));
+
+        Assert.True(result.Recognised);
+        Assert.Equal(1000m, result.GrossCost);
+        Assert.Equal(250m, result.ImpairmentLoss);
+        Assert.Equal(750m, result.MeasuredCarryingAmount);
+        Assert.Contains("\"recoverableAmount\":750", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void Us_gaap_impairment_applies_undiscounted_cash_flow_recoverability_screen()
+    {
+        var policy = Policy("US_GAAP", "impairment", "us-gaap.impairment.asc360.held-and-used");
+        var passing = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD", ImpairmentCarryingAmount: 1000m,
+                ImpairmentUndiscountedCashFlows: 1100m, ImpairmentFairValue: 700m));
+        Assert.Equal(0m, passing.ImpairmentLoss);
+        Assert.Equal(1000m, passing.MeasuredCarryingAmount);
+
+        var failing = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD", ImpairmentCarryingAmount: 1000m,
+                ImpairmentUndiscountedCashFlows: 900m, ImpairmentFairValue: 700m));
+        Assert.Equal(300m, failing.ImpairmentLoss);
+        Assert.Equal(700m, failing.MeasuredCarryingAmount);
+    }
+
+    [Fact]
+    public void Impairment_engine_rejects_missing_and_negative_valuation_evidence()
+    {
+        var ifrs = Policy("IFRS", "impairment", "ifrs.impairment.ias36.recoverable-amount");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(ifrs, new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD", ImpairmentCarryingAmount: 1000m)));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(ifrs, new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD", ImpairmentCarryingAmount: 1000m,
+                    ImpairmentFairValueLessCostsOfDisposal: -1m)));
+        var us = Policy("US_GAAP", "impairment", "us-gaap.impairment.asc360.held-and-used");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(us, new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(0m, "USD", ImpairmentCarryingAmount: 1000m,
+                    ImpairmentUndiscountedCashFlows: 900m)));
+    }
+
 }

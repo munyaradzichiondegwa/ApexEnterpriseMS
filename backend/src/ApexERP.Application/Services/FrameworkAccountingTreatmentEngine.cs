@@ -43,7 +43,13 @@ public sealed record FrameworkAccountingEngineInput(
     bool LeaseFinanceClassification = false,
     bool LeaseExemptionApplied = false,
     bool LeasePurchaseOptionExerciseProbable = false,
-    bool LeaseVariablePayments = false);
+    bool LeaseVariablePayments = false,
+    decimal ImpairmentCarryingAmount = 0m,
+    decimal? ImpairmentFairValueLessCostsOfDisposal = null,
+    decimal? ImpairmentValueInUse = null,
+    decimal? ImpairmentUndiscountedCashFlows = null,
+    decimal? ImpairmentFairValue = null,
+    bool ImpairmentAssetIsCashGenerating = true);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -102,6 +108,14 @@ public static class FrameworkAccountingTreatmentEngine
         "ipsas.leases.lessee.right-of-use"
     };
 
+    private static readonly HashSet<string> ImpairmentTreatments = new(StringComparer.Ordinal)
+    {
+        "ifrs.impairment.ias36.recoverable-amount",
+        "ifrs-sme.impairment.section27.recoverable-amount",
+        "us-gaap.impairment.asc360.held-and-used",
+        "ipsas.impairment.ipsas21-26.recoverable-service-amount"
+    };
+
     private static readonly HashSet<string> ProvisionTreatments = new(StringComparer.Ordinal)
     {
         "ifrs.provisions.best-estimate-present-value",
@@ -134,6 +148,11 @@ public static class FrameworkAccountingTreatmentEngine
              (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.leases.finance-lease") ||
              (framework == "US_GAAP" && treatmentCode == "us-gaap.leases.finance-lease") ||
              (framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas.leases.lessee.right-of-use")) ||
+        topic == "impairment" && ImpairmentTreatments.Contains(treatmentCode) &&
+            ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.impairment.", StringComparison.Ordinal)) ||
+             (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.impairment.", StringComparison.Ordinal)) ||
+             (framework == "US_GAAP" && treatmentCode.StartsWith("us-gaap.impairment.", StringComparison.Ordinal)) ||
+             (framework == "IPSAS_ACCRUAL" && treatmentCode.StartsWith("ipsas.impairment.", StringComparison.Ordinal))) ||
         topic == "provisions" && ProvisionTreatments.Contains(treatmentCode) &&
             ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.", StringComparison.Ordinal)) ||
              (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
@@ -166,6 +185,7 @@ public static class FrameworkAccountingTreatmentEngine
         var impairment = 0m;
         var carryingAmount = 0m;
         var recognisedAmount = 0m;
+        var grossCost = input.Cost;
         var contractAsset = 0m;
         var contractLiability = 0m;
         var rightOfUseAsset = 0m;
@@ -405,6 +425,77 @@ public static class FrameworkAccountingTreatmentEngine
                     currentLeaseLiability = currentLiability,
                     nonCurrentLeaseLiability = nonCurrentLiability
                 },
+                presentation,
+                policyReference = rule.StandardReference,
+                policyEdition = rule.StandardEdition,
+                policyVersion = rule.Version
+            };
+        }
+        else if (rule.TopicCode == "impairment")
+        {
+            var carryingBeforeTest = input.ImpairmentCarryingAmount;
+            if (carryingBeforeTest <= 0m)
+                throw new InvalidOperationException("Impairment testing requires a positive pre-test carrying amount.");
+            if (input.ImpairmentFairValueLessCostsOfDisposal < 0m ||
+                input.ImpairmentValueInUse < 0m ||
+                input.ImpairmentUndiscountedCashFlows < 0m ||
+                input.ImpairmentFairValue < 0m)
+                throw new InvalidOperationException("Impairment valuation inputs cannot be negative.");
+
+            decimal recoverableAmount;
+            if (rule.FrameworkCode == "US_GAAP")
+            {
+                if (!input.ImpairmentUndiscountedCashFlows.HasValue ||
+                    !input.ImpairmentFairValue.HasValue)
+                    throw new InvalidOperationException("US GAAP ASC 360 held-and-used impairment requires documented undiscounted cash flows and fair value.");
+                var passesRecoverability = input.ImpairmentUndiscountedCashFlows.Value >= carryingBeforeTest;
+                recoverableAmount = passesRecoverability
+                    ? carryingBeforeTest : input.ImpairmentFairValue.Value;
+                impairment = passesRecoverability ? 0m :
+                    Math.Round(Math.Max(0m, carryingBeforeTest - recoverableAmount), scale, MidpointRounding.AwayFromZero);
+                recognitionBasis = "US GAAP ASC 360 applies the undiscounted-cash-flow recoverability screen to held-and-used long-lived assets; only when the screen fails is the impairment measured as carrying amount less fair value.";
+            }
+            else
+            {
+                if (!input.ImpairmentFairValueLessCostsOfDisposal.HasValue &&
+                    !input.ImpairmentValueInUse.HasValue)
+                    throw new InvalidOperationException("The selected framework impairment test requires documented fair value less costs of disposal and/or value in use/service potential.");
+                recoverableAmount = Math.Max(input.ImpairmentFairValueLessCostsOfDisposal ?? 0m,
+                    input.ImpairmentValueInUse ?? 0m);
+                impairment = Math.Round(Math.Max(0m, carryingBeforeTest - recoverableAmount),
+                    scale, MidpointRounding.AwayFromZero);
+                recognitionBasis = rule.FrameworkCode == "IPSAS_ACCRUAL"
+                    ? input.ImpairmentAssetIsCashGenerating
+                        ? "IPSAS 26 cash-generating asset impairment compares carrying amount with recoverable amount, the higher of fair value less costs of disposal and value in use."
+                        : "IPSAS 21 non-cash-generating asset impairment compares carrying amount with recoverable service amount, using fair value less costs of disposal and value in use/service potential."
+                    : "The impairment loss is the excess of the asset's carrying amount over recoverable amount, the higher of fair value less costs of disposal and value in use.";
+            }
+
+            recognised = true;
+            grossCost = carryingBeforeTest;
+            carryingAmount = Math.Max(0m, Math.Round(carryingBeforeTest - impairment,
+                scale, MidpointRounding.AwayFromZero));
+            presentation = "Impairment loss — statement of financial performance, subject to asset-specific revaluation presentation requirements";
+            disclosure = new
+            {
+                topic = "asset-impairment",
+                currency = input.Currency.Trim().ToUpperInvariant(),
+                framework = rule.FrameworkCode,
+                assetIsCashGenerating = input.ImpairmentAssetIsCashGenerating,
+                measurementModel = rule.FrameworkCode == "US_GAAP"
+                    ? "asc360-undiscounted-cash-flow-recoverability-then-fair-value"
+                    : rule.FrameworkCode == "IPSAS_ACCRUAL" && !input.ImpairmentAssetIsCashGenerating
+                        ? "ipsas21-recoverable-service-amount"
+                        : "recoverable-amount-higher-of-fvlcd-and-value-in-use",
+                carryingAmountBeforeTest = carryingBeforeTest,
+                fairValueLessCostsOfDisposal = input.ImpairmentFairValueLessCostsOfDisposal,
+                valueInUseOrServicePotential = input.ImpairmentValueInUse,
+                undiscountedCashFlows = input.ImpairmentUndiscountedCashFlows,
+                fairValue = input.ImpairmentFairValue,
+                recoverableAmount,
+                impairmentLoss = impairment,
+                closingCarryingAmount = carryingAmount,
+                recognition = new { recognised, basis = recognitionBasis },
                 presentation,
                 policyReference = rule.StandardReference,
                 policyEdition = rule.StandardEdition,
