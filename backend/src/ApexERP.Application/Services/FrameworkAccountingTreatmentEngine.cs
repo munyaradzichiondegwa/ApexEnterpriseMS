@@ -21,7 +21,8 @@ public sealed record FrameworkAccountingEngineInput(
     decimal? ProvisionBestEstimate = null,
     decimal DiscountRate = 0m,
     decimal SettlementYears = 0m,
-    bool DiscountingMaterial = false);
+    bool DiscountingMaterial = false,
+    bool UnderlyingConditionExists = false);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -221,8 +222,11 @@ public static class FrameworkAccountingTreatmentEngine
                 throw new InvalidOperationException("This US GAAP provision treatment is the undiscounted probable-and-estimable model; discounted loss contingencies require a separately validated topic treatment.");
             if (rule.FrameworkCode == "US_GAAP" && input.SettlementYears > 0m && input.DiscountRate > 0m)
                 throw new InvalidOperationException("This US GAAP provision treatment does not apply discounting; configure a separately validated treatment for an explicitly discountable obligation.");
-            recognised = input.PresentObligationExists && input.ProbableOutflow &&
-                input.CostReliablyMeasurable && input.ProvisionBestEstimate.HasValue;
+            recognised = (rule.FrameworkCode == "US_GAAP"
+                    ? input.UnderlyingConditionExists
+                    : input.PresentObligationExists) &&
+                input.ProbableOutflow && input.CostReliablyMeasurable &&
+                input.ProvisionBestEstimate.HasValue;
             recognitionBasis = rule.FrameworkCode == "US_GAAP"
                 ? "Recognise a loss contingency when the loss is probable and reasonably estimable; the legal obligation and estimation evidence must be documented."
                 : "Recognise a provision when a present legal or constructive obligation exists, an outflow is probable, and a reliable best estimate can be made.";
@@ -243,6 +247,7 @@ public static class FrameworkAccountingTreatmentEngine
                 topic = "provisions-and-contingencies",
                 currency = input.Currency.Trim().ToUpperInvariant(),
                 recognition = new { recognised, presentObligation = input.PresentObligationExists,
+                    underlyingCondition = input.UnderlyingConditionExists,
                     probableOutflow = input.ProbableOutflow, reliablyMeasurable = input.CostReliablyMeasurable,
                     basis = recognitionBasis },
                 measurement = new { bestEstimate = input.ProvisionBestEstimate,
