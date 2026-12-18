@@ -1,3 +1,12 @@
+## AP invoice reversal engineering increment — 18 December 2026
+
+- Implemented a permission-protected reversal command for unpaid posted AP invoices. It serializes requests by company/invoice, also takes the AP settlement lock, and uses the existing atomic GL journal reversal. The original invoice and original journal reference are retained; separate compensating-journal, actor, timestamp and reason fields are persisted, and the source invoice is marked Cancelled.
+- Supplier payment allocations and AP settlement-component allocations block reversal. The command also checks the expected unpaid balance before posting the compensating journal. VAT/WHT invoice tax-component source records are not deleted or rewritten.
+- For PO-linked public-sector invoices, the same database transaction appends a RealisationReversed commitment-ledger event against the exact AP source reference and restores the commitment aggregate. The signed negative RealisedAmountDelta is permitted by the revised database check constraint; original events remain immutable. A fully realised commitment is reopened when a source invoice is reversed.
+- Added PostgreSQL race/duplicate and payment-allocation guard assertions, authenticated API endpoint acceptance, and Playwright AP-register interaction coverage. These are implementation tests only until exact-head CI passes.
+- Added migration 20261218210000_AddApInvoiceReversalEvidence; migration inventory records 75 IDs / 74 source files. Production migration history and production data have not been changed.
+- **Verification status: pending.** Exact-head backend/PostgreSQL, migration clean-install/rollback/reapply, frontend typecheck/build, authenticated API and Playwright runs must pass before this work is accepted. No merge or production release is claimed.
+
 # Enterprise module engineering — active branch
 
 **Branch:** `feature/enterprise-module-final-verified-fix-20261218`  
