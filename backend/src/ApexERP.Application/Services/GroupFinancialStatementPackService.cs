@@ -479,7 +479,7 @@ public sealed class GroupFinancialStatementPackService
                 var rows = await (
                     from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
                     join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
-                    join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals journal.Id
+                    join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
                     where receipt.CompanyId == company.Id && receipt.JournalEntryId.HasValue &&
                         journal.Status == JournalStatus.Posted && receivableIds.Contains(allocation.ArInvoiceId)
                     select new { allocation.ArInvoiceId, receipt.ReceiptDate, allocation.AmountApplied }
@@ -515,7 +515,7 @@ public sealed class GroupFinancialStatementPackService
                 var rows = await (
                     from allocation in _db.ApPaymentAllocations.IgnoreQueryFilters()
                     join payment in _db.ApPayments.IgnoreQueryFilters() on allocation.ApPaymentId equals payment.Id
-                    join journal in _db.JournalEntries.IgnoreQueryFilters() on payment.JournalEntryId equals journal.Id
+                    join journal in _db.JournalEntries.IgnoreQueryFilters() on payment.JournalEntryId equals (Guid?)journal.Id
                     where payment.CompanyId == company.Id && payment.JournalEntryId.HasValue &&
                         journal.Status == JournalStatus.Posted && payableIds.Contains(allocation.ApInvoiceId)
                     select new { allocation.ApInvoiceId, payment.PaymentDate, allocation.AmountApplied }
