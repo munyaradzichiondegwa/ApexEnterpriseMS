@@ -569,6 +569,26 @@ export default function ReportsPage() {
           {reportContext.accountingBasis} · {reportContext.functionalCurrency} functional currency · FY starts month {reportContext.fiscalYearStartMonth}
         </div>
       )}
+      {reportContext?.accountingPolicyCoverage && (
+        <div className="card mb-5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong>Framework accounting-policy coverage</strong>
+            <span className={reportContext.accountingPolicyCoverage.coverageComplete ? "text-xs text-emerald-700" : "text-xs text-amber-700"}>
+              {reportContext.accountingPolicyCoverage.coverageComplete ? "All catalogue topics configured" : "Policy configuration incomplete"}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500">{reportContext.accountingPolicyCoverage.complianceBoundary}</p>
+          <div className="grid md:grid-cols-2 gap-x-6 gap-y-1 text-xs">
+            {reportContext.accountingPolicyCoverage.requirements.filter((item: any) => item.status !== "Published entity policy" && item.status !== "Published PAAB local override").map((item: any) => (
+              <div key={item.topicCode} className="flex justify-between gap-3 border-b border-slate-100 py-1">
+                <span>{item.topicName} · {item.standardReference}</span>
+                <span className="text-amber-700">{item.status}</span>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-slate-500">Coverage records are policy configuration evidence, not a compliance certification. Complete all required framework and local adoption policies before report approval.</p>
+        </div>
+      )}
       {error && <div className="text-sm text-red-600 mb-4">{error}</div>}
 
       <div className="card mb-6 flex flex-wrap items-end gap-3">
