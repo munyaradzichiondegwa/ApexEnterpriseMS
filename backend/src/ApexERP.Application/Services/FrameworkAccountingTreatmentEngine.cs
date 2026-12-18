@@ -1,0 +1,210 @@
+using System.Text.Json;
+
+namespace ApexERP.Application.Services;
+
+public sealed record FrameworkAccountingEngineInput(
+    decimal Cost,
+    string Currency,
+    bool ControlObtained = false,
+    bool ProbableFutureBenefitsOrServicePotential = false,
+    bool CostReliablyMeasurable = false,
+    decimal NetRealisableValue = 0m,
+    decimal? CurrentReplacementCost = null,
+    decimal ResidualValue = 0m,
+    int UsefulLifeMonths = 0,
+    int ElapsedMonths = 0,
+    decimal AccumulatedDepreciation = 0m,
+    decimal ImpairmentLoss = 0m);
+
+public sealed record FrameworkAccountingExecutionResult(
+    Guid PolicyRuleId,
+    string FrameworkCode,
+    string JurisdictionCode,
+    string TopicCode,
+    string StandardReference,
+    DateTime AsOfDate,
+    string TreatmentCode,
+    bool Recognised,
+    string RecognitionBasis,
+    decimal GrossCost,
+    decimal PeriodDepreciation,
+    decimal ImpairmentLoss,
+    decimal MeasuredCarryingAmount,
+    string PresentationClassification,
+    string Currency,
+    string DisclosureScheduleJson,
+    string ValidationBoundary);
+
+/// <summary>
+/// Deterministic first-slice framework engine. Only the explicit framework/topic treatment
+/// codes listed here are executable; all other topics fail closed. This engine does not
+/// establish complete framework compliance or replace independent accounting review.
+/// </summary>
+public static class FrameworkAccountingTreatmentEngine
+{
+    private static readonly HashSet<string> InventoryTreatments = new(StringComparer.Ordinal)
+    {
+        "ifrs.inventory.lower-cost-nrv",
+        "ifrs-sme.inventory.lower-cost-nrv",
+        "us-gaap.inventory.lower-cost-nrv",
+        "ipsas.inventory.exchange.lower-cost-nrv",
+        "ipsas.inventory.nonexchange.lower-cost-current-replacement-cost"
+    };
+
+    private static readonly HashSet<string> PpeTreatments = new(StringComparer.Ordinal)
+    {
+        "ifrs.ppe.cost-model.straight-line",
+        "ifrs-sme.ppe.cost-model.straight-line",
+        "us-gaap.ppe.cost-model.straight-line",
+        "ipsas.ppe.cost-model.straight-line"
+    };
+
+    public static bool IsSupported(string framework, string topic, string treatmentCode) =>
+        topic == "inventory" && InventoryTreatments.Contains(treatmentCode) &&
+            ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.", StringComparison.Ordinal)) ||
+             (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
+             (framework == "US_GAAP" && treatmentCode.StartsWith("us-gaap.", StringComparison.Ordinal)) ||
+             (framework == "IPSAS_ACCRUAL" && treatmentCode.StartsWith("ipsas.inventory.", StringComparison.Ordinal))) ||
+        topic == "ppe" && PpeTreatments.Contains(treatmentCode) &&
+            ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.", StringComparison.Ordinal)) ||
+             (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
+             (framework == "US_GAAP" && treatmentCode.StartsWith("us-gaap.", StringComparison.Ordinal)) ||
+             (framework == "IPSAS_ACCRUAL" && treatmentCode.StartsWith("ipsas.", StringComparison.Ordinal)));
+
+    public static FrameworkAccountingExecutionResult Execute(
+        FrameworkAccountingPolicyRule rule, DateTime asOfDate, FrameworkAccountingEngineInput input)
+    {
+        if (string.IsNullOrWhiteSpace(rule.ExecutableTreatmentCode) ||
+            !IsSupported(rule.FrameworkCode, rule.TopicCode, rule.ExecutableTreatmentCode))
+            throw new InvalidOperationException("No executable treatment is registered for this framework/topic policy.");
+        if (rule.Status != "Published" || rule.EffectiveFrom.Date > asOfDate.Date ||
+            (rule.EffectiveTo.HasValue && rule.EffectiveTo.Value.Date < asOfDate.Date))
+            throw new InvalidOperationException("The executable accounting policy is not published and effective on the requested date.");
+        if (input.Cost < 0m || string.IsNullOrWhiteSpace(input.Currency) ||
+            input.Currency.Trim().Length != 3 || input.Currency.Trim().Any(ch => ch < 'A' || ch > 'Z') ||
+            input.AccumulatedDepreciation < 0m || input.ImpairmentLoss < 0m)
+            throw new InvalidOperationException("Accounting source values require non-negative costs and a valid three-letter currency.");
+
+        var scale = ReadRoundingScale(rule.TreatmentParametersJson);
+        var recognised = false;
+        var recognitionBasis = string.Empty;
+        var depreciation = 0m;
+        var impairment = 0m;
+        var carryingAmount = 0m;
+        var presentation = string.Empty;
+        object disclosure;
+
+        if (rule.TopicCode == "inventory")
+        {
+            recognised = input.ControlObtained && input.CostReliablyMeasurable;
+            recognitionBasis = "Recognise inventory when control has been obtained and cost can be measured reliably; the entity must evidence the applicable framework-specific control and cost conclusions.";
+            presentation = "Current assets — inventories";
+            if (recognised)
+            {
+                decimal comparisonCeiling;
+                if (rule.ExecutableTreatmentCode == "ipsas.inventory.nonexchange.lower-cost-current-replacement-cost")
+                {
+                    comparisonCeiling = input.CurrentReplacementCost
+                        ?? throw new InvalidOperationException("IPSAS non-exchange inventory requires a documented current replacement cost.");
+                    if (comparisonCeiling < 0m)
+                        throw new InvalidOperationException("Current replacement cost cannot be negative.");
+                }
+                else
+                {
+                    comparisonCeiling = input.NetRealisableValue;
+                    if (comparisonCeiling < 0m)
+                        throw new InvalidOperationException("Net realisable value cannot be negative.");
+                }
+
+                carryingAmount = Math.Round(Math.Min(input.Cost, comparisonCeiling), scale, MidpointRounding.AwayFromZero);
+                impairment = Math.Round(Math.Max(0m, input.Cost - carryingAmount), scale, MidpointRounding.AwayFromZero);
+            }
+            disclosure = new
+            {
+                topic = "inventories",
+                currency = input.Currency.Trim().ToUpperInvariant(),
+                recognition = new { recognised, basis = recognitionBasis },
+                measurement = new
+                {
+                    cost = input.Cost,
+                    comparisonBasis = rule.ExecutableTreatmentCode.Contains("nonexchange", StringComparison.Ordinal)
+                        ? "current-replacement-cost" : "net-realisable-value",
+                    netRealisableValue = (decimal?)input.NetRealisableValue,
+                    currentReplacementCost = input.CurrentReplacementCost,
+                    carryingAmount,
+                    writeDown = impairment
+                },
+                presentation,
+                policyReference = rule.StandardReference,
+                policyEdition = rule.StandardEdition,
+                policyVersion = rule.Version
+            };
+        }
+        else if (rule.TopicCode == "ppe")
+        {
+            recognised = input.ProbableFutureBenefitsOrServicePotential && input.CostReliablyMeasurable;
+            recognitionBasis = "Recognise property, plant and equipment when future economic benefits or service potential are probable and cost can be measured reliably.";
+            presentation = "Non-current assets — property, plant and equipment";
+            if (recognised)
+            {
+                if (input.ResidualValue < 0m || input.ResidualValue > input.Cost ||
+                    input.UsefulLifeMonths <= 0 || input.ElapsedMonths < 0)
+                    throw new InvalidOperationException("PPE cost-model measurement requires residual value within cost and a positive useful life with non-negative elapsed months.");
+                var depreciableAmount = input.Cost - input.ResidualValue;
+                var months = Math.Min(input.ElapsedMonths, input.UsefulLifeMonths);
+                depreciation = Math.Round(depreciableAmount * months / input.UsefulLifeMonths, scale, MidpointRounding.AwayFromZero);
+                impairment = Math.Round(input.ImpairmentLoss, scale, MidpointRounding.AwayFromZero);
+                carryingAmount = Math.Max(input.ResidualValue,
+                    Math.Round(input.Cost - input.AccumulatedDepreciation - depreciation - impairment, scale, MidpointRounding.AwayFromZero));
+            }
+            disclosure = new
+            {
+                topic = "property-plant-and-equipment",
+                currency = input.Currency.Trim().ToUpperInvariant(),
+                recognition = new { recognised, basis = recognitionBasis },
+                measurement = new
+                {
+                    model = "cost",
+                    depreciationMethod = "straight-line",
+                    grossCost = input.Cost,
+                    residualValue = input.ResidualValue,
+                    usefulLifeMonths = input.UsefulLifeMonths,
+                    elapsedMonths = input.ElapsedMonths,
+                    openingAccumulatedDepreciation = input.AccumulatedDepreciation,
+                    periodDepreciation = depreciation,
+                    impairmentLoss = impairment,
+                    closingCarryingAmount = carryingAmount
+                },
+                presentation,
+                policyReference = rule.StandardReference,
+                policyEdition = rule.StandardEdition,
+                policyVersion = rule.Version
+            };
+        }
+        else
+        {
+            throw new InvalidOperationException("This topic has no executable accounting engine.");
+        }
+
+        return new FrameworkAccountingExecutionResult(
+            rule.RuleId, rule.FrameworkCode, rule.JurisdictionCode, rule.TopicCode,
+            rule.StandardReference, asOfDate.Date, rule.ExecutableTreatmentCode,
+            recognised, recognitionBasis, input.Cost, depreciation, impairment,
+            carryingAmount, presentation, input.Currency.Trim().ToUpperInvariant(),
+            JsonSerializer.Serialize(disclosure, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+            "Executable calculation for this explicitly mapped topic only. It is not a complete framework engine, statutory compliance opinion or independent accounting certification.");
+    }
+
+    private static int ReadRoundingScale(string? parametersJson)
+    {
+        if (string.IsNullOrWhiteSpace(parametersJson)) return 2;
+        using var document = JsonDocument.Parse(parametersJson);
+        if (document.RootElement.TryGetProperty("roundingScale", out var scaleElement))
+        {
+            if (!scaleElement.TryGetInt32(out var scale) || scale is < 0 or > 6)
+                throw new InvalidOperationException("Treatment roundingScale must be an integer between 0 and 6.");
+            return scale;
+        }
+        return 2;
+    }
+}
