@@ -1340,6 +1340,8 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.Property<Guid?>("CostCentreId")
                         .HasColumnType("uuid");
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -6128,6 +6130,8 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasKey("Id");
 
                     b.HasIndex("JournalEntryId");
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("IX_JournalLines_ProjectId");
 
                     b.ToTable("JournalLines", t =>
                         {
@@ -8539,6 +8543,11 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("JournalEntryId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("ApexERP.Domain.Entities.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("JournalEntry");
                 });
