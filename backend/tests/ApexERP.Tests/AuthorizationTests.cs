@@ -655,7 +655,7 @@ namespace ApexERP.Tests
             Assert.Contains("perm:tax.read", Policies(Find(typeof(TaxController), nameof(TaxController.GetTaxCodes))));
             Assert.Contains("perm:tax.write", Policies(Find(typeof(TaxController), nameof(TaxController.CreateTaxCode))));
             Assert.Contains("perm:exceptions.read", Policies(Find(typeof(ExceptionsController), nameof(ExceptionsController.List))));
-            Assert.Contains("perm:exceptions.write", Policies(Find(typeof(ExceptionsController), nameof(ExceptionsController.Close))));
+            Assert.Contains("perm:exceptions.manage", Policies(Find(typeof(ExceptionsController), nameof(ExceptionsController.Close))));
             Assert.Equal(Permissions.ControlsExceptionsReview,
                 Permission(Find(typeof(ControlsController), nameof(ControlsController.Review))));
         }
