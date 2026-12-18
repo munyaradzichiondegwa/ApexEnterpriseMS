@@ -671,7 +671,7 @@ namespace ApexERP.Application.Services
                     ? row.BaseCredit - row.BaseDebit
                     : row.BaseDebit - row.BaseCredit;
                 var key = (row.CompanyId, row.Code, row.Type);
-                var current = totals.GetValueOrDefault(key, (row.Name, 0m));
+                var current = totals.GetValueOrDefault(key, (Name: row.Name, Amount: 0m));
                 totals[key] = (current.Name, current.Amount + amount * rate);
             }
 
@@ -682,7 +682,7 @@ namespace ApexERP.Application.Services
                     x.TransactionDate >= start && x.TransactionDate < endExclusive)
                 .OrderBy(x => x.TransactionDate).ThenBy(x => x.Id).ToListAsync(ct);
             var journalIds = transactions.SelectMany(x => new[] { x.SourceJournalEntryId, x.MirrorJournalEntryId })
-                .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+                .Where(x => x.HasValue).Select(x => x.GetValueOrDefault()).Distinct().ToList();
             var headers = journalIds.Count == 0
                 ? new Dictionary<Guid, (Guid CompanyId, JournalStatus Status)>()
                 : await _db.JournalEntries.IgnoreQueryFilters().Where(x => journalIds.Contains(x.Id))
