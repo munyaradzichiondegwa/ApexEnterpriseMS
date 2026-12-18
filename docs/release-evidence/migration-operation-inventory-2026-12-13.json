@@ -1,8 +1,8 @@
 {
-  "generatedFrom": "versioned-deployment-profile-application-2026-12-13",
-  "branch": "feature/versioned-deployment-profile-application-20261213",
-  "sourceFileCount": 67,
-  "migrationIdCount": 68,
+  "generatedFrom": "reporting-bi-framework-completion-audit-2026-12-18",
+  "branch": "feature/reporting-bi-full-pack-snapshots-20261218",
+  "sourceFileCount": 68,
+  "migrationIdCount": 69,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1544,6 +1544,18 @@
       ],
       "historyStatus": "recorded",
       "timestampGroup": "20261218130000"
+    },
+    {
+      "migrationId": "20261218150000_ProtectReportIssuanceEvents",
+      "className": "ProtectReportIssuanceEvents",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218150000_ProtectReportIssuanceEvents.cs",
+      "sourceSha": "ca354aa09f0bd015270cfc9069be651628832992",
+      "operations": {
+        "Sql": 1
+      },
+      "referencedIdentifiers": [],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218150000"
     }
   ],
   "verificationBaseline": {
