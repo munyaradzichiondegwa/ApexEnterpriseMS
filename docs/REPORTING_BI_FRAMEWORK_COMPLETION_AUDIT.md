@@ -421,3 +421,48 @@ The group snapshot acceptance now exercises retrieval isolation for both another
 Company statement-pack snapshots and their PDF/XLSX exports now carry a reconciliation-derived issue status. An unreconciled pack is labelled `DRAFT — reconciliation exceptions require review`; a reconciled pack is labelled `RECONCILED — subject to approval`. The status is returned on seal/reopen and included in export metadata. It does not represent approval, publication, statutory sign-off or compliance certification.
 
 The exact-head browser run exposed a strict-locator ambiguity because the same group snapshot hash appears in both the saved-snapshot list and the reopened report. The test now selects the first matching saved-list element before reopening; this corrects the assertion without weakening the underlying workflow. All latest changes remain subject to exact-head CI.
+
+
+## Reporting, framework and production evidence update — 18 December 2026
+
+### Group report issuance
+
+The current PR implementation includes an append-only, SHA-256 hash-chained issuance event service for immutable company and group statement snapshots. The lifecycle is Prepared → Reviewed → Approved → Published. The authenticated actor is derived by the API; the workflow rejects preparer self-review, reviewer approval, approver publication, invalid ordering, altered event history and duplicate/invalid transitions. Separate review, approval and publication permissions are registered. Group endpoints and the Group workspace expose the issuance timeline and decision actions. Approval/publication fail closed when the snapshot's required reconciliation flags are incomplete.
+
+A new positive PostgreSQL group-lifecycle test was added to exercise four distinct actors through all four states and verify that the saved event hashes can be reopened. Existing tests also cover blocked approval for incomplete group packs, self-review, reviewer/approver separation, immutable event rows and company scope. The new test is not yet verified: the exact final branch head must pass backend/PostgreSQL, migration/hardening/recovery, frontend and Playwright CI. The workflow is implementation-complete at source level but is not accepted until those checks pass. A distinct human accounting review remains required; software role separation is not an accounting opinion.
+
+### Framework-specific accounting and disclosure matrix
+
+Added [docs/FRAMEWORK_ACCOUNTING_DISCLOSURE_MATRIX.md](FRAMEWORK_ACCOUNTING_DISCLOSURE_MATRIX.md), a controlled 24-topic reference matrix mapping IFRS, IFRS for SMEs, US GAAP and accrual IPSAS to their authoritative topic identifiers. It records the edition/effective-date controls, where frameworks have no direct equivalent, minimum recognition/measurement/presentation/disclosure acceptance and required evidence fields. It includes IFRS 18, the 2025 third edition of IFRS for SMEs, FASB ASC and the IPSASB 2026 Handbook plus post-handbook update handling.
+
+This is a requirements index and review scaffold, not a completed accounting engine. Standard-by-standard paragraph mapping, approved accounting treatments, complete note schedules, local adoption, transition, licensing and independent technical accounting validation remain outstanding. No framework may be labelled supported or compliant on the strength of this matrix alone.
+
+### Management reporting and subledger bridges
+
+The existing operational summary, current cash forecast, grant/project budget views and IPSAS 24 budget comparison remain separate capabilities. Generic period-aligned actual-versus-budget and actual-versus-forecast reporting, versioned budget/forecast baselines, scenario assumptions, dimension-aware drill-through and quantified variance explanations are still outstanding. The current cash forecast excludes payroll, tax and other unscheduled flows and is not a full liquidity forecast.
+
+The data-coverage endpoint inventories source populations; it does not reconcile balances. Detailed period-aware source schedules and quantified subledger-to-GL bridges remain required for AR, AP/procurement, cash/bank, inventory/manufacturing, fixed assets, payroll, tax, projects/grants and public sector. Authenticated cross-company/cross-tenant negative tests and browser acceptance must cover every report, filter, drill-through and export.
+
+### Read-only production Neon inspection — 18 December 2026
+
+A fresh read-only inspection of the production project and its default branch confirmed:
+- PostgreSQL 18; Neon Free configuration with 0.25–2 CU autoscaling, default scale-to-zero timeout and 21,600-second (six-hour) history retention.
+- RLS enabled and forced on 163 of 164 public base tables; the sole exception is PostGIS system table public.spatial_ref_sys. 161 policies cover 161 public tables.
+- Runtime role apex_app is a login role with no superuser, create-role, create-database, replication or BYPASSRLS privileges.
+- Neon Auth and the Neon Data API are both disabled on the production branch.
+- Production branch protection is disabled; project IP allowlist is empty and block_public_connections is false.
+- One manual Neon snapshot was visible, dated 9 December 2026. No fresh automated/manual snapshot was present in the returned snapshot inventory.
+
+These are live configuration observations, not proof of authenticated application tenant isolation or a successful recovery. The existing encrypted logical-backup restore rehearsal remains separate from a production Neon PITR/time-travel exercise. Owner-approved RPO/RTO, a witnessed production recovery drill, off-platform backup retention, alert delivery and independent recovery sign-off remain open. No Neon settings, credentials, database contents or production data were changed during this inspection.
+
+### Acceptance and release boundary
+
+- [x] Add framework-specific reference matrix baseline and link it from README.
+- [x] Implement group report issuance service, authenticated endpoints and UI actions in the open reporting PR.
+- [x] Add a positive four-actor PostgreSQL group issuance lifecycle test.
+- [ ] Pass exact-head backend/PostgreSQL, migration/hardening/recovery, frontend and browser verification on the final documentation-inclusive commit.
+- [ ] Complete standard-by-standard accounting and disclosure engines and obtain independent accounting review.
+- [ ] Implement generic actual-versus-budget/forecast, scenarios, dimension-aware reporting and source-to-GL reconciliation bridges.
+- [ ] Complete authenticated tenant/company/group negative acceptance and production Neon recovery/security/release evidence.
+
+No merge, production deployment, statutory filing or framework compliance certification is claimed by this update.
