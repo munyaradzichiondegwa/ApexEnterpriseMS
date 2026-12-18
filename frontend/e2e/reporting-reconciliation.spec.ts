@@ -105,6 +105,17 @@ async function prepareReportingUser(page: Page, permissions = ["reports.financia
       };
       return route.fulfill({ json: sealedSnapshot });
     }
+    if (path.startsWith("/reports/full-statement-snapshots/") && path.endsWith("/issuance") && request.method() === "GET") {
+      return route.fulfill({ json: {
+        snapshotHash: "d".repeat(64), status: "Prepared",
+        preparedBy: "reporting-preparer", reviewedBy: null, approvedBy: null, publishedBy: null,
+        events: [{
+          eventHash: "full-statement-prepared-event-e2e", status: "Prepared",
+          occurredAtUtc: "2026-12-18T10:15:00Z", actorId: "reporting-preparer",
+          note: "Snapshot prepared for the reporting acceptance test."
+        }]
+      }});
+    }
     if (path.startsWith("/reports/full-statement-snapshots/") && request.method() === "GET") {
       return route.fulfill({ json: sealedSnapshot });
     }
@@ -220,7 +231,7 @@ test("authenticated reporting user can run transparent management scenarios from
   await expect(page.getByText("Baseline", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("User scenario", { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Monthly scenario comparison (USD)" })).toBeVisible();
-  await expect(page.getByText("not an approved budget", { exact: false })).toBeVisible();
+  await expect(page.getByText("not an approved budget", { exact: false }).first()).toBeVisible();
   await expect.poll(api.getScenarioRequest).toMatchObject({
     horizonMonths: 12,
     scenarios: [
