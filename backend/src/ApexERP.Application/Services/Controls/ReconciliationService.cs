@@ -271,6 +271,8 @@ namespace ApexERP.Application.Services
                             var matched = statutoryJournalLines
                                 .Where(l => l.JournalEntryId == journalId && l.Narrative == component.Narrative)
                                 .ToList();
+                            if (component.Expected == 0m && matched.Count == 0)
+                                continue; // Zero statutory deductions do not require a zero-value journal line.
                             if (matched.Count != 1)
                             {
                                 hasBlockingExceptions = true;
