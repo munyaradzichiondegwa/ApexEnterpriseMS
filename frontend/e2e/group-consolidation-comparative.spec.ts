@@ -117,6 +117,17 @@ async function prepareGroupReviewer(page: Page, permissions = ["group.consolidat
         periodStart: "2026-01-01", periodEnd: "2026-01-31", groupCompanyIds: [companyId]
       }]});
     }
+    if (path === `/group/financial-statement-pack/snapshots/${groupSnapshotHash}/issuance`) {
+      return route.fulfill({ json: {
+        snapshotHash: groupSnapshotHash, status: "Prepared",
+        preparedBy: "reviewer-e2e", reviewedBy: null, approvedBy: null, publishedBy: null,
+        events: [{
+          eventHash: "issuance-prepared-event-e2e", status: "Prepared",
+          occurredAtUtc: "2026-12-18T08:00:00Z", actorId: "reviewer-e2e",
+          note: "Snapshot prepared for the group reporting acceptance test."
+        }]
+      }});
+    }
     if (path === `/group/financial-statement-pack/snapshots/${groupSnapshotHash}`) {
       return route.fulfill({ json: {
         snapshotId: "snapshot-id-e2e", snapshotHash: groupSnapshotHash,
