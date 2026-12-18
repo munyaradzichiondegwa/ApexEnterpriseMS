@@ -1360,11 +1360,6 @@ namespace ApexERP.Infrastructure.Data.Migrations
 
                     b.Property<Guid?>("JournalEntryId")
                         .HasColumnType("uuid");
-                    b.Property<Guid?>("ReversalJournalEntryId").HasColumnType("uuid");
-                    b.Property<DateTime?>("ReversedAtUtc").HasColumnType("timestamp with time zone");
-                    b.Property<Guid?>("ReversedBy").HasColumnType("uuid");
-                    b.Property<string>("ReversalReason").HasColumnType("text");
-
                     b.Property<Guid?>("MatchedApInvoiceId")
                         .HasColumnType("uuid");
 
@@ -1450,6 +1445,18 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("text")
                         .HasDefaultValue("NotRequired");
+
+                    b.Property<Guid?>("ReversalJournalEntryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ReversedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReversedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ReversalReason")
+                        .HasColumnType("text");
 
                     b.Property<decimal>("Outstanding")
                         .HasColumnType("numeric(20,6)");
