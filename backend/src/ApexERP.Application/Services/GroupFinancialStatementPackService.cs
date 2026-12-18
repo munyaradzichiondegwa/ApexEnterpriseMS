@@ -17,7 +17,7 @@ public sealed record GroupDividendDisclosure(
     Guid CompanyId, DateTime DeclarationDate, decimal Amount, string Currency,
     DividendRecipientClassification RecipientClassification, Guid? RecipientCompanyId, string? RecipientCompanyName,
     decimal? PresentationAmount, decimal? AppliedRate, DateTime? RateDate, string? RateSource,
-    string? RateReference, bool EliminatedInConsolidation);
+    string? RateReference, bool HasPostedDeclaration, bool EliminatedInConsolidation);
 public sealed record GroupChangesInEquityResult(
     DateTime PeriodStart, DateTime PeriodEnd, string PresentationCurrency,
     decimal OpeningTotalEquity, decimal GroupProfitForPeriod, decimal ForeignCurrencyTranslationReserveMovement,
@@ -304,7 +304,7 @@ public sealed class GroupFinancialStatementPackService
                 currency, dividend.RecipientClassification, dividend.RecipientCompanyId,
                 dividend.RecipientCompanyId.HasValue && groupCompanies.TryGetValue(dividend.RecipientCompanyId.Value, out var recipient)
                     ? recipient.Name : null,
-                presentationAmount, appliedRate, rateDate, rateSource, rateReference, eliminated));
+                presentationAmount, appliedRate, rateDate, rateSource, rateReference, hasPostedDeclaration, eliminated));
         }
         // The consolidation engine allocates subsidiary net assets pro-rata. A dividend
         // explicitly paid only to NCI must instead reduce NCI by the full distribution. Reallocate
@@ -313,7 +313,7 @@ public sealed class GroupFinancialStatementPackService
         decimal nciDistributionAttributionAdjustment = 0m;
         foreach (var dividend in dividends.Where(x =>
             x.RecipientClassification == DividendRecipientClassification.NonControllingInterests &&
-            x.PresentationAmount.HasValue && x.CompanyId != closing.ParentCompanyId &&
+            x.PresentationAmount.HasValue && x.HasPostedDeclaration && x.CompanyId != closing.ParentCompanyId &&
             x.RecipientCompanyId == null))
         {
             var ownership = ConsolidationService.CalculateEffectiveGroupOwnershipPercentage(
