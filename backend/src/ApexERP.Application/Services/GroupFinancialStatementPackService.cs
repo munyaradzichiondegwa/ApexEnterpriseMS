@@ -8,7 +8,8 @@ namespace ApexERP.Application.Services;
 public sealed record GroupEquityAttribution(
     decimal OpeningOwnersEquity, decimal ProfitAttributableToOwners, decimal ClosingOwnersEquity,
     decimal OpeningNonControllingInterest, decimal ProfitAttributableToNonControllingInterests,
-    decimal ClosingNonControllingInterest, decimal OtherOwnersMovement, decimal OtherNciMovement);
+    decimal ClosingNonControllingInterest, decimal ForeignCurrencyTranslationReserveAttributableToOwners,
+    decimal ForeignCurrencyTranslationReserveAttributableToNci, decimal OtherOwnersMovement, decimal OtherNciMovement);
 public sealed record GroupEquityMovementLine(string Description, decimal Amount);
 public sealed record GroupDividendDisclosure(Guid CompanyId, DateTime DeclarationDate, decimal Amount, string Currency);
 public sealed record GroupChangesInEquityResult(
@@ -169,24 +170,47 @@ public sealed class GroupFinancialStatementPackService
             .Select(x => new GroupDividendDisclosure(x.CompanyId, x.DeclarationDate, x.Amount, x.Currency))
             .ToListAsync(ct);
 
-        var otherMovement = closingTotal - openingTotal - income.NetProfit - ctaMovement - shareCapitalMovement;
-        var otherOwners = closingOwners - openingOwners - income.ProfitAttributableToOwners;
-        var otherNci = closingNci - openingNci - income.NonControllingInterestShare;
+        var group = await _consolidation.GetGroupStructureAsync(closing.ParentCompanyId, ct);
+        decimal nciCtaMovement = 0m;
+        var review = new List<string>();
+        foreach (var subsidiary in group.Where(x => x.Id != closing.ParentCompanyId))
+        {
+            var ownership = ConsolidationService.CalculateEffectiveGroupOwnershipPercentage(
+                group, closing.ParentCompanyId, subsidiary.Id);
+            if (!ownership.HasValue || ownership.Value < 0m || ownership.Value > 1m)
+            {
+                review.Add($"Foreign-currency translation reserve attribution is unavailable for {subsidiary.Name}: effective group ownership is not defined.");
+                continue;
+            }
+            var openingCta = opening.ForeignCurrencyTranslationReserveByCompany.GetValueOrDefault(subsidiary.Id);
+            var closingCta = closing.ForeignCurrencyTranslationReserveByCompany.GetValueOrDefault(subsidiary.Id);
+            nciCtaMovement += (closingCta - openingCta) * (1m - ownership.Value);
+        }
+        var ownersCtaMovement = ctaMovement - nciCtaMovement;
+        var otherOwners = closingOwners - openingOwners - income.ProfitAttributableToOwners -
+            ownersCtaMovement - shareCapitalMovement;
+        var otherNci = closingNci - openingNci - income.NonControllingInterestShare - nciCtaMovement;
+        var otherMovement = otherOwners + otherNci;
         var difference = Math.Round(closingTotal -
             (openingTotal + income.NetProfit + ctaMovement + shareCapitalMovement + otherMovement), 6);
-        var review = new List<string>();
         if (dividends.Count > 0)
             review.Add("Dividend declarations are disclosed but not separately classified as external distributions because the current declaration model does not identify the recipient; they remain within other equity movements pending recipient classification.");
-        if (ctaMovement != 0m && closingNci != 0m)
-            review.Add("The group foreign-currency translation reserve is reconciled in total equity. The existing consolidation worksheet does not separately identify the CTA share attributable to NCI; that attribution remains within the owners/NCI residual movements for review.");
+
+        var attributedCta = group.Where(x => x.Id != closing.ParentCompanyId)
+            .Sum(subsidiary => closing.ForeignCurrencyTranslationReserveByCompany.GetValueOrDefault(subsidiary.Id) -
+                opening.ForeignCurrencyTranslationReserveByCompany.GetValueOrDefault(subsidiary.Id));
+        if (Math.Abs(ctaMovement - attributedCta) > 0.01m)
+            review.Add("Entity-level translation-reserve contributions do not reconcile to the group CTA total within one cent; investigate consolidation eliminations and opening-rate evidence.");
 
         var attribution = new GroupEquityAttribution(openingOwners, income.ProfitAttributableToOwners,
-            closingOwners, openingNci, income.NonControllingInterestShare, closingNci, otherOwners, otherNci);
+            closingOwners, openingNci, income.NonControllingInterestShare, closingNci,
+            ownersCtaMovement, nciCtaMovement, otherOwners, otherNci);
         var movements = new[]
         {
             new GroupEquityMovementLine("Opening total group equity including NCI", openingTotal),
             new GroupEquityMovementLine("Group profit for the period", income.NetProfit),
-            new GroupEquityMovementLine("Foreign-currency translation reserve movement (CTA)", ctaMovement),
+            new GroupEquityMovementLine("CTA attributable to parent owners", ownersCtaMovement),
+            new GroupEquityMovementLine("CTA attributable to non-controlling interests", nciCtaMovement),
             new GroupEquityMovementLine("Parent share capital movement", shareCapitalMovement),
             new GroupEquityMovementLine("Other equity movements", otherMovement),
             new GroupEquityMovementLine("Closing total group equity including NCI", closingTotal)
