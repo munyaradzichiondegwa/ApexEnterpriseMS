@@ -100,6 +100,7 @@ builder.Services.AddScoped<BankStatementOriginVerifierRegistry>();
 builder.Services.AddScoped<ReportingService>();
 builder.Services.AddScoped<FinancialStatementSnapshotService>();
 builder.Services.AddScoped<ReportIssuanceService>();
+builder.Services.AddScoped<ReportingDimensionDrilldownService>();
 builder.Services.AddScoped<OperationalReportingService>();
 builder.Services.AddScoped<ReportingFrameworkProfileService>();
 builder.Services.AddScoped<ManagementPerformanceMeasureService>();
