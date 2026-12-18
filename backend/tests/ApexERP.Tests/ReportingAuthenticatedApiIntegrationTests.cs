@@ -605,6 +605,89 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(HttpStatusCode.Unauthorized, crossTenantIssuanceRead.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
+
+        // Framework-specific policy configuration is an authenticated, effective-dated,
+        // four-actor workflow. A published policy still cannot mark the whole framework complete.
+        var policyUrl = "/api/v1/reports/framework-accounting-policies";
+        var policyDraft = new
+        {
+            frameworkCode = "IFRS",
+            jurisdictionCode = "ZW",
+            standardEdition = "IFRS Required 2026",
+            topicCode = "revenue",
+            standardReference = "IFRS 15",
+            version = 1,
+            effectiveFrom = new DateTime(2026, 1, 1),
+            effectiveTo = (DateTime?)null,
+            recognitionPolicy = "Recognise revenue when control transfers under the approved entity policy.",
+            measurementPolicy = "Measure consideration using the approved transaction-price assessment.",
+            presentationPolicy = "Present contract assets and contract liabilities separately where required.",
+            disclosureTemplateJson = """{"requiredSchedules":["contract balances","disaggregation"],"comparatives":true}""",
+            policyRationale = "The policy reflects the entity's contract population and material performance obligations.",
+            sourceUrl = "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-15-revenue-from-contracts-with-customers/",
+            isLocalOverride = false
+        };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId, """["reports.financial.read"]"""));
+        var deniedPolicyDraft = await client.PostAsJsonAsync(policyUrl, policyDraft);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedPolicyDraft.StatusCode);
+
+        var policyPreparerId = Guid.NewGuid();
+        var policyReviewerId = Guid.NewGuid();
+        var policyApproverId = Guid.NewGuid();
+        var policyPublisherId = Guid.NewGuid();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId, """["reports.accounting-policies.manage"]""",
+                roleId, "Accounting Policy Preparer", policyPreparerId));
+        var policyCreate = await client.PostAsJsonAsync(policyUrl, policyDraft);
+        Assert.Equal(HttpStatusCode.OK, policyCreate.StatusCode);
+        using var policyCreated = JsonDocument.Parse(await policyCreate.Content.ReadAsStringAsync());
+        Assert.Equal("Draft", policyCreated.RootElement.GetProperty("status").GetString());
+
+        var policyStageUrl = policyUrl + "/ZW/IFRS/revenue/1";
+        var policySelfReview = await client.PostAsync(policyStageUrl + "/review", null);
+        Assert.Equal(HttpStatusCode.Forbidden, policySelfReview.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId, """["reports.accounting-policies.review"]""",
+                roleId, "Accounting Policy Reviewer", policyReviewerId));
+        var policyReview = await client.PostAsync(policyStageUrl + "/review", null);
+        Assert.Equal(HttpStatusCode.OK, policyReview.StatusCode);
+        using var policyReviewed = JsonDocument.Parse(await policyReview.Content.ReadAsStringAsync());
+        Assert.Equal("Reviewed", policyReviewed.RootElement.GetProperty("status").GetString());
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId, """["reports.accounting-policies.approve"]""",
+                roleId, "Accounting Policy Approver", policyReviewerId));
+        var policyReviewerApproval = await client.PostAsync(policyStageUrl + "/approve", null);
+        Assert.Equal(HttpStatusCode.Conflict, policyReviewerApproval.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId, """["reports.accounting-policies.approve"]""",
+                roleId, "Accounting Policy Approver", policyApproverId));
+        var policyApprove = await client.PostAsync(policyStageUrl + "/approve", null);
+        Assert.Equal(HttpStatusCode.OK, policyApprove.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId, """["reports.accounting-policies.publish"]""",
+                roleId, "Accounting Policy Publisher", policyApproverId));
+        var policyApproverPublish = await client.PostAsync(policyStageUrl + "/publish", null);
+        Assert.Equal(HttpStatusCode.Conflict, policyApproverPublish.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId, """["reports.accounting-policies.publish"]""",
+                roleId, "Accounting Policy Publisher", policyPublisherId));
+        var policyPublish = await client.PostAsync(policyStageUrl + "/publish", null);
+        Assert.Equal(HttpStatusCode.OK, policyPublish.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            AccessToken(tenantId, parentId, """["reports.financial.read"]"""));
+        var policyCoverage = await client.GetFromJsonAsync<JsonElement>(
+            policyUrl + "/coverage?jurisdictionCode=ZW&frameworkCode=IFRS&asOfDate=2026-12-31");
+        Assert.False(policyCoverage.GetProperty("coverageComplete").GetBoolean());
+        Assert.Contains(policyCoverage.GetProperty("requirements").EnumerateArray(),
+            x => x.GetProperty("topicCode").GetString() == "revenue" &&
+                 x.GetProperty("status").GetString() == "Published entity policy");
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", AccessToken(tenantId, parentId, permissions));
         var frozenGroupMembers = sealedGroupSnapshot.RootElement.GetProperty("groupCompanyIds")
             .EnumerateArray().Select(x => x.GetGuid()).ToHashSet();
         Assert.Contains(parentId, frozenGroupMembers);
