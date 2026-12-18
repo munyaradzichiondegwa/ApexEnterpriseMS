@@ -99,32 +99,33 @@ public sealed class BudgetPerformanceReportingService
             .ToListAsync(ct);
 
         var monthlyScheduleKeys = budgetLines.Where(x => x.PeriodMonth.HasValue)
-            .Select(x => (x.GlAccountId, x.PeriodYear)).ToHashSet();
-        var selectedBudget = new Dictionary<Guid, decimal>();
-        var coveredMonths = new Dictionary<Guid, HashSet<(int Year, int Month)>>();
+            .Select(x => (x.GlAccountId, x.CostCentreId, x.PeriodYear)).ToHashSet();
+        var selectedBudget = new Dictionary<(Guid AccountId, Guid? CostCentreId), decimal>();
+        var coveredMonths = new Dictionary<(Guid AccountId, Guid? CostCentreId), HashSet<(int Year, int Month)>>();
         var excludedAnnualBudget = false;
 
         foreach (var line in budgetLines)
         {
+            var key = (line.GlAccountId, line.CostCentreId);
             if (line.PeriodMonth.HasValue)
             {
                 var month = line.PeriodMonth.Value;
                 var monthStart = new DateTime(line.PeriodYear, month, 1);
                 var monthEndExclusive = monthStart.AddMonths(1);
                 if (monthStart >= endExclusive || monthEndExclusive <= start) continue;
-                selectedBudget[line.GlAccountId] = selectedBudget.GetValueOrDefault(line.GlAccountId) + line.BudgetAmount;
-                if (!coveredMonths.TryGetValue(line.GlAccountId, out var months))
-                    coveredMonths[line.GlAccountId] = months = new HashSet<(int Year, int Month)>();
+                selectedBudget[key] = selectedBudget.GetValueOrDefault(key) + line.BudgetAmount;
+                if (!coveredMonths.TryGetValue(key, out var months))
+                    coveredMonths[key] = months = new HashSet<(int Year, int Month)>();
                 months.Add((line.PeriodYear, month));
                 continue;
             }
 
             var yearStart = new DateTime(line.PeriodYear, 1, 1);
             var yearEndExclusive = yearStart.AddYears(1);
-            if (monthlyScheduleKeys.Contains((line.GlAccountId, line.PeriodYear)))
+            if (monthlyScheduleKeys.Contains((line.GlAccountId, line.CostCentreId, line.PeriodYear)))
                 continue;
             if (start <= yearStart && endExclusive >= yearEndExclusive)
-                selectedBudget[line.GlAccountId] = selectedBudget.GetValueOrDefault(line.GlAccountId) + line.BudgetAmount;
+                selectedBudget[key] = selectedBudget.GetValueOrDefault(key) + line.BudgetAmount;
             else
                 excludedAnnualBudget = true;
         }
@@ -135,13 +136,27 @@ public sealed class BudgetPerformanceReportingService
                 j.EntryDate >= start && j.EntryDate < endExclusive)
             .SelectMany(j => j.Lines)
             .Where(line => line.GrantId == grantId)
-            .GroupBy(line => line.GlAccountId)
-            .Select(group => new { AccountId = group.Key, Actual = group.Sum(line => line.BaseDebit - line.BaseCredit) })
-            .ToDictionaryAsync(x => x.AccountId, x => x.Actual, ct);
+            .GroupBy(line => new { line.GlAccountId, line.CostCentreId })
+            .Select(group => new
+            {
+                AccountId = group.Key.GlAccountId,
+                CostCentreId = group.Key.CostCentreId,
+                Actual = group.Sum(line => line.BaseDebit - line.BaseCredit)
+            })
+            .ToDictionaryAsync(x => (x.AccountId, x.CostCentreId), x => x.Actual, ct);
 
-        var accountIds = selectedBudget.Keys.Union(actuals.Keys).Union(budgetLines.Select(x => x.GlAccountId)).Distinct().ToList();
+        var dimensionKeys = selectedBudget.Keys
+            .Union(actuals.Keys)
+            .Union(budgetLines.Select(x => (x.GlAccountId, x.CostCentreId)))
+            .Distinct().ToList();
+        var accountIds = dimensionKeys.Select(x => x.AccountId).Distinct().ToList();
+        var costCentreIds = dimensionKeys.Where(x => x.CostCentreId.HasValue)
+            .Select(x => x.CostCentreId!.Value).Distinct().ToList();
         var accounts = await _db.GlAccounts.AsNoTracking()
             .Where(x => x.CompanyId == companyId && accountIds.Contains(x.Id))
+            .ToDictionaryAsync(x => x.Id, ct);
+        var costCentres = await _db.CostCentres.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && costCentreIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, ct);
 
         var expectedMonths = new List<(int Year, int Month)>();
@@ -153,33 +168,40 @@ public sealed class BudgetPerformanceReportingService
             cursor = cursor.AddMonths(1);
         }
 
-        var rows = accountIds.Select(accountId =>
+        var rows = dimensionKeys.Select(key =>
         {
-            var budget = selectedBudget.GetValueOrDefault(accountId);
-            var actual = actuals.GetValueOrDefault(accountId);
-            var account = accounts.GetValueOrDefault(accountId);
+            var budget = selectedBudget.GetValueOrDefault(key);
+            var actual = actuals.GetValueOrDefault(key);
+            var account = accounts.GetValueOrDefault(key.AccountId);
+            var costCentre = key.CostCentreId.HasValue
+                ? costCentres.GetValueOrDefault(key.CostCentreId.Value) : null;
             return new BudgetPerformanceLine(
-                grant.GrantNo, grant.Title, account?.Code ?? accountId.ToString("N"),
-                account?.Name ?? "Unknown account", budget, actual, budget - actual,
+                costCentre?.Code ?? "UNALLOCATED", costCentre?.Name ?? "Unallocated cost centre",
+                account?.Code ?? key.AccountId.ToString("N"), account?.Name ?? "Unknown account",
+                budget, actual, budget - actual,
                 budget == 0m ? 0m : Math.Round((budget - actual) / budget * 100m, 2),
-                "Posted/reversed journal lines dated within the selected period and tagged to this grant; budget uses period-month rows or a full-calendar-year annual row.",
+                "Posted/reversed journal lines dated within the selected period and tagged to this grant, GL account and cost centre; budget uses matching cost-centre period rows or a full-calendar-year annual row.",
                 actual > budget);
-        }).OrderBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
+        }).OrderBy(x => x.DimensionCode, StringComparer.Ordinal)
+          .ThenBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
 
-        var hasUnbudgetedActuals = actuals.Keys.Any(id => !selectedBudget.ContainsKey(id));
-        var monthlyCoverageComplete = accountIds.All(id =>
-            !monthlyScheduleKeys.Any(x => x.GlAccountId == id) ||
-            (coveredMonths.TryGetValue(id, out var months) && expectedMonths.All(months.Contains)));
+        var hasUnbudgetedActuals = actuals.Keys.Any(key => !selectedBudget.ContainsKey(key));
+        var monthlyCoverageComplete = dimensionKeys.All(key =>
+            !monthlyScheduleKeys.Any(x => x.GlAccountId == key.AccountId &&
+                x.CostCentreId == key.CostCentreId) ||
+            (coveredMonths.TryGetValue(key, out var months) && expectedMonths.All(months.Contains)));
+        var hasUnresolvedCostCentre = dimensionKeys.Any(key =>
+            key.CostCentreId.HasValue && !costCentres.ContainsKey(key.CostCentreId.Value));
         var periodAlignedToMonths = start.Day == 1 &&
             endExclusive == new DateTime(periodEnd.Year, periodEnd.Month, 1).AddMonths(1);
-        var comparable = rows.Count > 0 && !excludedAnnualBudget &&
-            !hasUnbudgetedActuals && monthlyCoverageComplete &&
+        var comparable = rows.Count > 0 && !excludedAnnualBudget && !hasUnbudgetedActuals &&
+            !hasUnresolvedCostCentre && monthlyCoverageComplete &&
             (monthlyScheduleKeys.Count == 0 || periodAlignedToMonths);
 
         var basis = comparable
-            ? "Period-aligned grant budget versus posted grant-tagged GL actuals."
-            : "Not fully comparable: an annual budget cannot be prorated into a partial year, monthly schedules must cover every selected month, and actual-only accounts remain visible.";
-        return Build(companyId, "grant", "Selected calendar period: periodised grant budget vs posted grant-tagged GL actuals",
+            ? "Period-aligned grant budget versus posted grant-tagged GL actuals by GL account and cost centre."
+            : "Not fully comparable: annual budgets cannot be prorated into partial years, monthly schedules must cover every selected month and account/cost-centre combination, actual-only combinations remain visible, and unresolved cost-centre references block comparison.";
+        return Build(companyId, "grant", "Selected calendar period: cost-centre and GL-account periodised grant budget vs posted grant-tagged GL actuals",
             start, periodEnd.Date, null, comparable, basis, rows);
     }
 
