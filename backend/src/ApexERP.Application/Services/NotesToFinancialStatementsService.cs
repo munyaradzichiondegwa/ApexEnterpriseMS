@@ -218,11 +218,15 @@ namespace ApexERP.Application.Services
         private async Task<List<ShareCapitalNoteLine>> BuildShareCapitalNoteAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
         {
             var periodEndExclusive = ReportingDates.EndExclusive(periodEnd);
-            var shareCapitalAccountIds = await _db.GlAccounts
+            // Group-note generation deliberately traverses each member entity while a
+            // controlled cross-tenant scope is active. Keep the legal-entity predicate explicit
+            // while bypassing the ambient tenant query filter, otherwise subsidiary share-capital
+            // movements disappear from the IAS 21 historical-rate disclosure schedule.
+            var shareCapitalAccountIds = await _db.GlAccounts.IgnoreQueryFilters()
                 .Where(a => a.CompanyId == companyId && a.Type == GlAccountType.Equity && a.Name.Contains("Share Capital"))
                 .Select(a => a.Id).ToListAsync(ct);
 
-            var lines = await _db.JournalLines
+            var lines = await _db.JournalLines.IgnoreQueryFilters()
                 .Where(l => shareCapitalAccountIds.Contains(l.GlAccountId) && l.JournalEntry!.CompanyId == companyId
                             && (l.JournalEntry.Status == JournalStatus.Posted || l.JournalEntry.Status == JournalStatus.Reversed)
                             && l.JournalEntry.EntryDate >= periodStart && l.JournalEntry.EntryDate < periodEndExclusive)
