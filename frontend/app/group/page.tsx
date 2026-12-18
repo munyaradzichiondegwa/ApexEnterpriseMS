@@ -426,9 +426,20 @@ export default function GroupPage() {
                 <div className="mt-3 overflow-x-auto">
                   <h5 className="font-medium mb-2">Translated note amounts and measurement basis ({groupStatementPack.presentationCurrency})</h5>
                   <table className="table-base">
-                    <thead><tr><th>Entity</th><th>Schedule</th><th>Source</th><th>Effective date</th><th>Rate basis</th><th className="text-right">Functional</th><th className="text-right">Group currency</th></tr></thead>
+                    <thead><tr><th>Entity</th><th>Schedule</th><th>Source</th><th>Effective date</th><th>Rate basis</th><th className="text-right">Applied rate</th><th className="text-right">Functional</th><th className="text-right">Group currency</th></tr></thead>
                     <tbody>{groupStatementPack.notes.translatedAmounts.map((line: any, i: number) => (
-                      <tr key={"note-fx-" + i}><td>{line.companyName}</td><td>{line.schedule} · {line.description}</td><td>{line.sourceCurrency}</td><td>{String(line.effectiveDate).slice(0, 10)}</td><td>{line.rateBasis}</td><td className="text-right">{fmt(line.functionalAmount)}</td><td className="text-right">{fmt(line.presentationAmount)}</td></tr>
+                      <tr key={"note-fx-" + i}><td>{line.companyName}</td><td>{line.schedule} · {line.description}</td><td>{line.sourceCurrency}</td><td>{String(line.effectiveDate).slice(0, 10)}</td><td>{line.rateBasis}</td><td className="text-right">{fmt(line.appliedRate)}</td><td className="text-right">{fmt(line.functionalAmount)}</td><td className="text-right">{fmt(line.presentationAmount)}</td></tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              )}
+              {groupStatementPack.notes.rateEvidence.length > 0 && (
+                <div className="mt-3 overflow-x-auto">
+                  <h5 className="font-medium mb-2">Exchange-rate provenance</h5>
+                  <table className="table-base">
+                    <thead><tr><th>Entity</th><th>Currency pair</th><th>Effective date</th><th>Selected rate date</th><th className="text-right">Quoted rate</th><th className="text-right">Applied rate</th><th>Source / reference</th><th>Quote treatment</th></tr></thead>
+                    <tbody>{groupStatementPack.notes.rateEvidence.map((rate: any, i: number) => (
+                      <tr key={"note-rate-" + i}><td>{rate.companyName}</td><td>{rate.fromCurrency}/{rate.toCurrency}</td><td>{String(rate.effectiveDate).slice(0, 10)}</td><td>{String(rate.rateDate).slice(0, 10)}</td><td className="text-right">{fmt(rate.quotedRate)}</td><td className="text-right">{fmt(rate.appliedRate)}</td><td>{rate.rateSource} {rate.sourceReference || ""}</td><td>{rate.isInverse ? "Inverse quote" : "Direct quote"}{rate.isManualOverride ? " · manual override" : ""}</td></tr>
                     ))}</tbody>
                   </table>
                 </div>
