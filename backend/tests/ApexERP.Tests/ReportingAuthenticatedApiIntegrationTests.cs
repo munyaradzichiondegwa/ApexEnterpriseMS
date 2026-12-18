@@ -273,7 +273,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var statementPackFields = string.Join(", ", snapshotPack.EnumerateObject().Select(x => x.Name));
         var incomeStatementProperty = snapshotPack.EnumerateObject()
             .FirstOrDefault(x => string.Equals(x.Name, "incomeStatement", StringComparison.OrdinalIgnoreCase));
-        Assert.NotEqual(System.Text.Json.JsonValueKind.Undefined, incomeStatementProperty.Value.ValueKind);
+        Assert.True(incomeStatementProperty.Value.ValueKind != System.Text.Json.JsonValueKind.Undefined,
+            $"Snapshot is missing the incomeStatement payload. Statement-pack fields: {statementPackFields}");
         Assert.True(incomeStatementProperty.Value.TryGetProperty("totalRevenue", out var totalRevenue),
             $"Snapshot income-statement payload is missing totalRevenue. Statement-pack fields: {statementPackFields}");
         var sealedRevenue = totalRevenue.GetDecimal();
