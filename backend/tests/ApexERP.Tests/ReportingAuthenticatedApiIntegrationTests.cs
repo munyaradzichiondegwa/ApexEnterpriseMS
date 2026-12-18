@@ -518,8 +518,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var groupNotes = groupPack.GetProperty("notes");
         Assert.False(groupNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
         Assert.Contains(groupNotes.GetProperty("translationExceptions").EnumerateArray(),
-            x => x.GetString()!.Contains("GBP/USD", StringComparison.Ordinal) &&
-                 x.GetString()!.Contains("2026-01-26", StringComparison.Ordinal));
+            x => x.GetString()!.Contains("PPE translated carrying amount", StringComparison.Ordinal));
+        // GBP has no transaction-date fixture until the later negative-rate test below.
+        // That later response separately asserts the future-only GBP/USD quote is rejected.
         Assert.Equal(2, groupNotes.GetProperty("entitySchedules").GetArrayLength());
         var translatedShareCapital = Assert.Single(groupNotes.GetProperty("translatedAmounts").EnumerateArray(),
             x => x.GetProperty("schedule").GetString() == "Share capital");
