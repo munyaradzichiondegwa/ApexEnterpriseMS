@@ -400,38 +400,56 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
-        ctx.CurrentUserId = allocatorId;
+        await using var ctx = db.NewContext(companyId, userId: allocatorId, tenantId: tenantId);
         var audit = new AuditService(ctx);
         var posting = new GlPostingService(ctx, audit, new JournalControlOptions());
         var service = new ProjectService(ctx, posting);
+        await using var competingContext = db.NewContext(companyId, userId: allocatorId, tenantId: tenantId);
+        var competingAudit = new AuditService(competingContext);
+        var competingPosting = new GlPostingService(competingContext, competingAudit, new JournalControlOptions());
+        var competingService = new ProjectService(competingContext, competingPosting);
 
-        var first = await service.AllocateApprovedTimesheetLabourAsync(
-            companyId, firstTimesheetId, payrollRunId, 300m, allocatorId);
-        Assert.Equal(JournalStatus.Posted, first.Status);
-        Assert.Equal(JournalSource.Payroll, first.Source);
-        Assert.Equal($"PROJECT-LABOUR-{firstTimesheetId:N}", first.Reference);
-        var debit = Assert.Single(first.Lines.Where(x => x.GlAccountId == wipAccountId));
-        Assert.Equal(300m, debit.Debit);
-        Assert.Equal(projectId, debit.ProjectId);
-        var credit = Assert.Single(first.Lines.Where(x => x.GlAccountId == salaryExpenseId));
-        Assert.Equal(300m, credit.Credit);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.AllocateApprovedTimesheetLabourAsync(companyId, firstTimesheetId, payrollRunId, 1m, allocatorId));
-        var second = await service.AllocateApprovedTimesheetLabourAsync(
-            companyId, secondTimesheetId, payrollRunId, 700m, allocatorId);
-        Assert.Equal(700m, second.Lines.Single(x => x.GlAccountId == wipAccountId).Debit);
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.AllocateApprovedTimesheetLabourAsync(companyId, thirdTimesheetId, payrollRunId, 0.01m, allocatorId));
-
+        // Two different approved timesheets race to allocate 600 each against a 1,000 payroll
+        // cost ceiling. The employee-period lock must allow only one journal to commit.
+        async Task<bool> TryAllocateAsync(ProjectService allocator, Guid timesheetId)
+        {
+            try
+            {
+                await allocator.AllocateApprovedTimesheetLabourAsync(
+                    companyId, timesheetId, payrollRunId, 600m, allocatorId);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+        var outcomes = await Task.WhenAll(
+            TryAllocateAsync(service, firstTimesheetId),
+            TryAllocateAsync(competingService, secondTimesheetId));
+        Assert.Single(outcomes.Where(x => x));
         var allocatedJournals = await ctx.JournalEntries.Include(x => x.Lines)
             .Where(x => x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-") && x.Status == JournalStatus.Posted)
             .ToListAsync();
-        Assert.Equal(2, allocatedJournals.Count);
-        Assert.Equal(1000m, allocatedJournals.SelectMany(x => x.Lines)
+        var allocatedJournal = Assert.Single(allocatedJournals);
+        Assert.Equal(JournalSource.Payroll, allocatedJournal.Source);
+        var debit = Assert.Single(allocatedJournal.Lines.Where(x => x.GlAccountId == wipAccountId));
+        Assert.Equal(600m, debit.Debit);
+        Assert.Equal(projectId, debit.ProjectId);
+        var credit = Assert.Single(allocatedJournal.Lines.Where(x =>
+            x.GlAccountId == salaryExpenseId && x.Narrative == "Project labour allocation - salary reclassification"));
+        Assert.Equal(600m, credit.Credit);
+
+        var winningTimesheetId = outcomes[0] ? firstTimesheetId : secondTimesheetId;
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocateApprovedTimesheetLabourAsync(companyId, winningTimesheetId, payrollRunId, 1m, allocatorId));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocateApprovedTimesheetLabourAsync(companyId, thirdTimesheetId, payrollRunId, 400.01m, allocatorId));
+        Assert.Equal(600m, await ctx.JournalEntries.Include(x => x.Lines)
+            .Where(x => x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-") && x.Status == JournalStatus.Posted)
+            .SelectMany(x => x.Lines)
             .Where(x => x.GlAccountId == salaryExpenseId && x.Narrative == "Project labour allocation - salary reclassification")
-            .Sum(x => x.Credit));
+            .SumAsync(x => x.Credit));
     }
 
 }

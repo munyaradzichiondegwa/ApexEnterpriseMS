@@ -254,6 +254,12 @@ namespace ApexERP.Application.Services
                 var payrollLine = run.Lines.SingleOrDefault(x => x.EmployeeId == timesheet.EmployeeId)
                     ?? throw new InvalidOperationException("The posted payroll run has no unique line for the timesheet employee.");
 
+                // Different approved timesheets for the same employee can be allocated concurrently.
+                // Serialise the period-level ceiling check across all of them, not only retries of
+                // the same timesheet, so concurrent allocations cannot overdraw payroll cost.
+                await _db.AcquireTransactionLockAsync(
+                    $"project:payroll-labour:{companyId:N}:{payrollRunId:N}:{timesheet.EmployeeId:N}", token);
+
                 var project = await _db.Projects.FirstOrDefaultAsync(x =>
                     x.CompanyId == companyId && x.Id == timesheet.ProjectId, token)
                     ?? throw new InvalidOperationException("The timesheet project does not belong to this company.");
