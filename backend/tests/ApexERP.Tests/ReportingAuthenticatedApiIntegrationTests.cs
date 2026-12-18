@@ -590,8 +590,15 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             {
                 CompanyId = parentId, FromCompanyId = parentId, ToCompanyId = subsidiaryId,
                 TransactionDate = new DateTime(2026, 1, 26),
-                Description = "Unpriced foreign-currency note transaction",
+                Description = "Foreign-currency note transaction with only a future-dated quote",
                 Amount = 1m, Currency = "GBP", Status = IntercompanyStatus.Unmatched
+            });
+            // A quote after the reporting date must never be back-applied to this schedule.
+            missingRateSeed.ExchangeRates.Add(new ExchangeRate
+            {
+                CompanyId = parentId, FromCurrency = "GBP", ToCurrency = "USD",
+                RateDate = new DateTime(2026, 2, 1), Rate = 1.25m,
+                RateSource = "Future-only test quote", SourceReference = "API/FX/FUTURE-2026-02-01"
             });
             await missingRateSeed.SaveChangesAsync();
         }
