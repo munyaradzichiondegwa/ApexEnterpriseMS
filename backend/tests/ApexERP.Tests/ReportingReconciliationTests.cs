@@ -1,5 +1,5 @@
 using ApexERP.Application.Services;
-using ApexERP.Domain.Entities;
+using ApexERP.Domain.Common;
 using Xunit;
 
 namespace ApexERP.Tests;
