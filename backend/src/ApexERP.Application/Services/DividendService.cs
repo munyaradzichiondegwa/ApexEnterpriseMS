@@ -11,11 +11,13 @@ namespace ApexERP.Application.Services
     {
         private readonly ApexErpDbContext _db;
         private readonly GlPostingService _gl;
+        private readonly AuditService _audit;
 
-        public DividendService(ApexErpDbContext db, GlPostingService gl)
+        public DividendService(ApexErpDbContext db, GlPostingService gl, AuditService audit)
         {
             _db = db;
             _gl = gl;
+            _audit = audit;
         }
 
         /// <summary>Dr Retained Earnings, Cr Dividends Payable -- recognises the liability at declaration.</summary>
@@ -45,6 +47,13 @@ namespace ApexERP.Application.Services
                 DeclarationJournalEntryId = je.Id
             };
             _db.DividendDeclarations.Add(declaration);
+            _audit.Record(companyId, _db.CurrentUserId, "Dividend declared", "Equity",
+                nameof(DividendDeclaration), declaration.Id, null, new
+                {
+                    declaration.DeclarationDate, declaration.Amount, declaration.Currency,
+                    declaration.RecipientClassification, declaration.RecipientCompanyId,
+                    declaration.DeclarationJournalEntryId
+                });
             await _db.SaveChangesAsync(ct);
             return declaration;
         }
@@ -57,8 +66,19 @@ namespace ApexERP.Application.Services
                 d => d.Id == dividendDeclarationId && d.CompanyId == companyId, ct)
                 ?? throw new InvalidOperationException("Dividend declaration not found.");
             await ValidateRecipientAsync(companyId, recipientClassification, recipientCompanyId, ct);
+            var before = new
+            {
+                declaration.RecipientClassification,
+                declaration.RecipientCompanyId
+            };
             declaration.RecipientClassification = recipientClassification;
             declaration.RecipientCompanyId = recipientCompanyId;
+            _audit.Record(companyId, _db.CurrentUserId, "Dividend recipient classified", "Equity",
+                nameof(DividendDeclaration), declaration.Id, before, new
+                {
+                    declaration.RecipientClassification,
+                    declaration.RecipientCompanyId
+                });
             await _db.SaveChangesAsync(ct);
             return declaration;
         }
