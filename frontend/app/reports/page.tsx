@@ -680,7 +680,7 @@ export default function ReportsPage() {
               </table>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
                 <div>
-                  <h3 className="font-medium mb-2">Monthly operating result</h3>
+                  <h3 className="font-medium mb-2">Monthly net result</h3>
                   <table className="table-base"><thead><tr><th>Month</th><th className="text-right">Revenue</th><th className="text-right">Expenses</th><th className="text-right">Result</th></tr></thead>
                     <tbody>{managementPerformance.current.monthlyTrend.map((m: any) => <tr key={m.year + "-" + m.month}><td>{m.year}-{String(m.month).padStart(2, "0")}</td><td className="text-right">{fmt(m.revenue)}</td><td className="text-right">{fmt(m.expenses)}</td><td className="text-right">{fmt(m.netResult)}</td></tr>)}</tbody></table>
                 </div>
