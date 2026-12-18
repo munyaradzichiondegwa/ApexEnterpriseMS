@@ -446,7 +446,7 @@ public sealed class OrganisationHierarchyIntegrationTests
         }, "integration-test"));
 
         var result = await controller.CreateCompany(
-            new CreateLegalCompanyRequest("Unauthorised subsidiary", Currency: "ZWG"),
+            new CreateLegalCompanyRequest("Unauthorised subsidiary", RegistrationNo: null, Currency: "ZWG"),
             CancellationToken.None);
 
         Assert.IsType<ForbidResult>(result);
