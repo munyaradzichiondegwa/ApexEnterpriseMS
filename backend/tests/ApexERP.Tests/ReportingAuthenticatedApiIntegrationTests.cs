@@ -608,6 +608,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(HttpStatusCode.Forbidden, deniedGroupPdfWithoutExport.StatusCode);
         var deniedGroupXlsxWithoutExport = await client.GetAsync(groupXlsxUrl);
         Assert.Equal(HttpStatusCode.Forbidden, deniedGroupXlsxWithoutExport.StatusCode);
+        var deniedGroupSnapshotSealWithoutExport = await client.PostAsync(
+            "/api/v1/group/financial-statement-pack/snapshots?from=2026-01-01&to=2026-01-31", null);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedGroupSnapshotSealWithoutExport.StatusCode);
         // Read access remains independent from the export permission.
         var readableGroupPackWithoutExport = await client.GetAsync(groupPackUrl);
         Assert.Equal(HttpStatusCode.OK, readableGroupPackWithoutExport.StatusCode);
