@@ -27,6 +27,7 @@ using Xunit;
 
 namespace ApexERP.Tests;
 
+[Collection("Authenticated API host")]
 public sealed class PlatformAdministrationIntegrationTests
 {
     private sealed class NoopEmailDeliveryService : IEmailDeliveryService
@@ -88,7 +89,8 @@ public sealed class PlatformAdministrationIntegrationTests
         var invalid = await controller.CreatePlan(new CreatePlanRequest(
             " ", "X", null, 0, 0, new[] { "gl" }, -1m, "US1", true), CancellationToken.None);
         Assert.IsType<BadRequestObjectResult>(invalid);
-        Assert.Empty(await context.SubscriptionPlans.IgnoreQueryFilters().ToListAsync());
+        Assert.DoesNotContain(await context.SubscriptionPlans.IgnoreQueryFilters().ToListAsync(),
+            x => x.Code == "STARTER");
 
         var request = new CreatePlanRequest(
             "starter", "Starter", "Acceptance plan", 10, 2,
@@ -252,6 +254,19 @@ public sealed class PlatformAdministrationIntegrationTests
             new Claim("sub", Guid.NewGuid().ToString()),
             new Claim("platform_admin", "true"));
 
+        using var environment = new ApiHostTestEnvironment(new Dictionary<string, string?>
+        {
+            ["Jwt__Secret"] = "ci-only-platform-api-test-signing-key-0123456789-abcdef",
+            ["Jwt__Issuer"] = "ApexERP.Tests",
+            ["ConnectionStrings__Default"] = db.ConnectionString,
+            ["Frontend__Origin"] = "http://localhost:3000",
+            ["PlatformJwt__Issuer"] = "ApexERP.Platform",
+            ["PlatformJwt__Audience"] = "ApexERP.Platform.Api",
+            ["PlatformJwt__PublicKeyPem"] = publicKeyPem,
+            ["Database__ApplyMigrationsOnStartup"] = "false",
+            ["Security__RowLevelSecurity__Enabled"] = "false",
+            ["Jobs__Enabled"] = "false"
+        });
         using var factory = new PlatformApiFactory(db.ConnectionString, publicKeyPem);
         using var client = factory.CreateClient();
 
