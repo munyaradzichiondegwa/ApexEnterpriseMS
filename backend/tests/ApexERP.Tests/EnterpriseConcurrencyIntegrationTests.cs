@@ -31,6 +31,19 @@ public sealed class EnterpriseConcurrencyIntegrationTests
             seed.Companies.AddRange(
                 new Company { Id = companyA, TenantId = tenantId, Name = "Group A", IsActive = true },
                 new Company { Id = companyB, TenantId = tenantId, Name = "Group B", IsActive = true });
+            // Both proposed moves must be individually valid before they race; the reciprocal
+            // linked-customer records represent each parent's recorded consent.
+            seed.Customers.AddRange(
+                new Customer
+                {
+                    CompanyId = companyA, LinkedCompanyId = companyB, Code = "A-LINK-B",
+                    Name = "Company A linked company B", Currency = "USD", IsActive = true
+                },
+                new Customer
+                {
+                    CompanyId = companyB, LinkedCompanyId = companyA, Code = "B-LINK-A",
+                    Name = "Company B linked company A", Currency = "USD", IsActive = true
+                });
             await seed.SaveChangesAsync();
         }
 
