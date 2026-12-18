@@ -8,7 +8,7 @@ import { api, extractErrorMessage } from "@/lib/api";
 import FinancialTrendPanel from "@/components/FinancialTrendPanel";
 import { downloadCsv } from "@/lib/exports";
 
-type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage" | "forecast" | "reconciliation" | "scenarios";
+type Tab = "tb" | "is" | "bs" | "equity" | "cashflow" | "notes" | "comparative" | "operations" | "coverage" | "forecast" | "reconciliation" | "scenarios" | "dimensions";
 type DateRange = { from: string; to: string };
 const dateRangeKey = (value: DateRange) => `${value.from}|${value.to}`;
 
@@ -25,10 +25,11 @@ const TABS: { key: Tab; label: string }[] = [
   { key: "forecast", label: "Cash Forecast" },
   { key: "reconciliation", label: "Statement Reconciliation" },
   { key: "scenarios", label: "Management Scenarios" },
+  { key: "dimensions", label: "Dimension Drill-down" },
 ];
 
 export default function ReportsPage() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const [tab, setTab] = useState<Tab>("bs");
   const [trialBalance, setTrialBalance] = useState<any>(null);
   const [incomeStatement, setIncomeStatement] = useState<any>(null);
@@ -46,6 +47,11 @@ export default function ReportsPage() {
   const [cashForecast, setCashForecast] = useState<any>(null);
   const [scenarioAnalysis, setScenarioAnalysis] = useState<any>(null);
   const [scenarioInputs, setScenarioInputs] = useState({ horizonMonths: 12, revenueGrowth: 2, expenseGrowth: 1 });
+  const [dimensionType, setDimensionType] = useState("branch");
+  const [dimensionOptions, setDimensionOptions] = useState<Record<string, any[]>>({});
+  const [dimensionId, setDimensionId] = useState("");
+  const [dimensionDrilldown, setDimensionDrilldown] = useState<any>(null);
+  const [dimensionLoading, setDimensionLoading] = useState(false);
   const [reconciliationPack, setReconciliationPack] = useState<any>(null);
   const [fullStatementSnapshot, setFullStatementSnapshot] = useState<any>(null);
   const [savedFullStatementSnapshots, setSavedFullStatementSnapshots] = useState<any[]>([]);
@@ -84,6 +90,33 @@ export default function ReportsPage() {
     return () => { active = false; };
   }, [range.to]);
 
+  useEffect(() => {
+    if (!user?.companyId) return;
+    let active = true;
+    const company = user.companyId;
+    const year = Number(range.to.slice(0, 4)) || new Date().getFullYear();
+    Promise.all([
+      api.get(`/organisation/companies/${company}/branches`).catch(() => ({ data: [] })),
+      api.get(`/organisation/companies/${company}/cost-centres`).catch(() => ({ data: [] })),
+      api.get(`/organisation/companies/${company}/segments`).catch(() => ({ data: [] })),
+      api.get(`/public-sector/fund-centres?year=${year}`).catch(() => ({ data: [] })),
+      api.get("/grants").catch(() => ({ data: [] }))
+    ]).then(([branches, costCentres, segments, fundCentres, grants]) => {
+      if (!active) return;
+      const options = {
+        branch: branches.data ?? [],
+        "cost-centre": costCentres.data ?? [],
+        segment: segments.data ?? [],
+        "fund-centre": fundCentres.data ?? [],
+        grant: grants.data ?? []
+      };
+      setDimensionOptions(options);
+      setDimensionId(current => (options[dimensionType] ?? []).some((x: any) => x.id === current)
+        ? current : ((options[dimensionType] ?? [])[0]?.id ?? ""));
+    });
+    return () => { active = false; };
+  }, [user?.companyId, range.to, dimensionType]);
+
   const fmt = (n: number) => (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   type ExportRow = { section: string; code?: string; name?: string; amount?: number; debit?: number; credit?: number; details?: string };
 
@@ -101,6 +134,7 @@ export default function ReportsPage() {
     setDataCoverage([]);
     setCashForecast(null);
     setScenarioAnalysis(null);
+    setDimensionDrilldown(null);
     setReconciliationPack(null);
     setFullStatementSnapshot(null);
     setSavedFullStatementSnapshots([]);
@@ -507,6 +541,7 @@ export default function ReportsPage() {
     if (t === "forecast") setCashForecast(null);
     if (t === "reconciliation") setReconciliationPack(null);
     if (t === "scenarios") setScenarioAnalysis(null);
+    if (t === "dimensions") setDimensionDrilldown(null);
     try {
       if (t === "tb") setTrialBalance((await api.get(`/reports/trial-balance?asOf=${range.to}`)).data);
       if (t === "is") setIncomeStatement((await api.get(`/reports/income-statement?from=${range.from}&to=${range.to}`)).data);
@@ -570,6 +605,28 @@ export default function ReportsPage() {
       setLoadedKey(dateRangeKey(range));
     } catch (e) { setError(extractErrorMessage(e)); }
     finally { setLoading(false); }
+  }
+
+  async function runDimensionDrilldown() {
+    if (!dimensionId) {
+      setError("Select a dimension before running the ledger drill-down.");
+      return;
+    }
+    setError(null);
+    setDimensionLoading(true);
+    setDimensionDrilldown(null);
+    try {
+      const response = await api.get(`/reports/dimensions/${dimensionType}/${dimensionId}?from=${range.from}&to=${range.to}`);
+      setDimensionDrilldown(response.data);
+      setLoadedKey(dateRangeKey(range));
+    } catch (e) { setError(extractErrorMessage(e)); }
+    finally { setDimensionLoading(false); }
+  }
+
+  function dimensionOptionLabel(option: any) {
+    const code = option.code ?? option.grantNo ?? "";
+    const name = option.name ?? option.title ?? "";
+    return [code, name].filter(Boolean).join(" — ") || option.id;
   }
 
   return (
@@ -740,6 +797,67 @@ export default function ReportsPage() {
             </table>
           </div>
           <div className="card text-sm"><strong>Forecast basis:</strong> {cashForecast.basis}</div>
+        </div>
+      )}
+
+      {tab === "dimensions" && (
+        <div className="space-y-4">
+          <div className="card flex flex-wrap items-end gap-3">
+            <div>
+              <label className="label">Dimension</label>
+              <select className="input min-w-44" value={dimensionType} onChange={e => {
+                const next = e.target.value;
+                setDimensionType(next);
+                setDimensionId((dimensionOptions[next] ?? [])[0]?.id ?? "");
+                setDimensionDrilldown(null);
+              }}>
+                <option value="branch">Branch</option>
+                <option value="cost-centre">Cost centre</option>
+                <option value="segment">Operating segment</option>
+                <option value="fund-centre">Fund centre</option>
+                <option value="grant">Grant</option>
+              </select>
+            </div>
+            <div>
+              <label className="label">Reporting dimension</label>
+              <select className="input min-w-64" value={dimensionId} onChange={e => setDimensionId(e.target.value)}>
+                <option value="">Select a dimension</option>
+                {(dimensionOptions[dimensionType] ?? []).map((option: any) => (
+                  <option key={option.id} value={option.id}>{dimensionOptionLabel(option)}</option>
+                ))}
+              </select>
+            </div>
+            <button className="btn-primary" onClick={() => void runDimensionDrilldown()}
+              disabled={!can("reports.financial.read") || dimensionLoading || !dimensionId || !range.from || !range.to}>
+              {dimensionLoading ? "Loading…" : "Run ledger drill-down"}
+            </button>
+          </div>
+          <p className="text-xs text-slate-500">This view drills into posted and reversed GL journal lines for the selected company-owned dimension and reporting period. Branch, cost-centre and segment results use the cost-centre allocation on each journal line. Missing allocations are not inferred. This is ledger evidence, not a substitute for source-subledger reconciliation.</p>
+          {dimensionDrilldown && (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="card"><div className="text-xs text-slate-500">Total debit ({dimensionDrilldown.functionalCurrency})</div><div className="text-xl font-semibold mt-1">{fmt(dimensionDrilldown.totalDebit)}</div></div>
+                <div className="card"><div className="text-xs text-slate-500">Total credit ({dimensionDrilldown.functionalCurrency})</div><div className="text-xl font-semibold mt-1">{fmt(dimensionDrilldown.totalCredit)}</div></div>
+                <div className="card"><div className="text-xs text-slate-500">Net ledger movement</div><div className="text-xl font-semibold mt-1">{fmt(dimensionDrilldown.totalNet)}</div></div>
+              </div>
+              <div className="card overflow-x-auto">
+                <h2 className="font-semibold mb-3">Monthly posted-ledger detail</h2>
+                <table className="table-base">
+                  <thead><tr><th>Month</th><th>Account</th><th>Journal source</th><th>Currency</th><th className="text-right">Debits</th><th className="text-right">Credits</th><th className="text-right">Net</th><th className="text-right">Journals / lines</th></tr></thead>
+                  <tbody>{dimensionDrilldown.rows.map((row: any, index: number) => (
+                    <tr key={row.accountId + row.month + row.journalSource + row.currency + index}>
+                      <td>{String(row.month).slice(0, 7)}</td>
+                      <td><span className="font-medium">{row.accountCode}</span> — {row.accountName}</td>
+                      <td>{row.journalSource}</td><td>{row.currency}</td>
+                      <td className="text-right">{fmt(row.debit)}</td><td className="text-right">{fmt(row.credit)}</td>
+                      <td className="text-right">{fmt(row.net)}</td><td className="text-right">{row.journalCount} / {row.lineCount}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+                {dimensionDrilldown.rows.length === 0 && <p className="text-sm text-slate-500 py-3">No posted ledger lines were found for this dimension and period.</p>}
+              </div>
+            </>
+          )}
         </div>
       )}
 
