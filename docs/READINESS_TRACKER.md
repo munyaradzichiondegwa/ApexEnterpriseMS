@@ -1608,3 +1608,7 @@ Added a project budget-to-posted-expense bridge using exclusive project cost-cen
 
 ### Migration inventory correction — 18 December 2026
 Exact-head migration verification found 70 EF migration IDs while the release inventory recorded 69. Added 20261218150000_AddGrantBudgetCostCentreDimension to the inventory and corrected counts to 70 migration IDs / 69 migration source files. This corrects the inventory mismatch only; rollback/reapply and all remaining exact-head gates must pass on the new head.
+
+
+### Exact-head follow-up — grant budget and payroll fixture corrections — 18 December 2026
+The previous backend run exposed a partial-year grant test that expected an annual budget account row to remain visible even though its amount is excluded from the selected partial period. The reporting service now retains that account/dimension row with zero included budget and keeps the report non-comparable; it does not prorate the annual amount. A payroll statutory mismatch test also edited a posted journal line, contrary to the ledger immutability invariant. The fixture now creates a separate balanced posted adjustment journal to produce the deliberate PAYE mismatch. These corrections, the project GL bridge and its shared/unassigned-cost-centre negative test, and the 70-ID migration inventory correction all require a fresh exact-head CI run. No pass is claimed.
