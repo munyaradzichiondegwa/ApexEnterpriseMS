@@ -147,7 +147,6 @@ public sealed class BudgetPerformanceReportingService
 
         var dimensionKeys = selectedBudget.Keys
             .Union(actuals.Keys)
-            .Union(budgetLines.Select(x => (x.GlAccountId, x.CostCentreId)))
             .Distinct().ToList();
         var accountIds = dimensionKeys.Select(x => x.AccountId).Distinct().ToList();
         var costCentreIds = dimensionKeys.Where(x => x.CostCentreId.HasValue)
