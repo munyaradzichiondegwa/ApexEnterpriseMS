@@ -230,6 +230,11 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var expense = Assert.Single(report.PostedExpenseByAccount);
         Assert.Equal("6400", expense.AccountCode);
         Assert.Equal(250m, expense.PostedExpense);
+
+        var original = await ctx.JournalEntries.SingleAsync(x => x.Reference == "PROJECT-DIRECT-001");
+        var reversal = await posting.ReverseAsync(companyId, original.Id,
+            new DateTime(2026, 3, 16), "Project attribution reversal test");
+        Assert.All(reversal.Lines, line => Assert.Equal(projectId, line.ProjectId));
     }
 
     [PostgresFact]
