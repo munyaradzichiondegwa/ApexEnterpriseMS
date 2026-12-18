@@ -72,6 +72,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var subsidiaryRevenueId = Guid.NewGuid();
         var parentIntercompanyReceivableId = Guid.NewGuid();
         var subsidiaryIntercompanyPayableId = Guid.NewGuid();
+        var parentDividendPayableId = Guid.NewGuid();
+        var subsidiaryDividendPayableId = Guid.NewGuid();
+        var subsidiaryShareCapitalId = Guid.NewGuid();
+        var subsidiaryShareSubscriptionReceivableId = Guid.NewGuid();
 
         const string permissions = """["group.consolidation.read","reports.financial.read","reports.export"]""";
         await using (var seed = db.NewContext(null))
@@ -121,6 +125,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new GlAccount { Id = subsidiaryNonCashAssetSameCodeId, CompanyId = subsidiaryId, Code = "1000", Name = "Subsidiary non-cash receivable sharing parent cash code", Type = GlAccountType.Asset, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryEquityId, CompanyId = subsidiaryId, Code = "3000", Name = "Subsidiary capital", Type = GlAccountType.Equity, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryRevenueId, CompanyId = subsidiaryId, Code = "4000", Name = "Subsidiary revenue", Type = GlAccountType.Income, Currency = "EUR", CashFlowCategory = CashFlowCategory.Operating },
+                new GlAccount { Id = parentDividendPayableId, CompanyId = parentId, Code = "2400", Name = "Parent dividends payable", Type = GlAccountType.Liability, Currency = "USD" },
+                new GlAccount { Id = subsidiaryDividendPayableId, CompanyId = subsidiaryId, Code = "2600", Name = "Subsidiary dividends payable", Type = GlAccountType.Liability, Currency = "EUR" },
+                new GlAccount { Id = subsidiaryShareCapitalId, CompanyId = subsidiaryId, Code = "3100", Name = "Subsidiary Share Capital", Type = GlAccountType.Equity, Currency = "EUR" },
+                new GlAccount { Id = subsidiaryShareSubscriptionReceivableId, CompanyId = subsidiaryId, Code = "1700", Name = "Share subscription receivable", Type = GlAccountType.Asset, Currency = "EUR" },
                 new GlAccount { Id = parentIntercompanyReceivableId, CompanyId = parentId, Code = "1500", Name = "Due from group entity", Type = GlAccountType.Asset, Currency = "USD", CashFlowCategory = CashFlowCategory.Investing },
                 new GlAccount { Id = subsidiaryIntercompanyPayableId, CompanyId = subsidiaryId, Code = "2500", Name = "Due to group entity", Type = GlAccountType.Liability, Currency = "EUR", CashFlowCategory = CashFlowCategory.Investing });
             seed.ExchangeRates.AddRange(
@@ -179,6 +187,39 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             // as cash merely because the parent/subsidiary cash accounts share that code.
             AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-NONCASH-ASSET", new DateTime(2026, 1, 22),
                 subsidiaryNonCashAssetSameCodeId, 25m, subsidiaryEquityId, 25m);
+
+            // A dated non-cash share-capital transaction provides a historical-rate note test.
+            AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-SHARE-CAPITAL", new DateTime(2026, 1, 12),
+                subsidiaryShareSubscriptionReceivableId, 10m, subsidiaryShareCapitalId, 10m);
+
+            // Declared distributions are posted before recipient attribution is accepted.
+            var parentDividendJournal = AddJournal(parentId, parentPeriod2026, "P-2026-DIVIDEND",
+                new DateTime(2026, 1, 18), parentEquityId, 5m, parentDividendPayableId, 5m);
+            var nciDividendJournal = AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-NCI-DIVIDEND",
+                new DateTime(2026, 1, 19), subsidiaryEquityId, 4m, subsidiaryDividendPayableId, 4m);
+            var unmatchedIntraGroupDividendJournal = AddJournal(subsidiaryId, subsidiaryPeriod2026,
+                "S-2026-UNMATCHED-INTRAGROUP-DIVIDEND", new DateTime(2026, 1, 21),
+                subsidiaryEquityId, 2m, subsidiaryDividendPayableId, 2m);
+            seed.DividendDeclarations.AddRange(
+                new DividendDeclaration
+                {
+                    CompanyId = parentId, DeclarationDate = new DateTime(2026, 1, 18),
+                    Amount = 5m, Currency = "USD", DeclarationJournalEntryId = parentDividendJournal,
+                    RecipientClassification = DividendRecipientClassification.ParentOwners
+                },
+                new DividendDeclaration
+                {
+                    CompanyId = subsidiaryId, DeclarationDate = new DateTime(2026, 1, 19),
+                    Amount = 4m, Currency = "EUR", DeclarationJournalEntryId = nciDividendJournal,
+                    RecipientClassification = DividendRecipientClassification.NonControllingInterests
+                },
+                new DividendDeclaration
+                {
+                    CompanyId = subsidiaryId, DeclarationDate = new DateTime(2026, 1, 21),
+                    Amount = 2m, Currency = "EUR", DeclarationJournalEntryId = unmatchedIntraGroupDividendJournal,
+                    RecipientClassification = DividendRecipientClassification.IntraGroupCompany,
+                    RecipientCompanyId = parentId
+                });
 
             // A parent-to-subsidiary settlement is represented by linked, opposite cash journals.
             // EUR 10 translated at the 1.5 transaction-date rate offsets USD 15 exactly.
@@ -311,13 +352,25 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(groupEquity.GetProperty("foreignCurrencyTranslationReserveMovement").GetDecimal(),
             ownershipAttribution.GetProperty("foreignCurrencyTranslationReserveAttributableToOwners").GetDecimal() +
             ownershipAttribution.GetProperty("foreignCurrencyTranslationReserveAttributableToNci").GetDecimal());
+        Assert.Equal(5m, groupEquity.GetProperty("parentOwnerDistributions").GetDecimal());
+        Assert.Equal(6m, groupEquity.GetProperty("nonControllingInterestDistributions").GetDecimal());
+        Assert.Equal(4.8m, ownershipAttribution.GetProperty("nciDistributionAttributionAdjustment").GetDecimal());
+        Assert.Equal(0m, groupEquity.GetProperty("intraGroupDistributionsEliminated").GetDecimal());
+        Assert.Contains(groupEquity.GetProperty("reviewExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("no matched, journal-linked intercompany transaction", StringComparison.Ordinal));
         Assert.Equal(0m, groupPack.GetProperty("cashFlowStatement").GetProperty("reconciliationDifference").GetDecimal());
         var groupReconciliation = groupPack.GetProperty("reconciliation");
         Assert.True(groupReconciliation.GetProperty("cashFlowTiesToPosition").GetBoolean());
         Assert.Equal(0m, groupReconciliation.GetProperty("cashToPositionDifference").GetDecimal());
         var groupNotes = groupPack.GetProperty("notes");
-        Assert.False(groupNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
+        Assert.True(groupNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
         Assert.Equal(2, groupNotes.GetProperty("entitySchedules").GetArrayLength());
+        var translatedShareCapital = Assert.Single(groupNotes.GetProperty("translatedAmounts").EnumerateArray(),
+            x => x.GetProperty("schedule").GetString() == "Share capital");
+        Assert.Equal(10m, translatedShareCapital.GetProperty("functionalAmount").GetDecimal());
+        Assert.Equal(15m, translatedShareCapital.GetProperty("presentationAmount").GetDecimal());
+        Assert.Contains(groupNotes.GetProperty("rateEvidence").EnumerateArray(),
+            x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
         Assert.Contains(groupNotes.GetProperty("entitySchedules").EnumerateArray(),
             x => x.GetProperty("functionalCurrency").GetString() == "EUR");
         var groupPackHash = groupPackEnvelope.GetProperty("reportHash").GetString();
