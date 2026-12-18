@@ -553,3 +553,16 @@ Added a PostgreSQL negative-case test for the selected-period grant budget repor
 
 ### Production Neon recovery/security evidence — 18 December 2026
 The production-derived Neon backup and isolated recovery/migration rehearsal passed in GitHub Actions run [#50306301455](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50306301455). The backup HMAC/SHA-256 checks passed; restore schema and extensions matched; the isolated copy advanced from 66 to 69 migrations; RLS hardening, runtime-role checks, signed RLS context, forged-bypass rejection and API health 200 passed. Measured RPO sample was 59 seconds and end-to-end restore-to-API-ready RTO sample was 79 seconds. Production was not modified. PITR itself was not exercised. The live security review still records an unprotected production branch, no IP allowlist, public connections enabled, two forced-RLS tables without policies, and no active app session to prove TLS at runtime. Independent signed sign-off remains open. Full evidence and machine-readable artifacts are recorded in `docs/release-evidence/production-neon-security-recovery-assessment-2026-12-18.md`.
+
+## Final production-derived recovery evidence update — 18 December 2026
+
+The daily encrypted Neon backup workflow was run from the active branch. Run [50306301455](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50306301455) succeeded:
+- Backup-age RPO 59 seconds; restore-to-API-readiness RTO 79 seconds.
+- Production-derived encrypted logical backup restored to isolated PostgreSQL 18.7.
+- Source backup contained 66 migration-history rows; the active branch migration rehearsal passed through **69 migrations**.
+- Post-rehearsal API health HTTP 200; 163 RLS-enabled/forced tables; 161 tenant policies; 139 tenant-key tables; restricted runtime role; signed RLS context valid; forged bypass rejected; company/tenant assignments complete; zero cross-tenant parent links.
+- Production database modified=false. Artifact digest and run scope are recorded in docs/release-evidence/neon-production-recovery-2026-12-18.md and the accompanying JSON evidence files.
+
+The 59-second RPO is a single backup-age observation, not the maximum loss window of the daily schedule. The 79-second RTO is an isolated restore-to-health measurement, not a guaranteed SLA. PITR was not used or verified; six-hour history remains untested. Production still has public connections enabled, no IP allowlist and no branch protection; app-side TLS proof is outstanding. No production setting or row was changed.
+
+The specialist matrix catalogue now includes share-based payments, held-for-sale/discontinued operations, insurance contracts, EPS, interim reporting, hyperinflation, exploration/evaluation and social benefits across all four frameworks, with no-equivalent cases explicit. This expands topic coverage only; all engine-completeness flags remain false pending executable treatment, disclosure and independent accounting validation.
