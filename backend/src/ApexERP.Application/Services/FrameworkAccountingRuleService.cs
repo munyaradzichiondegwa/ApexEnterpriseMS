@@ -495,6 +495,12 @@ public sealed class FrameworkAccountingRuleService
         ("IPSAS_ACCRUAL", "business-combinations") => "IPSAS 40",
         ("IPSAS_ACCRUAL", "borrowing-costs") => "IPSAS 5",
         ("IPSAS_ACCRUAL", "associates-joint-ventures") => "IPSAS 36 / IPSAS 37 / IPSAS 38",
+        ("IFRS_FOR_SME", "agriculture") => "IFRS for SMEs 2025, Section 34",
+        ("IFRS_FOR_SME", "specialised") => "IFRS for SMEs 2025, Sections 34 and 35",
+        ("US_GAAP", "agriculture") => "FASB ASC Topic 905",
+        ("IPSAS_ACCRUAL", "income-tax") => "No direct corporate income-tax equivalent; assess tax revenue under IPSAS 47 and local law",
+        ("IPSAS_ACCRUAL", "government-grants-transfers") => "IPSAS 47 / IPSAS 48; assess transition from IPSAS 23 by effective date",
+        ("IPSAS_ACCRUAL", "subsequent-events") => "IPSAS 14",
         _ => "Confirm applicable current edition in the authoritative standard-setter source"
     };
 }
