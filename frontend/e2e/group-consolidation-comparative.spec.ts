@@ -18,6 +18,8 @@ async function prepareGroupReviewer(page: Page, permissions = ["group.consolidat
   let comparativeIncomeUrl = "";
   let cashFlowUrl = "";
   let groupPackUrl = "";
+  let groupPackFixture: any = null;
+  const groupSnapshotHash = "group-snapshot-sha256-e2e";
   const groupPackExportUrls: string[] = [];
   await page.route("**/backend/api/v1/**", async route => {
     const request = route.request();
@@ -48,7 +50,7 @@ async function prepareGroupReviewer(page: Page, permissions = ["group.consolidat
     }
     if (path === "/group/financial-statement-pack") {
       groupPackUrl = request.url();
-      return route.fulfill({ json: { reportHash: "group-pack-sha256-e2e", report: {
+      groupPackFixture = {
         parentCompanyId: companyId, periodStart: "2026-01-01", periodEnd: "2026-01-31",
         presentationCurrency: "USD",
         statementOfFinancialPosition: {},
@@ -96,7 +98,41 @@ async function prepareGroupReviewer(page: Page, permissions = ["group.consolidat
           isNumericallyReconciled: true
         },
         completionLimitations: ["Group notes remain in each entity's functional currency."]
-      } }});
+      };
+      return route.fulfill({ json: { reportHash: "group-pack-sha256-e2e", report: groupPackFixture } });
+    }
+    if (path === "/group/financial-statement-pack/snapshots" && request.method() === "POST") {
+      return route.fulfill({ json: {
+        snapshotId: "snapshot-id-e2e", snapshotHash: groupSnapshotHash,
+        createdAtUtc: "2026-12-18T08:00:00Z", periodStart: "2026-01-01",
+        periodEnd: "2026-01-31", groupCompanyIds: [companyId],
+        report: groupPackFixture,
+        issueStatus: "DRAFT — outstanding reconciliation or disclosure limitations"
+      }});
+    }
+    if (path === "/group/financial-statement-pack/snapshots" && request.method() === "GET") {
+      return route.fulfill({ json: [{
+        snapshotId: "snapshot-id-e2e", snapshotHash: groupSnapshotHash,
+        createdBy: "reviewer-e2e", createdAtUtc: "2026-12-18T08:00:00Z",
+        periodStart: "2026-01-01", periodEnd: "2026-01-31", groupCompanyIds: [companyId]
+      }]});
+    }
+    if (path === `/group/financial-statement-pack/snapshots/${groupSnapshotHash}`) {
+      return route.fulfill({ json: {
+        snapshotId: "snapshot-id-e2e", snapshotHash: groupSnapshotHash,
+        createdBy: "reviewer-e2e", createdAtUtc: "2026-12-18T08:00:00Z",
+        periodStart: "2026-01-01", periodEnd: "2026-01-31",
+        groupCompanyIds: [companyId], report: groupPackFixture
+      }});
+    }
+    if (path === `/group/financial-statement-pack/snapshots/${groupSnapshotHash}.pdf`) {
+      groupPackExportUrls.push(request.url());
+      return route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.4 e2e sealed group snapshot" });
+    }
+    if (path === `/group/financial-statement-pack/snapshots/${groupSnapshotHash}.xlsx`) {
+      groupPackExportUrls.push(request.url());
+      return route.fulfill({ status: 200,
+        contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: "e2e-sealed-group-xlsx" });
     }
     if (path === "/group/financial-statement-pack.pdf") {
       groupPackExportUrls.push(request.url());
@@ -256,4 +292,23 @@ test("authenticated group reviewer can inspect the five-statement pack and downl
   expect((await xlsxDownload).suggestedFilename()).toContain(".xlsx");
   await expect.poll(api.getGroupPackExportUrls).toHaveLength(2);
   await expect.poll(api.getGroupPackExportUrls).toContainEqual(expect.stringContaining("financial-statement-pack.xlsx"));
+
+  await page.getByRole("button", { name: "Seal immutable group snapshot" }).click();
+  await expect(page.getByText(/Group snapshot sealed as DRAFT/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Saved immutable group statement snapshots" })).toBeVisible();
+  await expect(page.getByText(new RegExp(groupSnapshotHash))).toBeVisible();
+  await page.getByRole("button", { name: "Open snapshot" }).click();
+  await expect(page.getByText("Snapshot SHA-256: " + groupSnapshotHash)).toBeVisible();
+
+  const sealedPdfDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "PDF", exact: true }).click();
+  expect((await sealedPdfDownload).suggestedFilename()).toContain(".pdf");
+  await expect.poll(api.getGroupPackExportUrls).toHaveLength(3);
+  await expect.poll(api.getGroupPackExportUrls).toContainEqual(expect.stringContaining(`snapshots/${groupSnapshotHash}.pdf`));
+
+  const sealedXlsxDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Excel", exact: true }).click();
+  expect((await sealedXlsxDownload).suggestedFilename()).toContain(".xlsx");
+  await expect.poll(api.getGroupPackExportUrls).toHaveLength(4);
+  await expect.poll(api.getGroupPackExportUrls).toContainEqual(expect.stringContaining(`snapshots/${groupSnapshotHash}.xlsx`));
 });
