@@ -62,6 +62,7 @@ namespace ApexERP.API.Controllers
         private readonly FinancialStatementSnapshotService _statementSnapshots;
         private readonly ReportIssuanceService _reportIssuance;
         private readonly ReportingDimensionDrilldownService _dimensionDrilldown;
+        private readonly FrameworkAccountingRuleService _frameworkAccountingRules;
 
         public ReportingController(ReportingService reports, StatementOfChangesInEquityService equity,
             CashFlowStatementService cashFlow, NotesToFinancialStatementsService notes,
@@ -70,7 +71,8 @@ namespace ApexERP.API.Controllers
             Ifrs18PresentationService ifrs18Presentation,
             Ifrs18OperatingExpensePresentationService ifrs18ExpensePresentation,
             FinancialStatementSnapshotService statementSnapshots, ReportIssuanceService reportIssuance,
-            ReportingDimensionDrilldownService dimensionDrilldown, ApexErpDbContext db)
+            ReportingDimensionDrilldownService dimensionDrilldown,
+            FrameworkAccountingRuleService frameworkAccountingRules, ApexErpDbContext db)
         {
             _reports = reports;
             _equity = equity;
@@ -85,6 +87,7 @@ namespace ApexERP.API.Controllers
             _statementSnapshots = statementSnapshots;
             _reportIssuance = reportIssuance;
             _dimensionDrilldown = dimensionDrilldown;
+            _frameworkAccountingRules = frameworkAccountingRules;
             _db = db;
         }
 
@@ -532,6 +535,62 @@ namespace ApexERP.API.Controllers
             if ((to.Date - from.Date).TotalDays > 3660)
                 return BadRequest(new { error = "Financial trend ranges cannot exceed ten years." });
             return Ok(await _reports.GetFinancialTrendAsync(CompanyId, from, to, ct));
+        }
+
+        [HttpGet("framework-accounting-policies")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> ListFrameworkAccountingPolicies(
+            [FromQuery] string jurisdictionCode, [FromQuery] string frameworkCode,
+            [FromQuery] string? topicCode, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.ListAsync(CompanyId, jurisdictionCode, frameworkCode, topicCode, ct)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpGet("framework-accounting-policies/coverage")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetFrameworkAccountingPolicyCoverage(
+            [FromQuery] string jurisdictionCode, [FromQuery] string frameworkCode,
+            [FromQuery] DateTime asOfDate, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.GetCoverageAsync(CompanyId, jurisdictionCode, frameworkCode, asOfDate, ct)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("framework-accounting-policies")]
+        [HasPermission(Permissions.ReportsAccountingPoliciesManage)]
+        public async Task<IActionResult> CreateFrameworkAccountingPolicy(
+            [FromBody] FrameworkAccountingPolicyDraftRequest request, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.CreateDraftAsync(CompanyId, UserId, request, ct)); }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+        }
+
+        [HttpPost("framework-accounting-policies/{jurisdiction}/{framework}/{topic}/{version:int}/review")]
+        [HasPermission(Permissions.ReportsAccountingPoliciesReview)]
+        public async Task<IActionResult> ReviewFrameworkAccountingPolicy(
+            string jurisdiction, string framework, string topic, int version, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.ReviewAsync(CompanyId, jurisdiction, framework, topic, version, UserId, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("framework-accounting-policies/{jurisdiction}/{framework}/{topic}/{version:int}/approve")]
+        [HasPermission(Permissions.ReportsAccountingPoliciesApprove)]
+        public async Task<IActionResult> ApproveFrameworkAccountingPolicy(
+            string jurisdiction, string framework, string topic, int version, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.ApproveAsync(CompanyId, jurisdiction, framework, topic, version, UserId, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+        }
+
+        [HttpPost("framework-accounting-policies/{jurisdiction}/{framework}/{topic}/{version:int}/publish")]
+        [HasPermission(Permissions.ReportsAccountingPoliciesPublish)]
+        public async Task<IActionResult> PublishFrameworkAccountingPolicy(
+            string jurisdiction, string framework, string topic, int version, CancellationToken ct)
+        {
+            try { return Ok(await _frameworkAccountingRules.PublishAsync(CompanyId, jurisdiction, framework, topic, version, UserId, ct)); }
+            catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         }
 
         [HttpGet("dimensions/{dimensionType}/{dimensionId:guid}")]
