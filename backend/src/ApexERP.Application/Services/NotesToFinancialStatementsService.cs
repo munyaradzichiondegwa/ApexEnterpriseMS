@@ -50,10 +50,19 @@ namespace ApexERP.Application.Services
 
             var policies = BuildAccountingPoliciesNote(company);
             var ppe = await BuildPpeMovementAsync(companyId, periodStart, periodEnd, ct);
-            var inventory = await _db.InventoryItems
+            var inventoryItems = await _db.InventoryItems
                 .Where(i => i.CompanyId == companyId && i.IsActive && i.QuantityOnHand != 0)
-                .Select(i => new InventoryNoteLine(i.Name, i.ValuationMethod.ToString(), i.QuantityOnHand, i.AverageCost, i.QuantityOnHand * i.AverageCost))
                 .ToListAsync(ct);
+            var fifoValues = await _db.InventoryCostLayers
+                .Where(l => l.CompanyId == companyId && l.RemainingQuantity > 0m)
+                .GroupBy(l => l.InventoryItemId)
+                .Select(g => new { ItemId = g.Key, Value = g.Sum(l => l.RemainingQuantity * l.UnitCost) })
+                .ToDictionaryAsync(x => x.ItemId, x => x.Value, ct);
+            var inventory = inventoryItems.Select(i => new InventoryNoteLine(i.Name, i.ValuationMethod.ToString(),
+                i.QuantityOnHand, i.AverageCost,
+                i.ValuationMethod == ValuationMethod.FIFO
+                    ? fifoValues.GetValueOrDefault(i.Id)
+                    : i.QuantityOnHand * i.AverageCost)).ToList();
 
             var arAgeing = await _ar.GetAgeingAsync(companyId, periodEnd, ct);
             var apAgeing = await _ap.GetAgeingAsync(companyId, periodEnd, ct);
