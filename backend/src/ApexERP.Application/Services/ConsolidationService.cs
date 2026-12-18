@@ -18,13 +18,53 @@ namespace ApexERP.Application.Services
         DateTime? PeriodStart, DateTime? PeriodEnd, string Status,
         bool IsPeriodEndAligned, bool HasOverlappingPeriods, bool IsGroupPeriodAligned);
 
+    public sealed record ConsolidatedStatementLine(string Code, string Name, decimal Amount);
+    public sealed record ConsolidatedStatementOfFinancialPosition(
+        IReadOnlyList<ConsolidatedStatementLine> Assets,
+        IReadOnlyList<ConsolidatedStatementLine> Liabilities,
+        IReadOnlyList<ConsolidatedStatementLine> Equity,
+        decimal TotalAssets, decimal TotalLiabilities, decimal TotalGroupEquity,
+        decimal TotalNonControllingInterest, decimal TotalEquityAndNci,
+        decimal ReconciliationDifference, bool IsBalanced);
+
     public record ConsolidationResult(
         Guid ParentCompanyId, List<Guid> SubsidiaryCompanyIds, DateTime AsOfDate,
         List<ConsolidatedAccountLine> Lines,
         decimal TotalAssets, decimal TotalLiabilities, decimal TotalGroupEquity, decimal TotalNonControllingInterest,
         decimal TotalEliminations, IReadOnlyList<IntercompanyEliminationException> IntercompanyExceptions,
         IReadOnlyList<ConsolidationRateEvidence> RateEvidence,
-        IReadOnlyList<ConsolidationPeriodEvidence> PeriodEvidence);
+        IReadOnlyList<ConsolidationPeriodEvidence> PeriodEvidence)
+    {
+        /// <summary>
+        /// The statement presentation is derived from the translated and eliminated consolidated
+        /// trial balance. Credit-normal GL balances are presented as positive liabilities/equity.
+        /// The balancing earnings/equity movement includes current-period results and NCI attribution.
+        /// </summary>
+        public ConsolidatedStatementOfFinancialPosition StatementOfFinancialPosition
+        {
+            get
+            {
+                var assets = Lines.Where(x => x.Type == GlAccountType.Asset)
+                    .Select(x => new ConsolidatedStatementLine(x.Code, x.Name, x.ConsolidatedAmount))
+                    .ToArray();
+                var liabilities = Lines.Where(x => x.Type == GlAccountType.Liability)
+                    .Select(x => new ConsolidatedStatementLine(x.Code, x.Name, -x.ConsolidatedAmount))
+                    .ToArray();
+                var equityAccounts = Lines.Where(x => x.Type == GlAccountType.Equity)
+                    .Select(x => new ConsolidatedStatementLine(x.Code, x.Name, -x.ConsolidatedAmount)).ToList();
+                var reportedEquityAccounts = equityAccounts.Sum(x => x.Amount);
+                var retainedAndAttributionMovement = TotalGroupEquity - reportedEquityAccounts;
+                if (retainedAndAttributionMovement != 0m)
+                    equityAccounts.Add(new ConsolidatedStatementLine("GROUP-RESULT",
+                        "Current-period results and group equity attribution", retainedAndAttributionMovement));
+                var totalEquityAndNci = TotalGroupEquity + TotalNonControllingInterest;
+                var difference = Math.Round(TotalAssets - TotalLiabilities - totalEquityAndNci, 6);
+                return new ConsolidatedStatementOfFinancialPosition(assets, liabilities, equityAccounts,
+                    TotalAssets, TotalLiabilities, TotalGroupEquity, TotalNonControllingInterest,
+                    totalEquityAndNci, difference, difference == 0m);
+            }
+        }
+    }
 
     /// <summary>
     /// PRD Module 2 ("As a Group Accountant, I want to consolidate the GL of multiple companies
