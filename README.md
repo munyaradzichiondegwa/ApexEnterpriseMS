@@ -120,6 +120,7 @@ To explore the API, run the stack locally (see [Getting Started](#getting-starte
 - Withholding tax calculation on non-compliant suppliers
 - AR and AP ageing analysis (current / 30 / 60 / 90+)
 - Fund-centre and grant tagging with real-time budget enforcement
+- Controlled reversal of unpaid posted supplier invoices through an atomic compensating GL journal; supplier payments and settlement allocations block reversal, and PO-linked public-sector commitment realisation is compensated through the append-only commitment ledger. Original invoice and VAT/WHT source evidence are retained. Acceptance is pending exact-head CI.
 
 ### Cash and Bank
 - Bank account management
