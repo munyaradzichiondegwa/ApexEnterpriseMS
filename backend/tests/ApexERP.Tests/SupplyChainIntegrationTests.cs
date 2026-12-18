@@ -580,7 +580,13 @@ public sealed class SupplyChainIntegrationTests
         Assert.Equal(0m, procurementReconciliation.CommitmentLedgerOutstandingAmount);
         Assert.Equal(0m, procurementReconciliation.PaymentAllocationVariance);
 
-        var budgetReconciliation = await publicSector.GetFundCentreReconciliationAsync(companyId, fundCentreId);
+        // This is a read-only acceptance query. Use the company-scoped context without the
+        // posting actor so the legacy no-tenant fixture exercises the same company boundary as
+        // its seed, while the AP posting path above remains actor-attributed.
+        await using var reconciliationContext = db.NewContext(companyId);
+        var reconciliationService = new PublicSectorService(reconciliationContext,
+            new AuditService(reconciliationContext));
+        var budgetReconciliation = await reconciliationService.GetFundCentreReconciliationAsync(companyId, fundCentreId);
         Assert.True(budgetReconciliation.Reconciled, string.Join("; ", budgetReconciliation.Exceptions));
         Assert.Equal(0m, budgetReconciliation.OutstandingCommitments);
         var commitmentReconciliation = Assert.Single(budgetReconciliation.Commitments);
