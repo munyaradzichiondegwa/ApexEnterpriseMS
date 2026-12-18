@@ -12,7 +12,8 @@ public sealed record FrameworkAccountingPolicyRule(
     string DisclosureTemplateJson, string PolicyRationale, string SourceUrl,
     bool IsLocalOverride, string? LocalAuthority, string? LocalInstrumentReference,
     string? LocalPronouncementReference, string Status, Guid CreatedBy, DateTime CreatedAt,
-    Guid? ReviewedBy, DateTime? ReviewedAt, Guid? ApprovedBy, DateTime? ApprovedAt, DateTime? PublishedAt);
+    Guid? ReviewedBy, DateTime? ReviewedAt, Guid? ApprovedBy, DateTime? ApprovedAt, DateTime? PublishedAt,
+    string? ExecutableTreatmentCode = null, string? TreatmentParametersJson = null);
 
 public sealed record FrameworkAccountingPolicyDraftRequest(
     string FrameworkCode, string JurisdictionCode, string StandardEdition,
@@ -21,7 +22,8 @@ public sealed record FrameworkAccountingPolicyDraftRequest(
     string RecognitionPolicy, string MeasurementPolicy, string PresentationPolicy,
     string DisclosureTemplateJson, string PolicyRationale, string SourceUrl,
     bool IsLocalOverride = false, string? LocalAuthority = null,
-    string? LocalInstrumentReference = null, string? LocalPronouncementReference = null);
+    string? LocalInstrumentReference = null, string? LocalPronouncementReference = null,
+    string? ExecutableTreatmentCode = null, string? TreatmentParametersJson = null);
 
 public sealed record FrameworkRequirementCoverage(
     string TopicCode, string TopicName, string StandardReference, string Status,
@@ -235,6 +237,25 @@ public sealed class FrameworkAccountingRuleService
             !Uri.TryCreate(request.SourceUrl, UriKind.Absolute, out var sourceUri) ||
             sourceUri.Scheme != Uri.UriSchemeHttps)
             throw new InvalidOperationException("An official HTTPS source reference is required.");
+        if (request.ExecutableTreatmentCode != null)
+        {
+            if (!FrameworkAccountingTreatmentEngine.IsSupported(framework, topic, request.ExecutableTreatmentCode))
+                throw new InvalidOperationException("The executable treatment code is not supported for this framework/topic. Select a registered framework-specific engine treatment.");
+            if (string.IsNullOrWhiteSpace(request.TreatmentParametersJson))
+                throw new InvalidOperationException("Executable treatments require a valid treatment-parameter JSON object.");
+            try
+            {
+                using var parameters = JsonDocument.Parse(request.TreatmentParametersJson);
+                if (parameters.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new InvalidOperationException("Treatment parameters must be a JSON object.");
+            }
+            catch (JsonException)
+            {
+                throw new InvalidOperationException("Treatment parameters must be valid JSON.");
+            }
+        }
+        else if (request.TreatmentParametersJson != null)
+            throw new InvalidOperationException("Treatment parameters cannot be supplied without an executable treatment code.");
         try
         {
             using var disclosure = JsonDocument.Parse(request.DisclosureTemplateJson);
@@ -272,7 +293,8 @@ public sealed class FrameworkAccountingRuleService
                 request.DisclosureTemplateJson, request.PolicyRationale.Trim(), sourceUri.AbsoluteUri,
                 request.IsLocalOverride, request.IsLocalOverride ? "PAAB" : null,
                 request.LocalInstrumentReference?.Trim(), request.LocalPronouncementReference?.Trim(),
-                "Draft", actorId, DateTime.UtcNow, null, null, null, null, null);
+                "Draft", actorId, DateTime.UtcNow, null, null, null, null, null,
+                request.ExecutableTreatmentCode?.Trim(), request.TreatmentParametersJson);
             _db.CompanySettings.Add(new CompanySetting { CompanyId = companyId, Key = key, Value = JsonSerializer.Serialize(rule, JsonOptions) });
             _audit.Record(companyId, actorId, "FrameworkAccountingPolicy.DraftCreated", "Reporting",
                 nameof(FrameworkAccountingPolicyRule), rule.RuleId, null,
@@ -355,7 +377,9 @@ public sealed class FrameworkAccountingRuleService
             coverage.Add(new FrameworkRequirementCoverage(requirement.Code, requirement.Name,
                 selected?.StandardReference ?? StandardReference(normalizedFramework, requirement.Code),
                 selected == null ? "Policy configuration required" :
-                    "Policy configured — accounting engine integration and independent validation pending",
+                    selected.ExecutableTreatmentCode != null
+                        ? "Executable topic treatment configured — independent accounting validation pending"
+                        : "Policy configured — executable accounting treatment not yet linked",
                 selected));
         }
         var policyConfigurationComplete = coverage.All(x => x.EffectiveRule != null);
@@ -367,6 +391,27 @@ public sealed class FrameworkAccountingRuleService
             normalizedJurisdiction == "ZW"
                 ? "The selected accounting framework is separate from Zimbabwe's PAAB adoption register. Under SI 137 of 2026, a local PAAB Gazette pronouncement takes precedence over an inconsistent international standard to the extent of the inconsistency. No local override is inferred without its own approved policy record."
                 : "Policy configuration is not an accounting engine. Recognition, measurement, presentation and disclosure implementations remain subject to exact-topic testing and independent accounting review; no compliance certification is implied.");
+    }
+
+    public async Task<FrameworkAccountingExecutionResult> ExecuteAsync(
+        Guid companyId, string jurisdiction, string framework, string topic, DateTime asOfDate,
+        FrameworkAccountingEngineInput input, CancellationToken ct = default)
+    {
+        var j = NormalizeJurisdiction(jurisdiction);
+        var f = NormalizeFramework(framework);
+        var t = NormalizeTopic(topic);
+        var rules = await ListCoreAsync(companyId, j, f, t, ct);
+        var rule = rules.Where(x => x.Status == "Published" &&
+                x.EffectiveFrom.Date <= asOfDate.Date &&
+                (!x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= asOfDate.Date))
+            .OrderByDescending(x => x.IsLocalOverride)
+            .ThenByDescending(x => x.EffectiveFrom)
+            .ThenByDescending(x => x.Version)
+            .FirstOrDefault()
+            ?? throw new InvalidOperationException("No published, effective framework accounting policy exists for this company, framework, jurisdiction, topic and date.");
+        if (string.IsNullOrWhiteSpace(rule.ExecutableTreatmentCode))
+            throw new InvalidOperationException("The published policy is narrative-only. Link and approve a supported executable treatment before running the accounting engine.");
+        return FrameworkAccountingTreatmentEngine.Execute(rule, asOfDate.Date, input);
     }
 
     public async Task<object> GetZimbabweAdoptionRegisterAsync(Guid companyId, CancellationToken ct = default)
