@@ -99,6 +99,59 @@ public sealed class SupplyChainIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Project_tagged_purchase_order_and_goods_receipt_preserve_project_on_inventory_journals()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var seeded = await SeedCompanyAsync(db, companyId);
+        var roleId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "project-procurement-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project", LastName = "Manager"
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-PROC-01",
+                Name = "Project procurement test", ManagerId = managerId,
+                StartDate = new DateTime(2026, 1, 1), Budget = 1000m, Status = ProjectStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        Guid purchaseOrderId;
+        Guid purchaseOrderLineId;
+        await using (var ctx = db.NewContext(companyId, tenantId: seeded.TenantId))
+        {
+            var service = CreateSupplyChainService(ctx);
+            var po = await service.CreatePurchaseOrderAsync(companyId, seeded.VendorId,
+                new DateTime(2026, 12, 1), null,
+                new[] { new PoLineRequest(seeded.ItemId, 2m, 25m) },
+                ct: default, projectId: projectId);
+            Assert.Equal(projectId, po.ProjectId);
+            await service.ApproveAsync(companyId, po.Id, Guid.NewGuid());
+            purchaseOrderId = po.Id;
+            purchaseOrderLineId = po.Lines.Single().Id;
+            await service.ReceiveGoodsAsync(companyId, po.Id, new DateTime(2026, 12, 2), null,
+                new[] { new GrnLineRequest(purchaseOrderLineId, seeded.ItemId, 2m, 25m) });
+        }
+
+        await using var verify = db.NewContext(companyId, tenantId: seeded.TenantId);
+        var persistedPo = await verify.PurchaseOrders.SingleAsync(x => x.Id == purchaseOrderId);
+        Assert.Equal(projectId, persistedPo.ProjectId);
+        var journal = await verify.JournalEntries.Include(x => x.Lines).SingleAsync();
+        Assert.Equal(JournalStatus.Posted, journal.Status);
+        Assert.Equal(2, journal.Lines.Count);
+        Assert.All(journal.Lines, line => Assert.Equal(projectId, line.ProjectId));
+    }
+
+    [PostgresFact]
     public async Task Purchase_order_currency_is_snapshotted_and_does_not_follow_later_vendor_master_changes()
     {
         await using var db = await TestDb.CreateAsync();
