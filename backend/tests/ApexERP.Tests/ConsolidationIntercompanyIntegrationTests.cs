@@ -247,6 +247,15 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Equal(98m, expenseLine.ConsolidatedAmount);
         Assert.Contains("do not agree", exception.Reason);
         Assert.Contains("do not agree", pnlException.Reason);
+
+        var consolidatedProfitLoss = await service.ConsolidateIncomeStatementAsync(
+            group.ParentId, new DateTime(2026, 1, 1), new DateTime(2026, 1, 31));
+        Assert.Single(consolidatedProfitLoss.Exceptions);
+        Assert.Equal(100m, consolidatedProfitLoss.TotalRevenue);
+        Assert.Equal(98m, consolidatedProfitLoss.TotalExpenses);
+        Assert.Equal(2m, consolidatedProfitLoss.NetProfit);
+        Assert.Equal(100m, Assert.Single(consolidatedProfitLoss.RevenueLines).ConsolidatedAmount);
+        Assert.Equal(98m, Assert.Single(consolidatedProfitLoss.ExpenseLines).ConsolidatedAmount);
     }
 
     [PostgresFact]
