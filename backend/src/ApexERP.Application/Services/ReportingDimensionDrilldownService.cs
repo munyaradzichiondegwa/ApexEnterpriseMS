@@ -27,7 +27,7 @@ public sealed class ReportingDimensionDrilldownService
 
     public async Task<ReportingDimensionDrilldownResult> GetAsync(
         Guid companyId, string dimensionType, Guid dimensionId,
-        DateTime from, DateTime to, CancellationToken ct = default)
+        DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
     {
         if (companyId == Guid.Empty || dimensionId == Guid.Empty ||
             from == default || to == default || from.Date > to.Date ||
@@ -61,13 +61,13 @@ public sealed class ReportingDimensionDrilldownService
                 throw new ArgumentException("Dimension type must be cost-centre, segment, fund-centre or grant.");
         }
 
-        var endExclusive = ReportingDates.EndExclusive(to);
+        var endExclusive = ReportingDates.EndExclusive(periodEnd);
         var lines = from line in _db.JournalLines.AsNoTracking()
                     join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                     join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
                     where journal.CompanyId == companyId && account.CompanyId == companyId &&
                         (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
-                        journal.EntryDate >= ReportingDates.StartInclusive(from) && journal.EntryDate < endExclusive
+                        journal.EntryDate >= ReportingDates.StartInclusive(periodStart) && journal.EntryDate < endExclusive
                     select new { line, journal, account };
 
         lines = kind switch
@@ -99,7 +99,7 @@ public sealed class ReportingDimensionDrilldownService
             .ToListAsync(ct);
 
         var company = await _db.Companies.AsNoTracking().FirstAsync(x => x.Id == companyId, ct);
-        return new ReportingDimensionDrilldownResult(companyId, kind, dimensionId, from.Date, to.Date,
+        return new ReportingDimensionDrilldownResult(companyId, kind, dimensionId, periodStart.Date, periodEnd.Date,
             company.FunctionalCurrency, rows.Sum(x => x.Debit), rows.Sum(x => x.Credit),
             rows.Sum(x => x.Net), rows);
     }
