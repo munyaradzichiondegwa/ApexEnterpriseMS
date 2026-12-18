@@ -110,7 +110,8 @@ public sealed class BudgetPerformanceReportingService
             {
                 var month = line.PeriodMonth.Value;
                 var monthStart = new DateTime(line.PeriodYear, month, 1);
-                if (monthStart < start || monthStart >= endExclusive) continue;
+                var monthEndExclusive = monthStart.AddMonths(1);
+                if (monthStart >= endExclusive || monthEndExclusive <= start) continue;
                 selectedBudget[line.GlAccountId] = selectedBudget.GetValueOrDefault(line.GlAccountId) + line.BudgetAmount;
                 if (!coveredMonths.TryGetValue(line.GlAccountId, out var months))
                     coveredMonths[line.GlAccountId] = months = new HashSet<(int Year, int Month)>();
@@ -169,8 +170,11 @@ public sealed class BudgetPerformanceReportingService
         var monthlyCoverageComplete = accountIds.All(id =>
             !monthlyScheduleKeys.Any(x => x.GlAccountId == id) ||
             (coveredMonths.TryGetValue(id, out var months) && expectedMonths.All(months.Contains)));
+        var periodAlignedToMonths = start.Day == 1 &&
+            endExclusive == new DateTime(periodEnd.Year, periodEnd.Month, 1).AddMonths(1);
         var comparable = rows.Count > 0 && !excludedAnnualBudget &&
-            !hasUnbudgetedActuals && monthlyCoverageComplete;
+            !hasUnbudgetedActuals && monthlyCoverageComplete &&
+            (monthlyScheduleKeys.Count == 0 || periodAlignedToMonths);
 
         var basis = comparable
             ? "Period-aligned grant budget versus posted grant-tagged GL actuals."
