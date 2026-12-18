@@ -276,7 +276,7 @@ namespace ApexERP.Application.Services
                             }
 
                             var line = matched[0];
-                            var expectedBase = component.Expected * line.ExchangeRate;
+                            var expectedBase = Math.Round(component.Expected * line.ExchangeRate, 6);
                             sub += expectedBase;
                             gl += line.BaseCredit - line.BaseDebit;
                             if (!liabilityAccountSet.Contains(line.GlAccountId) ||
