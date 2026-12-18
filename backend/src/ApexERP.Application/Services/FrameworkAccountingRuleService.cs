@@ -29,6 +29,8 @@ public sealed record FrameworkRequirementCoverage(
 
 public sealed record FrameworkPolicyCoverage(
     string FrameworkCode, string JurisdictionCode, DateTime AsOfDate,
+    bool PolicyConfigurationComplete, bool RecognitionMeasurementEngineComplete,
+    bool PresentationEngineComplete, bool DisclosureTemplateEngineComplete,
     bool CoverageComplete, IReadOnlyList<FrameworkRequirementCoverage> Requirements,
     string ComplianceBoundary);
 
@@ -321,14 +323,18 @@ public sealed class FrameworkAccountingRuleService
             coverage.Add(new FrameworkRequirementCoverage(requirement.Code, requirement.Name,
                 selected?.StandardReference ?? StandardReference(normalizedFramework, requirement.Code),
                 selected == null ? "Policy configuration required" :
-                    selected.IsLocalOverride ? "Published PAAB local override" : "Published entity policy",
+                    "Policy configured — accounting engine integration and independent validation pending",
                 selected));
         }
+        var policyConfigurationComplete = coverage.All(x => x.EffectiveRule != null);
+        // A published narrative policy is not proof that an executable recognition/measurement,
+        // presentation or disclosure engine has been implemented and independently validated.
+        // Keep the release gate closed until each topic is linked to verified engine behaviour.
         return new FrameworkPolicyCoverage(normalizedFramework, normalizedJurisdiction, asOf,
-            coverage.All(x => x.EffectiveRule != null), coverage,
+            policyConfigurationComplete, false, false, false, false, coverage,
             normalizedJurisdiction == "ZW"
                 ? "The selected accounting framework is separate from Zimbabwe's PAAB adoption register. Under SI 137 of 2026, a local PAAB Gazette pronouncement takes precedence over an inconsistent international standard to the extent of the inconsistency. No local override is inferred without its own approved policy record."
-                : "Framework policy coverage is configuration evidence only; it does not certify compliance or replace an independent accounting review.");
+                : "Policy configuration is not an accounting engine. Recognition, measurement, presentation and disclosure implementations remain subject to exact-topic testing and independent accounting review; no compliance certification is implied.");
     }
 
     public async Task<object> GetZimbabweAdoptionRegisterAsync(Guid companyId, CancellationToken ct = default)
