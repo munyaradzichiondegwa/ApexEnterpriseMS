@@ -157,10 +157,6 @@ public sealed class BudgetPerformanceReportingService
             var budget = selectedBudget.GetValueOrDefault(accountId);
             var actual = actuals.GetValueOrDefault(accountId);
             var account = accounts.GetValueOrDefault(accountId);
-            var hasMonthlySchedule = monthlyScheduleKeys.Any(x => x.GlAccountId == accountId);
-            var monthsComplete = !hasMonthlySchedule ||
-                (coveredMonths.TryGetValue(accountId, out var months) &&
-                 expectedMonths.All(months.Contains));
             return new BudgetPerformanceLine(
                 grant.GrantNo, grant.Title, account?.Code ?? accountId.ToString("N"),
                 account?.Name ?? "Unknown account", budget, actual, budget - actual,
@@ -169,11 +165,12 @@ public sealed class BudgetPerformanceReportingService
                 actual > budget);
         }).OrderBy(x => x.AccountCode, StringComparer.Ordinal).ToList();
 
+        var hasUnbudgetedActuals = actuals.Keys.Any(id => !selectedBudget.ContainsKey(id));
+        var monthlyCoverageComplete = accountIds.All(id =>
+            !monthlyScheduleKeys.Any(x => x.GlAccountId == id) ||
+            (coveredMonths.TryGetValue(id, out var months) && expectedMonths.All(months.Contains)));
         var comparable = rows.Count > 0 && !excludedAnnualBudget &&
-            rows.All(row => selectedBudget.ContainsKey(accountIds.First(id =>
-                accounts.GetValueOrDefault(id)?.Code == row.AccountCode || id.ToString("N") == row.AccountCode))) &&
-            accountIds.All(id => !monthlyScheduleKeys.Any(x => x.GlAccountId == id) ||
-                (coveredMonths.TryGetValue(id, out var months) && expectedMonths.All(months.Contains)));
+            !hasUnbudgetedActuals && monthlyCoverageComplete;
 
         var basis = comparable
             ? "Period-aligned grant budget versus posted grant-tagged GL actuals."
