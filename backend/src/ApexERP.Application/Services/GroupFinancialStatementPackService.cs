@@ -56,6 +56,10 @@ public sealed record GroupStatementReconciliationResult(
     decimal EquityDifference, decimal EquityToPositionDifference, decimal ProfitAttributionDifference,
     bool IsNumericallyReconciled, bool IsComplete);
 
+public sealed record GroupQualitativeDisclosureChecklistLine(
+    Guid CompanyId, string CompanyName, string Scope, string Code, string Title,
+    bool Required, string Applicability, string Status, Guid? NoteId);
+
 public sealed record GroupFinancialStatementPackResult(
     Guid ParentCompanyId, DateTime PeriodStart, DateTime PeriodEnd, string PresentationCurrency,
     ConsolidatedStatementOfFinancialPosition StatementOfFinancialPosition,
@@ -64,7 +68,11 @@ public sealed record GroupFinancialStatementPackResult(
     GroupChangesInEquityResult ChangesInEquity,
     GroupNotesDisclosureResult Notes,
     GroupStatementReconciliationResult Reconciliation,
-    IReadOnlyList<string> CompletionLimitations);
+    IReadOnlyList<string> CompletionLimitations)
+{
+    public IReadOnlyList<GroupQualitativeDisclosureChecklistLine> QualitativeDisclosureChecklist { get; init; } =
+        Array.Empty<GroupQualitativeDisclosureChecklistLine>();
+}
 
 /// <summary>
 /// Assembles the five group-level financial statement components. Primary statements use the
@@ -103,6 +111,7 @@ public sealed class GroupFinancialStatementPackService
         var equity = await BuildChangesInEquityAsync(periodStart, periodEnd, opening, closing, income, ct);
         var notes = await BuildGroupNotesAsync(parentCompanyId, periodStart, periodEnd,
             closing.GroupPresentationCurrency, ct);
+        var qualitativeDisclosureChecklist = BuildQualitativeDisclosureChecklist(parentCompanyId, notes);
 
         // Compare against the same translated, company-specific cash-account population used
         // by consolidation. Matching on chart code alone is unsafe because legal entities may
@@ -137,6 +146,10 @@ public sealed class GroupFinancialStatementPackService
             limitations.Add("Resolve unmatched, orphaned or non-reciprocal intercompany exceptions before the group statements are approved.");
         if (equity.ReviewExceptions.Count > 0)
             limitations.AddRange(equity.ReviewExceptions);
+        var missingRequiredDisclosures = qualitativeDisclosureChecklist.Count(x => x.Required && x.Status == "Missing");
+        var pendingApplicabilityAssessments = qualitativeDisclosureChecklist.Count(x => !x.Required && x.Status == "Applicability review required");
+        if (missingRequiredDisclosures > 0 || pendingApplicabilityAssessments > 0)
+            limitations.Add($"Group qualitative disclosure templates have {missingRequiredDisclosures} missing required note(s) and {pendingApplicabilityAssessments} conditional applicability assessment(s) outstanding.");
         if (cashFlow.IntercompanyCashEliminations.Count == 0)
             limitations.Add("No matched internal cash-settlement pair was identified in the period; this does not establish that no intercompany cash activity occurred.");
         limitations.Add("Framework-specific consolidated note matrices, approved group accounting policies and independent accounting review remain outstanding; this output is a management draft.");
@@ -152,7 +165,81 @@ public sealed class GroupFinancialStatementPackService
 
         return new GroupFinancialStatementPackResult(parentCompanyId, periodStart.Date, periodEnd.Date,
             closing.GroupPresentationCurrency, closing.StatementOfFinancialPosition, income,
-            cashFlow, equity, notes, reconciliation, limitations);
+            cashFlow, equity, notes, reconciliation, limitations)
+        {
+            QualitativeDisclosureChecklist = qualitativeDisclosureChecklist
+        };
+    }
+
+    private static IReadOnlyList<GroupQualitativeDisclosureChecklistLine> BuildQualitativeDisclosureChecklist(
+        Guid parentCompanyId, GroupNotesDisclosureResult notes)
+    {
+        var entityTemplates = new (string Code, string Title, bool Required, string Applicability)[]
+        {
+            ("BASIS-OF-PREPARATION", "Basis of preparation and accounting policies", true, "Required for every reporting entity"),
+            ("SIGNIFICANT-JUDGEMENTS", "Significant accounting judgements", true, "Required where management has made material judgements"),
+            ("ESTIMATION-UNCERTAINTY", "Sources of estimation uncertainty", true, "Required where estimates could materially affect carrying amounts"),
+            ("GOING-CONCERN", "Going concern assessment", true, "Required for every reporting entity"),
+            ("SUBSEQUENT-EVENTS", "Events after the reporting period", true, "Required for every reporting entity"),
+            ("COMMITMENTS", "Capital and other commitments", true, "Required for every reporting entity"),
+            ("CONTINGENCIES", "Contingent liabilities and assets", true, "Required for every reporting entity"),
+            ("RELATED-PARTIES", "Related party relationships and transactions", true, "Required for every reporting entity"),
+            ("REVENUE-DISAGGREGATION", "Revenue disaggregation and contract balances", false, "Assess against the effective revenue framework and materiality"),
+            ("LEASES", "Lease arrangements and commitments", false, "Assess whether lease arrangements exist"),
+            ("FINANCIAL-INSTRUMENTS-RISK", "Financial instrument and liquidity risk", false, "Assess financial instrument exposure and risk"),
+            ("FAIR-VALUE", "Fair value measurements and hierarchy", false, "Assess whether fair value measurements are material"),
+            ("INCOME-TAX", "Current and deferred income tax", false, "Assess under the entity's applicable tax framework"),
+            ("EMPLOYEE-BENEFITS", "Employee benefit obligations", false, "Assess defined benefit and other employee obligations"),
+            ("SEGMENTS", "Operating or service segments", false, "Assess the applicable framework's segment disclosure requirements"),
+            ("CASH-RESTRICTIONS", "Restricted and unavailable cash", false, "Assess restrictions, pledges and access limitations"),
+            ("INVENTORY", "Inventory valuation and write-downs", false, "Assess inventory balances and net realisable value"),
+            ("PPE", "Property, plant and equipment movements", false, "Assess material asset classes and measurement bases"),
+            ("PAAB-ADOPTION-REGISTER", "Zimbabwe PAAB adoption and local pronouncement precedence", false, "Required for Zimbabwe entities; record the effective local instrument and any applicable Gazette pronouncements"),
+            ("IPSAS-BUDGET-COMPARISON", "Approved budget, actual and reconciliation", false, "Assess for public-sector entities applying IPSAS 24"),
+            ("IPSAS-NON-EXCHANGE-REVENUE", "Non-exchange revenue and transfer income", false, "Assess for public-sector entities with non-exchange transactions"),
+            ("IPSAS-SERVICE-CONCESSIONS", "Service concession arrangements", false, "Assess for public-sector entities party to service concession arrangements"),
+            ("IPSAS-HERITAGE-ASSETS", "Heritage assets", false, "Assess for public-sector entities holding heritage assets")
+        };
+        var groupTemplates = new (string Code, string Title)[]
+        {
+            ("GROUP-COMPOSITION", "Group structure, controlled entities and changes in composition"),
+            ("CONSOLIDATION-POLICIES", "Basis of consolidation and uniform accounting policies"),
+            ("NCI", "Non-controlling interests and ownership attribution"),
+            ("FX-TRANSLATION", "Foreign operations, functional currencies and translation reserve"),
+            ("INTERCOMPANY-ELIMINATIONS", "Intra-group balances, transactions and unrealised profits"),
+            ("GROUP-DIVIDENDS", "Parent, non-controlling interest and intra-group distributions")
+        };
+        var result = new List<GroupQualitativeDisclosureChecklistLine>();
+        foreach (var entity in notes.EntitySchedules)
+        {
+            foreach (var template in entityTemplates)
+            {
+                var note = entity.Notes.OtherDisclosures.FirstOrDefault(x =>
+                    x.NoteTitle.StartsWith($"[{template.Code}]", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(x.NoteBody));
+                var notApplicable = note != null &&
+                    note.NoteBody.TrimStart().StartsWith("Not applicable:", StringComparison.OrdinalIgnoreCase);
+                var status = note == null ? (template.Required ? "Missing" : "Applicability review required")
+                    : notApplicable ? "Not applicable — rationale recorded" : "Provided — management review required";
+                result.Add(new GroupQualitativeDisclosureChecklistLine(entity.CompanyId, entity.CompanyName,
+                    "Entity", template.Code, template.Title, template.Required, template.Applicability,
+                    status, note?.Id));
+            }
+            if (entity.CompanyId == parentCompanyId)
+            {
+                foreach (var template in groupTemplates)
+                {
+                    var note = entity.Notes.OtherDisclosures.FirstOrDefault(x =>
+                        x.NoteTitle.StartsWith($"[{template.Code}]", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(x.NoteBody));
+                    result.Add(new GroupQualitativeDisclosureChecklistLine(entity.CompanyId, entity.CompanyName,
+                        "Group", template.Code, template.Title, true,
+                        "Required at the consolidated group reporting level",
+                        note == null ? "Missing" : "Provided — management review required", note?.Id));
+                }
+            }
+        }
+        return result;
     }
 
     private async Task<GroupChangesInEquityResult> BuildChangesInEquityAsync(
