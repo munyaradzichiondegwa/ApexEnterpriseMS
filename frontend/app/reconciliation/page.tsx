@@ -31,7 +31,7 @@ function SubLedgers() {
       <Section title="Run reconciliations" description="Compares each sub-ledger with its control accounts in the general ledger as at the chosen date.">
         <div className="flex flex-wrap items-end gap-3">
           <TextField label="As at" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
-          <button className="btn-primary" disabled={act.busy} onClick={() => act.run(async () => { await api.post("/controls/ops/reconciliations/run", { asOf }); await reload(); }, "All areas reconciled to the ledger.")}>Run all areas</button>
+          <button className="btn-primary" disabled={act.busy} onClick={() => act.run(async () => { await api.post("/controls/ops/reconciliations/run", { asOf }); await reload(); }, "Reconciliation runs completed. Review any differences and blocking exceptions.")}>Run all areas</button>
         </div>
       </Section>
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
