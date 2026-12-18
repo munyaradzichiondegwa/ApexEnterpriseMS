@@ -684,6 +684,25 @@ public sealed class GroupFinancialStatementPackService
                     .Where(x => x.CompanyId == company.Id && assetIds.Contains(x.FixedAssetId) &&
                         x.PeriodDate < endExclusive)
                     .ToListAsync(ct);
+            var assetEventJournalIds = revaluations.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value)
+                .Concat(depreciation.Where(x => x.JournalEntryId.HasValue).Select(x => x.JournalEntryId!.Value))
+                .Distinct().ToList();
+            var assetEventJournals = assetEventJournalIds.Count == 0
+                ? new Dictionary<Guid, JournalEntry>()
+                : await _db.JournalEntries.IgnoreQueryFilters()
+                    .Where(x => assetEventJournalIds.Contains(x.Id))
+                    .ToDictionaryAsync(x => x.Id, ct);
+            bool IsPostedAssetEvent(Guid? journalId, DateTime eventDate) =>
+                journalId.HasValue && assetEventJournals.TryGetValue(journalId.Value, out var journal) &&
+                journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted &&
+                journal.EntryDate.Date == eventDate.Date;
+
+            foreach (var revaluation in revaluations.Where(x => !IsPostedAssetEvent(x.JournalEntryId, x.RevaluationDate)))
+                exceptions.Add($"PPE revaluation for {company.Name}/{revaluation.FixedAssetId} lacks a matching posted journal on the measurement date; the related note schedule is not accepted.");
+            foreach (var charge in depreciation.Where(x => !IsPostedAssetEvent(x.JournalEntryId, x.PeriodDate)))
+                exceptions.Add($"PPE depreciation for {company.Name}/{charge.FixedAssetId} lacks a matching posted journal on the depreciation date; the related note schedule is not accepted.");
+
             var ppeTranslatedLines = new List<GroupNoteTranslatedAmount>();
             decimal derivedPpeClosing = 0m;
             foreach (var asset in assets.Where(x => x.AcquisitionDate.Date <= periodEnd.Date &&
@@ -694,6 +713,9 @@ public sealed class GroupFinancialStatementPackService
                 var assetDepreciation = depreciation.Where(x => x.FixedAssetId == asset.Id &&
                     x.PeriodDate.Date <= periodEnd.Date &&
                     (latestRevaluation == null || x.PeriodDate.Date > latestRevaluation.RevaluationDate.Date)).ToList();
+                if (assetRevaluations.Any(x => !IsPostedAssetEvent(x.JournalEntryId, x.RevaluationDate)) ||
+                    assetDepreciation.Any(x => !IsPostedAssetEvent(x.JournalEntryId, x.PeriodDate)))
+                    continue;
                 decimal functionalBasis;
                 decimal translatedBasis;
                 if (latestRevaluation == null)
