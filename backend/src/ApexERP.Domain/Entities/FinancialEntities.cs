@@ -106,6 +106,8 @@ namespace ApexERP.Domain.Entities
         public decimal BaseCredit { get; set; }
         public Guid? CostCentreId { get; set; }
         public string? Narrative { get; set; }
+        /// <summary>Direct project attribution for project cost and WIP reconciliation; never inferred from a shared cost centre.</summary>
+        public Guid? ProjectId { get; set; }
 
         /// <summary>Public Sector (Module 16): which Vote/Program/Sub-Program this expenditure/income
         /// line is tagged against, for real-time budget-vs-actual and appropriation control.</summary>
