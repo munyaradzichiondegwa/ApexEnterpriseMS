@@ -83,6 +83,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var subsidiaryPpeAssetId = Guid.NewGuid();
         var subsidiaryPpeAccumulatedDepreciationId = Guid.NewGuid();
         var subsidiaryDepreciationExpenseId = Guid.NewGuid();
+        var subsidiaryRevaluationReserveId = Guid.NewGuid();
         var subsidiaryFixedAssetId = Guid.NewGuid();
         var subsidiaryCustomerId = Guid.NewGuid();
         var subsidiarySupplierId = Guid.NewGuid();
@@ -146,6 +147,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new GlAccount { Id = subsidiaryPpeAssetId, CompanyId = subsidiaryId, Code = "1600", Name = "Property plant and equipment", Type = GlAccountType.Asset, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryPpeAccumulatedDepreciationId, CompanyId = subsidiaryId, Code = "1601", Name = "Accumulated depreciation", Type = GlAccountType.Asset, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryDepreciationExpenseId, CompanyId = subsidiaryId, Code = "5100", Name = "Depreciation expense", Type = GlAccountType.Expense, Currency = "EUR" },
+                new GlAccount { Id = subsidiaryRevaluationReserveId, CompanyId = subsidiaryId, Code = "3200", Name = "Revaluation surplus reserve", Type = GlAccountType.Equity, Currency = "EUR" },
                 new GlAccount { Id = parentIntercompanyReceivableId, CompanyId = parentId, Code = "1500", Name = "Due from group entity", Type = GlAccountType.Asset, Currency = "USD", CashFlowCategory = CashFlowCategory.Investing },
                 new GlAccount { Id = subsidiaryIntercompanyPayableId, CompanyId = subsidiaryId, Code = "2500", Name = "Due to group entity", Type = GlAccountType.Liability, Currency = "EUR", CashFlowCategory = CashFlowCategory.Investing });
             seed.AssetCategories.Add(new AssetCategory
@@ -154,7 +156,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 DefaultMethod = DepreciationMethod.StraightLine, DefaultUsefulLifeMonths = 60,
                 AssetAccountId = subsidiaryPpeAssetId,
                 DepreciationExpenseAccountId = subsidiaryDepreciationExpenseId,
-                AccumulatedDepreciationAccountId = subsidiaryPpeAccumulatedDepreciationId
+                AccumulatedDepreciationAccountId = subsidiaryPpeAccumulatedDepreciationId,
+                RevaluationSurplusEquityAccountId = subsidiaryRevaluationReserveId
             });
             seed.FixedAssets.Add(new FixedAsset
             {
@@ -162,7 +165,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 Name = "EUR reporting equipment", CategoryId = subsidiaryAssetCategoryId,
                 AcquisitionDate = new DateTime(2026, 1, 8), AcquisitionCost = 100m,
                 DepreciationMethod = DepreciationMethod.StraightLine, UsefulLifeMonths = 60,
-                ResidualValue = 0m, AccumulatedDepreciation = 0m, CurrentNbv = 100m,
+                ResidualValue = 0m, AccumulatedDepreciation = 10m, CurrentNbv = 110m,
                 Status = AssetStatus.Active
             });
             seed.InventoryItems.AddRange(
@@ -267,6 +270,24 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 subsidiaryShareSubscriptionReceivableId, 10m, subsidiaryShareCapitalId, 10m);
             AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-PPE-ACQUISITION", new DateTime(2026, 1, 8),
                 subsidiaryPpeAssetId, 100m, subsidiaryEquityId, 100m);
+            var ppeRevaluationJournal = AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-PPE-REVALUATION",
+                new DateTime(2026, 1, 15), subsidiaryPpeAssetId, 20m, subsidiaryRevaluationReserveId, 20m);
+            var ppeDepreciationJournal = AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-PPE-DEPRECIATION",
+                new DateTime(2026, 1, 20), subsidiaryDepreciationExpenseId, 10m,
+                subsidiaryPpeAccumulatedDepreciationId, 10m);
+            seed.AssetRevaluations.Add(new AssetRevaluation
+            {
+                CompanyId = subsidiaryId, FixedAssetId = subsidiaryFixedAssetId,
+                RevaluationDate = new DateTime(2026, 1, 15), NbvBeforeRevaluation = 100m,
+                FairValue = 120m, SurplusAmount = 20m, JournalEntryId = ppeRevaluationJournal,
+                ValuerName = "Acceptance-test valuer"
+            });
+            seed.DepreciationEntries.Add(new DepreciationEntry
+            {
+                CompanyId = subsidiaryId, FixedAssetId = subsidiaryFixedAssetId,
+                PeriodDate = new DateTime(2026, 1, 20), Amount = 10m, NbvAfter = 110m,
+                JournalEntryId = ppeDepreciationJournal
+            });
 
             // Declared distributions are posted before recipient attribution is accepted.
             var parentDividendJournal = AddJournal(parentId, parentPeriod2026, "P-2026-DIVIDEND",
@@ -395,7 +416,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal("USD", position.GetProperty("groupPresentationCurrency").GetString());
         var statement = position.GetProperty("statementOfFinancialPosition");
         Assert.True(statement.GetProperty("isBalanced").GetBoolean());
-        Assert.Equal(557.5m, statement.GetProperty("totalAssets").GetDecimal());
+        Assert.Equal(572.5m, statement.GetProperty("totalAssets").GetDecimal());
         Assert.Equal(52.5m, statement.GetProperty("totalNonControllingInterest").GetDecimal());
         Assert.Equal(0m, statement.GetProperty("reconciliationDifference").GetDecimal());
 
@@ -414,9 +435,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var income = await incomeResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         Assert.Equal(95m, income.GetProperty("totalRevenue").GetDecimal());
         Assert.Equal(0m, income.GetProperty("totalExpenses").GetDecimal());
-        Assert.Equal(95m, income.GetProperty("netProfit").GetDecimal());
+        Assert.Equal(80m, income.GetProperty("netProfit").GetDecimal());
         Assert.Equal(15m, income.GetProperty("nonControllingInterestShare").GetDecimal());
-        Assert.Equal(80m, income.GetProperty("profitAttributableToOwners").GetDecimal());
+        Assert.Equal(68m, income.GetProperty("profitAttributableToOwners").GetDecimal());
         Assert.Contains(income.GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
 
@@ -454,7 +475,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Contains(groupEquity.GetProperty("reviewExceptions").EnumerateArray(),
             x => x.GetString()!.Contains("not supported by independently evidenced equity transactions", StringComparison.Ordinal));
         var ownershipAttribution = groupEquity.GetProperty("ownershipAttribution");
-        Assert.Equal(15m, ownershipAttribution.GetProperty("profitAttributableToNonControllingInterests").GetDecimal());
+        Assert.Equal(12m, ownershipAttribution.GetProperty("profitAttributableToNonControllingInterests").GetDecimal());
         Assert.Equal(groupEquity.GetProperty("foreignCurrencyTranslationReserveMovement").GetDecimal(),
             ownershipAttribution.GetProperty("foreignCurrencyTranslationReserveAttributableToOwners").GetDecimal() +
             ownershipAttribution.GetProperty("foreignCurrencyTranslationReserveAttributableToNci").GetDecimal());
@@ -491,8 +512,16 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(180m, translatedAvcoInventory.GetProperty("presentationAmount").GetDecimal());
         var translatedPpe = Assert.Single(groupNotes.GetProperty("translatedAmounts").EnumerateArray(),
             x => x.GetProperty("schedule").GetString() == "Property, plant and equipment closing carrying amount");
-        Assert.Equal(100m, translatedPpe.GetProperty("functionalAmount").GetDecimal());
-        Assert.Equal(150m, translatedPpe.GetProperty("presentationAmount").GetDecimal());
+        Assert.Equal(110m, translatedPpe.GetProperty("functionalAmount").GetDecimal());
+        Assert.Equal(165m, translatedPpe.GetProperty("presentationAmount").GetDecimal());
+        var translatedPpeRevaluation = Assert.Single(groupNotes.GetProperty("translatedAmounts").EnumerateArray(),
+            x => x.GetProperty("schedule").GetString() == "PPE revaluation movement");
+        Assert.Equal(20m, translatedPpeRevaluation.GetProperty("functionalAmount").GetDecimal());
+        Assert.Equal(30m, translatedPpeRevaluation.GetProperty("presentationAmount").GetDecimal());
+        var translatedPpeDepreciation = Assert.Single(groupNotes.GetProperty("translatedAmounts").EnumerateArray(),
+            x => x.GetProperty("schedule").GetString() == "PPE depreciation movement");
+        Assert.Equal(10m, translatedPpeDepreciation.GetProperty("functionalAmount").GetDecimal());
+        Assert.Equal(15m, translatedPpeDepreciation.GetProperty("presentationAmount").GetDecimal());
         Assert.Contains(groupNotes.GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
         Assert.Contains(groupNotes.GetProperty("entitySchedules").EnumerateArray(),
@@ -628,7 +657,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(6m, comparativeIncome.GetProperty("comparative").GetProperty("nonControllingInterestShare").GetDecimal());
         Assert.Equal(34m, comparativeIncome.GetProperty("comparative").GetProperty("profitAttributableToOwners").GetDecimal());
         Assert.Equal(55m, comparativeIncome.GetProperty("revenueMovement").GetDecimal());
-        Assert.Equal(55m, comparativeIncome.GetProperty("netProfitMovement").GetDecimal());
+        Assert.Equal(40m, comparativeIncome.GetProperty("netProfitMovement").GetDecimal());
         Assert.Contains(comparativeIncome.GetProperty("current").GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
         Assert.Contains(comparativeIncome.GetProperty("comparative").GetProperty("rateEvidence").EnumerateArray(),
