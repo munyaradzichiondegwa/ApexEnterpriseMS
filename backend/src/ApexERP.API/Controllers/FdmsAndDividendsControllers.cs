@@ -2,12 +2,15 @@ using ApexERP.Application.Security;
 using ApexERP.API.Authorization;
 using ApexERP.Application.Services;
 using ApexERP.Infrastructure.Data;
+using ApexERP.Domain.Entities;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.API.Controllers
 {
-    public record DeclareDividendRequest(DateTime DeclarationDate, decimal Amount, string Currency, Guid RetainedEarningsAccountId, Guid DividendsPayableAccountId);
+    public record DeclareDividendRequest(DateTime DeclarationDate, decimal Amount, string Currency, Guid RetainedEarningsAccountId, Guid DividendsPayableAccountId,
+        DividendRecipientClassification RecipientClassification = DividendRecipientClassification.Unclassified, Guid? RecipientCompanyId = null);
+    public record ClassifyDividendRecipientRequest(DividendRecipientClassification RecipientClassification, Guid? RecipientCompanyId = null);
     public record PayDividendRequest(DateTime PaymentDate, Guid DividendsPayableAccountId, Guid BankAccountId);
     public record RevalueAssetRequest(DateTime RevaluationDate, decimal FairValue, string? ValuerName);
 
@@ -66,7 +69,22 @@ namespace ApexERP.API.Controllers
         [HttpPost("dividends/declare")]
         [HasPermission(Permissions.EquityDividendsManage)]
         public async Task<IActionResult> Declare(DeclareDividendRequest req) =>
-            Ok(await _dividends.DeclareAsync(CompanyId, req.DeclarationDate, req.Amount, req.Currency, req.RetainedEarningsAccountId, req.DividendsPayableAccountId));
+            Ok(await _dividends.DeclareAsync(CompanyId, req.DeclarationDate, req.Amount, req.Currency,
+                req.RetainedEarningsAccountId, req.DividendsPayableAccountId,
+                recipientClassification: req.RecipientClassification, recipientCompanyId: req.RecipientCompanyId));
+
+        [HttpPost("dividends/{id}/classify-recipient")]
+        [HasPermission(Permissions.EquityDividendsManage)]
+        public async Task<IActionResult> ClassifyRecipient(Guid id, ClassifyDividendRecipientRequest req)
+        {
+            try
+            {
+                return Ok(await _dividends.ClassifyRecipientAsync(CompanyId, id,
+                    req.RecipientClassification, req.RecipientCompanyId));
+            }
+            catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
+            catch (ArgumentOutOfRangeException ex) { return BadRequest(new { error = ex.Message }); }
+        }
 
         [HttpPost("dividends/{id}/pay")]
         [HasPermission(Permissions.EquityDividendsManage)]
