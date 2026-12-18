@@ -309,4 +309,103 @@ public sealed class PeriodisedGrantBudgetReportingIntegrationTests
         Assert.DoesNotContain(report.Lines, line => line.AccountCode == "6320");
     }
 
+
+    [PostgresFact]
+    public async Task Grant_period_budget_variance_is_separated_by_cost_centre_and_gl_account()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
+        var grantId = Guid.NewGuid();
+        var accountId = Guid.NewGuid();
+        var northId = Guid.NewGuid();
+        var southId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Grant cost-centre reporting company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+            });
+            seed.Customers.Add(new Customer
+            {
+                Id = donorId, CompanyId = companyId, Code = "DONOR-DIM",
+                Name = "Dimensional reporting donor", Currency = "USD", IsActive = true
+            });
+            seed.Grants.Add(new Grant
+            {
+                Id = grantId, CompanyId = companyId, GrantNo = "GRANT-DIM-01",
+                Title = "Dimensional grant", DonorCustomerId = donorId, AwardAmount = 10000m,
+                Currency = "USD", StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2026, 12, 31), IndirectCostRatePct = 0m,
+                RestrictionsJson = "{}", EnforceRestriction = true, Status = GrantStatus.Active
+            });
+            seed.GlAccounts.Add(new GlAccount
+            {
+                Id = accountId, CompanyId = companyId, Code = "6400",
+                Name = "Programme delivery costs", Type = GlAccountType.Expense,
+                Currency = "USD", IsActive = true
+            });
+            seed.CostCentres.AddRange(
+                new CostCentre { Id = northId, CompanyId = companyId, Code = "NORTH", Name = "Northern programme", IsActive = true },
+                new CostCentre { Id = southId, CompanyId = companyId, Code = "SOUTH", Name = "Southern programme", IsActive = true });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 2,
+                StartDate = new DateTime(2026, 2, 1), EndDate = new DateTime(2026, 2, 28)
+            });
+            seed.GrantBudgetLines.AddRange(
+                new GrantBudgetLine
+                {
+                    Id = Guid.NewGuid(), GrantId = grantId, GlAccountId = accountId,
+                    CostCentreId = northId, PeriodYear = 2026, PeriodMonth = 2, BudgetAmount = 100m
+                },
+                new GrantBudgetLine
+                {
+                    Id = Guid.NewGuid(), GrantId = grantId, GlAccountId = accountId,
+                    CostCentreId = southId, PeriodYear = 2026, PeriodMonth = 2, BudgetAmount = 200m
+                });
+            var journal = new JournalEntry
+            {
+                CompanyId = companyId, PeriodId = periodId, EntryNo = "GRANT-DIM-FEB",
+                EntryDate = new DateTime(2026, 2, 20), Source = JournalSource.Manual,
+                Status = JournalStatus.Posted
+            };
+            seed.JournalEntries.Add(journal);
+            seed.JournalLines.AddRange(
+                new JournalLine
+                {
+                    JournalEntryId = journal.Id, GlAccountId = accountId, CostCentreId = northId,
+                    Debit = 75m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 75m, GrantId = grantId
+                },
+                new JournalLine
+                {
+                    JournalEntryId = journal.Id, GlAccountId = accountId, CostCentreId = southId,
+                    Debit = 250m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 250m, GrantId = grantId
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId);
+        var service = new BudgetPerformanceReportingService(context, null!, null!, null!);
+        var report = await service.GetGrantPeriodAsync(
+            companyId, grantId, new DateTime(2026, 2, 1), new DateTime(2026, 2, 28));
+
+        Assert.True(report.Comparable);
+        Assert.Equal(2, report.Lines.Count);
+        var north = Assert.Single(report.Lines.Where(x => x.DimensionCode == "NORTH"));
+        Assert.Equal(100m, north.Budget);
+        Assert.Equal(75m, north.Actual);
+        Assert.Equal(25m, north.Variance);
+        var south = Assert.Single(report.Lines.Where(x => x.DimensionCode == "SOUTH"));
+        Assert.Equal(200m, south.Budget);
+        Assert.Equal(250m, south.Actual);
+        Assert.Equal(-50m, south.Variance);
+        Assert.Equal(300m, report.TotalBudget);
+        Assert.Equal(325m, report.TotalActual);
+        Assert.Equal(-25m, report.TotalVariance);
+    }
+
 }
