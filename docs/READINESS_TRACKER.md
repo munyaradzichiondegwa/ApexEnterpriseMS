@@ -1314,3 +1314,28 @@ The requested Payroll & HR implementation scope is delivered on PR #127. The rem
 **Documentation follow-up:** acceptance record and readiness tracker include the implementation SHA, final PR head and exact-head evidence. The final documentation-inclusive head `baa31434b3f08d9eb85b594911636a66eec54f33` passed all three jobs in [run #50149039663](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50149039663). PR #130 remains draft/open pending final review and merge.
 
 **Production boundary:** no production fiscal-year close, period lock, schema/data/RLS change, merge or deployment has occurred. Existing free-tier hosting constraints remain unchanged; no paid plan is authorised. Production execution remains a separate controlled release step.
+
+## Enterprise module exact-head verification — 18 December 2026
+
+**Branch:** `feature/enterprise-module-final-verified-fix-20261218`  
+**PR:** [#139](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/pull/139) (open, draft, not merged)  
+**Verified implementation head:** `100548973eaadb1c3dc27e465351eb4b4dea17e5`  
+**CI run:** [#50191875144](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50191875144) — all three jobs passed.
+
+| Acceptance area | Exact-head result |
+|---|---|
+| Backend Release build | Passed |
+| PostgreSQL integration | 721 passed; 0 failed; 0 skipped |
+| Authenticated Organisation and Platform Administration HTTP tests | Passed within backend suite |
+| Group, Exceptions and Public Sector concurrency tests | Passed within PostgreSQL suite |
+| Frontend typecheck, unit tests and production build | Passed |
+| Dependency audits | Production and complete dependency-tree audits passed |
+| Playwright | 13 passed; includes Organisation and Platform Administration workflows |
+| Migration drift and clean install | Passed; 66 migrations applied |
+| Migration rollback/reapply | Passed; 63 after rollback, 66 after reapply; PostGIS removed/restored as expected |
+| Append-only, RLS and runtime-role checks | Passed |
+| Isolated physical PITR recovery | Passed; measured rehearsal RPO 4s / RTO 3s |
+
+This run verifies the implementation head only. The subsequent documentation-only commit must receive a fresh exact-head run before the updated readiness record is treated as final.
+
+**Still outstanding before production release:** complete the remaining module-family acceptance matrix where workflows are not yet exhaustive; independently verify live-production RLS/runtime-role activation and production recovery evidence; clear the existing Vercel Free-plan build-rate quota without introducing a paid dependency; complete required environment approvals and deployment controls; and review/approve PR #139. No production database, production tenant data, merge or deployment was changed by this verification cycle. Do not infer live Neon RPO/RTO from the isolated CI rehearsal.
