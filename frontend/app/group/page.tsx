@@ -20,6 +20,8 @@ export default function GroupPage() {
   const [comparativeConsolidated, setComparativeConsolidated] = useState<any>(null);
   const [consolidatedIncome, setConsolidatedIncome] = useState<any>(null);
   const [groupCashFlow, setGroupCashFlow] = useState<any>(null);
+  const [groupStatementPack, setGroupStatementPack] = useState<any>(null);
+  const [groupStatementPackHash, setGroupStatementPackHash] = useState<string | null>(null);
   const [comparativeConsolidatedIncome, setComparativeConsolidatedIncome] = useState<any>(null);
   const [incomeFrom, setIncomeFrom] = useState(defaultPeriodStart);
   const [incomeTo, setIncomeTo] = useState(defaultPeriodEnd);
@@ -109,6 +111,43 @@ export default function GroupPage() {
       setGroupCashFlow((await api.get(
         `/group/consolidated-cash-flow-statement?from=${incomeFrom}&to=${incomeTo}`
       )).data);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function loadGroupStatementPack() {
+    if (!incomeFrom || !incomeTo || incomeFrom > incomeTo) {
+      setError("Select a valid group statement-pack period.");
+      return;
+    }
+    try {
+      setError(null);
+      const response = await api.get(
+        `/group/financial-statement-pack?from=${incomeFrom}&to=${incomeTo}`
+      );
+      setGroupStatementPack(response.data.report);
+      setGroupStatementPackHash(response.data.reportHash);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function downloadGroupStatementPack(format: "pdf" | "xlsx") {
+    if (!incomeFrom || !incomeTo || incomeFrom > incomeTo) {
+      setError("Select a valid group statement-pack period.");
+      return;
+    }
+    try {
+      setError(null);
+      const response = await api.get(
+        `/group/financial-statement-pack.${format}?from=${incomeFrom}&to=${incomeTo}`,
+        { responseType: "blob" }
+      );
+      const url = window.URL.createObjectURL(response.data);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `ApexERP-Group-Statement-Pack-${incomeTo.replaceAll("-", "")}.${format}`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.URL.revokeObjectURL(url);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -282,6 +321,9 @@ export default function GroupPage() {
           )}
           <button className="btn-secondary mb-4" onClick={() => loadConsolidated("")}>Run current Consolidation</button>
           <button className="btn-secondary mb-4 ml-2" onClick={() => void loadGroupCashFlow()} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Run consolidated cash flow</button>
+          <button className="btn-secondary mb-4 ml-2" onClick={() => void loadGroupStatementPack()} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Run full group statement pack</button>
+          <button className="btn-secondary mb-4 ml-2" onClick={() => void downloadGroupStatementPack("pdf")} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Export group PDF</button>
+          <button className="btn-secondary mb-4 ml-2" onClick={() => void downloadGroupStatementPack("xlsx")} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Export group Excel</button>
           {groupCashFlow && (
             <div className="card overflow-x-auto mb-4">
               <h3 className="font-semibold mb-1">Consolidated statement of cash flows</h3>
@@ -322,6 +364,73 @@ export default function GroupPage() {
                   </tr>)}</tbody>
                 </table>
               </details>
+            </div>
+          )}
+          {groupStatementPack && (
+            <div className="card overflow-x-auto mb-4">
+              <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+                <div>
+                  <h3 className="font-semibold">Full consolidated group financial statement pack</h3>
+                  <p className="text-xs text-slate-500">{groupStatementPack.periodStart.slice(0, 10)} to {groupStatementPack.periodEnd.slice(0, 10)} · {groupStatementPack.presentationCurrency}</p>
+                  {groupStatementPackHash && <p className="text-xs text-slate-500 break-all">Report SHA-256: {groupStatementPackHash}</p>}
+                </div>
+                <span className={groupStatementPack.reconciliation.isComplete ? "text-sm font-semibold text-emerald-700" : "text-sm font-semibold text-amber-700"}>
+                  {groupStatementPack.reconciliation.isComplete ? "Complete — approval required" : "DRAFT — outstanding issues"}
+                </span>
+              </div>
+              <h4 className="font-medium mt-3 mb-2">Five-statement reconciliation</h4>
+              <table className="table-base">
+                <thead><tr><th>Control</th><th>Status</th><th className="text-right">Difference ({groupStatementPack.presentationCurrency})</th></tr></thead>
+                <tbody>
+                  <tr><td>Statement of financial position balances</td><td>{groupStatementPack.reconciliation.statementOfFinancialPositionBalanced ? "Balanced" : "Exception"}</td><td className="text-right">—</td></tr>
+                  <tr><td>Cash-flow statement internal reconciliation</td><td>{groupStatementPack.reconciliation.cashFlowReconciled ? "Reconciled" : "Exception"}</td><td className="text-right">{fmt(groupStatementPack.reconciliation.cashFlowDifference)}</td></tr>
+                  <tr><td>Closing cash to statement of financial position</td><td>{groupStatementPack.reconciliation.cashFlowTiesToPosition ? "Reconciled" : "Exception"}</td><td className="text-right">{fmt(groupStatementPack.reconciliation.cashToPositionDifference)}</td></tr>
+                  <tr><td>Changes in equity</td><td>{groupStatementPack.reconciliation.changesInEquityReconciled ? "Reconciled" : "Exception"}</td><td className="text-right">{fmt(groupStatementPack.reconciliation.equityDifference)}</td></tr>
+                  <tr><td>Closing equity to statement of financial position</td><td>{groupStatementPack.reconciliation.equityTiesToPosition ? "Reconciled" : "Exception"}</td><td className="text-right">{fmt(groupStatementPack.reconciliation.equityToPositionDifference)}</td></tr>
+                  <tr><td>Profit attribution to owners and NCI</td><td>{groupStatementPack.reconciliation.profitAttributionReconciled ? "Reconciled" : "Exception"}</td><td className="text-right">{fmt(groupStatementPack.reconciliation.profitAttributionDifference)}</td></tr>
+                </tbody>
+              </table>
+
+              <h4 className="font-medium mt-4 mb-2">Consolidated changes in equity</h4>
+              <table className="table-base">
+                <thead><tr><th>Movement</th><th className="text-right">Amount ({groupStatementPack.presentationCurrency})</th></tr></thead>
+                <tbody>{groupStatementPack.changesInEquity.movements.map((line: any, i: number) =>
+                  <tr key={"equity-" + i}><td>{line.description}</td><td className="text-right">{fmt(line.amount)}</td></tr>)}</tbody>
+              </table>
+              <div className="mt-3">
+                <h5 className="font-medium mb-2">Ownership attribution and foreign-currency translation reserve</h5>
+                <table className="table-base">
+                  <thead><tr><th>Attribution</th><th className="text-right">Owners</th><th className="text-right">NCI</th></tr></thead>
+                  <tbody>
+                    <tr><td>Opening equity</td><td className="text-right">{fmt(groupStatementPack.changesInEquity.ownershipAttribution.openingOwnersEquity)}</td><td className="text-right">{fmt(groupStatementPack.changesInEquity.ownershipAttribution.openingNonControllingInterest)}</td></tr>
+                    <tr><td>Profit for the period</td><td className="text-right">{fmt(groupStatementPack.changesInEquity.ownershipAttribution.profitAttributableToOwners)}</td><td className="text-right">{fmt(groupStatementPack.changesInEquity.ownershipAttribution.profitAttributableToNonControllingInterests)}</td></tr>
+                    <tr><td>Foreign-currency translation reserve</td><td className="text-right">{fmt(groupStatementPack.changesInEquity.ownershipAttribution.foreignCurrencyTranslationReserveAttributableToOwners)}</td><td className="text-right">{fmt(groupStatementPack.changesInEquity.ownershipAttribution.foreignCurrencyTranslationReserveAttributableToNci)}</td></tr>
+                    <tr><td>Other movements</td><td className="text-right">{fmt(groupStatementPack.changesInEquity.ownershipAttribution.otherOwnersMovement)}</td><td className="text-right">{fmt(groupStatementPack.changesInEquity.ownershipAttribution.otherNciMovement)}</td></tr>
+                    <tr><td>Closing equity</td><td className="text-right">{fmt(groupStatementPack.changesInEquity.ownershipAttribution.closingOwnersEquity)}</td><td className="text-right">{fmt(groupStatementPack.changesInEquity.ownershipAttribution.closingNonControllingInterest)}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <h4 className="font-medium mt-4 mb-2">Consolidated notes and entity supporting schedules</h4>
+              <p className="text-sm text-amber-700 mb-2">Supporting schedules remain in their entities' functional currencies. They are not combined into presentation currency until the underlying note records support defensible translation.</p>
+              <table className="table-base">
+                <thead><tr><th>Entity</th><th>Functional currency</th><th>Supporting note schedules</th></tr></thead>
+                <tbody>{groupStatementPack.notes.entitySchedules.map((item: any) => <tr key={item.companyId}>
+                  <td>{item.companyName}</td><td>{item.functionalCurrency}</td>
+                  <td>{item.notes.ppeMovement.length} PPE · {item.notes.inventory.length} inventory · {item.notes.relatedPartyTransactions.length} external related-party items</td>
+                </tr>)}</tbody>
+              </table>
+              <p className="text-xs text-slate-500 mt-2">Intra-group transactions disclosed separately: {groupStatementPack.notes.intraGroupTransactions.length}. Notes translated to presentation currency: No.</p>
+
+              {(groupStatementPack.completionLimitations.length > 0 || groupStatementPack.changesInEquity.reviewExceptions.length > 0) && (
+                <div className="mt-3 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                  <strong>Completion limitations and review exceptions</strong>
+                  <ul className="list-disc pl-5 mt-1">
+                    {groupStatementPack.completionLimitations.map((x: string, i: number) => <li key={"limit-" + i}>{x}</li>)}
+                    {groupStatementPack.changesInEquity.reviewExceptions.map((x: string, i: number) => <li key={"equity-review-" + i}>{x}</li>)}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
           {comparativeConsolidated && (
