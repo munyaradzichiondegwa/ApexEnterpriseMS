@@ -403,6 +403,25 @@ namespace ApexERP.API.Controllers
             Ok(await _operational.GetSummaryAsync(CompanyId, ct));
 
         /// <summary>
+        /// Period-bound management performance from posted/reversed GL activity.
+        /// Comparative windows must have equal duration; amounts are in the selected
+        /// company's functional currency and exclude year-end transfer journals.
+        /// </summary>
+        [HttpGet("management-performance")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetManagementPerformance(
+            [FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
+            CancellationToken ct)
+        {
+            if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo) ||
+                to.Date - from.Date != compareTo.Date - compareFrom.Date)
+                return BadRequest(new { error = "Current and comparative periods must be valid and have equal duration." });
+            return Ok(await _operational.GetManagementPerformanceAsync(
+                CompanyId, from, to, compareFrom, compareTo, ct));
+        }
+
+        /// <summary>
         /// Company-scoped short-term cash forecast sourced from outstanding AR/AP due dates and
         /// current bank balances. It is deliberately labelled as a limited operational forecast:
         /// payroll, tax and other unscheduled cash flows are not included by the underlying model.
