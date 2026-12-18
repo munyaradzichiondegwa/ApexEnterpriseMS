@@ -84,7 +84,7 @@ public sealed class ManufacturingWorkflowIntegrationTests
     {
         var audit = new AuditService(db);
         var gl = new GlPostingService(db, audit, new JournalControlOptions());
-        return new ManufacturingService(db, new InventoryService(db, gl));
+        return new ManufacturingService(db, new InventoryService(db, gl), gl);
     }
 
     private static async Task<Scenario> SeedScenarioAsync(TestDb db, decimal secondComponentQuantity, WorkOrderStatus workOrderStatus)
