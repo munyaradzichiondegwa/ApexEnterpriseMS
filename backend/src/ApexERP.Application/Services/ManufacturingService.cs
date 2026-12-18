@@ -5,6 +5,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ApexERP.Application.Services
 {
+    public sealed record WorkOrderWipReconciliation(
+        Guid WorkOrderId, string WorkOrderNumber, string WorkOrderStatus, string Currency,
+        decimal MaterialIssues, decimal LabourAbsorbed, decimal OverheadAbsorbed,
+        decimal FinishedGoodsReceived, decimal ExpectedWip, decimal LedgerWip,
+        decimal Variance, bool Reconciled, IReadOnlyList<string> Exceptions);
     /// <summary>
     /// Manufacturing lifecycle: validate and cost BOMs, atomically issue all required components
     /// when a work order is released, and atomically receive finished goods at actual production cost.
@@ -188,7 +193,7 @@ namespace ApexERP.Application.Services
                         lines.Add(new GlLineRequest(wipAccountId, labourCost, 0m, company.FunctionalCurrency,
                             1m, wo.CostCentreId, "Capitalise direct manufacturing labour into WIP",
                             ProjectId: wo.ProjectId, GrantId: completionGrantId));
-                        lines.Add(new GlLineRequest(labourAbsorptionAccountId, 0m, labourCost, company.BaseCurrency,
+                        lines.Add(new GlLineRequest(labourAbsorptionAccountId, 0m, labourCost, company.FunctionalCurrency,
                             1m, wo.CostCentreId, "Apply direct manufacturing labour to WIP",
                             ProjectId: wo.ProjectId));
                     }
@@ -197,10 +202,10 @@ namespace ApexERP.Application.Services
                         var overheadAbsorptionAccountId = await ResolveConfiguredAccountAsync(companyId,
                             "manufacturing.accounting.overheadAbsorptionAccountId", GlAccountType.Expense,
                             "manufacturing overhead absorption", token);
-                        lines.Add(new GlLineRequest(wipAccountId, overheadCost, 0m, company.BaseCurrency,
+                        lines.Add(new GlLineRequest(wipAccountId, overheadCost, 0m, company.FunctionalCurrency,
                             1m, wo.CostCentreId, "Absorb manufacturing overhead into WIP",
                             ProjectId: wo.ProjectId));
-                        lines.Add(new GlLineRequest(overheadAbsorptionAccountId, 0m, overheadCost, company.BaseCurrency,
+                        lines.Add(new GlLineRequest(overheadAbsorptionAccountId, 0m, overheadCost, company.FunctionalCurrency,
                             1m, wo.CostCentreId, "Apply manufacturing overhead to WIP",
                             ProjectId: wo.ProjectId));
                     }
@@ -221,6 +226,122 @@ namespace ApexERP.Application.Services
                 return wo;
             }, ct);
         }
+        /// <summary>
+        /// Reconciles the work-order WIP roll-forward from immutable inventory movements and posted
+        /// manufacturing journals. It identifies reversed/missing source postings rather than
+        /// silently treating operational work-order totals as ledger evidence.
+        /// </summary>
+        public async Task<WorkOrderWipReconciliation> GetWipReconciliationAsync(
+            Guid companyId, Guid workOrderId, CancellationToken ct = default)
+        {
+            var workOrder = await _db.WorkOrders.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Id == workOrderId, ct)
+                ?? throw new InvalidOperationException("Work order not found in this company.");
+            var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, ct)
+                ?? throw new InvalidOperationException("Company not found.");
+            if (string.IsNullOrWhiteSpace(company.FunctionalCurrency))
+                throw new InvalidOperationException("Company functional currency is required for WIP reconciliation.");
+
+            var setting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Key == "inventory.accounting.wipAccountId", ct);
+            if (setting == null || !Guid.TryParse(setting.Value, out var wipAccountId) ||
+                !await _db.GlAccounts.AnyAsync(x => x.CompanyId == companyId && x.Id == wipAccountId &&
+                    x.IsActive && x.IsPostable && x.Type == GlAccountType.Asset, ct))
+                throw new InvalidOperationException("Configure an active, postable WIP asset account before reconciling manufacturing.");
+
+            var movements = await _db.InventoryMovements.Where(x =>
+                x.CompanyId == companyId && x.Reference == workOrder.WoNo &&
+                (x.MovementType == MovementType.ProductionIssue ||
+                 x.MovementType == MovementType.ProductionReceipt))
+                .OrderBy(x => x.MovementDate).ThenBy(x => x.CreatedAt).ToListAsync(ct);
+            var movementJournalIds = movements.Where(x => x.JournalEntryId.HasValue)
+                .Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+            var absorptionReference = $"MFG-ABSORB-{workOrder.WoNo}";
+            var journals = await _db.JournalEntries.Include(x => x.Lines).Where(x =>
+                x.CompanyId == companyId && x.Source == JournalSource.Manufacturing &&
+                (x.Reference == workOrder.WoNo || x.Reference == absorptionReference ||
+                 movementJournalIds.Contains(x.Id))).ToListAsync(ct);
+
+            var exceptions = new List<string>();
+            decimal materialIssues = 0m;
+            decimal finishedGoodsReceived = 0m;
+            foreach (var movement in movements)
+            {
+                var movementValue = Math.Round(Math.Abs(movement.Quantity) * movement.UnitCost, 6);
+                if (movement.MovementType == MovementType.ProductionIssue)
+                    materialIssues += movementValue;
+                else
+                    finishedGoodsReceived += movementValue;
+
+                if (!movement.JournalEntryId.HasValue)
+                {
+                    exceptions.Add($"Inventory movement {movement.Id:D} has no linked manufacturing journal.");
+                    continue;
+                }
+                var sourceJournal = journals.FirstOrDefault(x => x.Id == movement.JournalEntryId.Value);
+                if (sourceJournal == null || sourceJournal.Source != JournalSource.Manufacturing)
+                {
+                    exceptions.Add($"Inventory movement {movement.Id:D} has no valid manufacturing journal.");
+                    continue;
+                }
+                if (sourceJournal.Status != JournalStatus.Posted)
+                    exceptions.Add($"Inventory movement {movement.Id:D} points to a {sourceJournal.Status} journal; source movement and GL must be corrected together.");
+                var expectedWipMovement = movement.MovementType == MovementType.ProductionIssue
+                    ? movementValue : -movementValue;
+                var actualWipMovement = sourceJournal.Lines.Where(x => x.GlAccountId == wipAccountId)
+                    .Sum(x => x.Debit - x.Credit);
+                if (Math.Abs(actualWipMovement - expectedWipMovement) > 0.000001m)
+                    exceptions.Add($"Inventory movement {movement.Id:D} does not reconcile to its WIP GL journal line.");
+            }
+
+            var absorptionJournals = journals.Where(x => x.Reference == absorptionReference).ToList();
+            if ((workOrder.TotalLabourCost > 0m || workOrder.TotalOverheadCost > 0m) &&
+                absorptionJournals.Count == 0)
+                exceptions.Add("Work-order labour/overhead costs have no linked manufacturing absorption journal.");
+            var absorptionLines = absorptionJournals.SelectMany(x => x.Lines)
+                .Where(x => x.GlAccountId == wipAccountId).ToList();
+            var labourWip = absorptionLines.Where(x =>
+                x.Narrative.Contains("Capitalise direct manufacturing labour into WIP", StringComparison.Ordinal))
+                .Sum(x => x.Debit - x.Credit);
+            var overheadWip = absorptionLines.Where(x =>
+                x.Narrative.Contains("Absorb manufacturing overhead into WIP", StringComparison.Ordinal))
+                .Sum(x => x.Debit - x.Credit);
+            if (Math.Abs(labourWip - workOrder.TotalLabourCost) > 0.000001m)
+                exceptions.Add("Direct manufacturing labour does not reconcile between the work order and WIP GL.");
+            if (Math.Abs(overheadWip - workOrder.TotalOverheadCost) > 0.000001m)
+                exceptions.Add("Manufacturing overhead does not reconcile between the work order and WIP GL.");
+            if (Math.Abs(materialIssues - workOrder.TotalMaterialCost) > 0.000001m)
+                exceptions.Add("Material issue movements do not reconcile to the work-order material cost.");
+
+            if (workOrder.Status == WorkOrderStatus.Completed)
+            {
+                if (Math.Abs(movements.Where(x => x.MovementType == MovementType.ProductionReceipt)
+                    .Sum(x => x.Quantity) - workOrder.QtyProduced) > 0.000001m)
+                    exceptions.Add("Finished-goods receipt quantity does not reconcile to the completed work order output.");
+                var completedCost = workOrder.TotalMaterialCost + workOrder.TotalLabourCost + workOrder.TotalOverheadCost;
+                if (Math.Abs(finishedGoodsReceived - completedCost) > 0.000001m)
+                    exceptions.Add("Finished-goods receipt value does not reconcile to total material, labour and overhead cost.");
+            }
+            else if (workOrder.Status == WorkOrderStatus.InProgress && finishedGoodsReceived > 0m)
+            {
+                exceptions.Add("An in-progress work order has a finished-goods receipt; complete or reverse the production lifecycle.");
+            }
+
+            var expectedWip = Math.Round(materialIssues + workOrder.TotalLabourCost +
+                workOrder.TotalOverheadCost - finishedGoodsReceived, 6);
+            var ledgerWip = Math.Round(journals.SelectMany(x => x.Lines)
+                .Where(x => x.GlAccountId == wipAccountId).Sum(x => x.Debit - x.Credit), 6);
+            var variance = Math.Round(ledgerWip - expectedWip, 6);
+            if (Math.Abs(variance) > 0.000001m)
+                exceptions.Add($"WIP ledger balance differs from the source roll-forward by {variance:0.######} {company.FunctionalCurrency}.");
+
+            return new WorkOrderWipReconciliation(workOrder.Id, workOrder.WoNo,
+                workOrder.Status.ToString(), company.FunctionalCurrency.Trim().ToUpperInvariant(),
+                Math.Round(materialIssues, 6), workOrder.TotalLabourCost, workOrder.TotalOverheadCost,
+                Math.Round(finishedGoodsReceived, 6), expectedWip, ledgerWip, variance,
+                exceptions.Count == 0, exceptions);
+        }
+
         private async Task<Guid> ResolveConfiguredAccountAsync(Guid companyId, string key,
             GlAccountType expectedType, string description, CancellationToken ct)
         {
