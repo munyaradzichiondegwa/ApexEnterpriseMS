@@ -251,20 +251,20 @@ namespace ApexERP.Application.Services
                     sub = 0m;
                     gl = 0m;
                     hasBlockingExceptions = hasUnpostedRuns;
-                    foreach (var run in payrollRuns)
+                    foreach (var payrollRun in payrollRuns)
                     {
-                        if (!run.JournalEntryId.HasValue || !validJournalIds.Contains(run.JournalEntryId.Value))
+                        if (!payrollRun.JournalEntryId.HasValue || !validJournalIds.Contains(payrollRun.JournalEntryId.Value))
                         {
                             hasBlockingExceptions = true;
                             continue;
                         }
 
-                        var journalId = run.JournalEntryId.Value;
+                        var journalId = payrollRun.JournalEntryId.Value;
                         var components = new[]
                         {
-                            (Narrative: "PAYE payable to ZIMRA", Expected: run.Lines.Sum(x => x.Paye)),
-                            (Narrative: "NSSA payable (employee + employer)", Expected: run.Lines.Sum(x => x.NssaEmployee + x.NssaEmployer)),
-                            (Narrative: "AIDS Levy payable", Expected: run.Lines.Sum(x => x.AidsLevy))
+                            (Narrative: "PAYE payable to ZIMRA", Expected: payrollRun.Lines.Sum(x => x.Paye)),
+                            (Narrative: "NSSA payable (employee + employer)", Expected: payrollRun.Lines.Sum(x => x.NssaEmployee + x.NssaEmployer)),
+                            (Narrative: "AIDS Levy payable", Expected: payrollRun.Lines.Sum(x => x.AidsLevy))
                         };
                         foreach (var component in components)
                         {
@@ -283,7 +283,7 @@ namespace ApexERP.Application.Services
                             sub += expectedBase;
                             gl += line.BaseCredit - line.BaseDebit;
                             if (!liabilityAccountSet.Contains(line.GlAccountId) ||
-                                line.Currency != run.Currency || line.ExchangeRate <= 0m ||
+                                line.Currency != payrollRun.Currency || line.ExchangeRate <= 0m ||
                                 line.Debit != 0m || line.Credit != component.Expected ||
                                 line.BaseDebit != 0m || line.BaseCredit != expectedBase)
                                 hasBlockingExceptions = true;
