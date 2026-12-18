@@ -112,7 +112,7 @@ To explore the API, run the stack locally (see [Getting Started](#getting-starte
 - Chart of accounts, cost centres, and accounting periods
 - Shared double-entry posting engine (`GlPostingService`) used by every module. It validates debit/credit balance, enforces open-period rules, auto-numbers entries, maintains running balances, and supports reversal
 - Inter-company mirroring: auto-creates a mirror AP invoice in a linked group company, with periodic netting and settlement
-- Multi-entity consolidation: aggregates subsidiary trial balances, eliminates inter-company balances, and calculates non-controlling interest
+- Multi-entity consolidation: aggregates subsidiary trial balances, eliminates validated inter-company balances, and calculates non-controlling interest. The Group workspace also provides consolidated position, profit-or-loss, cash-flow and changes-in-equity schedules, translated group note schedules with rate provenance, owner/NCI attribution, dividend-recipient classification, cross-statement reconciliation and controlled PDF/XLSX export. This group reporting increment remains an implementation candidate until exact-head acceptance and independent accounting review are complete.
 
 ### Accounts Receivable and Payable
 - Customer and supplier invoicing with per-line VAT codes
@@ -201,6 +201,8 @@ Bank-origin cryptographic signature/API verification remains disabled pending a 
 ---
 
 ## Financial Reporting
+
+The Reporting & BI workspace provides ledger-derived company statement packs and comparative reporting, IFRS 18 classification/allocation and disclosure-governance foundations, management performance measures, cash forecasting, reconciliation exceptions and PDF/XLSX/CSV exports with separate export permissions. Group Consolidation extends this with a five-statement group pack and source-date-aware FX note schedules. Framework profiles are configuration and period-selection controls, not complete accounting engines; independent framework review, statutory templates and complete disclosures remain outstanding. See the [Reporting & BI completion audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md).
 
 ApexERP has a ledger-derived foundation for the five primary financial statements and supporting schedules. Reports are computed from posted ledger data rather than static templates. The current implementation is not yet a complete standard-by-standard IFRS/US GAAP/IPSAS reporting engine; see the [Reporting & BI and accounting-framework completion audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md) for the verified baseline, gaps, framework strategy and acceptance criteria.
 
