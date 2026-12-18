@@ -214,17 +214,17 @@ public sealed class OperationalReportingServiceIntegrationTests
         Assert.Equal("USD", result.Current.FunctionalCurrency);
         Assert.Equal(100m, result.Current.Revenue);
         Assert.Equal(40m, result.Current.Expenses);
-        Assert.Equal(60m, result.Current.OperatingResult);
+        Assert.Equal(60m, result.Current.NetResult);
         Assert.Equal(80m, result.Comparative.Revenue);
         Assert.Equal(30m, result.Comparative.Expenses);
-        Assert.Equal(50m, result.Comparative.OperatingResult);
+        Assert.Equal(50m, result.Comparative.NetResult);
         Assert.Equal(20m, result.RevenueMovement);
         Assert.Equal(10m, result.ExpenseMovement);
-        Assert.Equal(10m, result.OperatingResultMovement);
+        Assert.Equal(10m, result.NetResultMovement);
         Assert.Equal(1, result.Current.PostedJournalCount);
         Assert.Equal(1, result.Comparative.PostedJournalCount);
         Assert.Single(result.Current.MonthlyTrend);
-        Assert.Equal(60m, result.Current.MonthlyTrend[0].OperatingResult);
+        Assert.Equal(60m, result.Current.MonthlyTrend[0].NetResult);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetManagementPerformanceAsync(
             otherCompanyId,
             new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
