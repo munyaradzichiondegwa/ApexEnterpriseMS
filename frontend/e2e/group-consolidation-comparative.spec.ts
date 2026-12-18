@@ -16,6 +16,7 @@ async function prepareGroupReviewer(page: Page) {
 
   let comparativeUrl = "";
   let comparativeIncomeUrl = "";
+  let cashFlowUrl = "";
   await page.route("**/backend/api/v1/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -41,6 +42,20 @@ async function prepareGroupReviewer(page: Page) {
           { code: "1000", name: "Cash", current: 150, comparative: 100, movement: 50 },
           { code: "3000", name: "Retained earnings", current: -150, comparative: -100, movement: -50 }
         ]
+      }});
+    }
+    if (path === "/group/consolidated-cash-flow-statement") {
+      cashFlowUrl = request.url();
+      return route.fulfill({ json: {
+        periodStart: "2026-01-01", periodEnd: "2026-01-31", presentationCurrency: "USD",
+        operatingActivities: [{ description: "CASH-001", amount: 95, companyId }],
+        netCashFromOperating: 95, investingActivities: [], netCashFromInvesting: 0,
+        financingActivities: [], netCashFromFinancing: 0, unclassifiedCashMovement: 0,
+        netIncreaseInCash: 95, cashAtStart: 40, cashAtEnd: 142.5, fxEffectOnCash: 7.5,
+        reconciliationDifference: 0, nonCashInvestingAndFinancing: [],
+        classificationExceptions: [], intercompanyCashEliminations: [],
+        rateEvidence: [{ companyId, companyName: "EUR Subsidiary", fromCurrency: "EUR", toCurrency: "USD",
+          effectiveDate: "2026-01-15", rateDate: "2026-01-15", appliedRate: 1.5, sourceReference: "FX-CASH-0115" }]
       }});
     }
     if (path === "/group/consolidated-income-statement/comparative") {
@@ -70,7 +85,8 @@ async function prepareGroupReviewer(page: Page) {
   });
   return {
     getComparativeUrl: () => comparativeUrl,
-    getComparativeIncomeUrl: () => comparativeIncomeUrl
+    getComparativeIncomeUrl: () => comparativeIncomeUrl,
+    getCashFlowUrl: () => cashFlowUrl
   };
 }
 
@@ -127,4 +143,21 @@ test("authenticated group reviewer can run comparative consolidated profit or lo
   await expect(salesMovementRow.getByText("20.00", { exact: true })).toBeVisible();
   await expect.poll(api.getComparativeIncomeUrl).toContain("currentFrom=2026-01-01");
   await expect.poll(api.getComparativeIncomeUrl).toContain("comparativeTo=2025-01-31");
+});
+
+
+test("authenticated group reviewer can inspect transaction-date translated consolidated cash flows", async ({ page }) => {
+  const api = await prepareGroupReviewer(page);
+  await page.goto("/group");
+  await page.getByRole("button", { name: "Consolidated Statements", exact: true }).click();
+  await page.locator('input[type="date"]').nth(2).fill("2026-01-01");
+  await page.locator('input[type="date"]').nth(3).fill("2026-01-31");
+  await page.getByRole("button", { name: "Run consolidated cash flow" }).click();
+
+  await expect(page.getByRole("heading", { name: "Consolidated statement of cash flows" })).toBeVisible();
+  await expect(page.getByText("CASH-001")).toBeVisible();
+  await expect(page.getByText("Effect of exchange-rate changes on cash")).toBeVisible();
+  await expect(page.getByText("7.50", { exact: true })).toBeVisible();
+  await expect.poll(api.getCashFlowUrl).toContain("from=2026-01-01");
+  await expect.poll(api.getCashFlowUrl).toContain("to=2026-01-31");
 });
