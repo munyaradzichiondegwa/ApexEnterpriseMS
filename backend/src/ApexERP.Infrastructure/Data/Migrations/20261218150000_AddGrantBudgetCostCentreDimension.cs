@@ -19,9 +19,11 @@ public sealed class AddGrantBudgetCostCentreDimension : Migration
             nullable: true);
 
         migrationBuilder.CreateIndex(
-            name: "IX_GrantBudgetLines_DimensionPeriod",
+            name: "UX_GrantBudgetLines_DimensionPeriod",
             table: "GrantBudgetLines",
-            columns: new[] { "GrantId", "GlAccountId", "CostCentreId", "PeriodYear", "PeriodMonth" });
+            columns: new[] { "GrantId", "GlAccountId", "CostCentreId", "PeriodYear", "PeriodMonth" },
+            unique: true,
+            nullsDistinct: false);
 
         migrationBuilder.CreateIndex(
             name: "IX_GrantBudgetLines_CostCentreId",
@@ -44,7 +46,7 @@ public sealed class AddGrantBudgetCostCentreDimension : Migration
             table: "GrantBudgetLines");
 
         migrationBuilder.DropIndex(
-            name: "IX_GrantBudgetLines_DimensionPeriod",
+            name: "UX_GrantBudgetLines_DimensionPeriod",
             table: "GrantBudgetLines");
 
         migrationBuilder.DropIndex(
