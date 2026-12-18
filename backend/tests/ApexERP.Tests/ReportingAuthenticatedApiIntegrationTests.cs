@@ -270,7 +270,13 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var snapshotHash = snapshotEnvelope.GetProperty("snapshotHash").GetString()!;
         var snapshotPack = snapshotEnvelope.GetProperty("report").GetProperty("statementPack");
         var sealedAssets = snapshotPack.GetProperty("balanceSheet").GetProperty("totalAssets").GetDecimal();
-        var sealedRevenue = snapshotPack.GetProperty("incomeStatement").GetProperty("totalRevenue").GetDecimal();
+        var statementPackFields = string.Join(", ", snapshotPack.EnumerateObject().Select(x => x.Name));
+        var incomeStatementProperty = snapshotPack.EnumerateObject()
+            .FirstOrDefault(x => string.Equals(x.Name, "incomeStatement", StringComparison.OrdinalIgnoreCase));
+        Assert.NotEqual(System.Text.Json.JsonValueKind.Undefined, incomeStatementProperty.Value.ValueKind);
+        Assert.True(incomeStatementProperty.Value.TryGetProperty("totalRevenue", out var totalRevenue),
+            $"Snapshot income-statement payload is missing totalRevenue. Statement-pack fields: {statementPackFields}");
+        var sealedRevenue = totalRevenue.GetDecimal();
 
         var snapshotRead = await client.GetAsync($"/api/v1/reports/full-statement-snapshots/{snapshotHash}");
         Assert.Equal(HttpStatusCode.OK, snapshotRead.StatusCode);
