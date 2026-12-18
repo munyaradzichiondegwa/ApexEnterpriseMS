@@ -1553,3 +1553,10 @@ Release blockers: current exact-head CI; controlled application of three pending
 - [x] Add PostgreSQL acceptance coverage for month cut-off, posted actuals and annual-budget non-proration.
 - [ ] Confirm the new tests and endpoint on exact-head CI; add authenticated API permission and cross-tenant negative coverage.
 - [ ] Extend periodised budgets to commercial departments and project cost budgets; add approved forecast versions and period-aligned dimension-level budget/actual comparisons.
+
+### Additional payroll statutory bridge — 18 December 2026
+- [x] Add PAYE, combined employee/employer NSSA and AIDS Levy source-to-GL reconciliation against exact posted Payroll journal liability legs.
+- [x] Validate same-company active Liability accounts, currency/FX/base amount, missing/duplicate legs and draft/unposted payroll runs.
+- [x] Add PostgreSQL positive and mismatch acceptance coverage.
+- [ ] Confirm the new bridge tests on exact-head CI and add authenticated API/browser permission and negative-case coverage.
+- [ ] Extend tax reconciliation to PAYE/NSSA filing return and payment evidence, and complete withholding filing liabilities and other specialist bridges.
