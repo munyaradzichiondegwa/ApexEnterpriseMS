@@ -106,4 +106,54 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         Assert.Equal(10m, postedLines.Sum(x => x.BaseDebit));
         Assert.Equal(10m, postedLines.Sum(x => x.BaseCredit));
     }
+
+    [PostgresFact]
+    public async Task Grant_operations_reject_a_grant_owned_by_another_tenant()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantAId = Guid.NewGuid();
+        var tenantBId = Guid.NewGuid();
+        var companyAId = Guid.NewGuid();
+        var companyBId = Guid.NewGuid();
+        var donorBId = Guid.NewGuid();
+        var foreignGrantId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantAId, Name = "Grant tenant A", IsActive = true },
+                new CustomerOrganisation { Id = tenantBId, Name = "Grant tenant B", IsActive = true });
+            seed.Companies.AddRange(
+                new Company { Id = companyAId, TenantId = tenantAId, Name = "Grant company A", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = companyBId, TenantId = tenantBId, Name = "Grant company B", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            seed.Customers.Add(new Customer
+            {
+                Id = donorBId, CompanyId = companyBId, Code = "FOREIGN-DONOR",
+                Name = "Foreign donor", Currency = "USD", IsActive = true
+            });
+            seed.Grants.Add(new Grant
+            {
+                Id = foreignGrantId, CompanyId = companyBId, GrantNo = "FOREIGN-GRANT-001",
+                Title = "Foreign tenant grant", DonorCustomerId = donorBId, AwardAmount = 1000m,
+                Currency = "USD", StartDate = new DateTime(2026, 1, 1),
+                EndDate = new DateTime(2026, 12, 31), IndirectCostRatePct = 10m,
+                RestrictionsJson = "{}", EnforceRestriction = true, Status = GrantStatus.Active
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyAId, tenantId: tenantAId);
+        var gl = new GlPostingService(context, new AuditService(context), new JournalControlOptions());
+        var grants = new GrantService(context, gl, new TaxComplianceService(context));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            grants.CalculateAndPostIndirectCostRecoveryAsync(companyAId, foreignGrantId,
+                new DateTime(2026, 11, 30), Guid.NewGuid(), Guid.NewGuid()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            grants.CreateSubAwardAsync(companyAId, foreignGrantId, "Foreign sub-awardee",
+                null, 100m, "USD", new DateTime(2026, 1, 1),
+                new DateTime(2026, 12, 31), "Quarterly reporting"));
+        Assert.Empty(await context.JournalEntries.ToListAsync());
+        Assert.Empty(await context.SubAwards.ToListAsync());
+    }
 }
