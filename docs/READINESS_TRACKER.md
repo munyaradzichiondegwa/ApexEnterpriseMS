@@ -1535,7 +1535,7 @@ Production uses PostgreSQL 18.7 and has 66 migrations through 20261213110000_Ver
 - [x] Group snapshot issuance workflow implemented: Prepared → Reviewed → Approved → Published, distinct authenticated actors, separate permissions, append-only hash-chained evidence, saved snapshot reopen and PDF/XLSX export.
 - [x] Added a group independent accounting review checklist for a qualified human reviewer.
 - [x] Added four-framework topic reference matrix and effective-dated policy configuration. The framework engine completeness flags remain false; no framework compliance claim is permitted.
-- [x] Added budget-performance facade, management scenario analysis and posted-GL dimension drill-down with source-basis limitations.
+- [x] Added budget-performance facade, management scenario analysis and posted-GL dimension drill-down for branch, cost centre, segment, fund centre and grant with source-basis limitations.
 - [ ] Complete periodised commercial/NGO budgets, approved forecast versions, dimension-level budget/actual and quantified variance explanations.
 - [ ] Complete subledger bridges beyond the current AP, AR, Inventory, FixedAssets, Payroll and Bank reconciliation areas, including tax, grants, projects, procurement/manufacturing and public-sector commitments.
 - [ ] Obtain signed independent accounting review; the checklist is preparation only.
