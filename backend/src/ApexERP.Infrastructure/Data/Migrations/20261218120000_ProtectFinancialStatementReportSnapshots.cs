@@ -43,6 +43,18 @@ public sealed class ProtectFinancialStatementReportSnapshots : Migration
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
+            DO $guard$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM "CompanySettings"
+                    WHERE "Key" LIKE 'reporting.financial-statement-snapshot.v1.%'
+                ) THEN
+                    RAISE EXCEPTION 'Cannot remove immutable reporting snapshot protection while financial statement snapshots exist'
+                        USING ERRCODE = '23514';
+                END IF;
+            END;
+            $guard$;
+
             DROP TRIGGER IF EXISTS trg_reporting_snapshot_immutable ON "CompanySettings";
             DROP FUNCTION IF EXISTS fn_prevent_reporting_snapshot_mutation();
 
