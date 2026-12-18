@@ -24,6 +24,8 @@ export default function GroupPage() {
   const [groupStatementPackHash, setGroupStatementPackHash] = useState<string | null>(null);
   const [groupSnapshots, setGroupSnapshots] = useState<any[]>([]);
   const [sealedGroupSnapshotHash, setSealedGroupSnapshotHash] = useState<string | null>(null);
+  const [groupIssuance, setGroupIssuance] = useState<any>(null);
+  const [groupIssuanceNote, setGroupIssuanceNote] = useState("");
   const [comparativeConsolidatedIncome, setComparativeConsolidatedIncome] = useState<any>(null);
   const [incomeFrom, setIncomeFrom] = useState(defaultPeriodStart);
   const [incomeTo, setIncomeTo] = useState(defaultPeriodEnd);
@@ -149,6 +151,8 @@ export default function GroupPage() {
         `/group/financial-statement-pack/snapshots?from=${incomeFrom}&to=${incomeTo}`
       );
       setSealedGroupSnapshotHash(response.data.snapshotHash);
+      setGroupIssuance(response.data.issuance);
+      setGroupIssuanceNote("");
       setGroupStatementPack(response.data.report);
       setGroupStatementPackHash(response.data.snapshotHash);
       setMsg(response.data.issueStatus === "DRAFT — outstanding reconciliation or disclosure limitations"
@@ -165,7 +169,28 @@ export default function GroupPage() {
       setGroupStatementPack(response.data.report);
       setGroupStatementPackHash(response.data.snapshotHash);
       setSealedGroupSnapshotHash(response.data.snapshotHash);
-      setMsg("Opened the saved immutable group statement snapshot.");
+      const issuance = await api.get(`/group/financial-statement-pack/snapshots/${snapshotHash}/issuance`);
+      setGroupIssuance(issuance.data);
+      setGroupIssuanceNote("");
+      setMsg("Opened the saved immutable group statement snapshot and its issuance trail.");
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function transitionGroupIssuance(action: "review" | "approve" | "publish") {
+    if (!sealedGroupSnapshotHash) return;
+    if (groupIssuanceNote.trim().length < 5) {
+      setError("Enter a reason or publication authority reference of at least five characters.");
+      return;
+    }
+    try {
+      setError(null);
+      const response = await api.post(
+        `/group/financial-statement-pack/snapshots/${sealedGroupSnapshotHash}/issuance/${action}`,
+        { note: groupIssuanceNote.trim() }
+      );
+      setGroupIssuance(response.data);
+      setGroupIssuanceNote("");
+      setMsg(`Group report issuance moved to ${response.data.status}.`);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
 
@@ -388,6 +413,34 @@ export default function GroupPage() {
           {can("reports.export") && <button className="btn-secondary mb-4 ml-2" onClick={() => void downloadGroupStatementPack("xlsx")} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Export group Excel</button>}
           {can("reports.export") && <button className="btn-primary mb-4 ml-2" onClick={() => void sealGroupStatementPack()} disabled={!groupStatementPack || !can("group.consolidation.read")}>Seal immutable group snapshot</button>}
           <button className="btn-secondary mb-4 ml-2" onClick={() => void loadGroupSnapshots()}>Saved group snapshots</button>
+          {groupIssuance && sealedGroupSnapshotHash && (
+            <div className="card mb-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-semibold">Group report issuance and approval trail</h3>
+                <span className="text-sm font-semibold">{groupIssuance.status}</span>
+              </div>
+              <p className="text-xs text-slate-500">Prepared by {groupIssuance.preparedBy} · Reviewer {groupIssuance.reviewedBy ?? "Pending"} · Approver {groupIssuance.approvedBy ?? "Pending"} · Publisher {groupIssuance.publishedBy ?? "Pending"}</p>
+              <ol className="space-y-1 text-xs">
+                {groupIssuance.events.map((event: any) => (
+                  <li key={event.eventHash} className="border-b border-slate-100 pb-1">
+                    {event.status} · {new Date(event.occurredAtUtc).toLocaleString()} · {event.actorId} · {event.note}
+                  </li>
+                ))}
+              </ol>
+              {groupIssuance.status !== "Published" && (
+                <div className="flex flex-wrap gap-2 items-end">
+                  <label className="min-w-[240px] flex-1 text-xs text-slate-600">
+                    Review / approval note or publication authority reference
+                    <input className="input-base mt-1 w-full" value={groupIssuanceNote} onChange={e => setGroupIssuanceNote(e.target.value)} />
+                  </label>
+                  {groupIssuance.status === "Prepared" && can("reports.issuance.review") && <button className="btn-secondary" onClick={() => void transitionGroupIssuance("review")}>Record review</button>}
+                  {groupIssuance.status === "Reviewed" && can("reports.issuance.approve") && <button className="btn-secondary" onClick={() => void transitionGroupIssuance("approve")}>Approve group report</button>}
+                  {groupIssuance.status === "Approved" && can("reports.issuance.publish") && <button className="btn-primary" onClick={() => void transitionGroupIssuance("publish")}>Publish group report</button>}
+                </div>
+              )}
+              <p className="text-xs text-slate-500">Group publication remains blocked until the pack is numerically reconciled, complete and free of required disclosure limitations. Each decision is immutable and maker-checker separated.</p>
+            </div>
+          )}
           {groupSnapshots.length > 0 && (
             <div className="card mb-4">
               <h3 className="font-semibold mb-2">Saved immutable group statement snapshots</h3>
