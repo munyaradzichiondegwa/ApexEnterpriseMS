@@ -9,11 +9,10 @@ internal sealed class ApiHostTestEnvironment : IDisposable
 
     public ApiHostTestEnvironment(IReadOnlyDictionary<string, string?> values)
     {
-        var effectiveValues = new Dictionary<string, string?>(values, StringComparer.Ordinal)
-        {
-            ["ASPNETCORE_ENVIRONMENT"] = "Development",
-            ["DOTNET_ENVIRONMENT"] = "Development"
-        };
+        var effectiveValues = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var pair in values) effectiveValues[pair.Key] = pair.Value;
+        effectiveValues["ASPNETCORE_ENVIRONMENT"] = "Development";
+        effectiveValues["DOTNET_ENVIRONMENT"] = "Development";
         foreach (var pair in effectiveValues)
         {
             _previous[pair.Key] = Environment.GetEnvironmentVariable(pair.Key);
