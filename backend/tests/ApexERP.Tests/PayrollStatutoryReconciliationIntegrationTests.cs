@@ -1,12 +1,90 @@
 using ApexERP.Application.Services;
 using ApexERP.Domain.Common;
 using ApexERP.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace ApexERP.Tests;
 
 public sealed class PayrollStatutoryReconciliationIntegrationTests
 {
+    [PostgresFact]
+    public async Task Payroll_posting_preserves_department_fund_and_cost_centre_dimensions()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var payrollRunId = Guid.NewGuid();
+        var employeeOneId = Guid.NewGuid();
+        var employeeTwoId = Guid.NewGuid();
+        var fundOneId = Guid.NewGuid();
+        var fundTwoId = Guid.NewGuid();
+        var costOneId = Guid.NewGuid();
+        var costTwoId = Guid.NewGuid();
+        var salaryId = Guid.NewGuid();
+        var employerNssaId = Guid.NewGuid();
+        var payeId = Guid.NewGuid();
+        var nssaId = Guid.NewGuid();
+        var aidsId = Guid.NewGuid();
+        var netPayId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(companyId))
+        {
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, Name = "Public sector payroll dimension company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD", IsPublicSectorEntity = true
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 3,
+                StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31)
+            });
+            seed.Employees.AddRange(
+                new Employee { Id = employeeOneId, CompanyId = companyId, EmployeeNo = "PAY-DIM-01", FirstName = "One", LastName = "Employee", StartDate = new DateTime(2025, 1, 1), BasicSalary = 1000m, Currency = "USD", IsActive = true },
+                new Employee { Id = employeeTwoId, CompanyId = companyId, EmployeeNo = "PAY-DIM-02", FirstName = "Two", LastName = "Employee", StartDate = new DateTime(2025, 1, 1), BasicSalary = 500m, Currency = "USD", IsActive = true });
+            seed.FundCentres.AddRange(
+                new FundCentre { Id = fundOneId, CompanyId = companyId, Code = "VOTE-01", Name = "Vote one", Level = FundCentreLevel.Vote, FinancialYear = 2026, AppropriationAmount = 10000m },
+                new FundCentre { Id = fundTwoId, CompanyId = companyId, Code = "VOTE-02", Name = "Vote two", Level = FundCentreLevel.Vote, FinancialYear = 2026, AppropriationAmount = 10000m });
+            seed.CostCentres.AddRange(
+                new CostCentre { Id = costOneId, CompanyId = companyId, Code = "CC-01", Name = "Department one", IsActive = true },
+                new CostCentre { Id = costTwoId, CompanyId = companyId, Code = "CC-02", Name = "Department two", IsActive = true });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = salaryId, CompanyId = companyId, Code = "5000", Name = "Salaries", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
+                new GlAccount { Id = employerNssaId, CompanyId = companyId, Code = "5010", Name = "Employer NSSA", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
+                new GlAccount { Id = payeId, CompanyId = companyId, Code = "2100", Name = "PAYE", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
+                new GlAccount { Id = nssaId, CompanyId = companyId, Code = "2110", Name = "NSSA", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
+                new GlAccount { Id = aidsId, CompanyId = companyId, Code = "2120", Name = "AIDS levy", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
+                new GlAccount { Id = netPayId, CompanyId = companyId, Code = "2130", Name = "Net pay", Type = GlAccountType.Liability, Currency = "USD", IsActive = true });
+            seed.PayrollRuns.Add(new PayrollRun
+            {
+                Id = payrollRunId, CompanyId = companyId, PeriodMonth = 3, PeriodYear = 2026,
+                Currency = "USD", Status = PayrollRunStatus.Draft,
+                Lines = new List<PayrollLine>
+                {
+                    new() { EmployeeId = employeeOneId, BasicPay = 1000m, GrossPay = 1000m, Paye = 100m, NssaEmployee = 45m, NssaEmployer = 45m, AidsLevy = 3m, NetPay = 852m, CostCentreId = costOneId, FundCentreId = fundOneId },
+                    new() { EmployeeId = employeeTwoId, BasicPay = 500m, GrossPay = 500m, Paye = 50m, NssaEmployee = 22.5m, NssaEmployer = 22.5m, AidsLevy = 1.5m, NetPay = 426m, CostCentreId = costTwoId, FundCentreId = fundTwoId }
+                }
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId);
+        var audit = new AuditService(ctx);
+        var gl = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var payroll = new PayrollService(ctx, gl);
+        var posted = await payroll.ApproveAndPostAsync(companyId, payrollRunId, Guid.NewGuid(),
+            salaryId, employerNssaId, payeId, nssaId, aidsId, netPayId);
+
+        Assert.Equal(PayrollRunStatus.Posted, posted.Status);
+        var journal = await ctx.JournalEntries.Include(x => x.Lines).SingleAsync(x => x.Id == posted.JournalEntryId);
+        var salaries = journal.Lines.Where(x => x.GlAccountId == salaryId).ToList();
+        Assert.Equal(2, salaries.Count);
+        Assert.Contains(salaries, x => x.FundCentreId == fundOneId && x.CostCentreId == costOneId && x.BaseDebit == 1000m);
+        Assert.Contains(salaries, x => x.FundCentreId == fundTwoId && x.CostCentreId == costTwoId && x.BaseDebit == 500m);
+        Assert.All(journal.Lines, line => Assert.True(line.FundCentreId.HasValue));
+    }
+
     [PostgresFact]
     public async Task Payroll_statutory_bridge_reconciles_paye_nssa_and_aids_levy_to_exact_posted_liability_lines()
     {
