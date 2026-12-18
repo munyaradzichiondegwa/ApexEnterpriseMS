@@ -68,12 +68,17 @@ async function prepareGroupReviewer(page: Page, permissions = ["group.consolidat
             openingNonControllingInterest: 20, profitAttributableToNonControllingInterests: 15,
             closingNonControllingInterest: 42.5, foreignCurrencyTranslationReserveAttributableToOwners: 30,
             foreignCurrencyTranslationReserveAttributableToNci: 7.5,
+            nciDistributionAttributionAdjustment: 0,
             otherOwnersMovement: 0, otherNciMovement: 0
           },
-          reviewExceptions: []
+          reviewExceptions: [],
+          dividendDeclarations: []
         },
         notes: {
           amountsTranslatedToPresentationCurrency: false,
+          translatedAmounts: [],
+          rateEvidence: [],
+          translationExceptions: [],
           entitySchedules: [
             { companyId, companyName: "Group Parent", functionalCurrency: "USD",
               notes: { propertyPlantEquipment: [], inventory: [], relatedPartyTransactions: [] } },
