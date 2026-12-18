@@ -538,3 +538,8 @@ The prior exact-head run 50260037931 passed frontend and migration jobs but fail
 - [ ] Establish an affordable current backup schedule/off-platform backup, verify app-connection TLS, and perform a witnessed current-schema recovery drill with approved RPO/RTO and sign-off.
 
 No production deployment, framework compliance certification or independent accounting opinion is claimed.
+
+### Periodised grant budget engineering — 18 December 2026
+A new authenticated-company reporting operation, `GET /api/v1/reports/budget-performance/grants/{grantId}/period?from=YYYY-MM-DD&to=YYYY-MM-DD`, now compares calendar-period grant budgets with grant-tagged posted/reversed GL journal activity for the same date range. Monthly budget rows are selected by month overlap; annual budget rows are accepted only for a complete calendar year and only when no monthly schedule exists for that grant/account/year. Annual amounts are never prorated into partial years. Actual-only accounts and annual budget accounts excluded from a partial-year comparison remain visible. The result marks comparisons non-comparable when monthly coverage is incomplete, the requested range is not month-aligned for monthly schedules, annual budgets cannot be used at the selected granularity, or actuals have no matching period budget.
+
+Two PostgreSQL acceptance tests were added for monthly period matching/cut-off and annual-budget non-proration. These tests are committed but have not yet been confirmed by an exact-head CI run. The implementation covers the grant budget periodisation gap only; commercial budgets, approved forecast versioning, project cost budgets, scenario driver breadth and dimension-level budget-versus-actual remain open.
