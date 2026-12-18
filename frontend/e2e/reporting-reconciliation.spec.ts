@@ -56,6 +56,28 @@ async function prepareReportingUser(page: Page, permissions = ["reports.financia
     if (path === "/reports/balance-sheet") return route.fulfill({ json: {
       assets: [], liabilities: [], equity: [], totalAssets: 100, totalLiabilities: 30, totalEquity: 70,
     }});
+    if (path === "/reports/operational-summary") return route.fulfill({ json: {
+      asOfDate: "2026-12-18", generatedAtUtc: "2026-12-18T10:00:00Z", functionalCurrency: "USD",
+      activeInventoryItems: 0, belowReorderItems: 0, outOfStockItems: 0, inventoryValuationExceptions: 0,
+      inventoryValue: 0, fifoInventoryValue: 0, avcoInventoryValue: 0, activeFixedAssets: 0,
+      disposedFixedAssets: 0, fixedAssetNetBookValue: 0, pendingPurchaseOrderApprovals: 0,
+      approvedProcurementCommitments: [], postedPayroll: [], activeGrants: 0,
+      grantAwardsByCurrency: [], grantBudgetsByCurrency: [], grantExpenseInFunctionalCurrency: 0,
+      activeProjects: 0, activeProjectBudgets: 0, openWorkOrders: 0, openWorkOrderCost: 0,
+      openFundCentres: 0, openAppropriations: 0, bankAccountsAwaitingCertification: 0,
+      latestBankReconciliationDifferencesByCurrency: []
+    }});
+    if (path === "/reports/management-performance") return route.fulfill({ json: {
+      current: { from: "2026-01-01", to: "2026-03-31", functionalCurrency: "USD",
+        revenue: 100, expenses: 40, operatingResult: 60, postedJournalCount: 1,
+        monthlyTrend: [{ year: 2026, month: 1, revenue: 100, expenses: 40, operatingResult: 60 }],
+        accountBreakdown: [{ accountCode: "4000", accountName: "Revenue", accountType: "Income", amount: 100 },
+          { accountCode: "5000", accountName: "Operating expense", accountType: "Expense", amount: 40 }] },
+      comparative: { from: "2025-01-01", to: "2025-03-31", functionalCurrency: "USD",
+        revenue: 80, expenses: 30, operatingResult: 50, postedJournalCount: 1,
+        monthlyTrend: [], accountBreakdown: [] },
+      revenueMovement: 20, expenseMovement: 10, operatingResultMovement: 10
+    }});
     if (path === "/reports/full-statement-pack") return route.fulfill({ json: {
       periodStart: "2026-01-01T00:00:00",
       periodEnd: "2026-12-31T00:00:00",
@@ -147,4 +169,17 @@ test("export-enabled reporting user seals, reopens and exports the same full sta
   await page.getByRole("button", { name: "Open snapshot" }).click();
   await expect(page.getByText("SHA-256: " + "d".repeat(64))).toBeVisible();
   await expect(page.getByRole("status")).toContainText("Reconciliation exceptions detected");
+});
+
+test("authenticated reporting user can review comparative management performance from the GL", async ({ page }) => {
+  await prepareReportingUser(page);
+  await page.goto("/reports");
+  await page.getByRole("button", { name: "Operational Analytics", exact: true }).click();
+
+  await expect(page.getByRole("heading", { name: "Management financial performance" })).toBeVisible();
+  await expect(page.getByText("Operating result", { exact: true })).toBeVisible();
+  await expect(page.getByText("60.00", { exact: true })).toBeVisible();
+  await expect(page.getByText("50.00", { exact: true })).toBeVisible();
+  await expect(page.getByText("4000 — Revenue")).toBeVisible();
+  await expect(page.getByText("5000 — Operating expense")).toBeVisible();
 });
