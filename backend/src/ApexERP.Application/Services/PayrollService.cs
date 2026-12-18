@@ -140,6 +140,25 @@ namespace ApexERP.Application.Services
             var departments = await _db.Departments.Where(x =>
                 x.CompanyId == companyId && x.IsActive && departmentIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
+            var projectIds = departments.Values.Where(x => x.ProjectId.HasValue)
+                .Select(x => x.ProjectId!.Value).Distinct().ToList();
+            var projects = await _db.Projects.Where(x => x.CompanyId == companyId &&
+                (x.Status == ProjectStatus.Planning || x.Status == ProjectStatus.Active) &&
+                projectIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
+            if (projectIds.Any(id => !projects.ContainsKey(id)))
+                throw new InvalidOperationException("Every project-linked payroll department must reference a planning/active project in this company.");
+            var payrollPeriodEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+            foreach (var department in departments.Values.Where(x => x.ProjectId.HasValue))
+            {
+                var project = projects[department.ProjectId!.Value];
+                if (payrollPeriodEnd < project.StartDate.Date ||
+                    (project.EndDate.HasValue && payrollPeriodEnd > project.EndDate.Value.Date))
+                    throw new InvalidOperationException($"Department project {project.ProjectNo} is not active through the payroll period end.");
+                if (project.CostCentreId.HasValue && project.CostCentreId != department.CostCentreId)
+                    throw new InvalidOperationException($"Department cost centre must match project {project.ProjectNo}.");
+                if (project.GrantId.HasValue && project.GrantId != department.GrantId)
+                    throw new InvalidOperationException($"Department grant must match project {project.ProjectNo}.");
+            }
             var company = await _db.Companies.FirstAsync(x => x.Id == companyId, ct);
             var companyIsPublicSector = company.IsPublicSectorEntity;
             var financialYear = FiscalCalendar.FiscalYearStart(
@@ -184,14 +203,17 @@ namespace ApexERP.Application.Services
                     throw new InvalidOperationException($"Statutory deductions exceed gross pay for employee {employee.EmployeeNo}.");
                 var department = employee.DepartmentId.HasValue
                     ? departments.GetValueOrDefault(employee.DepartmentId.Value) : null;
+                var project = department?.ProjectId.HasValue == true
+                    ? projects.GetValueOrDefault(department.ProjectId.Value) : null;
                 lines.Add(new PayrollLine
                 {
                     PayrollRunId = runId, EmployeeId = employee.Id, BasicPay = employee.BasicSalary,
                     Allowances = allowances, GrossPay = gross, Paye = paye, NssaEmployee = nssaEmployee,
                     NssaEmployer = nssaEmployer, AidsLevy = aidsLevy, NetPay = Math.Round(net, 6),
-                    CostCentreId = department?.CostCentreId,
+                    CostCentreId = project?.CostCentreId ?? department?.CostCentreId,
                     FundCentreId = department?.FundCentreId,
-                    GrantId = department?.GrantId
+                    GrantId = project?.GrantId ?? department?.GrantId,
+                    ProjectId = project?.Id
                 });
             }
             if (allowancesByEmployee != null && allowancesByEmployee.Keys.Any(id => employees.All(e => e.Id != id)))
@@ -225,6 +247,7 @@ namespace ApexERP.Application.Services
             var lineCostCentreIds = run.Lines.Where(x => x.CostCentreId.HasValue).Select(x => x.CostCentreId!.Value).Distinct().ToList();
             var lineFundCentreIds = run.Lines.Where(x => x.FundCentreId.HasValue).Select(x => x.FundCentreId!.Value).Distinct().ToList();
             var lineGrantIds = run.Lines.Where(x => x.GrantId.HasValue).Select(x => x.GrantId!.Value).Distinct().ToList();
+            var lineProjectIds = run.Lines.Where(x => x.ProjectId.HasValue).Select(x => x.ProjectId!.Value).Distinct().ToList();
             if (lineCostCentreIds.Count > 0 && await _db.CostCentres.CountAsync(x =>
                 x.CompanyId == companyId && x.IsActive && lineCostCentreIds.Contains(x.Id), ct) != lineCostCentreIds.Count)
                 throw new InvalidOperationException("Payroll cost-centre dimensions changed or became inactive after calculation; recalculate the draft.");
@@ -234,6 +257,10 @@ namespace ApexERP.Application.Services
             if (lineGrantIds.Count > 0 && await _db.Grants.CountAsync(x =>
                 x.CompanyId == companyId && lineGrantIds.Contains(x.Id), ct) != lineGrantIds.Count)
                 throw new InvalidOperationException("Payroll grant dimensions changed or became unavailable after calculation; recalculate the draft.");
+            if (lineProjectIds.Count > 0 && await _db.Projects.CountAsync(x =>
+                x.CompanyId == companyId && (x.Status == ProjectStatus.Planning || x.Status == ProjectStatus.Active) &&
+                lineProjectIds.Contains(x.Id), ct) != lineProjectIds.Count)
+                throw new InvalidOperationException("Payroll project dimensions changed or became inactive after calculation; recalculate the draft.");
             var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
             var fxRate = 1m;
             if (!string.Equals(run.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
@@ -254,7 +281,7 @@ namespace ApexERP.Application.Services
 
             var glLines = new List<GlLineRequest>();
             foreach (var dimension in run.Lines.GroupBy(line => new
-                { line.CostCentreId, line.FundCentreId, line.GrantId }))
+                { line.CostCentreId, line.FundCentreId, line.GrantId, line.ProjectId }))
             {
                 var gross = dimension.Sum(line => line.GrossPay);
                 var employerNssa = dimension.Sum(line => line.NssaEmployer);
@@ -264,10 +291,10 @@ namespace ApexERP.Application.Services
                 var net = dimension.Sum(line => line.NetPay);
                 glLines.Add(new GlLineRequest(salariesExpenseAccountId, gross, 0m, run.Currency,
                     fxRate, dimension.Key.CostCentreId, "Gross salaries expense",
-                    dimension.Key.FundCentreId, dimension.Key.GrantId));
+                    dimension.Key.FundCentreId, dimension.Key.GrantId, ProjectId: dimension.Key.ProjectId));
                 glLines.Add(new GlLineRequest(nssaEmployerExpenseAccountId, employerNssa, 0m, run.Currency,
                     fxRate, dimension.Key.CostCentreId, "NSSA employer contribution expense",
-                    dimension.Key.FundCentreId, dimension.Key.GrantId));
+                    dimension.Key.FundCentreId, dimension.Key.GrantId, ProjectId: dimension.Key.ProjectId));
                 glLines.Add(new GlLineRequest(payeControlAccountId, 0m, paye, run.Currency,
                     fxRate, dimension.Key.CostCentreId, "PAYE payable to ZIMRA",
                     dimension.Key.FundCentreId, dimension.Key.GrantId));
