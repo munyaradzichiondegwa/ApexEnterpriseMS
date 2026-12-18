@@ -101,7 +101,7 @@ public sealed class FinancialStatementSnapshotIntegrationTests
             await seed.SaveChangesAsync();
         }
 
-        const string reportJson = "{\\"statementOfFinancialPosition\\":{\\"totalAssets\\":100},\\"reconciliation\\":{\\"isComplete\\":false}}";
+        const string reportJson = "{\"statementOfFinancialPosition\":{\"totalAssets\":100},\"reconciliation\":{\"isComplete\":false}}";
         string hash;
         string key;
         await using (var rootContext = db.NewContext(rootId, tenantId: tenantId))
