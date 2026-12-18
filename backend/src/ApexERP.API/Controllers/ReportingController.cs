@@ -526,7 +526,8 @@ namespace ApexERP.API.Controllers
                 periodStart = request.From.Date,
                 periodEnd = request.To.Date,
                 reportingContext,
-                statementPack = pack
+                statementPack = pack,
+                reconciliation = pack.Reconciliation
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
             var snapshot = await _statementSnapshots.CreateAsync(
                 CompanyId, UserId, request.From, request.To, reportJson, ct);
@@ -875,10 +876,27 @@ namespace ApexERP.API.Controllers
                 return (null, null, snapshot, BadRequest(new { error = "The sealed report snapshot periods do not match the requested export period." }));
 
             using var document = JsonDocument.Parse(snapshot.ReportJson);
-            var packJson = document.RootElement.GetProperty("statementPack").GetRawText();
-            var pack = JsonSerializer.Deserialize<StatementPack>(packJson,
-                new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            if (pack == null) throw new InvalidOperationException("The sealed statement pack payload is invalid.");
+            var statementPack = document.RootElement.GetProperty("statementPack");
+            var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            var pack = new StatementPack(
+                statementPack.GetProperty("balanceSheet").Deserialize<BalanceSheetResult>(options)
+                    ?? throw new InvalidOperationException("The sealed balance-sheet payload is invalid."),
+                statementPack.GetProperty("incomeStatement").Deserialize<IncomeStatementResult>(options)
+                    ?? throw new InvalidOperationException("The sealed income-statement payload is invalid."),
+                statementPack.GetProperty("statementOfChangesInEquity").Deserialize<StatementOfChangesInEquityResult>(options)
+                    ?? throw new InvalidOperationException("The sealed equity-statement payload is invalid."),
+                statementPack.GetProperty("cashFlowStatement").Deserialize<CashFlowStatementResult>(options)
+                    ?? throw new InvalidOperationException("The sealed cash-flow payload is invalid."),
+                statementPack.GetProperty("notes").Deserialize<NotesToFinancialStatementsResult>(options)
+                    ?? throw new InvalidOperationException("The sealed notes payload is invalid."),
+                statementPack.GetProperty("managementPerformanceMeasures").Deserialize<IReadOnlyList<ManagementPerformanceMeasureDocument>>(options)
+                    ?? throw new InvalidOperationException("The sealed management-measure payload is invalid."),
+                statementPack.GetProperty("ifrs18ProfitOrLossPresentation").Deserialize<Ifrs18ProfitOrLossPresentation>(options)
+                    ?? throw new InvalidOperationException("The sealed IFRS 18 profit-or-loss payload is invalid."),
+                statementPack.GetProperty("ifrs18OperatingExpensePresentation").Deserialize<Ifrs18OperatingExpensePresentation>(options)
+                    ?? throw new InvalidOperationException("The sealed IFRS 18 expense payload is invalid."),
+                statementPack.GetProperty("reconciliation").Deserialize<FinancialStatementReconciliationResult>(options)
+                    ?? throw new InvalidOperationException("The sealed reconciliation payload is invalid."));
             var context = document.RootElement.GetProperty("reportingContext").Clone();
             return (pack, context, snapshot, null);
         }
