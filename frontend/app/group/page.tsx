@@ -12,6 +12,9 @@ export default function GroupPage() {
   const [reconciliation, setReconciliation] = useState<any[]>([]);
   const [consolidated, setConsolidated] = useState<any>(null);
   const [comparativeConsolidated, setComparativeConsolidated] = useState<any>(null);
+  const [consolidatedIncome, setConsolidatedIncome] = useState<any>(null);
+  const [incomeFrom, setIncomeFrom] = useState(new Date(new Date().getFullYear(), 0, 1).toISOString().slice(0, 10));
+  const [incomeTo, setIncomeTo] = useState(new Date().toISOString().slice(0, 10));
   const [currentAsOf, setCurrentAsOf] = useState(new Date().toISOString().slice(0, 10));
   const [comparativeAsOf, setComparativeAsOf] = useState(new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10));
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +72,19 @@ export default function GroupPage() {
       setError(null);
       setComparativeConsolidated((await api.get(
         `/group/consolidated-statements/comparative?currentAsOf=${currentAsOf}&comparativeAsOf=${comparativeAsOf}`
+      )).data);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function loadConsolidatedIncome() {
+    if (!incomeFrom || !incomeTo || incomeFrom > incomeTo) {
+      setError("Select a valid consolidated income-statement period.");
+      return;
+    }
+    try {
+      setError(null);
+      setConsolidatedIncome((await api.get(
+        `/group/consolidated-income-statement?from=${incomeFrom}&to=${incomeTo}`
       )).data);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
@@ -166,6 +182,31 @@ export default function GroupPage() {
             <div><label className="label">Comparative statement date</label><input className="input" type="date" value={comparativeAsOf} onChange={e => setComparativeAsOf(e.target.value)} /></div>
             <div className="flex items-end"><button className="btn-primary w-full" onClick={() => void loadComparativeConsolidated()} disabled={!currentAsOf || !comparativeAsOf || currentAsOf <= comparativeAsOf}>Run comparative consolidation</button></div>
           </div>
+          <div className="card mb-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div><label className="label">Profit or loss from</label><input className="input" type="date" value={incomeFrom} onChange={e => setIncomeFrom(e.target.value)} /></div>
+            <div><label className="label">Profit or loss to</label><input className="input" type="date" value={incomeTo} onChange={e => setIncomeTo(e.target.value)} /></div>
+            <div className="flex items-end"><button className="btn-primary w-full" onClick={() => void loadConsolidatedIncome()} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Run consolidated profit or loss</button></div>
+          </div>
+          {consolidatedIncome && (
+            <div className="card overflow-x-auto mb-4">
+              <h3 className="font-semibold mb-1">Consolidated statement of profit or loss</h3>
+              <p className="text-xs text-slate-500 mb-3">{consolidatedIncome.periodStart.slice(0, 10)} to {consolidatedIncome.periodEnd.slice(0, 10)} · {consolidatedIncome.presentationCurrency}</p>
+              <table className="table-base">
+                <thead><tr><th>Line</th><th>Account</th><th className="text-right">Group amount</th><th className="text-right">Eliminated</th><th className="text-right">Consolidated</th></tr></thead>
+                <tbody>
+                  <tr className="font-semibold"><td>Revenue</td><td></td><td></td><td></td><td className="text-right">{fmt(consolidatedIncome.totalRevenue)}</td></tr>
+                  {consolidatedIncome.revenueLines.map((line: any) => <tr key={"rev-" + line.code}><td></td><td>{line.code} — {line.name}</td><td className="text-right">{fmt(line.groupAmount)}</td><td className="text-right">{fmt(line.eliminatedAmount)}</td><td className="text-right">{fmt(line.consolidatedAmount)}</td></tr>)}
+                  <tr className="font-semibold"><td>Expenses</td><td></td><td></td><td></td><td className="text-right">{fmt(consolidatedIncome.totalExpenses)}</td></tr>
+                  {consolidatedIncome.expenseLines.map((line: any) => <tr key={"exp-" + line.code}><td></td><td>{line.code} — {line.name}</td><td className="text-right">{fmt(line.groupAmount)}</td><td className="text-right">{fmt(line.eliminatedAmount)}</td><td className="text-right">{fmt(line.consolidatedAmount)}</td></tr>)}
+                  <tr className="font-semibold border-t"><td>Net profit/(loss)</td><td></td><td></td><td></td><td className="text-right">{fmt(consolidatedIncome.netProfit)}</td></tr>
+                  <tr><td>Non-controlling interest share</td><td></td><td></td><td></td><td className="text-right">{fmt(consolidatedIncome.nonControllingInterestShare)}</td></tr>
+                  <tr className="font-semibold"><td>Profit attributable to owners</td><td></td><td></td><td></td><td className="text-right">{fmt(consolidatedIncome.profitAttributableToOwners)}</td></tr>
+                </tbody>
+              </table>
+              {consolidatedIncome.exceptions.length > 0 && <div className="mt-3 text-sm text-amber-700">Intercompany exceptions: {consolidatedIncome.exceptions.length}. These balances have not been eliminated.</div>}
+              <p className="text-xs text-slate-500 mt-2">Foreign-operation income and expenses are translated using effective posting-date rates. Review the rate evidence and unresolved intercompany exceptions before issuing.</p>
+            </div>
+          )}
           <button className="btn-secondary mb-4" onClick={() => loadConsolidated("")}>Run current Consolidation</button>
           {comparativeConsolidated && (
             <div className="card overflow-x-auto mb-4">
