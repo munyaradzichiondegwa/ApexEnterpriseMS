@@ -261,7 +261,7 @@ Exact-head CI, executable framework engines, all remaining subledger bridges, in
 Implemented on the active branch:
 - Group report issuance: immutable Prepared/Reviewed/Approved/Published lifecycle, hash-chain integrity, distinct actor IDs, separate permissions, API/browser controls, snapshot reopening and PDF/XLSX exports.
 - Framework requirements: four-framework topic matrix, effective-dated policy register, recognition/measurement/presentation/disclosure policy fields and separate Zimbabwe PAAB override precedence.
-- Management reporting: budget-performance facade, user-assumption GL scenario analysis and dimension drill-down.
+- Management reporting: budget-performance facade, user-assumption GL scenario analysis and posted-GL dimension drill-down for branch, cost centre, segment, fund centre and grant.
 - Review readiness: new group independent accounting review checklist.
 
 Still not complete:
