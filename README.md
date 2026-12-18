@@ -784,3 +784,7 @@ The Reporting & BI API now includes selected-period grant budget reporting. Mont
 
 ### Payroll statutory reconciliation — 18 December 2026
 The Controls reconciliation service now includes a PAYE/NSSA/AIDS Levy bridge from posted payroll detail to the exact liability lines in posted Payroll journals. It validates company-owned Liability accounts, source currency, exchange-rate and functional-currency values, and blocks missing/duplicate posting legs and unposted payroll runs. This is a ledger bridge, not proof that statutory returns were filed or liabilities paid; filing and payment evidence remain separate controls. PostgreSQL acceptance tests have been added and await exact-head CI confirmation.
+
+
+### Periodised grant budget negative-case acceptance — 18 December 2026
+Added PostgreSQL coverage proving selected-period grant comparisons retain actual-only accounts as explicit variances while excluding draft journals, out-of-period postings and postings tagged to a different grant. This extends the periodised grant reporting acceptance boundary; exact-head CI is required before the new test is considered passed.
