@@ -5292,7 +5292,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.HasIndex("CostCentreId");
 
                     b.HasIndex("GrantId", "GlAccountId", "CostCentreId", "PeriodYear", "PeriodMonth")
-                        .HasDatabaseName("IX_GrantBudgetLines_DimensionPeriod");
+                        .IsUnique()
+                        .AreNullsDistinct(false)
+                        .HasDatabaseName("UX_GrantBudgetLines_DimensionPeriod");
 
                     b.ToTable("GrantBudgetLines");
                 });
