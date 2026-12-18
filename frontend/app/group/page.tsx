@@ -599,6 +599,22 @@ export default function GroupPage() {
                 </div>
               )}
 
+              {groupStatementPack.qualitativeDisclosureChecklist?.length > 0 && (
+                <div className="card mt-4 overflow-x-auto">
+                  <h4 className="font-semibold mb-2">Qualitative group and statutory disclosure templates</h4>
+                  <p className="text-xs text-slate-500 mb-3">Add each disclosure through Reporting & BI → Notes. Prefix the note title with the exact code in square brackets, for example [BASIS-OF-PREPARATION]. For a conditional item that does not apply, record a reason beginning “Not applicable:”.</p>
+                  <table className="table w-full text-xs">
+                    <thead><tr><th>Entity</th><th>Scope</th><th>Code</th><th>Disclosure</th><th>Applicability</th><th>Status</th></tr></thead>
+                    <tbody>{groupStatementPack.qualitativeDisclosureChecklist.map((item: any) => (
+                      <tr key={item.companyId + ":" + item.code}>
+                        <td>{item.companyName}</td><td>{item.scope}</td><td className="font-mono">{item.code}</td>
+                        <td>{item.title}</td><td>{item.applicability}</td>
+                        <td className={item.status === "Missing" || item.status === "Applicability review required" ? "text-amber-700" : "text-slate-600"}>{item.status}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              )}
               {(groupStatementPack.completionLimitations.length > 0 || groupStatementPack.changesInEquity.reviewExceptions.length > 0) && (
                 <div className="mt-3 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
                   <strong>Completion limitations and review exceptions</strong>
