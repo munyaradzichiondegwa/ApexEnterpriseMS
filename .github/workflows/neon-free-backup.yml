@@ -2,7 +2,7 @@ name: Neon Free database backup
 
 on:
   push:
-    branches: [main, audit/migration-schema-parity-20261210]
+    branches: [main, audit/migration-schema-parity-20261210, feature/reporting-bi-full-pack-snapshots-20261218]
     paths:
       - '.github/workflows/neon-free-backup.yml'
       - 'scripts/neon-free-backup.sh'
@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   backup:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || github.ref == 'refs/heads/feature/reporting-bi-full-pack-snapshots-20261218'
     name: Encrypted daily Neon logical backup
     runs-on: ubuntu-24.04
     outputs:
@@ -68,7 +68,7 @@ jobs:
           compression-level: 0
 
   restore-test:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || github.ref == 'refs/heads/feature/reporting-bi-full-pack-snapshots-20261218'
     name: Restore encrypted backup and emit measured recovery evidence
     needs: backup
     runs-on: ubuntu-24.04
@@ -313,12 +313,12 @@ jobs:
           PY
           rm -f /tmp/apexerp.dump
       - name: Setup .NET SDK for production-derived migration rehearsal
-        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || github.ref == 'refs/heads/feature/reporting-bi-full-pack-snapshots-20261218' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
       - name: Rehearse full migration chain and RLS on the isolated production restore
-        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || github.ref == 'refs/heads/feature/reporting-bi-full-pack-snapshots-20261218' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         env:
           PGHOST: 127.0.0.1
           PGPORT: 5432
@@ -332,13 +332,13 @@ jobs:
           WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash scripts/rehearse-production-upgrade.sh
       - name: Merge end-to-end RLS/API recovery measurements
-        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || github.ref == 'refs/heads/feature/reporting-bi-full-pack-snapshots-20261218' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         run: |
           python3 scripts/merge-neon-recovery-evidence.py \
             neon-backups/neon-production-recovery-evidence.json \
             neon-backups/neon-production-migration-rehearsal.json
       - name: Upload production-derived migration rehearsal evidence
-        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
+        if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/migration-schema-parity-20261210' || github.ref == 'refs/heads/feature/reporting-bi-full-pack-snapshots-20261218' || (github.event_name == 'workflow_dispatch' && inputs.rehearse_migrations) }}
         uses: actions/upload-artifact@v4
         with:
           name: apexerp-neon-migration-rehearsal-${{ github.run_id }}
