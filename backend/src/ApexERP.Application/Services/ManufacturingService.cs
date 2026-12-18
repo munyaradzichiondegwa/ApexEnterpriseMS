@@ -142,8 +142,8 @@ namespace ApexERP.Application.Services
                     ?? throw new InvalidOperationException("Work order not found.");
                 if (wo.Status != WorkOrderStatus.InProgress)
                     throw new InvalidOperationException("Only in-progress work orders can be completed.");
-                if (qtyProduced <= 0m || labourCost < 0m || overheadCost < 0m || date == default)
-                    throw new InvalidOperationException("Completion requires a positive produced quantity, non-negative labour and overhead costs, and a valid completion date.");
+                if (qtyProduced <= 0m || qtyProduced > wo.QtyToProduce || labourCost < 0m || overheadCost < 0m || date == default)
+                    throw new InvalidOperationException("Completion requires a positive produced quantity not exceeding the released work-order quantity, non-negative labour and overhead costs, and a valid completion date.");
                 if (wo.ActualStart.HasValue && date.Date < wo.ActualStart.Value.Date)
                     throw new InvalidOperationException("The completion date cannot precede the actual production start date.");
 
