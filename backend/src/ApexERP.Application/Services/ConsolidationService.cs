@@ -134,8 +134,22 @@ namespace ApexERP.Application.Services
             return group;
         }
 
-        public async Task<ConsolidationResult> ConsolidateAsync(Guid parentCompanyId, DateTime asOfDate, CancellationToken ct = default)
+        public Task<ConsolidationResult> ConsolidateAsync(Guid parentCompanyId, DateTime asOfDate, CancellationToken ct = default) =>
+            ConsolidateCoreAsync(parentCompanyId, asOfDate, requireAlignedPeriodEnd: true, ct);
+
+        /// <summary>
+        /// Builds a translated group position at an opening-balance date without requiring that
+        /// date to be a period end. Used only to establish the opening column of a movement
+        /// statement; normal closing statements continue to require aligned group period ends.
+        /// </summary>
+        public Task<ConsolidationResult> ConsolidateAtDateAsync(Guid parentCompanyId, DateTime asOfDate, CancellationToken ct = default) =>
+            ConsolidateCoreAsync(parentCompanyId, asOfDate, requireAlignedPeriodEnd: false, ct);
+
+        private async Task<ConsolidationResult> ConsolidateCoreAsync(
+            Guid parentCompanyId, DateTime asOfDate, bool requireAlignedPeriodEnd, CancellationToken ct)
         {
+            if (parentCompanyId == Guid.Empty || asOfDate == default)
+                throw new ArgumentException("A valid group parent and reporting date are required.");
             var group = await GetGroupStructureAsync(parentCompanyId, ct);
             if (group.Count == 0)
                 throw new InvalidOperationException("The requested group is empty.");
@@ -192,7 +206,7 @@ namespace ApexERP.Application.Services
             // shifts dates or manufactures adjusting entries; entity adjustments must be posted
             // and approved in the relevant ledgers before the group worksheet is produced.
             var misalignedPeriods = periodEvidence.Where(x => !x.IsGroupPeriodAligned).ToList();
-            if (misalignedPeriods.Count > 0)
+            if (requireAlignedPeriodEnd && misalignedPeriods.Count > 0)
             {
                 var details = string.Join("; ", misalignedPeriods.Select(x =>
                     $"{x.CompanyName}: {x.Status}"));
