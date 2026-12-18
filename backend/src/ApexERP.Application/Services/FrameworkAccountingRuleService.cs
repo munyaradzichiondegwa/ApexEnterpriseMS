@@ -459,7 +459,7 @@ public sealed class FrameworkAccountingRuleService
         ("IFRS", "agriculture") => "IAS 41",
         ("IFRS_FOR_SME", "presentation") => "IFRS for SMEs 2025, Sections 3–8",
         ("IFRS_FOR_SME", "cash-flows") => "IFRS for SMEs 2025, Section 7",
-        ("IFRS_FOR_SME", "consolidation") => "IFRS for SMEs 2025, Section 9",
+        ("IFRS_FOR_SME", "consolidation") => "IFRS for SMEs 2025, Section 9 and November 2026 consolidation-exception amendments (effective 2027)",
         ("IFRS_FOR_SME", "financial-instruments") => "IFRS for SMEs 2025, Sections 11–12",
         ("IFRS_FOR_SME", "fair-value") => "IFRS for SMEs 2025, Section 12",
         ("IFRS_FOR_SME", "inventory") => "IFRS for SMEs 2025, Section 13",
