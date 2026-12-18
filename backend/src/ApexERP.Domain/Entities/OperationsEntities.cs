@@ -39,6 +39,8 @@ namespace ApexERP.Domain.Entities
         /// <summary>Public Sector (Module 16): fund centre this PO commits budget against.
         /// Required for public-sector entities; null for standard commercial procurement.</summary>
         public Guid? FundCentreId { get; set; }
+        /// <summary>Project receiving the procurement commitment, receipt and linked AP invoice cost.</summary>
+        public Guid? ProjectId { get; set; }
         /// <summary>Grants & NGO (Module 15): tags this procurement to a specific grant.</summary>
         public Guid? GrantId { get; set; }
 
