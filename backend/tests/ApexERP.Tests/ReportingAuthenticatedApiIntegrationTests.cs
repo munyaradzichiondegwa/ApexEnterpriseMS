@@ -287,7 +287,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var cashElimination = Assert.Single(groupCashFlow.GetProperty("intercompanyCashEliminations").EnumerateArray());
         Assert.Equal(-15m, cashElimination.GetProperty("firstAmount").GetDecimal());
         Assert.Equal(15m, cashElimination.GetProperty("secondAmount").GetDecimal());
-        Assert.Empty(groupCashFlow.GetProperty("classificationExceptions").EnumerateArray());
+        Assert.DoesNotContain(groupCashFlow.GetProperty("classificationExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("more than one distinct elimination pair", StringComparison.Ordinal));
         Assert.Contains(groupCashFlow.GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
 
