@@ -223,6 +223,9 @@ namespace ApexERP.Application.Services
                         .Where(r => r.CompanyId == companyId && r.Status == PayrollRunStatus.Posted &&
                             (r.PeriodYear < asOf.Year || (r.PeriodYear == asOf.Year && r.PeriodMonth <= asOf.Month)))
                         .OrderBy(r => r.PeriodYear).ThenBy(r => r.PeriodMonth).ToListAsync(ct);
+                    var hasUnpostedRuns = await _db.PayrollRuns.AnyAsync(r =>
+                        r.CompanyId == companyId && r.Status != PayrollRunStatus.Posted &&
+                        (r.PeriodYear < asOf.Year || (r.PeriodYear == asOf.Year && r.PeriodMonth <= asOf.Month)), ct);
                     var journalIds = payrollRuns.Where(r => r.JournalEntryId.HasValue)
                         .Select(r => r.JournalEntryId!.Value).Distinct().ToList();
                     var payrollJournals = await _db.JournalEntries
@@ -247,7 +250,7 @@ namespace ApexERP.Application.Services
 
                     sub = 0m;
                     gl = 0m;
-                    hasBlockingExceptions = payrollRuns.Count == 0;
+                    hasBlockingExceptions = hasUnpostedRuns;
                     foreach (var run in payrollRuns)
                     {
                         if (!run.JournalEntryId.HasValue || !validJournalIds.Contains(run.JournalEntryId.Value))
@@ -288,7 +291,9 @@ namespace ApexERP.Application.Services
                     }
 
                     if (payrollRuns.Count == 0)
-                        basis = "No posted payroll runs exist on or before the as-of month; statutory reconciliation is blocked until source evidence exists.";
+                        basis = hasUnpostedRuns
+                            ? "Draft or otherwise unposted payroll runs exist on or before the as-of month; statutory reconciliation is blocked until they are resolved."
+                            : "No payroll runs exist on or before the as-of month; there is no payroll statutory liability to reconcile.";
                     else
                         basis = "PAYE, combined employee/employer NSSA and AIDS Levy are reconstructed from immutable posted payroll lines and matched one-to-one to the same-company posted Payroll journal liability credits. Each matched control account must be active, same-company and Liability type; source currency, exchange rate and base-currency amounts must agree. Statutory filing and payment evidence are separate controls.";
                     break;
