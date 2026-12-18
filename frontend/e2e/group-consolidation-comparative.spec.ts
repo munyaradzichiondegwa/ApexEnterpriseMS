@@ -45,7 +45,13 @@ async function prepareGroupReviewer(page: Page) {
     if (path === "/group/consolidated-income-statement") return route.fulfill({ json: {
       periodStart: "2026-01-01", periodEnd: "2026-12-18", presentationCurrency: "USD",
       totalRevenue: 0, totalExpenses: 0, netProfit: 0, nonControllingInterestShare: 0,
-      profitAttributableToOwners: 0, exceptions: [], rateEvidence: [],
+      profitAttributableToOwners: 0, exceptions: [], rateEvidence: [{
+        companyId: "b0f3a7aa-4a1c-4c4d-9d4f-4d8e9f3f0002", companyName: "EUR Subsidiary",
+        fromCurrency: "EUR", toCurrency: "USD", effectiveDate: "2026-01-15",
+        rateDate: "2026-01-15", quotedRate: 1.08, appliedRate: 1.08,
+        isInverse: false, isManualOverride: false, rateSource: "Approved treasury feed",
+        sourceReference: "FX-2026-0115"
+      }],
       revenueLines: [{ code: "4000", name: "Intercompany revenue", type: 1, groupAmount: 100, eliminatedAmount: 100, consolidatedAmount: 0 }],
       expenseLines: [{ code: "5000", name: "Intercompany expense", type: 2, groupAmount: 100, eliminatedAmount: 100, consolidatedAmount: 0 }]
     }});
@@ -82,4 +88,8 @@ test("authenticated group reviewer can review translated consolidated profit or 
   await expect(page.getByText("Intercompany revenue")).toBeVisible();
   await expect(page.getByText("Intercompany expense")).toBeVisible();
   await expect(page.getByText(/2026-01-01 to 2026-12-18.*USD/)).toBeVisible();
+  await expect(page.getByText("Foreign-exchange translation evidence (1)")).toBeVisible();
+  await page.getByText("Foreign-exchange translation evidence (1)").click();
+  await expect(page.getByText("Approved treasury feed")).toBeVisible();
+  await expect(page.getByText("FX-2026-0115")).toBeVisible();
 });
