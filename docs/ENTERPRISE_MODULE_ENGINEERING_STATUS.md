@@ -283,3 +283,10 @@ Added `PayrollStatutory` to the subledger reconciliation areas. The service rebu
 
 ### Production Neon recovery evidence — 18 December 2026
 The production-derived encrypted backup, isolated restore, full 69-migration rehearsal, RLS hardening, runtime-role verification, signed RLS context validation, forged-bypass rejection and post-rehearsal API health check all passed in workflow [#50306301455](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50306301455). Measured RPO sample: 59 seconds; measured end-to-end restore-to-API-ready RTO sample: 79 seconds. The production database was not modified. PITR restore is still unverified; production branch protection, IP allowlisting, live application TLS evidence, review of forced-RLS tables without policies and independent signed approval remain release gates. See `docs/release-evidence/production-neon-security-recovery-assessment-2026-12-18.md`.
+
+## Production recovery and matrix evidence — 18 December 2026
+
+- Production-derived encrypted logical-backup restore and migration rehearsal run 50306301455 passed on the active branch: 69 migrations, 163 RLS-enabled/forced tables, 161 tenant policies, restricted runtime role, signed RLS context, forged-bypass denial and API health HTTP 200. Measured backup-age RPO 59 seconds; restore-to-API-readiness RTO 79 seconds. Production data/settings were not changed.
+- PITR remains unverified; six-hour history is available but was not exercised. Production public connections remain enabled, IP allowlist empty, branch unprotected and application TLS unproven.
+- Framework matrix expanded across IFRS, IFRS for SMEs, US GAAP and IPSAS to include specialist share-based payment, held-for-sale/discontinued operations, insurance, EPS, interim, hyperinflation, extractive and social-benefit topics. No-equivalent cases are explicit; executable engines and independent review remain open.
+- Evidence: docs/release-evidence/neon-production-recovery-2026-12-18.md and the accompanying recovery/migration JSON records.
