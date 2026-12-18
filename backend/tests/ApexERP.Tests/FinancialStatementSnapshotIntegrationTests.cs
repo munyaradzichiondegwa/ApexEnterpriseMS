@@ -117,7 +117,7 @@ public sealed class FinancialStatementSnapshotIntegrationTests
             hash = created.SnapshotHash;
             key = "reporting.group-financial-statement-snapshot.v1." + hash;
             Assert.Equal(64, hash.Length);
-            Assert.Equal(new[] { rootId, subsidiaryId }, created.GroupCompanyIds);
+            Assert.Equal(new[] { rootId, subsidiaryId }.OrderBy(x => x), created.GroupCompanyIds);
             Assert.Equal(reportJson, created.ReportJson);
 
             var retrieved = await service.GetAsync(rootId, hash);
