@@ -61,7 +61,7 @@ public sealed class BudgetPerformanceReportingService
             ?? throw new InvalidOperationException("Grant not found in the authenticated company.");
         var lines = await _grants.GetBudgetVsActualAsync(companyId, grantId, ct);
         var rows = lines.Select(x => new BudgetPerformanceLine(
-            grant.Code, grant.Title, x.GlAccountId.ToString("N"), x.AccountName,
+            grant.GrantNo, grant.Title, x.GlAccountId.ToString("N"), x.AccountName,
             x.Budget, x.Actual, x.Variance, x.Budget == 0m ? 0m : Math.Round(x.Variance / x.Budget * 100m, 2),
             "Grant-to-date posted GL lines tagged to the grant; budget lines are grant-lifetime amounts, not a selected-period budget",
             x.OverBudget)).ToList();
@@ -80,7 +80,7 @@ public sealed class BudgetPerformanceReportingService
         var variance = budget - actual;
         var rows = new[]
         {
-            new BudgetPerformanceLine(project.Code, project.Name, "PROJECT", "Approved billable value",
+            new BudgetPerformanceLine(project.ProjectNo, project.Name, "PROJECT", "Approved billable value",
                 budget, actual, variance, budget == 0m ? 0m : Math.Round(variance / budget * 100m, 2),
                 "Approved timesheet hours multiplied by submitted bill rate; operational billable value, not posted project cost or GL actual",
                 actual > budget)
