@@ -454,9 +454,9 @@ export default function GroupPage() {
                 <div className="mt-3 overflow-x-auto">
                   <h5 className="font-medium mb-2">Dividend recipient classification and translation</h5>
                   <table className="table-base">
-                    <thead><tr><th>Declaring entity</th><th>Declaration date</th><th>Recipient</th><th>Recipient entity</th><th className="text-right">Original</th><th className="text-right">Group currency</th><th>Elimination</th></tr></thead>
+                    <thead><tr><th>Declaring entity</th><th>Declaration date</th><th>Recipient</th><th>Recipient entity</th><th className="text-right">Original</th><th className="text-right">Group currency</th><th>Journal evidence</th><th>Elimination</th></tr></thead>
                     <tbody>{groupStatementPack.changesInEquity.dividendDeclarations.map((d: any, i: number) => (
-                      <tr key={"dividend-" + i}><td>{groupStatementPack.notes.entitySchedules.find((x: any) => x.companyId === d.companyId)?.companyName || d.companyId}</td><td>{String(d.declarationDate).slice(0, 10)}</td><td>{d.recipientClassification}</td><td>{d.recipientCompanyName || "—"}</td><td className="text-right">{fmt(d.amount)} {d.currency}</td><td className="text-right">{d.presentationAmount == null ? "Not translated" : fmt(d.presentationAmount)}</td><td>{d.eliminatedInConsolidation ? "Eliminated" : "No"}</td></tr>
+                      <tr key={"dividend-" + i}><td>{groupStatementPack.notes.entitySchedules.find((x: any) => x.companyId === d.companyId)?.companyName || d.companyId}</td><td>{String(d.declarationDate).slice(0, 10)}</td><td>{d.recipientClassification}</td><td>{d.recipientCompanyName || "—"}</td><td className="text-right">{fmt(d.amount)} {d.currency}</td><td className="text-right">{d.presentationAmount == null ? "Not translated" : fmt(d.presentationAmount)}</td><td>{d.hasPostedDeclaration ? "Posted and reconciled" : "Missing / invalid"}</td><td>{d.eliminatedInConsolidation ? "Eliminated" : "No"}</td></tr>
                     ))}</tbody>
                   </table>
                 </div>
