@@ -76,7 +76,7 @@ public sealed class BudgetPerformanceReportingService
     {
         var project = await _db.Projects.AsNoTracking().FirstOrDefaultAsync(x => x.Id == projectId && x.CompanyId == companyId, ct)
             ?? throw new InvalidOperationException("Project not found in the authenticated company.");
-        var (budget, actual, variancePct) = await _projects.GetBudgetVsActualAsync(companyId, projectId, ct);
+        var (budget, actual, _) = await _projects.GetBudgetVsActualAsync(companyId, projectId, ct);
         var variance = budget - actual;
         var rows = new[]
         {
