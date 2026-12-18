@@ -382,6 +382,9 @@ public sealed class SupplyChainIntegrationTests
         var supplierId = Guid.NewGuid();
         var vendorId = Guid.NewGuid();
         var fundCentreId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
         var poId = Guid.NewGuid();
         var commitmentId = Guid.NewGuid();
         var expenseAccountId = Guid.NewGuid();
@@ -401,6 +404,18 @@ public sealed class SupplyChainIntegrationTests
             {
                 Id = companyId, Name = "AP commitment linkage test",
                 BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "ap-project-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "AP", LastName = "Project Manager"
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-AP-01",
+                Name = "AP procurement project", ManagerId = managerId,
+                StartDate = new DateTime(2026, 1, 1), Budget = 1000m, Status = ProjectStatus.Active
             });
             seed.Suppliers.Add(new Supplier
             {
@@ -474,7 +489,7 @@ public sealed class SupplyChainIntegrationTests
                 Id = poId, CompanyId = companyId, VendorId = vendorId,
                 PoNo = "PO-AP-LINK", IssueDate = new DateTime(2026, 3, 1),
                 Status = PurchaseOrderStatus.Approved, Total = 100m, Currency = "USD",
-                FundCentreId = fundCentreId,
+                FundCentreId = fundCentreId, ProjectId = projectId,
                 Lines = new List<PurchaseOrderLine>
                 {
                     new()
@@ -513,10 +528,15 @@ public sealed class SupplyChainIntegrationTests
 
         Assert.Equal(fundCentreId, invoice.FundCentreId);
         Assert.Equal(commitmentId, invoice.CommitmentId);
+        Assert.Equal(projectId, invoice.ProjectId);
         Assert.Equal(poId, invoice.PurchaseOrderId);
 
         await ap.PostInvoiceAsync(companyId, invoice.Id, apControlAccountId,
             vatInputAccountId, whtPayableAccountId);
+        var invoiceJournal = await ctx.JournalEntries.Include(j => j.Lines)
+            .SingleAsync(j => j.Reference == invoice.InvoiceNo);
+        var projectExpense = Assert.Single(invoiceJournal.Lines.Where(l => l.GlAccountId == expenseAccountId));
+        Assert.Equal(projectId, projectExpense.ProjectId);
         var partiallyRealised = await ctx.Commitments.SingleAsync(x => x.Id == commitmentId);
         Assert.Equal(75m, partiallyRealised.RealisedAmount);
         Assert.Equal(CommitmentStatus.Active, partiallyRealised.Status);
@@ -528,6 +548,7 @@ public sealed class SupplyChainIntegrationTests
         await ap.PostInvoiceAsync(companyId, finalInvoice.Id, apControlAccountId,
             vatInputAccountId, whtPayableAccountId);
 
+        Assert.Equal(projectId, finalInvoice.ProjectId);
         var grniJournalLines = await ctx.JournalEntries.Include(j => j.Lines)
             .SelectMany(j => j.Lines).Where(l => l.GlAccountId == inventoryGrniAccountId).ToListAsync();
         Assert.Equal(100m, grniJournalLines.Sum(l => l.Debit));
