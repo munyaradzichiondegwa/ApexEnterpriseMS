@@ -1574,3 +1574,14 @@ The periodised grant budget PostgreSQL suite now includes a negative-case fixtur
 - [ ] PITR restore remains untested; six-hour history window and 1 GiB change-history limit remain constraints.
 - [ ] Protect production branch, configure a safe IP allowlist, prove active application-session TLS, review two forced-RLS tables without policies, and obtain independent signed security/recovery approval.
 - Evidence: `docs/release-evidence/production-neon-security-recovery-assessment-2026-12-18.md`; workflow [#50306301455](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50306301455).
+
+### Production-derived recovery rehearsal — 18 December 2026
+- [x] Run 50306301455 completed: encrypted production-derived logical backup restored to isolated PostgreSQL 18.7.
+- [x] Active branch migrations rehearsed through 69 migrations; RLS hardening, restricted runtime role, signed context, forged-bypass denial, tenant assignment checks and API health HTTP 200 passed.
+- [x] Measured backup-age RPO 59 seconds and restore-to-API-readiness RTO 79 seconds in this controlled run.
+- [ ] PITR was not used or verified; run a selected-point restore rehearsal.
+- [ ] Approve the maximum RPO under daily backup cadence and off-platform retention; the 59-second sample is not the schedule's maximum loss window.
+- [ ] Restrict public connections and configure IP allowlist only after approved application/admin egress addresses are known; verify application-side TLS and branch protection.
+- [ ] Exact-head PR CI and independent accounting review remain merge/release gates.
+
+Evidence: docs/release-evidence/neon-production-recovery-2026-12-18.md, docs/release-evidence/neon-production-recovery-evidence-2026-12-18.json and docs/release-evidence/neon-production-migration-rehearsal-2026-12-18.json.
