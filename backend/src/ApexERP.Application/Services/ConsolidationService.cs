@@ -35,6 +35,8 @@ namespace ApexERP.Application.Services
         IReadOnlyList<ConsolidationRateEvidence> RateEvidence,
         IReadOnlyList<ConsolidationPeriodEvidence> PeriodEvidence)
     {
+        public string GroupPresentationCurrency { get; init; } = "USD";
+
         /// <summary>
         /// The statement presentation is derived from the translated and eliminated consolidated
         /// trial balance. Credit-normal GL balances are presented as positive liabilities/equity.
@@ -566,7 +568,10 @@ namespace ApexERP.Application.Services
                 lines, totalAssets, totalLiabilities, totalGroupEquity, totalNci, totalEliminations,
                 intercompanyExceptions.OrderBy(x => x.CompanyAId).ThenBy(x => x.CompanyBId).ThenBy(x => x.AccountCode).ToList(),
                 rateEvidence.OrderBy(x => x.CompanyName).ThenBy(x => x.EffectiveDate).ToList(),
-                periodEvidence);
+                periodEvidence)
+            {
+                GroupPresentationCurrency = parentCurrency.Trim().ToUpperInvariant()
+            };
         }
 
         private sealed record TranslatedTrialBalance(List<TrialBalanceLine> Lines,
