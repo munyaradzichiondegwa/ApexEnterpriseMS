@@ -303,4 +303,130 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         Assert.Single(await verify.DepreciationEntries.ToListAsync());
         Assert.Single(await verify.JournalEntries.ToListAsync());
     }
+
+    [PostgresFact]
+    public async Task Approved_timesheet_labour_allocation_posts_to_project_wip_once_and_cannot_exceed_payroll_gross()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var employeeId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var preparerId = Guid.NewGuid();
+        var approverId = Guid.NewGuid();
+        var allocatorId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var payrollRunId = Guid.NewGuid();
+        var payrollJournalId = Guid.NewGuid();
+        var payrollLineId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var salaryExpenseId = Guid.NewGuid();
+        var payrollControlId = Guid.NewGuid();
+        var wipAccountId = Guid.NewGuid();
+        var firstTimesheetId = Guid.NewGuid();
+        var secondTimesheetId = Guid.NewGuid();
+        var thirdTimesheetId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project labour tenant" });
+            seed.Companies.Add(new Company
+            {
+                Id = companyId, TenantId = tenantId, Name = "Project labour company",
+                BaseCurrency = "USD", FunctionalCurrency = "USD"
+            });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Users.Add(new User
+            {
+                Id = managerId, CompanyId = companyId, Email = "labour-manager@example.test",
+                PasswordHash = "test-hash", RoleId = roleId, FirstName = "Project", LastName = "Manager"
+            });
+            seed.Employees.Add(new Employee
+            {
+                Id = employeeId, CompanyId = companyId, EmployeeNo = "EMP-LABOUR",
+                FirstName = "Project", LastName = "Worker", StartDate = new DateTime(2026, 1, 1),
+                BasicSalary = 1000m, Currency = "USD"
+            });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-LABOUR",
+                Name = "Project labour allocation", ManagerId = managerId,
+                StartDate = new DateTime(2026, 1, 1), Budget = 5000m
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+                StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = salaryExpenseId, CompanyId = companyId, Code = "6100", Name = "Salaries expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
+                new GlAccount { Id = payrollControlId, CompanyId = companyId, Code = "2200", Name = "Payroll control", Type = GlAccountType.Liability, Currency = "USD", IsActive = true },
+                new GlAccount { Id = wipAccountId, CompanyId = companyId, Code = "1450", Name = "Project work in progress", Type = GlAccountType.Asset, Currency = "USD", IsActive = true });
+            seed.CompanySettings.Add(new CompanySetting
+            {
+                CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString("D")
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = payrollJournalId, CompanyId = companyId, EntryNo = "JE-202612-00001",
+                EntryDate = new DateTime(2026, 12, 31), PeriodId = periodId, Source = JournalSource.Payroll,
+                Reference = "PAYROLL-202612-USD", Status = JournalStatus.Posted,
+                Lines = new List<JournalLine>
+                {
+                    new JournalLine { GlAccountId = salaryExpenseId, Debit = 1000m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 1000m, BaseCredit = 0m, Narrative = "Gross salaries expense" },
+                    new JournalLine { GlAccountId = payrollControlId, Debit = 0m, Credit = 1000m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 1000m, Narrative = "Net salaries payable" }
+                }
+            });
+            seed.PayrollRuns.Add(new PayrollRun
+            {
+                Id = payrollRunId, CompanyId = companyId, PeriodMonth = 12, PeriodYear = 2026,
+                Currency = "USD", Status = PayrollRunStatus.Posted, JournalEntryId = payrollJournalId,
+                Lines = new List<PayrollLine>
+                {
+                    new PayrollLine { Id = payrollLineId, PayrollRunId = payrollRunId, EmployeeId = employeeId, GrossPay = 1000m, NetPay = 1000m }
+                }
+            });
+            seed.Timesheets.AddRange(
+                new Timesheet { Id = firstTimesheetId, CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId, Date = new DateTime(2026, 12, 10), Hours = 4m, IsApproved = true, ApprovedBy = approverId, CreatedBy = preparerId },
+                new Timesheet { Id = secondTimesheetId, CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId, Date = new DateTime(2026, 12, 11), Hours = 4m, IsApproved = true, ApprovedBy = approverId, CreatedBy = preparerId },
+                new Timesheet { Id = thirdTimesheetId, CompanyId = companyId, EmployeeId = employeeId, ProjectId = projectId, Date = new DateTime(2026, 12, 12), Hours = 4m, IsApproved = true, ApprovedBy = approverId, CreatedBy = preparerId });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        ctx.CurrentUserId = allocatorId;
+        var audit = new AuditService(ctx);
+        var posting = new GlPostingService(ctx, audit, new JournalControlOptions());
+        var service = new ProjectService(ctx, posting);
+
+        var first = await service.AllocateApprovedTimesheetLabourAsync(
+            companyId, firstTimesheetId, payrollRunId, 300m, allocatorId);
+        Assert.Equal(JournalStatus.Posted, first.Status);
+        Assert.Equal(JournalSource.Payroll, first.Source);
+        Assert.Equal($"PROJECT-LABOUR-{firstTimesheetId:N}", first.Reference);
+        var debit = Assert.Single(first.Lines.Where(x => x.GlAccountId == wipAccountId));
+        Assert.Equal(300m, debit.Debit);
+        Assert.Equal(projectId, debit.ProjectId);
+        var credit = Assert.Single(first.Lines.Where(x => x.GlAccountId == salaryExpenseId));
+        Assert.Equal(300m, credit.Credit);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocateApprovedTimesheetLabourAsync(companyId, firstTimesheetId, payrollRunId, 1m, allocatorId));
+        var second = await service.AllocateApprovedTimesheetLabourAsync(
+            companyId, secondTimesheetId, payrollRunId, 700m, allocatorId);
+        Assert.Equal(700m, second.Lines.Single(x => x.GlAccountId == wipAccountId).Debit);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.AllocateApprovedTimesheetLabourAsync(companyId, thirdTimesheetId, payrollRunId, 0.01m, allocatorId));
+
+        var allocatedJournals = await ctx.JournalEntries.Include(x => x.Lines)
+            .Where(x => x.Reference != null && x.Reference.StartsWith("PROJECT-LABOUR-") && x.Status == JournalStatus.Posted)
+            .ToListAsync();
+        Assert.Equal(2, allocatedJournals.Count);
+        Assert.Equal(1000m, allocatedJournals.SelectMany(x => x.Lines)
+            .Where(x => x.GlAccountId == salaryExpenseId && x.Narrative == "Project labour allocation - salary reclassification")
+            .Sum(x => x.Credit));
+    }
+
 }
