@@ -147,6 +147,8 @@ public sealed class GroupFinancialStatementPackService
         static decimal Cta(ConsolidationResult value) =>
             -value.Lines.Where(x => x.Code == "FX-CTA").Sum(x => x.ConsolidatedAmount);
         var ctaMovement = Cta(closing) - Cta(opening);
+        // Establish the tenant-scoped group allow-list before opening cross-company reads.
+        var group = await _consolidation.GetGroupStructureAsync(closing.ParentCompanyId, ct);
 
         using var crossTenant = _db.CrossTenantScope();
         var parentShareCapitalIds = await _db.GlAccounts.IgnoreQueryFilters()
@@ -170,7 +172,6 @@ public sealed class GroupFinancialStatementPackService
             .Select(x => new GroupDividendDisclosure(x.CompanyId, x.DeclarationDate, x.Amount, x.Currency))
             .ToListAsync(ct);
 
-        var group = await _consolidation.GetGroupStructureAsync(closing.ParentCompanyId, ct);
         decimal nciCtaMovement = 0m;
         var review = new List<string>();
         foreach (var subsidiary in group.Where(x => x.Id != closing.ParentCompanyId))
