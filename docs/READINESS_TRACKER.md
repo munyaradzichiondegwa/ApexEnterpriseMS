@@ -1585,3 +1585,7 @@ The periodised grant budget PostgreSQL suite now includes a negative-case fixtur
 - [ ] Exact-head PR CI and independent accounting review remain merge/release gates.
 
 Evidence: docs/release-evidence/neon-production-recovery-2026-12-18.md, docs/release-evidence/neon-production-recovery-evidence-2026-12-18.json and docs/release-evidence/neon-production-migration-rehearsal-2026-12-18.json.
+
+
+### Tax reporting source-posting eligibility — 18 December 2026
+VAT output/input and WHT reports now exclude non-draft invoice rows unless they reference a journal in the same company with Posted status. PostgreSQL acceptance includes missing journal, draft-linked journal and cross-tenant exclusions. The tax-control-account bridge remains the separate exact GL reconciliation; filing/payment evidence and complete reversal/credit-note handling remain open. Exact-head CI is required before this change is accepted.
