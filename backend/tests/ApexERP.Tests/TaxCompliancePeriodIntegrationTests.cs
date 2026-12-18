@@ -19,6 +19,14 @@ public sealed class TaxCompliancePeriodIntegrationTests
         var otherCompanyId = Guid.NewGuid();
         var otherCustomerId = Guid.NewGuid();
         var otherSupplierId = Guid.NewGuid();
+        var companyPeriodId = Guid.NewGuid();
+        var otherCompanyPeriodId = Guid.NewGuid();
+        var arJournalId = Guid.NewGuid();
+        var apJournalId = Guid.NewGuid();
+        var otherArJournalId = Guid.NewGuid();
+        var otherApJournalId = Guid.NewGuid();
+        var draftArJournalId = Guid.NewGuid();
+        var draftApJournalId = Guid.NewGuid();
         var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         var endAtMidnight = new DateTime(2026, 1, 31, 0, 0, 0, DateTimeKind.Utc);
         var endOfDay = new DateTime(2026, 1, 31, 23, 59, 0, DateTimeKind.Utc);
@@ -39,6 +47,48 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 {
                     Id = otherCompanyId, TenantId = otherTenantId, Name = "Other tax company",
                     BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true
+                });
+            seed.AccountingPeriods.AddRange(
+                new AccountingPeriod
+                {
+                    Id = companyPeriodId, CompanyId = companyId, Year = 2026, PeriodNo = 1,
+                    StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31)
+                },
+                new AccountingPeriod
+                {
+                    Id = otherCompanyPeriodId, CompanyId = otherCompanyId, Year = 2026, PeriodNo = 1,
+                    StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 1, 31)
+                });
+            seed.JournalEntries.AddRange(
+                new JournalEntry
+                {
+                    Id = arJournalId, CompanyId = companyId, PeriodId = companyPeriodId,
+                    EntryNo = "TAX-AR-POSTED", EntryDate = endOfDay, Source = JournalSource.AR, Status = JournalStatus.Posted
+                },
+                new JournalEntry
+                {
+                    Id = apJournalId, CompanyId = companyId, PeriodId = companyPeriodId,
+                    EntryNo = "TAX-AP-POSTED", EntryDate = endOfDay, Source = JournalSource.AP, Status = JournalStatus.Posted
+                },
+                new JournalEntry
+                {
+                    Id = otherArJournalId, CompanyId = otherCompanyId, PeriodId = otherCompanyPeriodId,
+                    EntryNo = "TAX-OTHER-AR-POSTED", EntryDate = endOfDay, Source = JournalSource.AR, Status = JournalStatus.Posted
+                },
+                new JournalEntry
+                {
+                    Id = otherApJournalId, CompanyId = otherCompanyId, PeriodId = otherCompanyPeriodId,
+                    EntryNo = "TAX-OTHER-AP-POSTED", EntryDate = endOfDay, Source = JournalSource.AP, Status = JournalStatus.Posted
+                },
+                new JournalEntry
+                {
+                    Id = draftArJournalId, CompanyId = companyId, PeriodId = companyPeriodId,
+                    EntryNo = "TAX-AR-DRAFT-JOURNAL", EntryDate = endOfDay, Source = JournalSource.AR, Status = JournalStatus.Draft
+                },
+                new JournalEntry
+                {
+                    Id = draftApJournalId, CompanyId = companyId, PeriodId = companyPeriodId,
+                    EntryNo = "TAX-AP-DRAFT-JOURNAL", EntryDate = endOfDay, Source = JournalSource.AP, Status = JournalStatus.Draft
                 });
             seed.Customers.Add(new Customer
             {
@@ -62,19 +112,23 @@ public sealed class TaxCompliancePeriodIntegrationTests
                 Name = "Other tax customer", Currency = "USD", IsActive = true
             });
             seed.ArInvoices.AddRange(
-                new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 15m, Status = InvoiceStatus.Posted },
+                new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 15m, Status = InvoiceStatus.Posted, JournalEntryId = arJournalId },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-NEXT-DAY", InvoiceDate = nextDay, DueDate = nextDay.AddDays(30), VatAmount = 99m, Status = InvoiceStatus.Posted },
                 new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-DRAFT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 77m, Status = InvoiceStatus.Draft },
-                new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-CANCELLED", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 55m, Status = InvoiceStatus.Cancelled });
+                new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-CANCELLED", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 55m, Status = InvoiceStatus.Cancelled },
+                new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-POSTED-WITHOUT-JOURNAL", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 50m, Status = InvoiceStatus.Posted },
+                new ArInvoice { CompanyId = companyId, CustomerId = customerId, InvoiceNo = "AR-DRAFT-JOURNAL", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 40m, Status = InvoiceStatus.Posted, JournalEntryId = draftArJournalId });
             seed.ApInvoices.AddRange(
-                new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 5m, WhtAmount = 10m, Subtotal = 100m, Status = InvoiceStatus.Posted },
+                new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-END-DAY", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 5m, WhtAmount = 10m, Subtotal = 100m, Status = InvoiceStatus.Posted, JournalEntryId = apJournalId },
                 new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-NEXT-DAY", InvoiceDate = nextDay, DueDate = nextDay.AddDays(30), VatAmount = 90m, WhtAmount = 9m, Subtotal = 900m, Status = InvoiceStatus.Posted },
-                new ApInvoice { CompanyId = otherCompanyId, SupplierId = otherSupplierId, InvoiceNo = "AP-OTHER-TENANT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 500m, WhtAmount = 250m, Subtotal = 500m, Status = InvoiceStatus.Posted });
+                new ApInvoice { CompanyId = otherCompanyId, SupplierId = otherSupplierId, InvoiceNo = "AP-OTHER-TENANT", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 500m, WhtAmount = 250m, Subtotal = 500m, Status = InvoiceStatus.Posted, JournalEntryId = otherApJournalId },
+                new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-POSTED-WITHOUT-JOURNAL", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 30m, WhtAmount = 20m, Subtotal = 200m, Status = InvoiceStatus.Posted },
+                new ApInvoice { CompanyId = companyId, SupplierId = supplierId, InvoiceNo = "AP-DRAFT-JOURNAL", InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 20m, WhtAmount = 5m, Subtotal = 50m, Status = InvoiceStatus.Posted, JournalEntryId = draftApJournalId });
             seed.ArInvoices.Add(new ArInvoice
             {
                 CompanyId = otherCompanyId, CustomerId = otherCustomerId, InvoiceNo = "AR-OTHER-TENANT",
                 InvoiceDate = endOfDay, DueDate = endOfDay.AddDays(30), VatAmount = 700m,
-                Status = InvoiceStatus.Posted
+                Status = InvoiceStatus.Posted, JournalEntryId = otherArJournalId
             });
             await seed.SaveChangesAsync();
         }
