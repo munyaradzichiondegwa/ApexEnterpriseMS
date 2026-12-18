@@ -875,7 +875,8 @@ namespace ApexERP.API.Controllers
                 foreach (var row in ReportingDocumentExportService.Flatten(System.Text.Json.JsonSerializer.SerializeToElement(data)))
                     lines.Add((row.Field, row.Value));
             }
-            var bytes = ReportingDocumentExportService.CreatePdf($"ApexERP Financial Statements | {from:yyyy-MM-dd} to {to:yyyy-MM-dd}", lines);
+            var bytes = ReportingDocumentExportService.CreatePdf(
+                $"ApexERP Financial Statements | {from:yyyy-MM-dd} to {to:yyyy-MM-dd}", lines, generatedAtUtc);
             return File(bytes, "application/pdf", $"ApexERP-Financial-Statements-{to:yyyyMMdd}.pdf");
         }
 
