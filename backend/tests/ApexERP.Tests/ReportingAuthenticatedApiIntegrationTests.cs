@@ -504,7 +504,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             x => x.GetString()!.Contains("no matching posted declaration journal", StringComparison.Ordinal));
         Assert.Equal(0m, groupPack.GetProperty("cashFlowStatement").GetProperty("reconciliationDifference").GetDecimal());
         var groupReconciliation = groupPack.GetProperty("reconciliation");
-        Assert.True(groupReconciliation.GetProperty("isNumericallyReconciled").GetBoolean());
+        Assert.True(groupReconciliation.GetProperty("isNumericallyReconciled").GetBoolean(), groupReconciliation.ToString());
         Assert.False(groupReconciliation.GetProperty("isComplete").GetBoolean());
         Assert.Contains(groupPack.GetProperty("completionLimitations").EnumerateArray(),
             x => x.GetString()!.Contains("Framework-specific consolidated note matrices", StringComparison.Ordinal));
