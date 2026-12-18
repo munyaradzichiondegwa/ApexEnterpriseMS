@@ -31,9 +31,20 @@ public sealed record GroupEntityNotesDisclosure(
 public sealed record GroupIntercompanyDisclosure(
     Guid TransactionId, DateTime TransactionDate, string FromCompany, string ToCompany,
     decimal Amount, string Currency, string Status);
+public sealed record GroupNoteRateEvidence(
+    Guid CompanyId, string CompanyName, string FromCurrency, string ToCurrency,
+    DateTime EffectiveDate, DateTime RateDate, decimal QuotedRate, decimal AppliedRate,
+    bool IsInverse, bool IsManualOverride, string RateSource, string? SourceReference);
+public sealed record GroupNoteTranslatedAmount(
+    Guid CompanyId, string CompanyName, string Schedule, string Description, string SourceCurrency,
+    DateTime EffectiveDate, string RateBasis, decimal FunctionalAmount, decimal PresentationAmount,
+    decimal AppliedRate);
 public sealed record GroupNotesDisclosureResult(
     string PresentationCurrency, IReadOnlyList<GroupEntityNotesDisclosure> EntitySchedules,
     IReadOnlyList<GroupIntercompanyDisclosure> IntraGroupTransactions,
+    IReadOnlyList<GroupNoteTranslatedAmount> TranslatedAmounts,
+    IReadOnlyList<GroupNoteRateEvidence> RateEvidence,
+    IReadOnlyList<string> TranslationExceptions,
     IReadOnlyList<string> ConsolidationDisclosures, bool AmountsTranslatedToPresentationCurrency);
 
 public sealed record GroupStatementReconciliationResult(
@@ -113,7 +124,10 @@ public sealed class GroupFinancialStatementPackService
 
         var limitations = new List<string>();
         if (!notes.AmountsTranslatedToPresentationCurrency)
-            limitations.Add("Notes are retained as legal-entity schedules in each functional currency. PPE, inventory, ageing and qualitative disclosure source models do not yet carry sufficient transaction-date/closing-rate metadata for defensible group-currency aggregation.");
+        {
+            limitations.Add("Group note translation remains incomplete; untranslatable schedules and source-data reconciliation exceptions must be resolved before approval.");
+            limitations.AddRange(notes.TranslationExceptions);
+        }
         if (cashFlow.ClassificationExceptions.Count > 0)
             limitations.Add("Resolve all cash-flow classification exceptions before the group cash-flow statement is approved.");
         if (income.Exceptions.Count > 0 || closing.IntercompanyExceptions.Count > 0)
@@ -318,14 +332,13 @@ public sealed class GroupFinancialStatementPackService
         var group = await _consolidation.GetGroupStructureAsync(parentCompanyId, ct);
         var groupIds = group.Select(x => x.Id).ToList();
         var names = group.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var companyNames = group.ToDictionary(x => x.Id, x => x.Name);
         using var crossTenant = _db.CrossTenantScope();
 
         var schedules = new List<GroupEntityNotesDisclosure>();
         foreach (var company in group.OrderBy(x => x.Name))
         {
             var source = await _notes.GetNotesAsync(company.Id, periodStart, periodEnd, ct);
-            // Intra-group related-party transactions are eliminated from the group related-party
-            // note and disclosed separately as intra-group activity below.
             var externalRelatedParties = source.RelatedPartyTransactions
                 .Where(x => !names.Contains(x.CounterpartyCompanyName)).ToList();
             schedules.Add(new GroupEntityNotesDisclosure(company.Id, company.Name,
@@ -333,7 +346,190 @@ public sealed class GroupFinancialStatementPackService
                 source with { RelatedPartyTransactions = externalRelatedParties }));
         }
 
-        var companyNames = group.ToDictionary(x => x.Id, x => x.Name);
+        var endExclusive = ReportingDates.EndExclusive(periodEnd);
+        var fxRates = await _db.ExchangeRates.IgnoreQueryFilters()
+            .Where(x => groupIds.Contains(x.CompanyId) && x.RateDate < endExclusive && x.Rate > 0m)
+            .ToListAsync(ct);
+        var translated = new List<GroupNoteTranslatedAmount>();
+        var rateEvidence = new List<GroupNoteRateEvidence>();
+        var exceptions = new List<string>();
+
+        bool TryTranslate(Guid companyId, string companyName, string sourceCurrency, DateTime effectiveDate,
+            decimal amount, string schedule, string description, string rateBasis)
+        {
+            var from = sourceCurrency.Trim().ToUpperInvariant();
+            var to = presentationCurrency.Trim().ToUpperInvariant();
+            decimal rate;
+            if (from == to) rate = 1m;
+            else
+            {
+                var direct = fxRates.Where(x => x.CompanyId == companyId &&
+                    x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
+                var inverse = fxRates.Where(x => x.CompanyId == companyId &&
+                    x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) &&
+                    x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
+                var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, effectiveDate.Date);
+                if (selected == null)
+                {
+                    exceptions.Add($"{schedule} for {companyName} ({description}) has no effective {from}/{to} exchange rate on or before {effectiveDate:yyyy-MM-dd}; the amount was not translated.");
+                    return false;
+                }
+                rate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                rateEvidence.Add(new GroupNoteRateEvidence(companyId, companyName, from, to,
+                    effectiveDate.Date, selected.Rate.RateDate.Date, selected.Rate.Rate, rate,
+                    selected.IsInverse, selected.Rate.IsManualOverride, selected.Rate.RateSource,
+                    selected.Rate.SourceReference));
+            }
+
+            translated.Add(new GroupNoteTranslatedAmount(companyId, companyName, schedule, description,
+                from, effectiveDate.Date, rateBasis, amount, Math.Round(amount * rate, 6), rate));
+            return true;
+        }
+
+        foreach (var company in group)
+        {
+            var source = schedules.Single(x => x.CompanyId == company.Id).Notes;
+            var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
+
+            // Monetary receivable/payable ageing is translated at the reporting-date closing rate.
+            if (source.TradeReceivablesAgeing is IEnumerable<(Guid CustomerId, string CustomerName,
+                decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)> receivables)
+            {
+                foreach (var row in receivables)
+                    TryTranslate(company.Id, company.Name, functionalCurrency, periodEnd, row.Total,
+                        "Trade receivables ageing", row.CustomerName, "Closing rate at reporting date");
+            }
+            else exceptions.Add($"Trade receivables ageing for {company.Name} has an unsupported source shape and was not translated.");
+
+            if (source.TradePayablesAgeing is IEnumerable<(Guid SupplierId, string SupplierName,
+                decimal Current, decimal Days30, decimal Days60, decimal Days90Plus, decimal Total)> payables)
+            {
+                foreach (var row in payables)
+                    TryTranslate(company.Id, company.Name, functionalCurrency, periodEnd, row.Total,
+                        "Trade payables ageing", row.SupplierName, "Closing rate at reporting date");
+            }
+            else exceptions.Add($"Trade payables ageing for {company.Name} has an unsupported source shape and was not translated.");
+
+            foreach (var line in source.ShareCapital)
+                TryTranslate(company.Id, company.Name, functionalCurrency, line.Date, line.Amount,
+                    "Share capital", line.Description, "Transaction-date historical rate");
+
+            // FIFO layers preserve receipt dates. AVCO/standard-cost totals do not identify the
+            // remaining stock's historic cost dates and are not translated using a closing rate.
+            var fifoLayers = await (
+                from layer in _db.InventoryCostLayers.IgnoreQueryFilters()
+                join item in _db.InventoryItems.IgnoreQueryFilters() on layer.InventoryItemId equals item.Id
+                where layer.CompanyId == company.Id && item.CompanyId == company.Id &&
+                    item.ValuationMethod == ValuationMethod.FIFO && layer.RemainingQuantity > 0m
+                select new { item.Name, layer.ReceiptDate, layer.RemainingQuantity, layer.UnitCost }
+            ).ToListAsync(ct);
+            foreach (var layer in fifoLayers)
+                TryTranslate(company.Id, company.Name, functionalCurrency, layer.ReceiptDate,
+                    layer.RemainingQuantity * layer.UnitCost, "Inventory", layer.Name,
+                    "Historical cost-layer receipt-date rate");
+            foreach (var item in source.Inventory.Where(x => x.TotalValue != 0m &&
+                !string.Equals(x.ValuationMethod, ValuationMethod.FIFO.ToString(), StringComparison.OrdinalIgnoreCase)))
+                exceptions.Add($"Inventory for {company.Name} ({item.ItemName}) uses {item.ValuationMethod}; the available average/standard-cost aggregate does not retain a defensible remaining-stock transaction-date allocation.");
+
+            // PPE non-monetary balances use historical cost or the latest fair-value measurement
+            // date, while subsequent depreciation and revaluation movements use their own dates.
+            var assets = await _db.FixedAssets.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id).ToListAsync(ct);
+            var assetIds = assets.Select(x => x.Id).ToList();
+            var revaluations = assetIds.Count == 0 ? new List<AssetRevaluation>() :
+                await _db.AssetRevaluations.IgnoreQueryFilters()
+                    .Where(x => x.CompanyId == company.Id && assetIds.Contains(x.FixedAssetId) &&
+                        x.RevaluationDate < endExclusive)
+                    .OrderBy(x => x.RevaluationDate).ToListAsync(ct);
+            var depreciation = assetIds.Count == 0 ? new List<DepreciationEntry>() :
+                await _db.DepreciationEntries.IgnoreQueryFilters()
+                    .Where(x => x.CompanyId == company.Id && assetIds.Contains(x.FixedAssetId) &&
+                        x.PeriodDate < endExclusive)
+                    .ToListAsync(ct);
+            foreach (var asset in assets.Where(x => x.Status == AssetStatus.Active &&
+                (x.DisposalDate == null || x.DisposalDate.Value.Date > periodEnd.Date)))
+            {
+                var assetRevaluations = revaluations.Where(x => x.FixedAssetId == asset.Id).ToList();
+                var latestRevaluation = assetRevaluations.LastOrDefault();
+                var assetDepreciation = depreciation.Where(x => x.FixedAssetId == asset.Id &&
+                    (latestRevaluation == null || x.PeriodDate.Date > latestRevaluation.RevaluationDate.Date)).ToList();
+                decimal functionalBasis;
+                decimal translatedBasis;
+                if (latestRevaluation == null)
+                {
+                    functionalBasis = asset.AcquisitionCost;
+                    if (!TryTranslate(company.Id, company.Name, functionalCurrency, asset.AcquisitionDate,
+                        asset.AcquisitionCost, "Property, plant and equipment", asset.Name,
+                        "Historical acquisition-date rate")) continue;
+                    translatedBasis = translated[^1].PresentationAmount;
+                }
+                else
+                {
+                    functionalBasis = latestRevaluation.FairValue;
+                    if (!TryTranslate(company.Id, company.Name, functionalCurrency, latestRevaluation.RevaluationDate,
+                        latestRevaluation.FairValue, "Property, plant and equipment", asset.Name,
+                        "Latest fair-value measurement-date rate")) continue;
+                    translatedBasis = translated[^1].PresentationAmount;
+                }
+
+                foreach (var charge in assetDepreciation)
+                {
+                    functionalBasis -= charge.Amount;
+                    if (!TryTranslate(company.Id, company.Name, functionalCurrency, charge.PeriodDate,
+                        -charge.Amount, "Property, plant and equipment depreciation", asset.Name,
+                        "Depreciation transaction-date rate")) continue;
+                    translatedBasis += translated[^1].PresentationAmount;
+                }
+
+                if (Math.Abs(functionalBasis - asset.CurrentNbv) > 0.01m)
+                {
+                    exceptions.Add($"PPE carrying amount for {company.Name}/{asset.Name} does not reconcile to the fixed-asset register (derived {functionalBasis:0.000000}, register {asset.CurrentNbv:0.000000}); the translated carrying amount is not accepted.");
+                    continue;
+                }
+                translated.Add(new GroupNoteTranslatedAmount(company.Id, company.Name,
+                    "Property, plant and equipment closing carrying amount", asset.Name,
+                    functionalCurrency, periodEnd.Date, latestRevaluation == null
+                        ? "Historical cost and dated depreciation rates"
+                        : "Latest fair-value measurement rate and subsequent dated depreciation rates",
+                    asset.CurrentNbv, Math.Round(translatedBasis, 6),
+                    asset.CurrentNbv == 0m ? 1m : Math.Round(translatedBasis / asset.CurrentNbv, 12)));
+            }
+
+            foreach (var revaluation in revaluations.Where(x => x.RevaluationDate >= periodStart.Date))
+                TryTranslate(company.Id, company.Name, functionalCurrency, revaluation.RevaluationDate,
+                    revaluation.SurplusAmount, "PPE revaluation movement", revaluation.FixedAssetId.ToString(),
+                    "Revaluation measurement-date rate");
+            foreach (var charge in depreciation.Where(x => x.PeriodDate >= periodStart.Date))
+                TryTranslate(company.Id, company.Name, functionalCurrency, charge.PeriodDate,
+                    charge.Amount, "PPE depreciation movement", charge.FixedAssetId.ToString(),
+                    "Depreciation transaction-date rate");
+
+            // Translate segment revenue/expense from the source journal lines, not the period totals.
+            var segmentRows = await (
+                from line in _db.JournalLines.IgnoreQueryFilters()
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
+                join account in _db.GlAccounts.IgnoreQueryFilters() on line.GlAccountId equals account.Id
+                join costCentre in _db.CostCentres.IgnoreQueryFilters() on line.CostCentreId equals costCentre.Id
+                join segment in _db.Segments.IgnoreQueryFilters() on costCentre.SegmentId equals segment.Id
+                where journal.CompanyId == company.Id && account.CompanyId == company.Id &&
+                    costCentre.CompanyId == company.Id && segment.CompanyId == company.Id &&
+                    (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                    journal.Source != JournalSource.YearEnd &&
+                    journal.EntryDate >= ReportingDates.StartInclusive(periodStart) &&
+                    journal.EntryDate < endExclusive &&
+                    (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
+                select new { segment.Name, journal.EntryDate, account.Type, line.BaseDebit, line.BaseCredit }
+            ).ToListAsync(ct);
+            foreach (var row in segmentRows)
+            {
+                var signed = row.BaseCredit - row.BaseDebit;
+                TryTranslate(company.Id, company.Name, functionalCurrency, row.EntryDate, signed,
+                    "Segment reporting", row.Name + (row.Type == GlAccountType.Income ? " revenue" : " expense"),
+                    "Underlying journal transaction-date rate");
+            }
+        }
+
         var intercompany = await _db.IntercompanyTransactions.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
                 x.TransactionDate >= periodStart && x.TransactionDate <= periodEnd)
@@ -343,18 +539,30 @@ public sealed class GroupFinancialStatementPackService
                 x.Id, x.TransactionDate, x.FromCompanyId, x.ToCompanyId,
                 x.Amount, x.Currency, x.Status
             }).ToListAsync(ct);
-        var internalNotes = intercompany.Select(x => new GroupIntercompanyDisclosure(
-            x.Id, x.TransactionDate, companyNames.GetValueOrDefault(x.FromCompanyId, "Unknown group entity"),
-            companyNames.GetValueOrDefault(x.ToCompanyId, "Unknown group entity"),
-            x.Amount, x.Currency, x.Status.ToString())).ToList();
+        var internalNotes = new List<GroupIntercompanyDisclosure>();
+        foreach (var item in intercompany)
+        {
+            internalNotes.Add(new GroupIntercompanyDisclosure(item.Id, item.TransactionDate,
+                companyNames.GetValueOrDefault(item.FromCompanyId, "Unknown group entity"),
+                companyNames.GetValueOrDefault(item.ToCompanyId, "Unknown group entity"),
+                item.Amount, item.Currency, item.Status.ToString()));
+            TryTranslate(item.FromCompanyId, companyNames.GetValueOrDefault(item.FromCompanyId, "Unknown group entity"),
+                item.Currency, item.TransactionDate, item.Amount, "Intra-group transaction disclosure",
+                item.Id.ToString(), "Transaction-date rate");
+        }
 
         var disclosures = new List<string>
         {
             "Intra-group related-party transactions are excluded from the group's external related-party schedules and are listed separately for consolidation review.",
-            "Supporting PPE, inventory, receivables/payables ageing, share capital and segment schedules remain in each legal entity's functional currency; no unsupported cross-currency aggregation is performed.",
+            "Monetary receivable/payable ageing uses the reporting-date closing rate. Share capital, segment results, related-party transactions, PPE depreciation and revaluation movements use their dated transaction/measurement rates. FIFO inventory cost layers use receipt-date historical rates.",
+            "Average/standard-cost inventory without remaining-stock cost-date allocation, PPE balances that fail asset-register reconciliation, and schedules lacking effective exchange-rate evidence remain explicit translation exceptions.",
             "The reporting framework, group accounting policies, acquisition accounting, material judgements, commitments, contingencies and subsequent events require management completion and independent review before issue."
         };
-        return new GroupNotesDisclosureResult(presentationCurrency, schedules, internalNotes, disclosures,
-            AmountsTranslatedToPresentationCurrency: false);
+        if (exceptions.Count > 0)
+            disclosures.Add("Group notes are not fully translated or complete. Review every translation exception and retain source functional-currency schedules alongside translated evidence.");
+
+        return new GroupNotesDisclosureResult(presentationCurrency, schedules, internalNotes, translated,
+            rateEvidence, exceptions, disclosures, exceptions.Count == 0);
+    }
     }
 }
