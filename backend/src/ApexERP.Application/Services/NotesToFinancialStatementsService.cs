@@ -143,37 +143,78 @@ namespace ApexERP.Application.Services
                 "The schedules presented in these notes are derived from records available in ApexERP at the reporting date. Management remains responsible for documenting material accounting policy choices, judgements, estimation uncertainty, restrictions on cash, commitments, contingencies and subsequent events where applicable. Missing policy or disclosure evidence must be completed and independently reviewed before financial statements are approved or issued.";
         }
 
-        private async Task<List<PpeMovementLine>> BuildPpeMovementAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct)
+        private async Task<List<PpeMovementLine>> BuildPpeMovementAsync(Guid companyId, DateTime periodStart,
+            DateTime periodEnd, CancellationToken ct)
         {
             var categories = await _db.AssetCategories.Where(c => c.CompanyId == companyId).ToListAsync(ct);
-            var assets = await _db.FixedAssets.Where(a => a.CompanyId == companyId).ToListAsync(ct);
+            var assets = await _db.FixedAssets.Where(a => a.CompanyId == companyId &&
+                a.AcquisitionDate < ReportingDates.EndExclusive(periodEnd)).ToListAsync(ct);
+            var assetIds = assets.Select(x => x.Id).ToList();
+            var revaluations = assetIds.Count == 0 ? new List<AssetRevaluation>() :
+                await _db.AssetRevaluations.Where(x => x.CompanyId == companyId &&
+                    assetIds.Contains(x.FixedAssetId) && x.RevaluationDate < ReportingDates.EndExclusive(periodEnd))
+                    .OrderBy(x => x.RevaluationDate).ToListAsync(ct);
+            var depreciation = assetIds.Count == 0 ? new List<DepreciationEntry>() :
+                await _db.DepreciationEntries.Where(x => x.CompanyId == companyId &&
+                    assetIds.Contains(x.FixedAssetId) && x.PeriodDate < ReportingDates.EndExclusive(periodEnd))
+                    .ToListAsync(ct);
             var result = new List<PpeMovementLine>();
 
-            foreach (var cat in categories)
+            foreach (var category in categories)
             {
-                var inCategory = assets.Where(a => a.CategoryId == cat.Id).ToList();
-                var openingCost = inCategory.Where(a => a.AcquisitionDate < periodStart).Sum(a => a.AcquisitionCost);
-                var additions = inCategory.Where(a => a.AcquisitionDate >= periodStart && a.AcquisitionDate <= periodEnd).Sum(a => a.AcquisitionCost);
-                var disposalsAtCost = inCategory.Where(a => a.DisposalDate != null && a.DisposalDate >= periodStart && a.DisposalDate <= periodEnd).Sum(a => a.AcquisitionCost);
-                var revaluations = await _db.AssetRevaluations
-                    .Where(r => r.CompanyId == companyId && inCategory.Select(a => a.Id).Contains(r.FixedAssetId)
-                                && r.RevaluationDate >= periodStart && r.RevaluationDate <= periodEnd)
-                    .SumAsync(r => r.SurplusAmount, ct);
-                var closingCost = openingCost + additions - disposalsAtCost + revaluations;
+                var inCategory = assets.Where(a => a.CategoryId == category.Id).ToList();
+                if (inCategory.Count == 0) continue;
+                var categoryIds = inCategory.Select(x => x.Id).ToHashSet();
+                var openingAssets = inCategory.Where(a => a.AcquisitionDate.Date < periodStart.Date &&
+                    (a.DisposalDate == null || a.DisposalDate.Value.Date >= periodStart.Date)).ToList();
+                var closingAssets = inCategory.Where(a => a.DisposalDate == null ||
+                    a.DisposalDate.Value.Date > periodEnd.Date).ToList();
+                var disposedInPeriod = inCategory.Where(a => a.DisposalDate.HasValue &&
+                    a.DisposalDate.Value.Date >= periodStart.Date && a.DisposalDate.Value.Date <= periodEnd.Date).ToList();
+                var openingIds = openingAssets.Select(x => x.Id).ToHashSet();
+                var closingIds = closingAssets.Select(x => x.Id).ToHashSet();
+                var disposedIds = disposedInPeriod.Select(x => x.Id).ToHashSet();
 
-                var depreciationCharge = await _db.DepreciationEntries
-                    .Where(d => d.CompanyId == companyId && inCategory.Select(a => a.Id).Contains(d.FixedAssetId)
-                                && d.PeriodDate >= periodStart && d.PeriodDate <= periodEnd)
-                    .SumAsync(d => d.Amount, ct);
-                var openingAccDep = inCategory.Where(a => a.AcquisitionDate < periodStart).Sum(a => a.AccumulatedDepreciation) - depreciationCharge;
-                var accDepOnDisposals = 0m; // disposals already zero out AccumulatedDepreciation in FixedAssetService.DisposeAsync
-                var closingAccDep = inCategory.Where(a => a.Status == AssetStatus.Active).Sum(a => a.AccumulatedDepreciation);
-                var closingNbv = inCategory.Where(a => a.Status == AssetStatus.Active).Sum(a => a.CurrentNbv);
+                var openingRevaluations = revaluations.Where(x => openingIds.Contains(x.FixedAssetId) &&
+                    x.RevaluationDate.Date < periodStart.Date).ToList();
+                var periodRevaluations = revaluations.Where(x => categoryIds.Contains(x.FixedAssetId) &&
+                    x.RevaluationDate.Date >= periodStart.Date && x.RevaluationDate.Date <= periodEnd.Date).ToList();
+                var openingDepreciation = depreciation.Where(x => openingIds.Contains(x.FixedAssetId) &&
+                    x.PeriodDate.Date < periodStart.Date).Sum(x => x.Amount);
+                var periodDepreciation = depreciation.Where(x => categoryIds.Contains(x.FixedAssetId) &&
+                    x.PeriodDate.Date >= periodStart.Date && x.PeriodDate.Date <= periodEnd.Date &&
+                    (!disposedInPeriod.Any(a => a.Id == x.FixedAssetId) ||
+                     x.PeriodDate.Date <= disposedInPeriod.First(a => a.Id == x.FixedAssetId).DisposalDate!.Value.Date))
+                    .Sum(x => x.Amount);
+                var depreciationOnDisposals = depreciation.Where(x => disposedIds.Contains(x.FixedAssetId) &&
+                    x.PeriodDate.Date <= disposedInPeriod.First(a => a.Id == x.FixedAssetId).DisposalDate!.Value.Date)
+                    .GroupBy(x => x.FixedAssetId).Sum(g => g.Sum(x => x.Amount));
 
-                if (openingCost == 0 && additions == 0 && inCategory.Count == 0) continue;
+                var openingCost = openingAssets.Sum(x => x.AcquisitionCost) +
+                    openingRevaluations.Sum(x => x.SurplusAmount);
+                var additions = inCategory.Where(x => x.AcquisitionDate.Date >= periodStart.Date &&
+                    x.AcquisitionDate.Date <= periodEnd.Date).Sum(x => x.AcquisitionCost);
+                var disposalsAtCost = disposedInPeriod.Sum(x => x.AcquisitionCost);
+                var revaluationMovement = periodRevaluations.Sum(x => x.SurplusAmount);
+                var closingCost = closingAssets.Sum(x => x.AcquisitionCost) +
+                    revaluations.Where(x => closingIds.Contains(x.FixedAssetId)).Sum(x => x.SurplusAmount);
+                var closingAccDep = depreciation.Where(x => closingIds.Contains(x.FixedAssetId)).Sum(x => x.Amount);
+                decimal closingNbv = 0m;
+                foreach (var asset in closingAssets)
+                {
+                    var latestRevaluation = revaluations.LastOrDefault(x =>
+                        x.FixedAssetId == asset.Id && x.RevaluationDate.Date <= periodEnd.Date);
+                    var basis = latestRevaluation?.FairValue ?? asset.AcquisitionCost;
+                    var depreciationAfterBasis = depreciation.Where(x => x.FixedAssetId == asset.Id &&
+                        x.PeriodDate.Date <= periodEnd.Date &&
+                        (latestRevaluation == null || x.PeriodDate.Date > latestRevaluation.RevaluationDate.Date))
+                        .Sum(x => x.Amount);
+                    closingNbv += Math.Max(asset.ResidualValue, basis - depreciationAfterBasis);
+                }
 
-                result.Add(new PpeMovementLine(cat.Name, openingCost, additions, disposalsAtCost, revaluations, closingCost,
-                    Math.Max(openingAccDep, 0), depreciationCharge, accDepOnDisposals, closingAccDep, closingNbv));
+                result.Add(new PpeMovementLine(category.Name, openingCost, additions, disposalsAtCost,
+                    revaluationMovement, closingCost, Math.Max(openingDepreciation, 0m),
+                    periodDepreciation, depreciationOnDisposals, closingAccDep, closingNbv));
             }
             return result;
         }
