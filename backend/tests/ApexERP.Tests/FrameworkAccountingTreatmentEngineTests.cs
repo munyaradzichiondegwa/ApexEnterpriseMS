@@ -1,0 +1,116 @@
+using ApexERP.Application.Services;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+public sealed class FrameworkAccountingTreatmentEngineTests
+{
+    private static FrameworkAccountingPolicyRule Policy(
+        string framework, string topic, string treatmentCode) =>
+        new(
+            RuleId: Guid.NewGuid(), CompanyId: Guid.NewGuid(), FrameworkCode: framework,
+            JurisdictionCode: "GB", StandardEdition: "2025", Version: 1,
+            TopicCode: topic, StandardReference: "Approved entity policy reference",
+            EffectiveFrom: new DateTime(2025, 1, 1), EffectiveTo: null,
+            RecognitionPolicy: "Recognition criteria approved for the entity and period.",
+            MeasurementPolicy: "Measurement treatment approved for the entity and period.",
+            PresentationPolicy: "Presentation classification approved for the entity and period.",
+            DisclosureTemplateJson: "{}", PolicyRationale: "Documented accounting policy rationale.",
+            SourceUrl: "https://www.example.org/accounting-policy", IsLocalOverride: false,
+            LocalAuthority: null, LocalInstrumentReference: null, LocalPronouncementReference: null,
+            Status: "Published", CreatedBy: Guid.NewGuid(), CreatedAt: new DateTime(2025, 1, 1),
+            ReviewedBy: Guid.NewGuid(), ReviewedAt: new DateTime(2025, 1, 2),
+            ApprovedBy: Guid.NewGuid(), ApprovedAt: new DateTime(2025, 1, 3),
+            PublishedAt: new DateTime(2025, 1, 4),
+            ExecutableTreatmentCode: treatmentCode, TreatmentParametersJson: "{\"roundingScale\":2}");
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.inventory.lower-cost-nrv")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.inventory.lower-cost-nrv")]
+    [InlineData("US_GAAP", "us-gaap.inventory.non-lifo.lower-cost-nrv")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.inventory.exchange.lower-cost-nrv")]
+    public void Inventory_treatments_recognise_and_measure_lower_of_cost_and_nrv(
+        string framework, string treatmentCode)
+    {
+        var policy = Policy(framework, "inventory", treatmentCode);
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
+                CostReliablyMeasurable: true, NetRealisableValue: 85m));
+
+        Assert.True(result.Recognised);
+        Assert.Equal(85m, result.MeasuredCarryingAmount);
+        Assert.Equal(15m, result.ImpairmentLoss);
+        Assert.Equal("Current assets — inventories", result.PresentationClassification);
+        Assert.Contains("\"writeDown\":15", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void Inventory_is_not_recognised_without_control()
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy("IFRS", "inventory", "ifrs.inventory.lower-cost-nrv"),
+            new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: false,
+                CostReliablyMeasurable: true, NetRealisableValue: 85m));
+
+        Assert.False(result.Recognised);
+        Assert.Equal(0m, result.MeasuredCarryingAmount);
+    }
+
+    [Fact]
+    public void US_GAAP_LIFO_inventory_fails_closed_in_the_non_LIFO_treatment()
+    {
+        var policy = Policy("US_GAAP", "inventory", "us-gaap.inventory.non-lifo.lower-cost-nrv");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
+                    CostReliablyMeasurable: true, NetRealisableValue: 85m,
+                    InventoryCostingMethod: "LIFO")));
+    }
+
+    [Fact]
+    public void IPSAS_non_exchange_inventory_uses_current_replacement_cost()
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy("IPSAS_ACCRUAL", "inventory", "ipsas.inventory.nonexchange.lower-cost-current-replacement-cost"),
+            new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
+                CostReliablyMeasurable: true, CurrentReplacementCost: 70m));
+
+        Assert.Equal(70m, result.MeasuredCarryingAmount);
+        Assert.Equal(30m, result.ImpairmentLoss);
+        Assert.Contains("current-replacement-cost", result.DisclosureScheduleJson);
+    }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.ppe.cost-model.straight-line")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.ppe.cost-model.straight-line")]
+    [InlineData("US_GAAP", "us-gaap.ppe.cost-model.straight-line")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.ppe.cost-model.straight-line")]
+    public void PPE_cost_model_calculates_straight_line_depreciation_and_carrying_amount(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "ppe", treatmentCode), new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(1200m, "USD",
+                ProbableFutureBenefitsOrServicePotential: true,
+                CostReliablyMeasurable: true, ResidualValue: 0m,
+                UsefulLifeMonths: 120, ElapsedMonths: 12,
+                AccumulatedDepreciation: 100m, ImpairmentLoss: 50m));
+
+        Assert.True(result.Recognised);
+        Assert.Equal(120m, result.PeriodDepreciation);
+        Assert.Equal(50m, result.ImpairmentLoss);
+        Assert.Equal(930m, result.MeasuredCarryingAmount);
+        Assert.Equal("Non-current assets — property, plant and equipment", result.PresentationClassification);
+    }
+
+    [Fact]
+    public void Engine_rejects_unmapped_topics_instead_of_falling_back_to_narrative_policy()
+    {
+        var policy = Policy("IFRS", "revenue", "ifrs.revenue.general");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2025, 12, 31),
+                new FrameworkAccountingEngineInput(100m, "USD")));
+    }
+}
