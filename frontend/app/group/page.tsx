@@ -11,6 +11,9 @@ export default function GroupPage() {
   const [companies, setCompanies] = useState<any[]>([]);
   const [reconciliation, setReconciliation] = useState<any[]>([]);
   const [consolidated, setConsolidated] = useState<any>(null);
+  const [comparativeConsolidated, setComparativeConsolidated] = useState<any>(null);
+  const [currentAsOf, setCurrentAsOf] = useState(new Date().toISOString().slice(0, 10));
+  const [comparativeAsOf, setComparativeAsOf] = useState(new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10));
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [structureForm, setStructureForm] = useState({ companyId: "", parentCompanyId: "", ownershipPercentage: 100 });
@@ -51,8 +54,23 @@ export default function GroupPage() {
   }
 
   async function loadConsolidated(companyId: string) {
-    try { setConsolidated((await api.get(`/group/consolidated-statements?asOf=${new Date().toISOString()}`)).data); }
-    catch (err) { setError(extractErrorMessage(err)); }
+    try {
+      setComparativeConsolidated(null);
+      setConsolidated((await api.get(`/group/consolidated-statements?asOf=${currentAsOf}`)).data);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function loadComparativeConsolidated() {
+    if (!currentAsOf || !comparativeAsOf || currentAsOf <= comparativeAsOf) {
+      setError("Select a later current reporting date and an earlier comparative reporting date.");
+      return;
+    }
+    try {
+      setError(null);
+      setComparativeConsolidated((await api.get(
+        `/group/consolidated-statements/comparative?currentAsOf=${currentAsOf}&comparativeAsOf=${comparativeAsOf}`
+      )).data);
+    } catch (err) { setError(extractErrorMessage(err)); }
   }
 
   const fmt = (n: number) => (n ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -143,7 +161,27 @@ export default function GroupPage() {
 
       {tab === "consolidated" && (
         <div>
-          <button className="btn-primary mb-4" onClick={() => loadConsolidated("")}>Run Consolidation (this company as parent)</button>
+          <div className="card mb-4 grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div><label className="label">Current statement date</label><input className="input" type="date" value={currentAsOf} onChange={e => setCurrentAsOf(e.target.value)} /></div>
+            <div><label className="label">Comparative statement date</label><input className="input" type="date" value={comparativeAsOf} onChange={e => setComparativeAsOf(e.target.value)} /></div>
+            <div className="flex items-end"><button className="btn-primary w-full" onClick={() => void loadComparativeConsolidated()} disabled={!currentAsOf || !comparativeAsOf || currentAsOf <= comparativeAsOf}>Run comparative consolidation</button></div>
+          </div>
+          <button className="btn-secondary mb-4" onClick={() => loadConsolidated("")}>Run current Consolidation</button>
+          {comparativeConsolidated && (
+            <div className="card overflow-x-auto mb-4">
+              <div className="flex flex-wrap justify-between gap-2 mb-3">
+                <h3 className="font-semibold">Comparative consolidated statement of financial position</h3>
+                <span className={comparativeConsolidated.currentBalanced && comparativeConsolidated.comparativeBalanced ? "text-sm text-emerald-700 font-semibold" : "text-sm text-red-700 font-semibold"}>
+                  {comparativeConsolidated.currentBalanced && comparativeConsolidated.comparativeBalanced ? "Both periods reconciled" : "One or both periods unreconciled"}
+                </span>
+              </div>
+              <table className="table-base">
+                <thead><tr><th>Account</th><th className="text-right">Current ({comparativeConsolidated.current.groupPresentationCurrency})</th><th className="text-right">Comparative ({comparativeConsolidated.comparative.groupPresentationCurrency})</th><th className="text-right">Movement</th></tr></thead>
+                <tbody>{comparativeConsolidated.accountMovements.map((line: any) => <tr key={line.code}><td>{line.code} — {line.name}</td><td className="text-right">{fmt(line.current)}</td><td className="text-right">{fmt(line.comparative)}</td><td className="text-right">{fmt(line.movement)}</td></tr>)}</tbody>
+              </table>
+              <p className="text-xs text-slate-500 mt-2">Current date: {currentAsOf} · Comparative date: {comparativeAsOf}. This is an account-level movement bridge between two consolidated positions, not a period profit-or-loss or cash-flow statement.</p>
+            </div>
+          )}
           {consolidated && (
             <div className="space-y-4">
             {consolidated.statementOfFinancialPosition && (
