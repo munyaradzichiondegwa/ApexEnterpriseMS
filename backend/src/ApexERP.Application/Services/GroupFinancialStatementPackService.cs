@@ -432,22 +432,90 @@ public sealed class GroupFinancialStatementPackService
                 TryTranslate(company.Id, company.Name, functionalCurrency, line.Date, line.Amount,
                     "Share capital", line.Description, "Transaction-date historical rate");
 
-            // FIFO layers preserve receipt dates. AVCO/standard-cost totals do not identify the
-            // remaining stock's historic cost dates and are not translated using a closing rate.
-            var fifoLayers = await (
-                from layer in _db.InventoryCostLayers.IgnoreQueryFilters()
-                join item in _db.InventoryItems.IgnoreQueryFilters() on layer.InventoryItemId equals item.Id
-                where layer.CompanyId == company.Id && item.CompanyId == company.Id &&
-                    item.ValuationMethod == ValuationMethod.FIFO && layer.RemainingQuantity > 0m
-                select new { item.Name, layer.ReceiptDate, layer.RemainingQuantity, layer.UnitCost }
-            ).ToListAsync(ct);
-            foreach (var layer in fifoLayers)
-                TryTranslate(company.Id, company.Name, functionalCurrency, layer.ReceiptDate,
-                    layer.RemainingQuantity * layer.UnitCost, "Inventory", layer.Name,
-                    "Historical cost-layer receipt-date rate");
-            foreach (var item in source.Inventory.Where(x => x.TotalValue != 0m &&
-                !string.Equals(x.ValuationMethod, ValuationMethod.FIFO.ToString(), StringComparison.OrdinalIgnoreCase)))
-                exceptions.Add($"Inventory for {company.Name} ({item.ItemName}) uses {item.ValuationMethod}; the available average/standard-cost aggregate does not retain a defensible remaining-stock transaction-date allocation.");
+            // FIFO uses the remaining dated cost layers. AVCO is reconstructed from the complete
+            // movement history using a rolling weighted-average functional cost and weighted-average
+            // historical translation rate. A mismatch with the live item register is an exception.
+            var inventoryItems = await _db.InventoryItems.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id && x.IsActive && x.QuantityOnHand != 0m)
+                .ToListAsync(ct);
+            var fifoLayers = await _db.InventoryCostLayers.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id && x.RemainingQuantity > 0m)
+                .ToListAsync(ct);
+            var inventoryMovements = await _db.InventoryMovements.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id)
+                .OrderBy(x => x.MovementDate).ThenBy(x => x.Id)
+                .ToListAsync(ct);
+            foreach (var item in inventoryItems)
+            {
+                var expectedFunctionalValue = item.QuantityOnHand * item.AverageCost;
+                if (item.ValuationMethod == ValuationMethod.FIFO)
+                {
+                    var itemLayers = fifoLayers.Where(x => x.InventoryItemId == item.Id).ToList();
+                    var layerValue = itemLayers.Sum(x => x.RemainingQuantity * x.UnitCost);
+                    if (itemLayers.Count == 0 || Math.Abs(layerValue - expectedFunctionalValue) > 0.01m)
+                    {
+                        exceptions.Add($"FIFO inventory for {company.Name}/{item.Name} does not reconcile to the inventory register (layers {layerValue:0.000000}, register {expectedFunctionalValue:0.000000}); translation is not accepted.");
+                        continue;
+                    }
+                    foreach (var layer in itemLayers)
+                        TryTranslate(company.Id, company.Name, functionalCurrency, layer.ReceiptDate,
+                            layer.RemainingQuantity * layer.UnitCost, "Inventory", item.Name,
+                            "Historical FIFO cost-layer receipt-date rate");
+                }
+                else if (item.ValuationMethod == ValuationMethod.AVCO)
+                {
+                    var movements = inventoryMovements.Where(x => x.InventoryItemId == item.Id).ToList();
+                    decimal quantity = 0m, functionalValue = 0m, translatedValue = 0m;
+                    var movementHistoryComplete = movements.Count > 0;
+                    foreach (var movement in movements)
+                    {
+                        if (movement.Quantity > 0m)
+                        {
+                            var receiptValue = movement.Quantity * movement.UnitCost;
+                            if (!TryTranslate(company.Id, company.Name, functionalCurrency, movement.MovementDate,
+                                receiptValue, "Inventory AVCO receipt", item.Name,
+                                "Receipt-date rate in rolling weighted-average cost history"))
+                            {
+                                movementHistoryComplete = false;
+                                continue;
+                            }
+                            functionalValue += receiptValue;
+                            translatedValue += translated[^1].PresentationAmount;
+                            quantity += movement.Quantity;
+                        }
+                        else if (movement.Quantity < 0m)
+                        {
+                            var issuedQuantity = Math.Abs(movement.Quantity);
+                            if (quantity <= 0m || issuedQuantity > quantity + 0.000001m)
+                            {
+                                exceptions.Add($"AVCO inventory movement history for {company.Name}/{item.Name} has an issue before sufficient dated receipt quantity; historical translation cannot be reconstructed.");
+                                movementHistoryComplete = false;
+                                break;
+                            }
+                            var functionalAverage = functionalValue / quantity;
+                            var translatedAverage = translatedValue / quantity;
+                            functionalValue -= issuedQuantity * functionalAverage;
+                            translatedValue -= issuedQuantity * translatedAverage;
+                            quantity -= issuedQuantity;
+                        }
+                    }
+
+                    if (!movementHistoryComplete || Math.Abs(quantity - item.QuantityOnHand) > 0.000001m ||
+                        Math.Abs(functionalValue - expectedFunctionalValue) > 0.01m)
+                    {
+                        exceptions.Add($"AVCO inventory for {company.Name}/{item.Name} does not reconcile from complete dated movements to the live quantity and average-cost register (history quantity {quantity:0.000000}, register quantity {item.QuantityOnHand:0.000000}, history value {functionalValue:0.000000}, register value {expectedFunctionalValue:0.000000}); translation is not accepted.");
+                        continue;
+                    }
+
+                    translated.Add(new GroupNoteTranslatedAmount(company.Id, company.Name, "Inventory AVCO closing value",
+                        item.Name, functionalCurrency, periodEnd.Date,
+                        "Rolling weighted-average of dated receipt rates after matching dated issues",
+                        expectedFunctionalValue, Math.Round(translatedValue, 6),
+                        expectedFunctionalValue == 0m ? 1m : Math.Round(translatedValue / expectedFunctionalValue, 12)));
+                }
+                else
+                    exceptions.Add($"Inventory for {company.Name}/{item.Name} uses {item.ValuationMethod}; no dated cost basis is available for a reliable IAS 21 translation.");
+            }
 
             // PPE non-monetary balances use historical cost or the latest fair-value measurement
             // date, while subsequent depreciation and revaluation movements use their own dates.
