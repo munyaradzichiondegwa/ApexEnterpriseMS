@@ -189,12 +189,16 @@ namespace ApexERP.Tests
         {
             var current = typeof(GroupController).GetMethod("GetConsolidatedStatements");
             var comparative = typeof(GroupController).GetMethod("GetComparativeConsolidatedStatements");
+            var incomeStatement = typeof(GroupController).GetMethod("GetConsolidatedIncomeStatement");
             Assert.NotNull(current);
             Assert.NotNull(comparative);
+            Assert.NotNull(incomeStatement);
             Assert.Equal(Permissions.GroupConsolidationRead,
                 current!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
             Assert.Equal(Permissions.GroupConsolidationRead,
                 comparative!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
+            Assert.Equal(Permissions.GroupConsolidationRead,
+                incomeStatement!.GetCustomAttribute<HasPermissionAttribute>()!.Permission);
             Assert.False(PermissionEvaluator.Has(new HashSet<string> { Permissions.ReportsFinancialRead },
                 Permissions.GroupConsolidationRead));
         }
