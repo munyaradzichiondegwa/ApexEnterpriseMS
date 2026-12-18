@@ -81,5 +81,5 @@ test("authenticated group reviewer can review translated consolidated profit or 
   await expect(page.getByRole("heading", { name: "Consolidated statement of profit or loss" })).toBeVisible();
   await expect(page.getByText("Intercompany revenue")).toBeVisible();
   await expect(page.getByText("Intercompany expense")).toBeVisible();
-  await expect(page.getByText("USD", { exact: true })).toBeVisible();
+  await expect(page.getByText("USD", { exact: true }).first()).toBeVisible();
 });
