@@ -40,12 +40,12 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
             });
 
             Guid AddJournal(DateTime date, string number, decimal revenue, decimal expense,
-                JournalStatus status = JournalStatus.Posted, Guid? reversalOfId = null, bool reversedRevenue = false)
+                JournalStatus status = JournalStatus.Posted, Guid? reversalOfId = null, bool reversedRevenue = false, JournalSource source = JournalSource.Manual)
             {
                 var journal = new JournalEntry
                 {
                     Id = Guid.NewGuid(), CompanyId = companyId, EntryNo = number, Description = number,
-                    EntryDate = date, PeriodId = periodId, Source = JournalSource.Manual,
+                    EntryDate = date, PeriodId = periodId, Source = source,
                     Status = status, ReversalOfId = reversalOfId
                 };
                 seed.JournalEntries.Add(journal);
@@ -100,6 +100,8 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
                 JournalStatus.Posted, reversedAfterAsOf, reversedRevenue: true);
             AddJournal(asOf.AddDays(1), "SCN-FUTURE", 700m, 350m);
             AddJournal(asOf.AddDays(-1), "SCN-DRAFT", 900m, 450m, JournalStatus.Draft);
+            AddJournal(asOf.AddDays(-2), "SCN-YEAR-END", 999m, 999m,
+                JournalStatus.Posted, source: JournalSource.YearEnd);
             await seed.SaveChangesAsync();
         }
 
