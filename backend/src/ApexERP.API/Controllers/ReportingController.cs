@@ -414,9 +414,8 @@ namespace ApexERP.API.Controllers
             [FromQuery] DateTime compareFrom, [FromQuery] DateTime compareTo,
             CancellationToken ct)
         {
-            if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo) ||
-                to.Date - from.Date != compareTo.Date - compareFrom.Date)
-                return BadRequest(new { error = "Current and comparative periods must be valid and have equal duration." });
+            if (!IsValidPeriod(from, to) || !IsValidPeriod(compareFrom, compareTo))
+                return BadRequest(new { error = "Current and comparative periods must both be valid." });
             return Ok(await _operational.GetManagementPerformanceAsync(
                 CompanyId, from, to, compareFrom, compareTo, ct));
         }
