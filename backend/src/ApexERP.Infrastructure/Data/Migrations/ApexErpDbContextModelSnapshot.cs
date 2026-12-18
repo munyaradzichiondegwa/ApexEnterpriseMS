@@ -5270,6 +5270,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid>("GrantId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("CostCentreId")
+                        .HasColumnType("uuid");
+
                     b.Property<int?>("PeriodMonth")
                         .HasColumnType("integer");
 
@@ -5286,10 +5289,24 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.HasIndex("GrantId");
 
+                    b.HasIndex("CostCentreId");
+
+                    b.HasIndex("GrantId", "GlAccountId", "CostCentreId", "PeriodYear", "PeriodMonth")
+                        .HasDatabaseName("IX_GrantBudgetLines_DimensionPeriod");
+
                     b.ToTable("GrantBudgetLines");
                 });
 
-            modelBuilder.Entity("ApexERP.Domain.Entities.GrantCloseoutChecklist", b =>
+            modelBuilder.            modelBuilder.Entity("ApexERP.Domain.Entities.GrantBudgetLine", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.CostCentre", null)
+                        .WithMany()
+                        .HasForeignKey("CostCentreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_GrantBudgetLines_CostCentres_CostCentreId");
+                });
+
+Entity("ApexERP.Domain.Entities.GrantCloseoutChecklist", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
