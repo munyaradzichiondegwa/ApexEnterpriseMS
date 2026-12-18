@@ -1488,3 +1488,20 @@ No production deployment, production financial-data mutation, statutory filing o
 - [ ] Pass all backend/PostgreSQL, migration/hardening/recovery, frontend/dependency and browser checks on the exact final head.
 
 The report status is not an approval/publication workflow. Preparer/reviewer separation, approval evidence, framework-specific accounting/disclosure engines, qualitative statutory notes, complete subledger bridges and independent accounting review remain outstanding. No certification or production release is implied.
+
+
+### Reporting & framework continuation — 18 December 2026
+
+- [x] Add a controlled 24-topic accounting/disclosure reference matrix for IFRS, IFRS for SMEs, US GAAP and accrual IPSAS, including edition/effective-date and non-equivalence controls. See [Framework Accounting & Disclosure Matrix](FRAMEWORK_ACCOUNTING_DISCLOSURE_MATRIX.md).
+- [x] Implement prepared/reviewed/approved/published issuance for immutable group statement snapshots using append-only hash-chained events, authenticated actors, separate review/approval/publication permissions and maker-checker separation.
+- [x] Add a PostgreSQL positive-path group issuance test with four distinct actors, self-review/reviewer-approval/approver-publication rejection and event-chain reload.
+- [ ] Pass exact-head backend/PostgreSQL, migration/hardening/recovery, frontend and Playwright CI on the final documentation-inclusive PR head. The newly added group lifecycle test is not yet verified.
+- [ ] Complete the detailed framework accounting and disclosure engines, transition logic, local adoption and independent accounting validation. The reference matrix is not compliance evidence.
+- [ ] Implement generic versioned actual-versus-budget/forecast, scenario analysis, dimension-aware drill-through and quantified variance explanations. Existing operational summary, cash forecast and IPSAS 24 comparison do not close this scope.
+- [ ] Implement period-aware subledger schedules and quantified AR/AP/procurement/cash/inventory/manufacturing/fixed-assets/payroll/tax/projects-grants/public-sector-to-GL reconciliation bridges.
+- [ ] Complete authenticated API and browser positive/negative acceptance for group/report scope, cross-company and cross-tenant denial, report filters, drill-through, issuance roles and exports.
+- [ ] Close independent accounting review and production recovery/security/release gates.
+
+**Fresh production Neon inspection (read-only, 18 December 2026):** PostgreSQL 18; RLS enabled/forced on 163/164 public base tables (only public.spatial_ref_sys excluded); 161 policies across 161 tables; apex_app has no superuser or BYPASSRLS; Neon Auth and Data API disabled. Production branch protection is off, project IP allowlist is empty and block_public_connections is false. One manual snapshot dated 9 December was returned; six-hour history retention remains. Owner-approved RPO/RTO, fresh production PITR/time-travel recovery, off-platform backup retention, monitoring/alert evidence and independent recovery sign-off remain open. No production setting or data was changed.
+
+No merge, production deployment, framework compliance certification or statutory filing is claimed by this update.
