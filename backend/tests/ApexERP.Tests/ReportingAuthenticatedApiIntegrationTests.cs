@@ -378,6 +378,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         await using (var auditCheck = db.NewContext(null))
             Assert.True(await auditCheck.AuditLogs.AnyAsync(x => x.CompanyId == parentId &&
                 x.EntityId == unclassifiedDividendId && x.Action == "Dividend recipient classified"));
+        var selfRecipientDividend = await client.PostAsJsonAsync(
+            $"/api/v1/equity/dividends/{unclassifiedDividendId}/classify-recipient",
+            new { recipientClassification = (int)DividendRecipientClassification.IntraGroupCompany,
+                recipientCompanyId = parentId });
+        Assert.Equal(HttpStatusCode.BadRequest, selfRecipientDividend.StatusCode);
         var crossTenantDividendRecipient = await client.PostAsJsonAsync(
             $"/api/v1/equity/dividends/{unclassifiedDividendId}/classify-recipient",
             new { recipientClassification = (int)DividendRecipientClassification.IntraGroupCompany,
