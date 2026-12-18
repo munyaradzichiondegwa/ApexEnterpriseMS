@@ -31,7 +31,8 @@ public sealed record FrameworkAccountingEngineInput(
     decimal ProgressPercentage = 0m,
     decimal TransactionPrice = 0m,
     decimal BillingToDate = 0m,
-    bool VariableConsiderationConstrained = true);
+    bool VariableConsiderationPresent = false,
+    bool VariableConsiderationConstrained = false);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -244,7 +245,7 @@ public static class FrameworkAccountingTreatmentEngine
             if (input.TransactionPrice <= 0m || input.BillingToDate < 0m ||
                 input.ProgressPercentage < 0m || input.ProgressPercentage > 100m)
                 throw new InvalidOperationException("Revenue measurement requires a positive transaction price, non-negative billings and progress from 0 to 100 percent.");
-            if (!input.VariableConsiderationConstrained)
+            if (input.VariableConsiderationPresent && !input.VariableConsiderationConstrained)
                 throw new InvalidOperationException("Variable consideration must be constrained by approved evidence before it is included in the executable transaction price.");
             var transferCriteriaMet = input.PerformanceObligationSatisfied &&
                 (input.OverTimeRecognition ? input.ProgressPercentage > 0m : input.ControlTransferred);
@@ -284,6 +285,7 @@ public static class FrameworkAccountingTreatmentEngine
                     progressPercentage = input.ProgressPercentage
                 },
                 transactionPrice = input.TransactionPrice,
+                variableConsiderationPresent = input.VariableConsiderationPresent,
                 variableConsiderationConstrained = input.VariableConsiderationConstrained,
                 recognition = new { recognised, basis = recognitionBasis },
                 recognisedRevenue = recognisedAmount,
