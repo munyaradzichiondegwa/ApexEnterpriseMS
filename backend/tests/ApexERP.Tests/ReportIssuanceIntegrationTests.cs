@@ -64,7 +64,7 @@ public sealed class ReportIssuanceIntegrationTests
         var reloaded = await issuance.GetAsync(companyId, "company", snapshot.SnapshotHash);
         Assert.Equal(published.Events.Select(x => x.EventHash), reloaded.Events.Select(x => x.EventHash));
         var eventKey = (await context.CompanySettings.AsNoTracking()
-            .SingleAsync(x => x.Key.StartsWith("reporting.statement-pack-issuance-event.v1.company."))).Key;
+            .OrderBy(x => x.Key).FirstAsync(x => x.Key.StartsWith("reporting.statement-pack-issuance-event.v1.company."))).Key;
         await Assert.ThrowsAsync<PostgresException>(() => context.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE \"CompanySettings\" SET \"Value\" = 'tampered' WHERE \"CompanyId\" = {companyId} AND \"Key\" = {eventKey}"));
         await Assert.ThrowsAsync<PostgresException>(() => context.Database.ExecuteSqlInterpolatedAsync(
