@@ -516,7 +516,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.True(groupReconciliation.GetProperty("cashFlowTiesToPosition").GetBoolean());
         Assert.Equal(0m, groupReconciliation.GetProperty("cashToPositionDifference").GetDecimal());
         var groupNotes = groupPack.GetProperty("notes");
-        Assert.True(groupNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
+        Assert.False(groupNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
+        Assert.Contains(groupNotes.GetProperty("translationExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("GBP/USD", StringComparison.Ordinal) &&
+                 x.GetString()!.Contains("2026-01-26", StringComparison.Ordinal));
         Assert.Equal(2, groupNotes.GetProperty("entitySchedules").GetArrayLength());
         var translatedShareCapital = Assert.Single(groupNotes.GetProperty("translatedAmounts").EnumerateArray(),
             x => x.GetProperty("schedule").GetString() == "Share capital");
