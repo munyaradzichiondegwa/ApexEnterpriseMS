@@ -61,8 +61,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var issuanceReviewerId = Guid.NewGuid();
         var issuanceApproverId = Guid.NewGuid();
         var issuancePublisherId = Guid.NewGuid();
+        var readOnlyUserId = Guid.NewGuid();
+        var groupReaderUserId = Guid.NewGuid();
         var roleId = Guid.NewGuid();
         var readOnlyRoleId = Guid.NewGuid();
+        var groupReaderRoleId = Guid.NewGuid();
         var parentPeriod2025 = Guid.NewGuid();
         var parentPeriod2026 = Guid.NewGuid();
         var subsidiaryPeriod2025 = Guid.NewGuid();
@@ -96,7 +99,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var unpostedArReceiptId = Guid.NewGuid();
         var unpostedApPaymentId = Guid.NewGuid();
 
-        const string permissions = """["group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage","ap.invoices.post"]""";
+        const string permissions = """["group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage","ap.invoices.post","reports.issuance.review","reports.issuance.approve","reports.issuance.publish","reports.accounting-policies.manage","reports.accounting-policies.review","reports.accounting-policies.approve","reports.accounting-policies.publish"]""";
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.AddRange(
@@ -120,13 +123,19 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             });
             seed.Roles.AddRange(
                 new Role { Id = roleId, CompanyId = parentId, Name = "Reporting Reviewer", PermissionsJson = permissions },
-                new Role { Id = readOnlyRoleId, CompanyId = parentId, Name = "Financial Report Reader", PermissionsJson = """["reports.financial.read"]""" });
-            seed.Users.Add(new User
-            {
-                Id = userId, CompanyId = parentId, Email = "reporting-api@example.test",
-                PasswordHash = "not-used-by-this-API-test", FirstName = "Reporting", LastName = "Reviewer",
-                RoleId = roleId, IsActive = true
-            });
+                new Role { Id = readOnlyRoleId, CompanyId = parentId, Name = "Financial Report Reader", PermissionsJson = """["reports.financial.read"]""" },
+                new Role { Id = groupReaderRoleId, CompanyId = parentId, Name = "Group Reader", PermissionsJson = """["group.consolidation.read"]""" });
+            seed.Users.AddRange(
+                new User { Id = userId, CompanyId = parentId, Email = "reporting-api@example.test", PasswordHash = "not-used-by-this-API-test", FirstName = "Reporting", LastName = "Reviewer", RoleId = roleId, IsActive = true },
+                new User { Id = issuanceReviewerId, CompanyId = parentId, Email = "group-reviewer@example.test", PasswordHash = "not-used-by-this-API-test", FirstName = "Group", LastName = "Reviewer", RoleId = roleId, IsActive = true },
+                new User { Id = issuanceApproverId, CompanyId = parentId, Email = "group-approver@example.test", PasswordHash = "not-used-by-this-API-test", FirstName = "Group", LastName = "Approver", RoleId = roleId, IsActive = true },
+                new User { Id = issuancePublisherId, CompanyId = parentId, Email = "group-publisher@example.test", PasswordHash = "not-used-by-this-API-test", FirstName = "Group", LastName = "Publisher", RoleId = roleId, IsActive = true },
+                new User { Id = policyPreparerId, CompanyId = parentId, Email = "policy-preparer@example.test", PasswordHash = "not-used-by-this-API-test", FirstName = "Policy", LastName = "Preparer", RoleId = roleId, IsActive = true },
+                new User { Id = policyReviewerId, CompanyId = parentId, Email = "policy-reviewer@example.test", PasswordHash = "not-used-by-this-API-test", FirstName = "Policy", LastName = "Reviewer", RoleId = roleId, IsActive = true },
+                new User { Id = policyApproverId, CompanyId = parentId, Email = "policy-approver@example.test", PasswordHash = "not-used-by-this-API-test", FirstName = "Policy", LastName = "Approver", RoleId = roleId, IsActive = true },
+                new User { Id = policyPublisherId, CompanyId = parentId, Email = "policy-publisher@example.test", PasswordHash = "not-used-by-this-API-test", FirstName = "Policy", LastName = "Publisher", RoleId = roleId, IsActive = true },
+                new User { Id = readOnlyUserId, CompanyId = parentId, Email = "financial-reader@example.test", PasswordHash = "not-used-by-this-API-test", FirstName = "Financial", LastName = "Reader", RoleId = readOnlyRoleId, IsActive = true },
+                new User { Id = groupReaderUserId, CompanyId = parentId, Email = "group-reader@example.test", PasswordHash = "not-used-by-this-API-test", FirstName = "Group", LastName = "Reader", RoleId = groupReaderRoleId, IsActive = true });
             seed.AccountingPeriods.AddRange(
                 new AccountingPeriod { Id = parentPeriod2025, CompanyId = parentId, Year = 2025, PeriodNo = 1,
                     StartDate = new DateTime(2025, 1, 1), EndDate = new DateTime(2025, 1, 31), Status = PeriodStatus.Closed },
@@ -569,7 +578,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId,
                 """["group.consolidation.read","reports.issuance.review"]""",
-                roleId, "Group Preparer", userId));
+                roleId, "Reporting Reviewer", userId));
         var preparerSelfReview = await client.PostAsJsonAsync(issuanceUrl + "/review",
             new { note = "Preparer cannot independently review this group report." });
         Assert.Equal(HttpStatusCode.Conflict, preparerSelfReview.StatusCode);
@@ -577,7 +586,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId,
                 """["group.consolidation.read","reports.issuance.review"]""",
-                roleId, "Independent Group Reviewer", issuanceReviewerId));
+                roleId, "Reporting Reviewer", issuanceReviewerId));
         var reviewResponse = await client.PostAsJsonAsync(issuanceUrl + "/review",
             new { note = "Independent group accounting review recorded for acceptance testing." });
         Assert.Equal(HttpStatusCode.OK, reviewResponse.StatusCode);
@@ -587,7 +596,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId,
                 """["group.consolidation.read","reports.issuance.approve"]""",
-                roleId, "Group Approver", issuanceReviewerId));
+                roleId, "Reporting Reviewer", issuanceReviewerId));
         var reviewerSelfApproval = await client.PostAsJsonAsync(issuanceUrl + "/approve",
             new { note = "Reviewer cannot approve their own review." });
         Assert.Equal(HttpStatusCode.Conflict, reviewerSelfApproval.StatusCode);
@@ -595,7 +604,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId,
                 """["group.consolidation.read","reports.issuance.approve"]""",
-                roleId, "Group Approver", issuanceApproverId));
+                roleId, "Reporting Reviewer", issuanceApproverId));
         var incompletePackApproval = await client.PostAsJsonAsync(issuanceUrl + "/approve",
             new { note = "Approval must remain blocked while disclosure translation exceptions remain." });
         Assert.Equal(HttpStatusCode.Conflict, incompletePackApproval.StatusCode);
@@ -603,14 +612,14 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
             AccessToken(tenantId, parentId,
                 """["group.consolidation.read","reports.issuance.publish"]""",
-                roleId, "Group Publisher", issuancePublisherId));
+                roleId, "Reporting Reviewer", issuancePublisherId));
         var prematurePublication = await client.PostAsJsonAsync(issuanceUrl + "/publish",
             new { note = "Publication cannot precede an approved report." });
         Assert.Equal(HttpStatusCode.Conflict, prematurePublication.StatusCode);
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            AccessToken(outsideTenantId, outsideCompanyId, """["group.consolidation.read"]""",
-                roleId, "Outside Group Reviewer"));
+            AccessToken(outsideTenantId, outsideCompanyId, permissions,
+                roleId, "Reporting Reviewer", userId));
         var crossTenantIssuanceRead = await client.GetAsync(issuanceUrl);
         Assert.Equal(HttpStatusCode.Unauthorized, crossTenantIssuanceRead.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
@@ -638,7 +647,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             isLocalOverride = false
         };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            AccessToken(tenantId, parentId, """["reports.financial.read"]"""));
+            AccessToken(tenantId, parentId, """["reports.financial.read"]""",
+                readOnlyRoleId, "Financial Report Reader", readOnlyUserId));
         var deniedPolicyDraft = await client.PostAsJsonAsync(policyUrl, policyDraft);
         Assert.Equal(HttpStatusCode.Forbidden, deniedPolicyDraft.StatusCode);
 
@@ -647,8 +657,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var policyApproverId = Guid.NewGuid();
         var policyPublisherId = Guid.NewGuid();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            AccessToken(tenantId, parentId, """["reports.accounting-policies.manage"]""",
-                roleId, "Accounting Policy Preparer", policyPreparerId));
+            AccessToken(tenantId, parentId, permissions,
+                roleId, "Reporting Reviewer", policyPreparerId));
         var policyCreate = await client.PostAsJsonAsync(policyUrl, policyDraft);
         Assert.Equal(HttpStatusCode.OK, policyCreate.StatusCode);
         using var policyCreated = JsonDocument.Parse(await policyCreate.Content.ReadAsStringAsync());
@@ -656,43 +666,42 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
 
         var policyStageUrl = policyUrl + "/ZW/IFRS/revenue/1";
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            AccessToken(tenantId, parentId,
-                """["reports.accounting-policies.manage","reports.accounting-policies.review"]""",
-                roleId, "Accounting Policy Preparer", policyPreparerId));
+            AccessToken(tenantId, parentId, permissions,
+                roleId, "Reporting Reviewer", policyPreparerId));
         var policySelfReview = await client.PostAsync(policyStageUrl + "/review", null);
         Assert.Equal(HttpStatusCode.Conflict, policySelfReview.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            AccessToken(tenantId, parentId, """["reports.accounting-policies.review"]""",
-                roleId, "Accounting Policy Reviewer", policyReviewerId));
+            AccessToken(tenantId, parentId, permissions,
+                roleId, "Reporting Reviewer", policyReviewerId));
         var policyReview = await client.PostAsync(policyStageUrl + "/review", null);
         Assert.Equal(HttpStatusCode.OK, policyReview.StatusCode);
         using var policyReviewed = JsonDocument.Parse(await policyReview.Content.ReadAsStringAsync());
         Assert.Equal("Reviewed", policyReviewed.RootElement.GetProperty("status").GetString());
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            AccessToken(tenantId, parentId, """["reports.accounting-policies.approve"]""",
-                roleId, "Accounting Policy Approver", policyReviewerId));
+            AccessToken(tenantId, parentId, permissions,
+                roleId, "Reporting Reviewer", policyReviewerId));
         var policyReviewerApproval = await client.PostAsync(policyStageUrl + "/approve", null);
         Assert.Equal(HttpStatusCode.Conflict, policyReviewerApproval.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            AccessToken(tenantId, parentId, """["reports.accounting-policies.approve"]""",
-                roleId, "Accounting Policy Approver", policyApproverId));
+            AccessToken(tenantId, parentId, permissions,
+                roleId, "Reporting Reviewer", policyApproverId));
         var policyApprove = await client.PostAsync(policyStageUrl + "/approve", null);
         Assert.Equal(HttpStatusCode.OK, policyApprove.StatusCode);
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            AccessToken(tenantId, parentId, """["reports.accounting-policies.publish"]""",
-                roleId, "Accounting Policy Publisher", policyApproverId));
+            AccessToken(tenantId, parentId, permissions,
+                roleId, "Reporting Reviewer", policyApproverId));
         var policyApproverPublish = await client.PostAsync(policyStageUrl + "/publish", null);
         Assert.Equal(HttpStatusCode.Conflict, policyApproverPublish.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            AccessToken(tenantId, parentId, """["reports.accounting-policies.publish"]""",
-                roleId, "Accounting Policy Publisher", policyPublisherId));
+            AccessToken(tenantId, parentId, permissions,
+                roleId, "Reporting Reviewer", policyPublisherId));
         var policyPublish = await client.PostAsync(policyStageUrl + "/publish", null);
         Assert.Equal(HttpStatusCode.OK, policyPublish.StatusCode);
 
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
-            AccessToken(tenantId, parentId, """["reports.financial.read"]"""));
+            AccessToken(tenantId, parentId, permissions));
         var policyCoverage = await client.GetFromJsonAsync<JsonElement>(
             policyUrl + "/coverage?jurisdictionCode=ZW&frameworkCode=IFRS&asOfDate=2026-12-31");
         Assert.False(policyCoverage.GetProperty("coverageComplete").GetBoolean());
@@ -759,7 +768,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
 
         // A group reviewer may read the pack but cannot export without the separate reports.export permission.
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer", AccessToken(tenantId, parentId, """["group.consolidation.read"]""", roleId, "Group Reviewer"));
+            "Bearer", AccessToken(tenantId, parentId, """["group.consolidation.read"]""", groupReaderRoleId, "Group Reader", groupReaderUserId));
         var deniedGroupPdfWithoutExport = await client.GetAsync(groupPdfUrl);
         Assert.Equal(HttpStatusCode.Forbidden, deniedGroupPdfWithoutExport.StatusCode);
         var deniedGroupXlsxWithoutExport = await client.GetAsync(groupXlsxUrl);
@@ -1048,15 +1057,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             "/api/v1/reports/management-performance?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31");
         Assert.Equal(HttpStatusCode.Unauthorized, crossCompany.StatusCode);
 
-        await using (var roleContext = db.NewContext(null))
-        {
-            var reportingUser = await roleContext.Users.IgnoreQueryFilters().SingleAsync(x => x.Id == userId);
-            reportingUser.RoleId = readOnlyRoleId;
-            await roleContext.SaveChangesAsync();
-        }
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, """["reports.financial.read"]""",
-                readOnlyRoleId, "Financial Report Reader"));
+                readOnlyRoleId, "Financial Report Reader", readOnlyUserId));
         var deniedGroup = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement?from=2026-01-01&to=2026-01-31");
         Assert.Equal(HttpStatusCode.Forbidden, deniedGroup.StatusCode);
