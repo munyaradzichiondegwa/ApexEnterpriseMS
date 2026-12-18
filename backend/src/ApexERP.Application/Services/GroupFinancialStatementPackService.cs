@@ -701,6 +701,18 @@ public sealed class GroupFinancialStatementPackService
                     asset.CurrentNbv == 0m ? 1m : Math.Round(translatedBasis / asset.CurrentNbv, 12)));
             }
 
+            foreach (var asset in assets)
+            {
+                if (asset.AcquisitionDate.Date >= periodStart.Date && asset.AcquisitionDate.Date <= periodEnd.Date)
+                    TryTranslate(company.Id, company.Name, functionalCurrency, asset.AcquisitionDate,
+                        asset.AcquisitionCost, "PPE additions", asset.Name,
+                        "Historical acquisition-date rate");
+                if (asset.DisposalDate.HasValue && asset.DisposalDate.Value.Date >= periodStart.Date &&
+                    asset.DisposalDate.Value.Date <= periodEnd.Date)
+                    TryTranslate(company.Id, company.Name, functionalCurrency, asset.AcquisitionDate,
+                        -asset.AcquisitionCost, "PPE disposals at historical cost", asset.Name,
+                        "Historical acquisition-date rate");
+            }
             foreach (var revaluation in revaluations.Where(x => x.RevaluationDate >= periodStart.Date))
                 TryTranslate(company.Id, company.Name, functionalCurrency, revaluation.RevaluationDate,
                     revaluation.SurplusAmount, "PPE revaluation movement", revaluation.FixedAssetId.ToString(),
