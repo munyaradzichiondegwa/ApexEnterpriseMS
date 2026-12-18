@@ -60,6 +60,12 @@ namespace ApexERP.Application.Services
             = new Dictionary<Guid, decimal>();
 
         /// <summary>
+        /// Consolidated closing cash and cash equivalents, translated using each entity's
+        /// closing-date rate and retained by account identity before chart-code aggregation.
+        /// </summary>
+        public decimal ConsolidatedCashAndCashEquivalents { get; init; }
+
+        /// <summary>
         /// The statement presentation is derived from the translated and eliminated consolidated
         /// trial balance. Credit-normal GL balances are presented as positive liabilities/equity.
         /// The balancing earnings/equity movement includes current-period results and NCI attribution.
@@ -610,7 +616,11 @@ namespace ApexERP.Application.Services
                 periodEvidence)
             {
                 GroupPresentationCurrency = parentCurrency.Trim().ToUpperInvariant(),
-                ForeignCurrencyTranslationReserveByCompany = translationReserveByCompany
+                ForeignCurrencyTranslationReserveByCompany = translationReserveByCompany,
+                ConsolidatedCashAndCashEquivalents = accountsById.Values
+                    .Where(account => account.IsBankAccount ||
+                        account.CashFlowCategory == CashFlowCategory.CashAndCashEquivalents)
+                    .Sum(account => translatedBalancesByAccount.GetValueOrDefault(account.Id))
             };
         }
 
