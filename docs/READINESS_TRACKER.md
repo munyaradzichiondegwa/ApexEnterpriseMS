@@ -1564,3 +1564,13 @@ Release blockers: current exact-head CI; controlled application of three pending
 
 ### Reporting & BI follow-up — periodised grant isolation acceptance — 18 December 2026
 The periodised grant budget PostgreSQL suite now includes a negative-case fixture for actual-only account visibility and exclusion of draft, out-of-period and other-grant journal activity. The report must remain non-comparable when an actual-only account has no matching period budget. This test is committed on the active PR #141 branch; no passing status is claimed until CI completes on the exact commit. Commercial budgets, approved forecast versions and dimension-level budget/actual variances remain open.
+
+### Production Neon recovery evidence — 18 December 2026
+- [x] Daily encrypted direct-Neon logical backup completed; SHA-256 and keyed HMAC checks passed.
+- [x] Production-derived backup restored into isolated PostgreSQL 18.7/PostGIS 3.6.4; schema object counts and extensions matched.
+- [x] Isolated copy advanced from the valid 66-of-69 migration prefix to all 69 reviewed migrations.
+- [x] RLS hardening, least-privilege runtime role, signed RLS context, forged-bypass rejection and API readiness passed; API returned HTTP 200.
+- [x] Measured RPO sample 59 seconds; end-to-end restore-to-API-ready RTO sample 79 seconds. Production database remained unchanged.
+- [ ] PITR restore remains untested; six-hour history window and 1 GiB change-history limit remain constraints.
+- [ ] Protect production branch, configure a safe IP allowlist, prove active application-session TLS, review two forced-RLS tables without policies, and obtain independent signed security/recovery approval.
+- Evidence: `docs/release-evidence/production-neon-security-recovery-assessment-2026-12-18.md`; workflow [#50306301455](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50306301455).
