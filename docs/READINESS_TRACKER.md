@@ -1593,3 +1593,7 @@ VAT output/input and WHT reports now exclude non-draft invoice rows unless they 
 
 ### Grant cost-centre budget variance — 18 December 2026
 Implemented optional company-owned cost-centre allocation on grant budget lines, API validation, cost-centre-aware period budget/actual grouping, unique dimension-period database enforcement and PostgreSQL acceptance for separate cost-centre variances. Migration `20261218150000_AddGrantBudgetCostCentreDimension` is committed. Mark pending until exact-head backend/PostgreSQL CI and migration execution pass. This does not close approved NGO forecast versioning or commercial budgets and scenarios.
+
+
+### Grant budget cost-centre dimension — implementation; verification pending — 18 December 2026
+The grant budget write API and reporting service now support optional cost-centre dimensions. Database constraints enforce same-company cost-centre references and unique period keys, including null/unallocated dimensions. The report calculates cost-centre/account variances and explicitly blocks comparison for partial-year annual budgets, incomplete monthly schedules, actual-only combinations or unresolved dimensions. Added PostgreSQL dimensional variance coverage. CI previously identified compile errors in the hand-authored migration/snapshot and a Playwright selector ambiguity; fixes are committed. Do not mark this gate passed until migration drift/clean install, backend PostgreSQL suite and authenticated browser suite all pass on the same exact head.
