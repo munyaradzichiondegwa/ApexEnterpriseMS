@@ -417,7 +417,7 @@ export default function GroupPage() {
                 <thead><tr><th>Entity</th><th>Functional currency</th><th>Supporting note schedules</th></tr></thead>
                 <tbody>{groupStatementPack.notes.entitySchedules.map((item: any) => <tr key={item.companyId}>
                   <td>{item.companyName}</td><td>{item.functionalCurrency}</td>
-                  <td>{item.notes.ppeMovement.length} PPE · {item.notes.inventory.length} inventory · {item.notes.relatedPartyTransactions.length} external related-party items</td>
+                  <td>{item.notes.propertyPlantEquipment.length} PPE · {item.notes.inventory.length} inventory · {item.notes.relatedPartyTransactions.length} external related-party items</td>
                 </tr>)}</tbody>
               </table>
               <p className="text-xs text-slate-500 mt-2">Intra-group transactions disclosed separately: {groupStatementPack.notes.intraGroupTransactions.length}. Notes translated to presentation currency: No.</p>
