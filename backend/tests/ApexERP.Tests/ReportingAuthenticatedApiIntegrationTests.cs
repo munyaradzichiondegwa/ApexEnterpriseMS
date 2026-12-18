@@ -543,6 +543,44 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var groupPackHash = groupPackEnvelope.GetProperty("reportHash").GetString();
         Assert.False(string.IsNullOrWhiteSpace(groupPackHash));
 
+        // Seal the exact group payload and member-company scope; reopen and export only that immutable payload.
+        var sealGroupSnapshotResponse = await client.PostAsync(
+            "/api/v1/group/financial-statement-pack/snapshots?from=2026-01-01&to=2026-01-31", null);
+        Assert.Equal(HttpStatusCode.OK, sealGroupSnapshotResponse.StatusCode);
+        using var sealedGroupSnapshot = JsonDocument.Parse(await sealGroupSnapshotResponse.Content.ReadAsStringAsync());
+        var groupSnapshotHash = sealedGroupSnapshot.RootElement.GetProperty("snapshotHash").GetString()!;
+        Assert.Equal(64, groupSnapshotHash.Length);
+        var frozenGroupMembers = sealedGroupSnapshot.RootElement.GetProperty("groupCompanyIds")
+            .EnumerateArray().Select(x => x.GetGuid()).ToHashSet();
+        Assert.Contains(parentId, frozenGroupMembers);
+        Assert.Contains(subsidiaryId, frozenGroupMembers);
+
+        var listedGroupSnapshots = await client.GetFromJsonAsync<JsonElement>(
+            "/api/v1/group/financial-statement-pack/snapshots");
+        Assert.Contains(listedGroupSnapshots.EnumerateArray(),
+            x => x.GetProperty("snapshotHash").GetString() == groupSnapshotHash);
+        var reopenedGroupSnapshot = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/v1/group/financial-statement-pack/snapshots/{groupSnapshotHash}");
+        Assert.Equal(groupSnapshotHash, reopenedGroupSnapshot.GetProperty("snapshotHash").GetString());
+        Assert.Equal(groupPackEnvelope.GetProperty("report").GetRawText(),
+            reopenedGroupSnapshot.GetProperty("report").GetRawText());
+
+        var sealedGroupPdfUrl = $"/api/v1/group/financial-statement-pack/snapshots/{groupSnapshotHash}.pdf";
+        var sealedGroupPdf1 = await client.GetByteArrayAsync(sealedGroupPdfUrl);
+        var sealedGroupPdf2 = await client.GetByteArrayAsync(sealedGroupPdfUrl);
+        Assert.Equal(sealedGroupPdf1, sealedGroupPdf2);
+        Assert.Contains(groupSnapshotHash, Encoding.ASCII.GetString(sealedGroupPdf1));
+        var sealedGroupXlsxUrl = $"/api/v1/group/financial-statement-pack/snapshots/{groupSnapshotHash}.xlsx";
+        var sealedGroupXlsx1 = await client.GetByteArrayAsync(sealedGroupXlsxUrl);
+        var sealedGroupXlsx2 = await client.GetByteArrayAsync(sealedGroupXlsxUrl);
+        Assert.Equal(sealedGroupXlsx1, sealedGroupXlsx2);
+        using (var sealedWorkbook = new ZipArchive(new MemoryStream(sealedGroupXlsx1), ZipArchiveMode.Read))
+        {
+            var sealedFirstSheet = await new StreamReader(
+                sealedWorkbook.GetEntry("xl/worksheets/sheet1.xml")!.Open()).ReadToEndAsync();
+            Assert.Contains(groupSnapshotHash, sealedFirstSheet);
+        }
+
         var groupPdfUrl = "/api/v1/group/financial-statement-pack.pdf?from=2026-01-01&to=2026-01-31";
         var groupPdf1 = await client.GetByteArrayAsync(groupPdfUrl);
         var groupPdf2 = await client.GetByteArrayAsync(groupPdfUrl);
@@ -573,6 +611,13 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         // Read access remains independent from the export permission.
         var readableGroupPackWithoutExport = await client.GetAsync(groupPackUrl);
         Assert.Equal(HttpStatusCode.OK, readableGroupPackWithoutExport.StatusCode);
+        var readableGroupSnapshotWithoutExport = await client.GetAsync(
+            $"/api/v1/group/financial-statement-pack/snapshots/{groupSnapshotHash}");
+        Assert.Equal(HttpStatusCode.OK, readableGroupSnapshotWithoutExport.StatusCode);
+        var deniedSealedGroupPdfWithoutExport = await client.GetAsync(sealedGroupPdfUrl);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedSealedGroupPdfWithoutExport.StatusCode);
+        var deniedSealedGroupXlsxWithoutExport = await client.GetAsync(sealedGroupXlsxUrl);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedSealedGroupXlsxWithoutExport.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
 
