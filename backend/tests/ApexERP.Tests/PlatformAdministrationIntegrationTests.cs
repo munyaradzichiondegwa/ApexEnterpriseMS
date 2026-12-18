@@ -1,4 +1,14 @@
 using System.Reflection;
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.Tokens;
 using System.Security.Claims;
 using ApexERP.API.Controllers;
 using ApexERP.API.Authorization;
@@ -192,5 +202,83 @@ public sealed class PlatformAdministrationIntegrationTests
         Assert.Empty(await context.CustomerOrganisations.IgnoreQueryFilters().ToListAsync());
         Assert.Empty(await context.Companies.IgnoreQueryFilters().ToListAsync());
         Assert.Empty(await context.PlatformAuditEvents.IgnoreQueryFilters().ToListAsync());
+    }
+
+    private sealed class PlatformApiFactory(string connectionString, string platformPublicKeyPem)
+        : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Development");
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Default"] = connectionString,
+                    ["Jwt:Secret"] = "ci-only-platform-api-test-signing-key-0123456789-abcdef",
+                    ["Jwt:Issuer"] = "ApexERP.Tests",
+                    ["Frontend:Origin"] = "http://localhost:3000",
+                    ["PlatformJwt:Issuer"] = "ApexERP.Platform",
+                    ["PlatformJwt:Audience"] = "ApexERP.Platform.Api",
+                    ["PlatformJwt:PublicKeyPem"] = platformPublicKeyPem,
+                    ["Database:ApplyMigrationsOnStartup"] = "false",
+                    ["Security:RowLevelSecurity:Enabled"] = "false",
+                    ["Jobs:Enabled"] = "false"
+                }));
+            builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
+        }
+    }
+
+    [PostgresFact]
+    public async Task Platform_HTTP_API_rejects_tenant_super_admin_and_accepts_only_the_dedicated_platform_identity()
+    {
+        await using var db = await TestDb.CreateAsync();
+        using var rsa = RSA.Create(2048);
+        var publicKeyPem = rsa.ExportSubjectPublicKeyInfoPem();
+        var signingCredentials = new SigningCredentials(new RsaSecurityKey(rsa), SecurityAlgorithms.RsaSha256);
+        string Token(params Claim[] claims)
+        {
+            var jwt = new JwtSecurityToken(
+                issuer: "ApexERP.Platform", audience: "ApexERP.Platform.Api",
+                claims: claims, notBefore: DateTime.UtcNow.AddMinutes(-1),
+                expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: signingCredentials);
+            return new JwtSecurityTokenHandler().WriteToken(jwt);
+        }
+
+        var tenantSuperAdminToken = Token(
+            new Claim("sub", Guid.NewGuid().ToString()),
+            new Claim("role", "SUPER_ADMIN"),
+            new Claim("tenant_id", Guid.NewGuid().ToString()),
+            new Claim("company_id", Guid.NewGuid().ToString()));
+        var platformToken = Token(
+            new Claim("sub", Guid.NewGuid().ToString()),
+            new Claim("platform_admin", "true"));
+
+        using var factory = new PlatformApiFactory(db.ConnectionString, publicKeyPem);
+        using var client = factory.CreateClient();
+
+        var request = new CreatePlanRequest(
+            "HTTP-PLATFORM", "HTTP Platform Plan", "Dedicated control-plane acceptance",
+            5, 2, new[] { "gl", "ar" }, 10m, "USD", true);
+
+        var anonymous = await client.PostAsJsonAsync("/api/platform/plans", request);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", tenantSuperAdminToken);
+        var tenantAdmin = await client.PostAsJsonAsync("/api/platform/plans", request);
+        Assert.Equal(HttpStatusCode.Unauthorized, tenantAdmin.StatusCode);
+
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", platformToken);
+        var platformAdmin = await client.PostAsJsonAsync("/api/platform/plans", request);
+        Assert.Equal(HttpStatusCode.Created, platformAdmin.StatusCode);
+
+        await using var verify = db.NewContext(null);
+        var plan = await verify.SubscriptionPlans.IgnoreQueryFilters()
+            .SingleAsync(x => x.Code == "HTTP-PLATFORM");
+        Assert.Equal("HTTP Platform Plan", plan.Name);
+        Assert.Single(await verify.PlatformAuditEvents.IgnoreQueryFilters()
+            .Where(x => x.TargetType == "SubscriptionPlan" && x.TargetId == plan.Id.ToString())
+            .ToListAsync());
     }
 }
