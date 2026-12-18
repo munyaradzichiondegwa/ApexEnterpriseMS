@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const companyId = "b0f3a7aa-4a1c-4c4d-9d4f-4d8e9f3f0001";
 
 async function prepareGroupReviewer(page: Page, permissions = ["group.consolidation.read"]) {
-  await page.addInitScript(({ companyId }) => {
+  await page.addInitScript(({ companyId, permissions }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
       userId: "e9fcaef2-6c4c-4d80-8c84-4dfbc49b0001",
       companyId,
@@ -12,7 +12,7 @@ async function prepareGroupReviewer(page: Page, permissions = ["group.consolidat
       permissions,
       expiresAt: "2027-12-31T23:59:59Z",
     }));
-  }, { companyId });
+  }, { companyId, permissions });
 
   let comparativeUrl = "";
   let comparativeIncomeUrl = "";
