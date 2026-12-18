@@ -111,6 +111,7 @@ public sealed class BudgetPerformanceReportingService
         var selectedBudget = new Dictionary<(Guid AccountId, Guid? CostCentreId), decimal>();
         var coveredMonths = new Dictionary<(Guid AccountId, Guid? CostCentreId), HashSet<(int Year, int Month)>>();
         var excludedAnnualBudget = false;
+        var excludedAnnualKeys = new HashSet<(Guid AccountId, Guid? CostCentreId)>();
 
         foreach (var line in budgetLines)
         {
@@ -135,7 +136,10 @@ public sealed class BudgetPerformanceReportingService
             if (start <= yearStart && endExclusive >= yearEndExclusive)
                 selectedBudget[key] = selectedBudget.GetValueOrDefault(key) + line.BudgetAmount;
             else
+            {
                 excludedAnnualBudget = true;
+                excludedAnnualKeys.Add(key);
+            }
         }
 
         var actuals = await _db.JournalEntries.AsNoTracking()
@@ -154,6 +158,7 @@ public sealed class BudgetPerformanceReportingService
             .ToDictionaryAsync(x => (x.AccountId, x.CostCentreId), x => x.Actual, ct);
 
         var dimensionKeys = selectedBudget.Keys
+            .Union(excludedAnnualKeys)
             .Union(actuals.Keys)
             .Distinct().ToList();
         var accountIds = dimensionKeys.Select(x => x.AccountId).Distinct().ToList();
