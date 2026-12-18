@@ -1421,6 +1421,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                     b.Property<Guid?>("GrantId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("InvoiceDate")
                         .HasColumnType("timestamp with time zone");
 
@@ -1486,6 +1489,9 @@ namespace ApexERP.Infrastructure.Data.Migrations
                         .HasColumnType("numeric(20,6)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("IX_ApInvoices_ProjectId");
 
                     b.HasIndex("SupplierId");
 
@@ -6944,6 +6950,9 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                     b.Property<Guid?>("GrantId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ProjectId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("IssueDate")
                         .HasColumnType("timestamp with time zone");
 
@@ -6968,7 +6977,18 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ProjectId")
+                        .HasDatabaseName("IX_PurchaseOrders_ProjectId");
+
                     b.ToTable("PurchaseOrders");
+                });
+
+            modelBuilder.Entity("ApexERP.Domain.Entities.PurchaseOrder", b =>
+                {
+                    b.HasOne("ApexERP.Domain.Entities.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ApexERP.Domain.Entities.PurchaseOrderLine", b =>
@@ -8411,6 +8431,11 @@ t.HasCheckConstraint("CK_ExternalCashbookTransaction_Review", "(\"Status\" = 0 A
                         .HasForeignKey("SupplierId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("ApexERP.Domain.Entities.Project", null)
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Supplier");
                 });
