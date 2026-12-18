@@ -96,7 +96,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var unpostedArReceiptId = Guid.NewGuid();
         var unpostedApPaymentId = Guid.NewGuid();
 
-        const string permissions = """["group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage"]""";
+        const string permissions = """["group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage","ap.invoices.post"]""";
         await using (var seed = db.NewContext(null))
         {
             seed.CustomerOrganisations.AddRange(
@@ -1102,6 +1102,55 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             "Bearer", AccessToken(outsideTenantId, outsideCompanyId, permissions));
         var crossTenant = await client.GetAsync(
             "/api/v1/reports/management-performance?from=2026-01-01&to=2026-01-31&compareFrom=2025-01-01&compareTo=2025-01-31");
+
         Assert.Equal(HttpStatusCode.Unauthorized, crossTenant.StatusCode);
+
+        // Exercise the AP reversal route through the authenticated API host, not a direct service call.
+        var apSupplierId = Guid.NewGuid();
+        var apExpenseId = Guid.NewGuid();
+        var apControlId = Guid.NewGuid();
+        var apVatInputId = Guid.NewGuid();
+        var apWhtPayableId = Guid.NewGuid();
+        await using (var apSeed = db.NewContext(null))
+        {
+            apSeed.Suppliers.Add(new Supplier
+            {
+                Id = apSupplierId, CompanyId = parentId, Code = "API-REV-SUP",
+                Name = "Authenticated reversal supplier", Currency = "USD"
+            });
+            apSeed.GlAccounts.AddRange(
+                new GlAccount { Id = apExpenseId, CompanyId = parentId, Code = "REV-5200", Name = "Reversal expense", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = apControlId, CompanyId = parentId, Code = "REV-2100", Name = "Reversal payables", Type = GlAccountType.Liability, Currency = "USD" },
+                new GlAccount { Id = apVatInputId, CompanyId = parentId, Code = "REV-1150", Name = "Reversal VAT input", Type = GlAccountType.Asset, Currency = "USD" },
+                new GlAccount { Id = apWhtPayableId, CompanyId = parentId, Code = "REV-2200", Name = "Reversal WHT payable", Type = GlAccountType.Liability, Currency = "USD" });
+            await apSeed.SaveChangesAsync();
+        }
+        Guid apiReversalInvoiceId;
+        await using (var apPostingContext = db.NewContext(parentId, userId))
+        {
+            var apAudit = new ApexERP.Application.Services.AuditService(apPostingContext);
+            var apGl = new ApexERP.Application.Services.GlPostingService(apPostingContext, apAudit, new ApexERP.Application.Services.JournalControlOptions());
+            var apService = new ApexERP.Application.Services.ApService(apPostingContext, apGl);
+            var apInvoice = await apService.CreateInvoiceAsync(parentId, apSupplierId, new DateTime(2026, 1, 28),
+                "USD", 1m, new[] { new ApexERP.Application.Services.ApInvoiceLineRequest("API reversal test", 1m, 45m, null, apExpenseId) });
+            await apService.PostInvoiceAsync(parentId, apInvoice.Id, apControlId, apVatInputId, apWhtPayableId);
+            apiReversalInvoiceId = apInvoice.Id;
+        }
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", AccessToken(tenantId, parentId, permissions));
+        var apiReversalResponse = await client.PostAsJsonAsync(
+            $"/api/v1/ap/invoices/{apiReversalInvoiceId}/reverse",
+            new { reversalDate = new DateTime(2026, 1, 29), reason = "Authenticated API acceptance reversal." });
+        Assert.Equal(HttpStatusCode.OK, apiReversalResponse.StatusCode);
+        var apiReversalPayload = await apiReversalResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.True(apiReversalPayload.TryGetProperty("reversalJournalEntryId", out var apiReversalJournalId));
+        Assert.NotEqual(Guid.Empty, apiReversalJournalId.GetGuid());
+        await using (var apVerify = db.NewContext(parentId))
+        {
+            var reversed = await apVerify.ApInvoices.SingleAsync(x => x.Id == apiReversalInvoiceId);
+            Assert.Equal(InvoiceStatus.Cancelled, reversed.Status);
+            Assert.NotNull(reversed.ReversalJournalEntryId);
+            Assert.NotNull(reversed.ReversedBy);
+        }
     }
 }
