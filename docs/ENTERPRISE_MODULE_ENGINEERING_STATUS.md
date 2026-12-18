@@ -255,3 +255,22 @@ Exact-head CI, executable framework engines, all remaining subledger bridges, in
 - Added an assumption-driven management scenario API and Reporting & BI screen. It uses the trailing three calendar months of posted GL income/expense as a baseline and compounds user-supplied monthly growth assumptions for up to 24 months. It is explicitly not an approved budget, statistical forecast, full cash forecast or accounting measurement.
 - Reconciliation now blocks historical inventory, fixed-asset and bank reconciliations when only current-position registers are available. Payroll reconciliation is restricted to same-company posted payroll journals and periods on or before the as-of month.
 - Still required: periodised commercial/NGO budgets, approved forecast versions, dimension-level budget/actual comparisons, quantified variance explanations, seasonal/backlog/capacity/working-capital/FX assumptions and complete historical inventory/fixed-asset/bank source snapshots. Historical payroll liabilities, PAYE/NSSA, tax, projects, grants and public-sector commitment bridges need dedicated control-account acceptance.
+
+## Reporting & BI / Group status refresh — 18 December 2026
+
+Implemented on the active branch:
+- Group report issuance: immutable Prepared/Reviewed/Approved/Published lifecycle, hash-chain integrity, distinct actor IDs, separate permissions, API/browser controls, snapshot reopening and PDF/XLSX exports.
+- Framework requirements: four-framework topic matrix, effective-dated policy register, recognition/measurement/presentation/disclosure policy fields and separate Zimbabwe PAAB override precedence.
+- Management reporting: budget-performance facade, user-assumption GL scenario analysis and dimension drill-down.
+- Review readiness: new group independent accounting review checklist.
+
+Still not complete:
+- Framework-specific executable recognition/measurement, presentation and disclosure engines; coverage flags remain false.
+- Periodised commercial/NGO budgets, approved forecast baselines, richer scenario drivers and dimension-level budget/actual.
+- Subledger-to-GL bridges beyond AP/AR/inventory/fixed assets/payroll/bank; tax, procurement/manufacturing, grants, projects and public-sector commitments require complete source-to-control-account schedules.
+- Independent accounting review by a qualified person; the checklist is not sign-off.
+
+Production Neon evidence (read-only, 18 December 2026):
+Production is on PostgreSQL 18 with 66 migrations through 20261213110000_VersionDeploymentProfileApplications; active branch inventory has 69 migration IDs. 163/164 public tables have RLS enabled and forced; spatial_ref_sys is the exception. apex_app is a non-owner, non-superuser login with no BYPASSRLS, CREATEROLE, CREATEDB, replication or role memberships. Two forced-RLS tables (ApexRlsContextSigningKeys, __EFMigrationsHistory) have no explicit policies and are not granted to the runtime role. Production branch is unprotected, IP allowlist is empty, public connections are enabled, automatic snapshot schedule is empty, only one manual snapshot is listed and PITR history is six hours. Management-session SSL inspection is not application TLS proof. No production settings or data were changed.
+
+No merge, deployment, independent review or accounting-framework compliance certification is claimed by this update.
