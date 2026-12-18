@@ -1440,3 +1440,28 @@ Implemented source-date-aware group note translation for invoice-currency AR/AP 
 Dividend recipient classification is now persisted and editable through an authenticated endpoint. Parent-owner and NCI distributions are translated at declaration-date rates; NCI-only distributions adjust the owners/NCI attribution split by effective group ownership while preserving total equity. A declaration must have a matching posted journal on its declaration date. Intra-group dividends are not marked eliminated unless a matched, journal-linked intercompany record matches recipient, date, amount and currency. API tests include recipient validation across tenant boundaries and the unmatched-intragroup negative case.
 
 **Acceptance state:** implementation and regression tests are committed on PR #141. Exact-head backend/PostgreSQL, migration and frontend/browser CI is pending; no test is recorded as passing until the latest run completes. Framework-specific note completeness, qualitative disclosures, independent accounting review and production release controls remain open.
+
+
+## Reporting & BI and Group Statement Pack — exact-head correction status — 18 December 2026
+
+PR #141 remains **draft, open and unmerged**. The prior exact-head workflow [#50247719054](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50247719054) completed with mixed results on `7cff5122fe322d284f926124b61ba7bb19c4c5ca`:
+
+| Verification | Result |
+|---|---|
+| Backend build | Passed |
+| Backend/PostgreSQL tests | **732 passed, 1 failed** |
+| Migration drift, clean install, rollback/reapply, hardening and boot | Passed |
+| Frontend typecheck, unit tests, build and dependency audits | Passed |
+| Playwright browser acceptance | **21 passed, 1 failed** |
+
+Two acceptance defects were isolated and corrected on the PR branch:
+1. Group reporting API acceptance expected NCI share of 15. The API returned 12, consistent with 20% of subsidiary profit after translated depreciation (subsidiary profit 60); parent-owner share remains 68. The expected value is corrected to 12.
+2. The group PDF/XLSX browser test used `toContain` against an array of export URLs. It now uses `toContainEqual` for both expected URL fragments. The observed PDF endpoint call was correct; the failure was in the assertion.
+
+**No acceptance result is upgraded to passed by these code changes.** Await a new workflow on the corrected exact head and require every backend/PostgreSQL, migration/hardening/recovery, frontend, dependency-audit and browser job to pass.
+
+The integrated branch contains the PR #140 Reporting reconciliation work as well as the group statement pack. PR #140 must not be merged separately. Once exact-head CI is green, reconcile the audit/readiness evidence, make PR #141 ready for review, and merge the integrated branch only after confirming no unresolved conflicts or required reviews.
+
+Group-level implementation now includes the consolidated five-statement pack, cash-flow translation and settlement elimination, equity/CTA ownership attribution, translated group note schedules, dividend recipient classification, intercompany dividend matching, reconciliation exceptions, and PDF/XLSX exports. Remaining release and product gates include group snapshot sealing/list/reopen, full framework-specific presentation and disclosure coverage, qualitative statutory notes, independent accounting review, production Neon tenant/RLS/recovery verification and controlled deployment approval.
+
+No production deployment, production financial-data mutation, statutory filing or framework compliance certification is claimed by this branch.
