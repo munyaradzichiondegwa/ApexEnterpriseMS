@@ -103,7 +103,7 @@ export default function ReportsPage() {
       api.get("/grants").catch(() => ({ data: [] }))
     ]).then(([branches, costCentres, segments, fundCentres, grants]) => {
       if (!active) return;
-      const options = {
+      const options: Record<string, any[]> = {
         branch: branches.data ?? [],
         "cost-centre": costCentres.data ?? [],
         segment: segments.data ?? [],
@@ -349,6 +349,21 @@ export default function ReportsPage() {
         details: `Current ${currentValue}; comparative ${priorValue}; variance ${currentValue - priorValue}`
       }));
     }
+    } else if (tab === "dimensions" && dimensionDrilldown) {
+      rows.push(
+        { section: "Dimension Drill-down", name: "Dimension type", details: dimensionDrilldown.dimensionType },
+        { section: "Dimension Drill-down", name: "Dimension ID", details: dimensionDrilldown.dimensionId },
+        { section: "Dimension Drill-down", name: "Functional currency", details: dimensionDrilldown.functionalCurrency },
+        { section: "Dimension Drill-down", name: "Total debit", amount: dimensionDrilldown.totalDebit },
+        { section: "Dimension Drill-down", name: "Total credit", amount: dimensionDrilldown.totalCredit },
+        { section: "Dimension Drill-down", name: "Total net", amount: dimensionDrilldown.totalNet }
+      );
+      dimensionDrilldown.rows.forEach((line: any) => rows.push({
+        section: "Dimension GL Detail", code: line.accountCode, name: line.accountName,
+        amount: line.net, debit: line.debit, credit: line.credit,
+        details: `${String(line.month).slice(0, 7)}; ${line.journalSource}; ${line.currency}; ${line.journalCount} journals; ${line.lineCount} lines`
+      }));
+    }
     if (rows.length === 0) return;
     downloadCsv(`apexerp-${tab}-${range.from}-${range.to}`, rows, [
       { header: "Section", value: row => row.section },
@@ -521,7 +536,7 @@ export default function ReportsPage() {
     (tab === "tb" && !!trialBalance) || (tab === "is" && !!incomeStatement) ||
     (tab === "bs" && !!balanceSheet) || (tab === "equity" && !!equity) ||
     (tab === "cashflow" && !!cashFlow) || (tab === "notes" && !!notes) ||
-    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0) || (tab === "forecast" && !!cashForecast) || (tab === "reconciliation" && !!reconciliationPack) || (tab === "scenarios" && !!scenarioAnalysis)
+    (tab === "comparative" && !!comparative) || (tab === "operations" && !!operational) || (tab === "coverage" && dataCoverage.length > 0) || (tab === "forecast" && !!cashForecast) || (tab === "reconciliation" && !!reconciliationPack) || (tab === "scenarios" && !!scenarioAnalysis) || (tab === "dimensions" && !!dimensionDrilldown)
   );
 
   async function selectTab(t: Tab) {
