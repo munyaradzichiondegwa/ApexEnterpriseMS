@@ -197,6 +197,14 @@ public sealed class GroupFinancialStatementPackService
             : await _db.JournalEntries.IgnoreQueryFilters()
                 .Where(x => declarationJournalIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
+        var declarationJournalLines = declarationJournalIds.Count == 0
+            ? new List<(Guid JournalEntryId, decimal Debit, decimal Credit, string Currency)>()
+            : await _db.JournalLines.IgnoreQueryFilters()
+                .Where(x => declarationJournalIds.Contains(x.JournalEntryId))
+                .Select(x => new { x.JournalEntryId, x.Debit, x.Credit, x.Currency })
+                .ToListAsync(ct)
+                .ContinueWith(task => task.Result.Select(x =>
+                    (x.JournalEntryId, x.Debit, x.Credit, x.Currency)).ToList(), ct);
         var matchedIntercompanyTransactions = await _db.IntercompanyTransactions.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.FromCompanyId) && groupIds.Contains(x.ToCompanyId) &&
                 x.TransactionDate >= periodStart && x.TransactionDate <= periodEnd &&
@@ -255,11 +263,18 @@ public sealed class GroupFinancialStatementPackService
             }
 
             var eliminated = false;
+            var declarationLines = dividend.DeclarationJournalEntryId.HasValue
+                ? declarationJournalLines.Where(x => x.JournalEntryId == dividend.DeclarationJournalEntryId.Value).ToList()
+                : new List<(Guid JournalEntryId, decimal Debit, decimal Credit, string Currency)>();
             var hasPostedDeclaration = dividend.DeclarationJournalEntryId.HasValue &&
                 declarationJournals.TryGetValue(dividend.DeclarationJournalEntryId.Value, out var declarationJournal) &&
                 declarationJournal.CompanyId == dividend.CompanyId &&
                 (declarationJournal.Status == JournalStatus.Posted || declarationJournal.Status == JournalStatus.Reversed) &&
-                declarationJournal.EntryDate.Date == dividend.DeclarationDate.Date;
+                declarationJournal.EntryDate.Date == dividend.DeclarationDate.Date &&
+                declarationLines.Count >= 2 &&
+                declarationLines.All(x => x.Currency.Equals(dividend.Currency, StringComparison.OrdinalIgnoreCase)) &&
+                Math.Abs(declarationLines.Sum(x => x.Debit) - dividend.Amount) <= 0.01m &&
+                Math.Abs(declarationLines.Sum(x => x.Credit) - dividend.Amount) <= 0.01m;
             if (!hasPostedDeclaration)
                 review.Add($"Dividend {dividend.Id} has no matching posted declaration journal on its declaration date; it is disclosed but excluded from attributed group equity distributions.");
             else
@@ -279,6 +294,8 @@ public sealed class GroupFinancialStatementPackService
                         else if (!matchedIntercompanyTransactions.Any(x =>
                             x.FromCompanyId == dividend.CompanyId && x.ToCompanyId == dividend.RecipientCompanyId.Value &&
                             x.TransactionDate.Date == dividend.DeclarationDate.Date &&
+                            (x.SourceJournalEntryId == dividend.DeclarationJournalEntryId ||
+                             x.MirrorJournalEntryId == dividend.DeclarationJournalEntryId) &&
                             x.Amount == dividend.Amount &&
                             x.Currency.Equals(dividend.Currency, StringComparison.OrdinalIgnoreCase)))
                             review.Add($"Intra-group dividend {dividend.Id} has no matched, journal-linked intercompany transaction for the same recipient, date, amount and currency; it was not treated as eliminated.");
