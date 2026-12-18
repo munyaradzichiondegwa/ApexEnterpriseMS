@@ -466,3 +466,30 @@ These are live configuration observations, not proof of authenticated applicatio
 - [ ] Complete authenticated tenant/company/group negative acceptance and production Neon recovery/security/release evidence.
 
 No merge, production deployment, statutory filing or framework compliance certification is claimed by this update.
+
+## Engineering cycle update — 18 December 2026
+
+### Implemented on the active Reporting & BI / Group branch
+- Added immutable Prepared → Reviewed → Approved → Published issuance events for company and group statement snapshots. Events include actor, timestamp, note/authority reference, previous-event hash and SHA-256 event hash; database mutation protection now includes issuance-event rows.
+- Enforced maker-checker separation: preparer cannot review; preparer/reviewer cannot approve; preparer/reviewer/approver cannot publish. Approval/publication fail closed while numerical reconciliations, source exceptions, group qualitative notes or effective framework accounting-engine coverage remain incomplete.
+- Added API and browser controls for issuance status and approval trail.
+- Added a versioned, effective-dated framework accounting-policy register with separate recognition, measurement, presentation and disclosure-template fields; policy drafts use maker-checker review/approval/publication and prevent overlapping published periods in the same precedence layer.
+- Added a separate Zimbabwe PAAB adoption register. S.I. 137 of 2026 prescribes standards from IASB, ISSB, IPSASB, IAESB, IAASB and IESBA; a PAAB Gazette local pronouncement takes precedence over an inconsistent international standard to the extent of the inconsistency. The adoption register is not the accounting framework selector.
+- Added group qualitative disclosure templates and a per-entity checklist. Notes are matched by a stable title prefix such as [BASIS-OF-PREPARATION]; conditional disclosures require a documented applicability decision.
+- Added company-scoped posted-GL dimension drill-down for cost centres, segments, fund centres and grants.
+- Corrected AR/AP reconciliation period-end inclusion and excluded unposted invoice, receipt and payment activity from the subledger bridge; configured control accounts are validated for company, active status and account type.
+
+### Framework coverage boundary
+The new rule register stores entity-approved policy decisions and disclosure schemas. It does **not** itself implement or execute all IFRS, IFRS for SMEs, US GAAP or IPSAS recognition/measurement algorithms. CoverageComplete remains false until topic-level engines, tests, presentation mappings and disclosure validations are implemented and independently reviewed. Report issuance remains blocked accordingly. The IFRS for SMEs 2025 third edition and November 2026 amendments, IFRS 18, the 2026 IPSASB Handbook and the authoritative FASB ASC must be versioned by reporting date.
+
+### Production Neon inspection — read-only
+- Production branch: PostgreSQL 18.7; 66 migrations, latest 20261213110000_VersionDeploymentProfileApplications.
+- 163 of 164 public tables have RLS enabled and forced; the sole non-RLS table is PostGIS spatial_ref_sys. The inspected tenant tables have RLS policies. Runtime apex_app is not superuser, has no BYPASSRLS, CREATEROLE, CREATEDB or replication privilege, and is not a member of the owner role.
+- Production branch is unprotected; Neon Free does not permit branch protection. Project IP allow-list is empty, public connections are allowed, and organisation MFA enforcement is off. No access-control change was made because safe IPs and an MFA enforcement/lockout plan were not established.
+- PITR history retention is 21,600 seconds (six hours). Only one manual snapshot is listed, dated 9 December 2026; a new snapshot attempt was rejected because the project snapshot limit is reached.
+- The existing restore rehearsal branch is based on the 9 December snapshot. It has only five migrations through 20261126165020_AddCustomerOrganisationTenantFoundation and zero RLS-enabled tables; it is not current-production restore evidence and must not be accepted as a recovery test.
+- The database-management inspection session reported pg_stat_ssl.ssl=false; this does not establish the TLS state of the application connection and must be verified from the deployed application connection separately.
+- A production restore drill from the current schema, current encrypted off-provider backup evidence, RPO/RTO proof, current migration parity and recovery sign-off remain release blockers. No production data, branch or credentials were changed.
+
+### Verification and release gates
+All new code remains subject to exact-head backend/PostgreSQL, migration drift/clean install/rollback, frontend, dependency and browser tests. External independent accounting review, PAAB adoption confirmation, production recovery proof and unresolved topic-engine coverage remain open. No merge or production deployment is implied.
