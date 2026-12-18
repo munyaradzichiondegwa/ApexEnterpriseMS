@@ -77,7 +77,15 @@ public sealed class FrameworkAccountingRuleService
                 ("fair-value", "Fair value measurement"),
                 ("subsequent-events", "Events after the reporting period"),
                 ("borrowing-costs", "Borrowing costs"),
-                ("associates-joint-ventures", "Associates and joint ventures")
+                ("associates-joint-ventures", "Associates and joint ventures"),
+                ("share-based-payments", "Share-based payment arrangements"),
+                ("held-for-sale-discontinued-operations", "Non-current assets held for sale and discontinued operations"),
+                ("insurance-contracts", "Insurance contracts"),
+                ("earnings-per-share", "Earnings per share"),
+                ("interim-financial-reporting", "Interim financial reporting"),
+                ("hyperinflation", "Financial reporting in hyperinflationary economies"),
+                ("exploration-evaluation", "Exploration for and evaluation of mineral resources"),
+                ("social-benefits", "Social benefit obligations and transfers")
             ],
             ["IFRS_FOR_SME"] =
             [
@@ -105,7 +113,15 @@ public sealed class FrameworkAccountingRuleService
                 ("subsequent-events", "Events after the reporting period"),
                 ("borrowing-costs", "Borrowing costs"),
                 ("associates-joint-ventures", "Investments in associates and joint ventures"),
-                ("specialised", "Other specialised activities and transition")
+                ("specialised", "Other specialised activities and transition"),
+                ("share-based-payments", "Share-based payment arrangements"),
+                ("held-for-sale-discontinued-operations", "Disposals and impairment of long-lived assets"),
+                ("insurance-contracts", "Insurance contracts — assess entity eligibility and applicable requirements"),
+                ("earnings-per-share", "Earnings per share — no standalone SME section"),
+                ("interim-financial-reporting", "Interim reporting — apply legal or regulatory requirements"),
+                ("hyperinflation", "Financial reporting in hyperinflationary economies"),
+                ("exploration-evaluation", "Extractive activities"),
+                ("social-benefits", "Social benefits and employee benefit obligations")
             ],
             ["US_GAAP"] =
             [
@@ -133,7 +149,15 @@ public sealed class FrameworkAccountingRuleService
                 ("fair-value", "Fair value measurement"),
                 ("subsequent-events", "Subsequent events"),
                 ("borrowing-costs", "Capitalised interest"),
-                ("associates-joint-ventures", "Investments in equity method investees")
+                ("associates-joint-ventures", "Investments in equity method investees"),
+                ("share-based-payments", "Share-based payment arrangements"),
+                ("held-for-sale-discontinued-operations", "Non-current assets held for sale and discontinued operations"),
+                ("insurance-contracts", "Insurance contracts"),
+                ("earnings-per-share", "Earnings per share"),
+                ("interim-financial-reporting", "Interim financial reporting"),
+                ("hyperinflation", "Foreign currency translation in highly inflationary economies"),
+                ("exploration-evaluation", "Extractive activities"),
+                ("social-benefits", "Social benefit obligations and transfers")
             ],
             ["IPSAS_ACCRUAL"] =
             [
@@ -165,7 +189,15 @@ public sealed class FrameworkAccountingRuleService
                 ("budget-comparison", "Budget information"),
                 ("non-exchange-revenue", "Revenue from non-exchange transactions"),
                 ("service-concessions", "Service concession arrangements"),
-                ("heritage-assets", "Heritage assets")
+                ("heritage-assets", "Heritage assets"),
+                ("share-based-payments", "Share-based remuneration — no dedicated IPSAS"),
+                ("held-for-sale-discontinued-operations", "Disposals and impairment — no direct IFRS 5 equivalent"),
+                ("insurance-contracts", "Insurance contracts — no dedicated IPSAS insurance standard"),
+                ("earnings-per-share", "Earnings per share — not a dedicated IPSAS requirement"),
+                ("interim-financial-reporting", "Interim financial reporting — jurisdictional requirement"),
+                ("hyperinflation", "Financial reporting in hyperinflationary economies"),
+                ("exploration-evaluation", "Extractive activities — no dedicated IPSAS equivalent"),
+                ("social-benefits", "Social benefits")
             ],
             ["IPSAS_CASH"] =
             [
@@ -540,6 +572,38 @@ public sealed class FrameworkAccountingRuleService
         ("IPSAS_ACCRUAL", "income-tax") => "No direct corporate income-tax equivalent; assess tax revenue under IPSAS 47 and local law",
         ("IPSAS_ACCRUAL", "government-grants-transfers") => "IPSAS 47 / IPSAS 48; assess transition from IPSAS 23 by effective date",
         ("IPSAS_ACCRUAL", "subsequent-events") => "IPSAS 14",
+        ("IFRS", "share-based-payments") => "IFRS 2",
+        ("IFRS", "held-for-sale-discontinued-operations") => "IFRS 5",
+        ("IFRS", "insurance-contracts") => "IFRS 17",
+        ("IFRS", "earnings-per-share") => "IAS 33",
+        ("IFRS", "interim-financial-reporting") => "IAS 34",
+        ("IFRS", "hyperinflation") => "IAS 29",
+        ("IFRS", "exploration-evaluation") => "IFRS 6",
+        ("IFRS", "social-benefits") => "IAS 19 / IAS 37; assess the substance of the scheme and applicable legal obligations",
+        ("IFRS_FOR_SME", "share-based-payments") => "IFRS for SMEs 2025, Section 26",
+        ("IFRS_FOR_SME", "held-for-sale-discontinued-operations") => "IFRS for SMEs 2025, Sections 17 and 27; no separate IFRS 5 classification model",
+        ("IFRS_FOR_SME", "insurance-contracts") => "No standalone insurance-contract section; confirm entity eligibility and applicable full-IFRS requirements",
+        ("IFRS_FOR_SME", "earnings-per-share") => "No standalone earnings-per-share section; assess legal and regulatory requirements",
+        ("IFRS_FOR_SME", "interim-financial-reporting") => "No standalone interim-reporting section; assess legal and regulatory requirements",
+        ("IFRS_FOR_SME", "hyperinflation") => "IFRS for SMEs 2025, Section 31",
+        ("IFRS_FOR_SME", "exploration-evaluation") => "IFRS for SMEs 2025, Section 34 (specialised activities)",
+        ("IFRS_FOR_SME", "social-benefits") => "IFRS for SMEs 2025, Sections 28 and 21; no separate social-benefits standard",
+        ("US_GAAP", "share-based-payments") => "FASB ASC Topic 718",
+        ("US_GAAP", "held-for-sale-discontinued-operations") => "FASB ASC Topics 360-10 and 205-20",
+        ("US_GAAP", "insurance-contracts") => "FASB ASC Topic 944",
+        ("US_GAAP", "earnings-per-share") => "FASB ASC Topic 260",
+        ("US_GAAP", "interim-financial-reporting") => "FASB ASC Topic 270",
+        ("US_GAAP", "hyperinflation") => "FASB ASC Topic 830-10-45",
+        ("US_GAAP", "exploration-evaluation") => "FASB ASC Topics 932 (oil and gas) and 930 (mining)",
+        ("US_GAAP", "social-benefits") => "FASB ASC Topics 712 and 958, as applicable to the benefit arrangement and entity",
+        ("IPSAS_ACCRUAL", "share-based-payments") => "No dedicated IPSAS; assess employee-benefit and remuneration obligations under IPSAS 39 and local law",
+        ("IPSAS_ACCRUAL", "held-for-sale-discontinued-operations") => "No direct IFRS 5 equivalent; assess presentation and asset measurement under IPSAS 1, 45 and 46",
+        ("IPSAS_ACCRUAL", "insurance-contracts") => "No dedicated IPSAS insurance-contract standard; assess financial instruments, revenue and contractual obligations under IPSAS 41 and 47",
+        ("IPSAS_ACCRUAL", "earnings-per-share") => "No dedicated IPSAS earnings-per-share requirement; assess jurisdictional reporting requirements",
+        ("IPSAS_ACCRUAL", "interim-financial-reporting") => "No dedicated IPSAS interim-reporting standard; assess jurisdictional reporting requirements",
+        ("IPSAS_ACCRUAL", "hyperinflation") => "IPSAS 10",
+        ("IPSAS_ACCRUAL", "exploration-evaluation") => "No dedicated IPSAS extractive-activities standard; assess IPSAS 45 and 46 and sector requirements",
+        ("IPSAS_ACCRUAL", "social-benefits") => "IPSAS 42",
         _ => "Confirm applicable current edition in the authoritative standard-setter source"
     };
 }
