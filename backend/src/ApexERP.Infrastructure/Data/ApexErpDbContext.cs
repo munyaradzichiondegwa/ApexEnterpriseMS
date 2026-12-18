@@ -843,6 +843,9 @@ namespace ApexERP.Infrastructure.Data
                 .WithOne()
                 .HasForeignKey(t => t.ProjectId)
                 .OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<WorkOrder>().HasOne<Project>().WithMany()
+                .HasForeignKey(x => x.ProjectId).OnDelete(DeleteBehavior.Restrict)
+                .HasConstraintName("FK_WorkOrders_Projects_ProjectId");
 
             // ---- Global tenant-isolation query filters (mirrors PostgreSQL RLS) ----
             ApplyTenantFilter<OrganisationalBranch>(modelBuilder);
