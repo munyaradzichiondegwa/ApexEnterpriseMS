@@ -18,6 +18,11 @@ public sealed class AddGrantBudgetCostCentreDimension : Migration
             type: "uuid",
             nullable: true);
 
+        // The new composite index starts with GrantId and replaces the redundant FK-only index.
+        migrationBuilder.DropIndex(
+            name: "IX_GrantBudgetLines_GrantId",
+            table: "GrantBudgetLines");
+
         migrationBuilder.Sql("""
             CREATE UNIQUE INDEX "UX_GrantBudgetLines_DimensionPeriod"
             ON "GrantBudgetLines" ("GrantId", "GlAccountId", "CostCentreId", "PeriodYear", "PeriodMonth")
@@ -53,5 +58,10 @@ public sealed class AddGrantBudgetCostCentreDimension : Migration
         migrationBuilder.DropColumn(
             name: "CostCentreId",
             table: "GrantBudgetLines");
+
+        migrationBuilder.CreateIndex(
+            name: "IX_GrantBudgetLines_GrantId",
+            table: "GrantBudgetLines",
+            column: "GrantId");
     }
 }
