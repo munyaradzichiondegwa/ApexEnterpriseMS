@@ -78,7 +78,7 @@ public sealed class ReportingDimensionDrilldownService
             _ => lines
         };
 
-        var rows = await lines
+        var groupedRows = await lines
             .GroupBy(x => new
             {
                 x.journal.EntryDate.Year,
@@ -89,14 +89,20 @@ public sealed class ReportingDimensionDrilldownService
                 x.journal.Source,
                 x.line.Currency
             })
-            .Select(g => new ReportingDimensionDrilldownRow(
-                new DateTime(g.Key.Year, g.Key.Month, 1), g.Key.Id, g.Key.Code, g.Key.Name,
-                g.Key.Source.ToString(), g.Key.Currency,
-                g.Sum(x => x.line.BaseDebit), g.Sum(x => x.line.BaseCredit),
-                g.Sum(x => x.line.BaseDebit - x.line.BaseCredit),
-                g.Select(x => x.journal.Id).Distinct().Count(), g.Count()))
-            .OrderBy(x => x.Month).ThenBy(x => x.AccountCode).ThenBy(x => x.JournalSource)
-            .ToListAsync(ct);
+            .Select(g => new
+            {
+                g.Key.Year, g.Key.Month, g.Key.Id, g.Key.Code, g.Key.Name,
+                g.Key.Source, g.Key.Currency,
+                Debit = g.Sum(x => x.line.BaseDebit),
+                Credit = g.Sum(x => x.line.BaseCredit),
+                Net = g.Sum(x => x.line.BaseDebit - x.line.BaseCredit),
+                JournalCount = g.Select(x => x.journal.Id).Distinct().Count(),
+                LineCount = g.Count()
+            }).ToListAsync(ct);
+        var rows = groupedRows.Select(x => new ReportingDimensionDrilldownRow(
+                new DateTime(x.Year, x.Month, 1), x.Id, x.Code, x.Name, x.Source.ToString(),
+                x.Currency, x.Debit, x.Credit, x.Net, x.JournalCount, x.LineCount))
+            .OrderBy(x => x.Month).ThenBy(x => x.AccountCode).ThenBy(x => x.JournalSource).ToList();
 
         var company = await _db.Companies.AsNoTracking().FirstAsync(x => x.Id == companyId, ct);
         return new ReportingDimensionDrilldownResult(companyId, kind, dimensionId, periodStart.Date, periodEnd.Date,
