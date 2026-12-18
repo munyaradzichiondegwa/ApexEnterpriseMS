@@ -57,7 +57,7 @@ namespace ApexERP.Application.Services
             {
                 project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == projectId.Value && p.CompanyId == companyId, ct)
                     ?? throw new InvalidOperationException("The selected project does not belong to this company.");
-                if (project.Status is ProjectStatus.Completed or ProjectStatus.Cancelled)
+                if (project.Status is not (ProjectStatus.Planning or ProjectStatus.Active))
                     throw new InvalidOperationException("A procurement commitment cannot be created for a completed or cancelled project.");
                 if (project.GrantId.HasValue && grantId.HasValue && project.GrantId != grantId)
                     throw new InvalidOperationException("The purchase-order grant must match the selected project's linked grant.");
