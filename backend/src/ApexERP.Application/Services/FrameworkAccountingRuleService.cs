@@ -214,10 +214,13 @@ public sealed class FrameworkAccountingRuleService
 
         if (request.IsLocalOverride)
         {
-            if (jurisdiction != "ZW" || !string.Equals(request.LocalAuthority, "PAAB", StringComparison.OrdinalIgnoreCase) ||
-                string.IsNullOrWhiteSpace(request.LocalInstrumentReference) ||
-                string.IsNullOrWhiteSpace(request.LocalPronouncementReference))
-                throw new InvalidOperationException("A Zimbabwe local override requires PAAB authority, the applicable Gazette instrument and an exact local-pronouncement reference.");
+            if (jurisdiction != "ZW" || framework == "US_GAAP" ||
+                !string.Equals(request.LocalAuthority, "PAAB", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(request.LocalInstrumentReference?.Trim(), "SI 137 of 2026", StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(request.LocalPronouncementReference) ||
+                !(sourceUri.Host.Equals("paab.org.zw", StringComparison.OrdinalIgnoreCase) ||
+                  sourceUri.Host.EndsWith(".paab.org.zw", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("A Zimbabwe local override requires a PAAB source, SI 137 of 2026, an exact local-pronouncement reference and a framework within the prescribed IFRS/IFRS for SMEs/IPSAS accounting families.");
         }
         else if (request.LocalAuthority != null || request.LocalInstrumentReference != null || request.LocalPronouncementReference != null)
             throw new InvalidOperationException("Local PAAB authority fields are allowed only on an explicitly marked Zimbabwe local override.");
@@ -326,6 +329,36 @@ public sealed class FrameworkAccountingRuleService
             normalizedJurisdiction == "ZW"
                 ? "The selected accounting framework is separate from Zimbabwe's PAAB adoption register. Under SI 137 of 2026, a local PAAB Gazette pronouncement takes precedence over an inconsistent international standard to the extent of the inconsistency. No local override is inferred without its own approved policy record."
                 : "Framework policy coverage is configuration evidence only; it does not certify compliance or replace an independent accounting review.");
+    }
+
+    public async Task<object> GetZimbabweAdoptionRegisterAsync(Guid companyId, CancellationToken ct = default)
+    {
+        var rows = await _db.CompanySettings.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && x.Key.StartsWith($"{KeyPrefix}ZW:"))
+            .ToListAsync(ct);
+        var localOverrides = rows.Select(x => Deserialize(x.Value)).Where(x => x.IsLocalOverride)
+            .OrderBy(x => x.FrameworkCode, StringComparer.Ordinal).ThenBy(x => x.TopicCode, StringComparer.Ordinal)
+            .ThenBy(x => x.EffectiveFrom).ToArray();
+        return new
+        {
+            jurisdictionCode = "ZW",
+            authority = "Public Accountants and Auditors Board (PAAB)",
+            instrument = "Public Accountants and Auditors (Prescription of International Standards) Regulations, 2026",
+            instrumentReference = "Statutory Instrument 137 of 2026",
+            sourceUrl = "https://paab.org.zw/wp-content/uploads/2026/09/SI-137-OF-2026.pdf",
+            prescribedStandardSettingBodies = new[]
+            {
+                new { code = "IASB", scope = "IFRS Accounting Standards and IFRS for SMEs Accounting Standard" },
+                new { code = "ISSB", scope = "IFRS Sustainability Disclosure Standards" },
+                new { code = "IPSASB", scope = "International Public Sector Accounting Standards" },
+                new { code = "IAESB", scope = "International Education Standards" },
+                new { code = "IAASB", scope = "International Standards on Auditing and assurance pronouncements" },
+                new { code = "IESBA", scope = "International Code of Ethics and Independence Standards" }
+            },
+            localPronouncementPrecedence = "A local PAAB pronouncement issued by Government Gazette notice takes precedence over an inconsistent international standard to the extent of the inconsistency.",
+            configuredLocalOverrides = localOverrides,
+            registerStatus = "Instrument metadata and configured PAAB overrides only; entity applicability, current Gazette notices and the effective local pronouncement must be independently verified."
+        };
     }
 
     private async Task<FrameworkAccountingPolicyRule> ChangeAsync(
