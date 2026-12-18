@@ -194,3 +194,28 @@ The group note schedule now emits translated amounts and rate evidence from sour
 Dividend declarations now persist `RecipientClassification` (`Unclassified`, `ParentOwners`, `NonControllingInterests`, `IntraGroupCompany`) and optional recipient company identity, with a migration and authenticated classification endpoint. Parent-owner and NCI distributions are translated at declaration-date rates and separately presented. NCI-only distributions include an ownership-based reallocation between parent owners and NCI, preserving total group equity. Attribution requires a matching posted declaration journal on the declaration date. Intra-group distributions are eliminated only when a journal-linked matched intercompany transaction agrees on recipient, date, amount and currency; otherwise the group equity schedule reports an exception and does not silently eliminate it. The API regression now covers the parent-owner and NCI cases, missing journal evidence, unmatched intra-group distribution, cross-tenant recipient rejection and dated EUR share-capital note translation.
 
 **Verification boundary:** the new tests are committed, but the current exact-head workflow must pass before they are recorded as accepted. This increment does not complete all framework-specific disclosures, qualitative note review, statutory presentation or independent accounting review. PR #141 remains draft/open/unmerged; live production RLS/recovery, approvals and deployment gates remain separate.
+
+
+## Reporting & BI and Group module status — exact-head remediation — 18 December 2026
+
+**Affected module/workspaces:** Reporting & BI, Group Consolidation, General Ledger reporting integration, and the reporting/export permission boundary. PR #141 combines the reporting reconciliation branch (PR #140) with the group statement-pack increment; do not merge the stacked PRs separately.
+
+### Implemented in the current candidate
+- Group-level consolidated position, profit-or-loss, direct-method cash flow, changes in equity and entity note schedules.
+- Transaction-date FX for cash movements and dividends; measurement-date/transaction-date FX evidence for supported group note schedules.
+- Intercompany cash-settlement elimination with duplicate-pair handling and fail-closed mismatches.
+- Parent-owner/NCI profit and CTA attribution, dividend recipient classification, and matched intra-group dividend elimination.
+- Five-statement reconciliation and PDF/XLSX export endpoints with report fingerprint and DRAFT status where exceptions remain.
+- Authenticated API and Playwright acceptance for group reports and export permissions.
+
+### Exact-head test correction
+Workflow [#50247719054](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50247719054) ran on head `7cff5122fe322d284f926124b61ba7bb19c4c5ca`. Migration/hardening and frontend build/unit checks passed; backend had 732/733 tests pass and browser acceptance had 21/22 pass. The backend failure was an expected-value defect: NCI is 12 (20% of subsidiary post-depreciation profit of 60), not 15; parent-owner attribution remains 68. The browser failure was an array matcher defect in PDF/XLSX endpoint URL assertions; the endpoint was called and both assertions now use the correct array-element matcher. Both fixes are committed on the same feature branch. They remain unverified until the next exact-head workflow completes.
+
+### Still open
+- Exact-head rerun of all backend/PostgreSQL, migration, frontend, dependency and browser jobs.
+- Durable group-pack snapshot sealing, listing and reopening (company snapshot infrastructure does not establish group snapshot persistence).
+- Framework-specific group recognition/measurement, presentation and disclosure matrices, qualitative note completeness, statutory templates and independent accounting review.
+- Broader actual-versus-budget/forecast, scenario and dimension drill-down, plus full subledger-to-GL source coverage.
+- Live production tenant/RLS/runtime-role and recovery evidence, approvals and deployment gates.
+
+This is an implementation candidate, not a completed statutory reporting module or framework certification. PR #141 remains draft/open/unmerged pending exact-head green CI.
