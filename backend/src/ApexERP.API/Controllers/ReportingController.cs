@@ -370,6 +370,20 @@ namespace ApexERP.API.Controllers
                 ? await _frameworkProfiles.GetEffectiveStandardsAsync(company.Id, jurisdiction.CountryCode,
                     jurisdiction.ReportingFramework, asOfDate, ct)
                 : Array.Empty<ReportingFrameworkStandardReference>();
+            FrameworkPolicyCoverage? accountingPolicyCoverage = null;
+            if (jurisdiction != null && !string.IsNullOrWhiteSpace(jurisdiction.CountryCode) &&
+                !string.IsNullOrWhiteSpace(jurisdiction.ReportingFramework))
+            {
+                try
+                {
+                    accountingPolicyCoverage = await _frameworkAccountingRules.GetCoverageAsync(company.Id,
+                        jurisdiction.CountryCode, jurisdiction.ReportingFramework, asOfDate, ct);
+                }
+                catch (InvalidOperationException)
+                {
+                    // Unsupported or incomplete framework selection remains visible as missing coverage.
+                }
+            }
 
             return new
             {
@@ -388,6 +402,7 @@ namespace ApexERP.API.Controllers
                 frameworkCoverageStatus = effectiveFrameworkProfile?.CoverageStatus ?? "not-versioned",
                 frameworkLicensingStatus = effectiveFrameworkProfile?.LicensingStatus ?? "not-assessed",
                 effectiveStandards,
+                accountingPolicyCoverage,
                 frameworkComplianceStatus = "Not certified",
                 functionalCurrency = company.FunctionalCurrency,
                 baseCurrency = company.BaseCurrency,
