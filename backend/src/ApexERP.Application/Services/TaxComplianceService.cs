@@ -22,25 +22,27 @@ namespace ApexERP.Application.Services
 
         public async Task<VatReturnResult> GenerateVatReturnAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
+            var (start, endExclusive) = PeriodBounds(periodStart, periodEnd);
             var outputVat = await _db.ArInvoices
                 .Where(i => i.CompanyId == companyId && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled
-                            && i.InvoiceDate >= periodStart && i.InvoiceDate <= periodEnd)
+                            && i.InvoiceDate >= start && i.InvoiceDate < endExclusive)
                 .SumAsync(i => i.VatAmount, ct);
 
             var inputVat = await _db.ApInvoices
                 .Where(i => i.CompanyId == companyId && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled
-                            && i.InvoiceDate >= periodStart && i.InvoiceDate <= periodEnd)
+                            && i.InvoiceDate >= start && i.InvoiceDate < endExclusive)
                 .SumAsync(i => i.VatAmount, ct);
 
-            return new VatReturnResult(outputVat, inputVat, outputVat - inputVat, periodStart, periodEnd);
+            return new VatReturnResult(outputVat, inputVat, outputVat - inputVat, start, endExclusive.AddTicks(-1));
         }
 
         public async Task<List<WhtReportLine>> GenerateWhtReportAsync(Guid companyId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
         {
+            var (start, endExclusive) = PeriodBounds(periodStart, periodEnd);
             var invoices = await _db.ApInvoices
                 .Include(i => i.Supplier)
                 .Where(i => i.CompanyId == companyId && i.WhtAmount > 0
-                            && i.InvoiceDate >= periodStart && i.InvoiceDate <= periodEnd
+                            && i.InvoiceDate >= start && i.InvoiceDate < endExclusive
                             && i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled)
                 .ToListAsync(ct);
 
@@ -48,9 +50,18 @@ namespace ApexERP.Application.Services
                 i.Supplier?.Name ?? "Unknown",
                 i.InvoiceNo,
                 i.Subtotal,
-                i.Supplier?.WhtRate ?? 0m,
+                // Supplier rates can change after an invoice is captured. Reconstruct the effective
+                // rate from the immutable invoice WHT amount and VAT-exclusive base, not today's master data.
+                i.Subtotal > 0m ? Math.Round(i.WhtAmount / i.Subtotal, 6) : 0m,
                 i.WhtAmount
             )).ToList();
+        }
+
+        private static (DateTime Start, DateTime EndExclusive) PeriodBounds(DateTime periodStart, DateTime periodEnd)
+        {
+            if (periodStart.Date > periodEnd.Date)
+                throw new ArgumentException("The reporting period start must not be after its end.");
+            return (ReportingDates.StartInclusive(periodStart), ReportingDates.EndExclusive(periodEnd));
         }
 
         /// <summary>Computes realised FX gain/loss for a settled AR/AP transaction (paid at a different

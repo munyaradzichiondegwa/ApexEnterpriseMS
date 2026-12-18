@@ -1,3 +1,4 @@
+using ApexERP.Tests;
 using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Cryptography;
@@ -2720,4 +2721,152 @@ public async Task Legacy_customer_organisation_migration_fails_closed_for_a_part
             }
         }
     }
+}
+
+
+namespace ApexERP.Tests
+{
+
+    /// <summary>
+    /// Concurrency acceptance for transaction-scoped advisory locks used by the
+    /// Group, Exceptions and Public Sector mutation workflows. These tests run
+    /// only against real PostgreSQL, never the in-memory provider.
+    /// </summary>
+    public sealed class EnterpriseConcurrencyPostgresAcceptanceTests
+    {
+        [PostgresFact]
+        public async Task Group_exception_and_public_sector_lock_keys_serialize_concurrent_transactions()
+        {
+            await using var database = await TestDb.CreateAsync();
+            var tenantId = Guid.NewGuid();
+            var companyId = Guid.NewGuid();
+            var sourceId = Guid.NewGuid();
+            var lockKeys = new[]
+            {
+                $"group-structure:{tenantId:N}",
+                $"exception-state:{companyId:N}:{sourceId:N}",
+                $"public-sector-budget-version:{companyId:N}:2026:{PublicSectorBudgetVersionKind.Revised}"
+            };
+
+            foreach (var key in lockKeys)
+                await AssertLockSerializesAsync(database, key);
+        }
+
+        private static async Task AssertLockSerializesAsync(TestDb database, string key)
+        {
+            await using var first = database.NewContext(null);
+            await using var firstTransaction = await first.Database.BeginTransactionAsync();
+            await first.AcquireTransactionLockAsync(key);
+
+            var secondEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondAcquired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondTask = Task.Run(async () =>
+            {
+                await using var second = database.NewContext(null);
+                await using var secondTransaction = await second.Database.BeginTransactionAsync();
+                secondEntered.SetResult();
+                await second.AcquireTransactionLockAsync(key);
+                secondAcquired.SetResult();
+                await secondTransaction.CommitAsync();
+            });
+
+            await secondEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.Delay(150);
+            Assert.False(secondAcquired.Task.IsCompleted);
+            await firstTransaction.CommitAsync();
+            await secondAcquired.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await secondTask.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        [PostgresFact]
+        public async Task Concurrent_exception_raises_refresh_one_open_source_record_instead_of_duplicating_it()
+        {
+            await using var database = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var sourceId = Guid.NewGuid();
+
+            await using (var seed = database.NewContext(null))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Exception raise concurrency acceptance" });
+                await seed.SaveChangesAsync();
+            }
+
+            async Task RaiseAsync(string message)
+            {
+                await using var context = database.NewContext(companyId, Guid.NewGuid());
+                await using var transaction = await context.Database.BeginTransactionAsync();
+                var service = new ExceptionQueueService(context, new AuditService(context));
+                await service.RaiseAsync(companyId, ExceptionCategory.Other, "ConcurrentSource", sourceId,
+                    message, Guid.NewGuid());
+                await context.SaveChangesAsync();
+                await transaction.CommitAsync();
+            }
+
+            await Task.WhenAll(RaiseAsync("First concurrent failure"), RaiseAsync("Second concurrent failure"));
+
+            await using var verify = database.NewContext(companyId);
+            var open = await verify.ExceptionItems.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.SourceType == "ConcurrentSource" &&
+                    x.SourceId == sourceId && x.Status == ExceptionStatus.Open).ToListAsync();
+            var item = Assert.Single(open);
+            Assert.Equal(1, item.RetryCount);
+            Assert.Contains(item.Message, new[] { "First concurrent failure", "Second concurrent failure" });
+        }
+
+        [PostgresFact]
+        public async Task Concurrent_exception_closure_commits_exactly_one_terminal_transition_and_audit_event()
+        {
+            await using var database = await TestDb.CreateAsync();
+            var companyId = Guid.NewGuid();
+            var exceptionId = Guid.NewGuid();
+            var actorA = Guid.NewGuid();
+            var actorB = Guid.NewGuid();
+
+            await using (var seed = database.NewContext(companyId))
+            {
+                seed.Companies.Add(new Company { Id = companyId, Name = "Exception concurrency acceptance" });
+                seed.ExceptionItems.Add(new ExceptionItem
+                {
+                    Id = exceptionId,
+                    CompanyId = companyId,
+                    Category = ExceptionCategory.Other,
+                    SourceType = "ConcurrencyAcceptance",
+                    SourceId = Guid.NewGuid(),
+                    Message = "Concurrent close acceptance",
+                    Status = ExceptionStatus.Open
+                });
+                await seed.SaveChangesAsync();
+            }
+
+            async Task<bool> CloseAsync(Guid actor)
+            {
+                await using var context = database.NewContext(companyId, actor);
+                var service = new ExceptionQueueService(context, new AuditService(context));
+                try
+                {
+                    await service.CloseAsync(companyId, exceptionId, actor, ExceptionStatus.Resolved,
+                        "Accepted after concurrent close test.");
+                    return true;
+                }
+                catch (InvalidOperationException)
+                {
+                    return false;
+                }
+            }
+
+            var outcomes = await Task.WhenAll(CloseAsync(actorA), CloseAsync(actorB));
+            Assert.Single(outcomes.Where(x => x));
+
+            await using var verify = database.NewContext(companyId);
+            var persisted = await verify.ExceptionItems.IgnoreQueryFilters().SingleAsync(x => x.Id == exceptionId);
+            Assert.Equal(ExceptionStatus.Resolved, persisted.Status);
+            Assert.NotNull(persisted.ResolvedAt);
+            Assert.NotNull(persisted.ResolvedBy);
+            Assert.Equal("Accepted after concurrent close test.", persisted.ResolutionNote);
+            Assert.Single(await verify.AuditLogs.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.EntityId == exceptionId &&
+                    x.Action == "Exception.Resolved").ToListAsync());
+        }
+    }
+
 }

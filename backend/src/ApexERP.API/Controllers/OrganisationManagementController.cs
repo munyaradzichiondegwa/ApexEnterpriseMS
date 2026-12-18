@@ -141,8 +141,21 @@ public sealed class OrganisationManagementController : ApiControllerBase
     public async Task<IActionResult> CreateCompany([FromBody] CreateLegalCompanyRequest request, CancellationToken ct)
     {
         if (DenyManagement() is { } denied) return denied;
-        if (string.IsNullOrWhiteSpace(request.Name) || request.FiscalYearStartMonth is < 1 or > 12)
-            return BadRequest(new { error = "A company name and valid fiscal year start month (1-12) are required." });
+        var name = request.Name?.Trim();
+        var baseCurrency = (request.Currency ?? "USD").Trim().ToUpperInvariant();
+        var functionalCurrency = (request.FunctionalCurrency ?? request.Currency ?? "USD").Trim().ToUpperInvariant();
+        var timezone = (request.Timezone ?? "UTC").Trim();
+        var sector = string.IsNullOrWhiteSpace(request.Sector) ? null : request.Sector.Trim();
+        if (name is null || name.Length is < 2 or > 250 || request.FiscalYearStartMonth is < 1 or > 12)
+            return BadRequest(new { error = "A company name (2-250 characters) and valid fiscal year start month (1-12) are required." });
+        if (!IsThreeLetterCurrencyCode(baseCurrency) || !IsThreeLetterCurrencyCode(functionalCurrency))
+            return BadRequest(new { error = "Base and functional currencies must be three-letter ISO 4217 codes." });
+        if (!IsValidTimeZoneId(timezone))
+            return BadRequest(new { error = "Enter a recognised IANA time-zone identifier." });
+        if (request.RegistrationNo?.Length > 100 || sector?.Length > 80)
+            return BadRequest(new { error = "Registration number or sector exceeds the permitted length." });
+        if (request.OwnershipPercentage.HasValue && !request.ParentCompanyId.HasValue)
+            return BadRequest(new { error = "Ownership percentage can only be set when a parent company is selected." });
 
         using var scope = _db.SystemAccessScope("tenant administration: create legal entity");
         await using var capacityTransaction = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null ? await _db.Database.BeginTransactionAsync(ct) : null;
@@ -173,11 +186,11 @@ public sealed class OrganisationManagementController : ApiControllerBase
         if (sourceRoles.Count == 0) sourceRoles.Add(new Role { CompanyId = CompanyId, Name = "Administrator", IsSystemRole = true, PermissionsJson = System.Text.Json.JsonSerializer.Serialize(new[] { "*" }) });
         var company = new Company
         {
-            TenantId = TenantId, Name = request.Name.Trim(), RegistrationNo = request.RegistrationNo,
-            BaseCurrency = (request.Currency ?? "USD").ToUpperInvariant(),
-            FunctionalCurrency = (request.FunctionalCurrency ?? request.Currency ?? "USD").ToUpperInvariant(),
-            FiscalYearStartMonth = request.FiscalYearStartMonth, Timezone = request.Timezone ?? "UTC",
-            Sector = string.IsNullOrWhiteSpace(request.Sector) ? tenantProfile?.Sector : request.Sector.Trim(),
+            TenantId = TenantId, Name = name, RegistrationNo = string.IsNullOrWhiteSpace(request.RegistrationNo) ? null : request.RegistrationNo.Trim(),
+            BaseCurrency = baseCurrency,
+            FunctionalCurrency = functionalCurrency,
+            FiscalYearStartMonth = request.FiscalYearStartMonth, Timezone = timezone,
+            Sector = sector ?? tenantProfile?.Sector,
             ParentCompanyId = request.ParentCompanyId,
             OwnershipPercentage = request.OwnershipPercentage,
             IsPublicSectorEntity = request.IsPublicSectorEntity ?? (tenantProfile?.Sector is "PUBLIC_SECTOR" or "STATE_OWNED")

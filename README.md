@@ -64,6 +64,7 @@ The codebase contains business logic and API foundations across 16 core ERP modu
 - [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
 - [Product architecture and consolidation acceptance register](docs/PRODUCT_ARCHITECTURE_ROADMAP.md)
+- [Enterprise module engineering status and acceptance scope](docs/ENTERPRISE_MODULE_ENGINEERING_STATUS.md)
 - [Getting Started](#getting-started)
 - [Configuration and Secrets](#configuration-and-secrets)
 - [Security and Multi-Tenancy](#security-and-multi-tenancy)
@@ -486,6 +487,8 @@ Each integration is isolated behind a service boundary, so a production credenti
 
 ## Development Status
 
+The enterprise module families (CRM, Grants, Group, Public Sector, Tax, Reporting, Governance, Exceptions, Organisation and Platform Administration) are being completed in current-main-based engineering branches. The active [enterprise module engineering status](docs/ENTERPRISE_MODULE_ENGINEERING_STATUS.md) records exact branch scope, implementation changes, verification boundaries and remaining acceptance work. Existing module code or a successful source-branch build is not treated as proof of production readiness.
+
 Core implementations exist across the 16 ERP modules, but implementation breadth is not the same as complete customer acceptance or production readiness. The current production status and remaining release gates are recorded above; see [docs/AUDIT_REMEDIATION.md](docs/AUDIT_REMEDIATION.md) for the engineering remediation history.
 
 The GitHub Actions workflow (`.github/workflows/build.yml`) builds and tests the backend and frontend for pull requests, pushes to `main`, and the procurement governance branch. `scripts/smoke-test.sh` exercises the posting lifecycle and access control end to end.
@@ -715,3 +718,5 @@ The operating-expense result is now included in full and comparative statement-p
 ### IFRS 18 main-business-activity assessment change — prospective B41 treatment (14 December 2026)
 
 A main-business-activity assessment change is now applied prospectively from its effective date. The comparative statement remains as originally reported; the system separately presents the effective date, prior-period affected account classifications and amounts, and current-period P&L amounts before and after the change. The current-period P&L presentation aggregates posted GL activity across approved effective-dated mapping/profile segments. The IFRS 18 Reporting Configuration screen supports drafting and independent approval of activity assessments and primary P&L mappings, including explicit mapping-to-profile links. Comparative operating-expense presentation is also preserved when the P&L assessment must be applied prospectively. Disclosure snapshot sealing requires all affected P&L segments and analysis to reconcile. Incomplete coverage or multiple unsupported assessment transitions fail closed. Account categories remain explicit, independently approved mappings; each changed account mapping must be linked to the previous/current approved activity-profile IDs for B41 attribution, otherwise the disclosure remains incomplete. The business-activity profile does not infer classifications. This is an implementation control, not IFRS 18 compliance certification; independent accounting review and entity evidence remain required. Browser-level snapshot lifecycle and role-permission acceptance tests are implemented and passed in CI run #48581194033; the browser workflow verifies both PDF and Excel exports carry the same sealed snapshot hash; users without `reports.export` cannot see CSV/PDF/Excel export controls, and users without `reports.disclosures.manage` cannot see the snapshot-sealing action. The workstream is therefore still in progress and is not certified IFRS 18 compliance. The API result must not be treated as a certified IFRS 18 statement or note until those gates pass. See [docs/IFRS18_OPERATING_EXPENSE_PRESENTATION_DESIGN.md](docs/IFRS18_OPERATING_EXPENSE_PRESENTATION_DESIGN.md) and the [Reporting & BI completion audit](docs/REPORTING_BI_FRAMEWORK_COMPLETION_AUDIT.md).
+
+Engineering verification: the full GitHub Actions build, backend PostgreSQL integration suite, frontend checks and migration/recovery acceptance workflow run on this enterprise engineering branch as well as the primary supported branches.

@@ -1,0 +1,149 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text;
+using ApexERP.Domain.Entities;
+using ApexERP.Infrastructure.Data;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Microsoft.IdentityModel.Tokens;
+using Xunit;
+
+namespace ApexERP.Tests;
+
+[Collection("Authenticated API host")]
+public sealed class OrganisationAuthenticatedApiIntegrationTests
+{
+    private const string JwtSecret = "ci-only-tenant-api-test-signing-key-0123456789-abcdef";
+    private const string JwtIssuer = "ApexERP.Tests";
+
+    private sealed class TenantApiFactory(string connectionString) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Development");
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Default"] = connectionString,
+                    ["Jwt:Secret"] = JwtSecret,
+                    ["Jwt:Issuer"] = JwtIssuer,
+                    ["Frontend:Origin"] = "http://localhost:3000",
+                    ["Database:ApplyMigrationsOnStartup"] = "false",
+                    ["Security:RowLevelSecurity:Enabled"] = "false",
+                    ["Jobs:Enabled"] = "false"
+                }));
+            builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
+        }
+    }
+
+    [PostgresFact]
+    public async Task Authenticated_organisation_API_lists_only_the_claimed_tenant_and_rejects_a_cross_tenant_company_switch()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantAId = Guid.NewGuid();
+        var tenantBId = Guid.NewGuid();
+        var companyAId = Guid.NewGuid();
+        var companyA2Id = Guid.NewGuid();
+        var companyBId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var roleAId = Guid.NewGuid();
+        var roleBId = Guid.NewGuid();
+        const string permissions = "[\"*\"]";
+        var plan = new SubscriptionPlan
+        {
+            Code = "ORG-HTTP-TEST", Name = "Organisation HTTP test",
+            MaxSeats = 10, MaxCompanies = 5, ModuleCodesJson = permissions,
+            Currency = "USD", IsActive = true
+        };
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.AddRange(
+                new CustomerOrganisation { Id = tenantAId, Name = "Authenticated tenant A", IsActive = true },
+                new CustomerOrganisation { Id = tenantBId, Name = "Authenticated tenant B", IsActive = true });
+            seed.Companies.AddRange(
+                new Company { Id = companyAId, TenantId = tenantAId, Name = "Tenant A primary", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = companyA2Id, TenantId = tenantAId, Name = "Tenant A subsidiary", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true },
+                new Company { Id = companyBId, TenantId = tenantBId, Name = "Tenant B company", BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            seed.Roles.AddRange(
+                new Role { Id = roleAId, CompanyId = companyAId, Name = "Administrator", PermissionsJson = permissions, IsSystemRole = true },
+                new Role { Id = roleBId, CompanyId = companyBId, Name = "Administrator", PermissionsJson = permissions, IsSystemRole = true });
+            seed.Users.Add(new User
+            {
+                Id = userId, CompanyId = companyAId, Email = "organisation-http@example.test",
+                PasswordHash = "not-used-by-this-API-test", FirstName = "Tenant", LastName = "Administrator",
+                RoleId = roleAId, IsActive = true
+            });
+            seed.SubscriptionPlans.Add(plan);
+            await seed.SaveChangesAsync();
+            seed.TenantSubscriptions.Add(new TenantSubscription
+            {
+                TenantId = tenantAId, PlanId = plan.Id, Status = "Active",
+                StartsAt = DateTime.UtcNow, CurrentPeriodEndsAt = DateTime.UtcNow.AddDays(30)
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        string AccessToken(Guid tenantId, Guid companyId, Guid roleId)
+        {
+            var claims = new[]
+            {
+                new Claim("sub", userId.ToString()),
+                new Claim("tenant_id", tenantId.ToString()),
+                new Claim("company_id", companyId.ToString()),
+                new Claim("role_id", roleId.ToString()),
+                new Claim("role", "Administrator"),
+                new Claim("permissions", permissions)
+            };
+            var credentials = new SigningCredentials(
+                new SymmetricSecurityKey(Encoding.UTF8.GetBytes(JwtSecret)),
+                SecurityAlgorithms.HmacSha256);
+            var jwt = new JwtSecurityToken(
+                issuer: JwtIssuer, audience: JwtIssuer, claims: claims,
+                notBefore: DateTime.UtcNow.AddMinutes(-1),
+                expires: DateTime.UtcNow.AddMinutes(5),
+                signingCredentials: credentials);
+            return new JwtSecurityTokenHandler().WriteToken(jwt);
+        }
+
+        using var environment = new ApiHostTestEnvironment(new Dictionary<string, string?>
+        {
+            ["Jwt__Secret"] = JwtSecret,
+            ["Jwt__Issuer"] = JwtIssuer,
+            ["ConnectionStrings__Default"] = db.ConnectionString,
+            ["Frontend__Origin"] = "http://localhost:3000",
+            ["Database__ApplyMigrationsOnStartup"] = "false",
+            ["Security__RowLevelSecurity__Enabled"] = "false",
+            ["Jobs__Enabled"] = "false"
+        });
+        using var factory = new TenantApiFactory(db.ConnectionString);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", AccessToken(tenantAId, companyAId, roleAId));
+
+        var response = await client.GetAsync("/api/v1/organisation/companies");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var companies = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var visibleIds = companies.EnumerateArray()
+            .Select(x => x.GetProperty("id").GetGuid()).ToArray();
+        Assert.Contains(companyAId, visibleIds);
+        Assert.Contains(companyA2Id, visibleIds);
+        Assert.DoesNotContain(companyBId, visibleIds);
+
+        // Even a correctly signed token cannot switch to a different tenant's company
+        // when the authenticated user's home company belongs to tenant A.
+        client.DefaultRequestHeaders.Authorization =
+            new AuthenticationHeaderValue("Bearer", AccessToken(tenantBId, companyBId, roleBId));
+        var crossTenant = await client.GetAsync("/api/v1/organisation/companies");
+        Assert.Equal(HttpStatusCode.Unauthorized, crossTenant.StatusCode);
+    }
+}

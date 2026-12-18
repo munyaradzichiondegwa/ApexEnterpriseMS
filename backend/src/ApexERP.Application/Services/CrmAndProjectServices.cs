@@ -73,55 +73,80 @@ namespace ApexERP.Application.Services
         public async Task<ArInvoice> ConvertToInvoiceAsync(Guid companyId, Guid salesOrderId, Guid incomeAccountId,
             Guid vatControlAccountId, CancellationToken ct = default)
         {
-            var order = await _db.SalesOrders.Include(o => o.Lines)
-                .FirstOrDefaultAsync(o => o.Id == salesOrderId && o.CompanyId == companyId, ct)
-                ?? throw new InvalidOperationException("Sales order not found.");
-            if (order.Status != SalesOrderStatus.Confirmed)
-                throw new InvalidOperationException("Only confirmed sales orders can be invoiced.");
-
-            var customer = await _db.Customers.FirstOrDefaultAsync(c => c.Id == order.CustomerId && c.CompanyId == companyId && c.IsActive, ct)
-                ?? throw new InvalidOperationException("The sales-order customer must remain active and belong to this company.");
-            var itemIds = order.Lines.Select(l => l.InventoryItemId).Distinct().ToList();
-            var items = await _db.InventoryItems.Where(i => itemIds.Contains(i.Id) && i.CompanyId == companyId && i.IsActive).ToListAsync(ct);
-            if (items.Count != itemIds.Count)
-                throw new InvalidOperationException("Every sales-order item must remain active and belong to this company before invoicing.");
-            var incomeAccountIds = items.Where(i => i.SalesAccountId.HasValue).Select(i => i.SalesAccountId!.Value).Append(incomeAccountId).Distinct().ToList();
-            var validIncomeAccounts = await _db.GlAccounts.Where(a => incomeAccountIds.Contains(a.Id) && a.CompanyId == companyId &&
-                a.IsActive && a.Type == GlAccountType.Income).Select(a => a.Id).ToListAsync(ct);
-            if (validIncomeAccounts.Count != incomeAccountIds.Count)
-                throw new InvalidOperationException("Sales income accounts must be active same-company Income accounts.");
-            var lineRequests = order.Lines.Select(l =>
+            return await _db.InTransactionAsync(async token =>
             {
-                var item = items.First(i => i.Id == l.InventoryItemId);
-                return new ArInvoiceLineRequest(item.Name, l.Quantity, l.UnitPrice, null, item.SalesAccountId ?? incomeAccountId);
-            });
+                // The order-state check, invoice creation and order transition form one atomic
+                // operation. Serialise retries across API instances so two concurrent requests
+                // cannot both convert the same confirmed order into separate AR invoices.
+                await _db.AcquireTransactionLockAsync(
+                    $"crm:sales-order-invoice:{companyId:N}:{salesOrderId:N}", token);
 
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
-                ?? throw new InvalidOperationException("Company not found.");
-            var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
-            var invoiceCurrency = customer.Currency.Trim().ToUpperInvariant();
-            var fxRate = 1m;
-            if (!string.Equals(invoiceCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
-            {
-                var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                    r.FromCurrency == invoiceCurrency && r.ToCurrency == functionalCurrency &&
-                    r.RateDate <= DateTime.UtcNow.Date && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
-                if (direct != null) fxRate = direct.Rate;
-                else
+                var order = await _db.SalesOrders.Include(o => o.Lines)
+                    .FirstOrDefaultAsync(o => o.Id == salesOrderId && o.CompanyId == companyId, token)
+                    ?? throw new InvalidOperationException("Sales order not found.");
+
+                // A retry after a successful conversion is idempotent: return the same invoice
+                // rather than reporting a misleading failure or creating a duplicate receivable.
+                if (order.Status == SalesOrderStatus.Invoiced && order.ArInvoiceId.HasValue)
+                    return await _db.ArInvoices.FirstOrDefaultAsync(i =>
+                        i.Id == order.ArInvoiceId.Value && i.CompanyId == companyId, token)
+                        ?? throw new InvalidOperationException("The sales order is marked invoiced but its linked AR invoice is missing.");
+
+                if (order.Status != SalesOrderStatus.Confirmed)
+                    throw new InvalidOperationException("Only confirmed sales orders can be invoiced.");
+
+                var customer = await _db.Customers.FirstOrDefaultAsync(c =>
+                    c.Id == order.CustomerId && c.CompanyId == companyId && c.IsActive, token)
+                    ?? throw new InvalidOperationException("The sales-order customer must remain active and belong to this company.");
+                var itemIds = order.Lines.Select(l => l.InventoryItemId).Distinct().ToList();
+                var items = await _db.InventoryItems.Where(i =>
+                    itemIds.Contains(i.Id) && i.CompanyId == companyId && i.IsActive).ToListAsync(token);
+                if (items.Count != itemIds.Count)
+                    throw new InvalidOperationException("Every sales-order item must remain active and belong to this company before invoicing.");
+                var incomeAccountIds = items.Where(i => i.SalesAccountId.HasValue)
+                    .Select(i => i.SalesAccountId!.Value).Append(incomeAccountId).Distinct().ToList();
+                var validIncomeAccounts = await _db.GlAccounts.Where(a =>
+                    incomeAccountIds.Contains(a.Id) && a.CompanyId == companyId &&
+                    a.IsActive && a.Type == GlAccountType.Income).Select(a => a.Id).ToListAsync(token);
+                if (validIncomeAccounts.Count != incomeAccountIds.Count)
+                    throw new InvalidOperationException("Sales income accounts must be active same-company Income accounts.");
+                var lineRequests = order.Lines.Select(l =>
                 {
-                    var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
-                        r.FromCurrency == functionalCurrency && r.ToCurrency == invoiceCurrency &&
-                        r.RateDate <= DateTime.UtcNow.Date && r.Rate > 0).OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(ct);
-                    if (inverse == null) throw new InvalidOperationException($"No exchange rate is configured from {invoiceCurrency} to {functionalCurrency} for the invoice date.");
-                    fxRate = 1m / inverse.Rate;
-                }
-            }
+                    var item = items.First(i => i.Id == l.InventoryItemId);
+                    return new ArInvoiceLineRequest(item.Name, l.Quantity, l.UnitPrice, null, item.SalesAccountId ?? incomeAccountId);
+                });
 
-            var invoice = await _ar.CreateInvoiceAsync(companyId, order.CustomerId, DateTime.UtcNow, invoiceCurrency, fxRate, lineRequests, vatControlAccountId, null, ct);
-            order.ArInvoiceId = invoice.Id;
-            order.Status = SalesOrderStatus.Invoiced;
-            await _db.SaveChangesAsync(ct);
-            return invoice;
+                var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
+                var invoiceCurrency = customer.Currency.Trim().ToUpperInvariant();
+                var fxRate = 1m;
+                if (!string.Equals(invoiceCurrency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
+                {
+                    var direct = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
+                        r.FromCurrency == invoiceCurrency && r.ToCurrency == functionalCurrency &&
+                        r.RateDate <= order.OrderDate.Date && r.Rate > 0)
+                        .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
+                    if (direct != null) fxRate = direct.Rate;
+                    else
+                    {
+                        var inverse = await _db.ExchangeRates.Where(r => r.CompanyId == companyId &&
+                            r.FromCurrency == functionalCurrency && r.ToCurrency == invoiceCurrency &&
+                            r.RateDate <= order.OrderDate.Date && r.Rate > 0)
+                            .OrderByDescending(r => r.RateDate).FirstOrDefaultAsync(token);
+                        if (inverse == null)
+                            throw new InvalidOperationException($"No exchange rate is configured from {invoiceCurrency} to {functionalCurrency} for the invoice date.");
+                        fxRate = 1m / inverse.Rate;
+                    }
+                }
+
+                var invoice = await _ar.CreateInvoiceAsync(companyId, order.CustomerId, order.OrderDate,
+                    invoiceCurrency, fxRate, lineRequests, vatControlAccountId, null, token);
+                order.ArInvoiceId = invoice.Id;
+                order.Status = SalesOrderStatus.Invoiced;
+                await _db.SaveChangesAsync(token);
+                return invoice;
+            }, ct);
         }
     }
 

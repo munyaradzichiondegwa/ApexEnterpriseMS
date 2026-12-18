@@ -28,6 +28,11 @@ namespace ApexERP.Application.Services
             string message, Guid? userId, CancellationToken ct = default)
         {
             var text = Truncate(message);
+            // The open-item lookup and insert/update are one logical operation. Serialise
+            // concurrent failures for the same source so parallel retries cannot create
+            // duplicate open exception rows. Mutating API requests provide the transaction.
+            await _db.AcquireTransactionLockAsync(
+                $"exception-open:{companyId:N}:{category}:{sourceType}:{sourceId:N}", ct);
             var existing = await _db.ExceptionItems.IgnoreQueryFilters().FirstOrDefaultAsync(e =>
                 e.CompanyId == companyId && e.Category == category && e.SourceType == sourceType &&
                 e.SourceId == sourceId && e.Status == ExceptionStatus.Open, ct);
@@ -87,23 +92,31 @@ namespace ApexERP.Application.Services
             if (outcome == ExceptionStatus.Open) throw new InvalidOperationException("Choose Resolved or Dismissed.");
             if (string.IsNullOrWhiteSpace(note)) throw new InvalidOperationException("A resolution note is required.");
 
-            var item = await GetAsync(companyId, id, ct);
-            if (item.Status != ExceptionStatus.Open) throw new InvalidOperationException("This exception has already been closed.");
-            Close(item, outcome, userId, note);
-            await _db.SaveChangesAsync(ct);
-            return item;
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"exception-state:{companyId:N}:{id:N}", token);
+                var item = await GetAsync(companyId, id, token);
+                if (item.Status != ExceptionStatus.Open) throw new InvalidOperationException("This exception has already been closed.");
+                Close(item, outcome, userId, note);
+                await _db.SaveChangesAsync(token);
+                return item;
+            }, ct);
         }
 
         public async Task<ExceptionItem> AssignAsync(Guid companyId, Guid id, Guid ownerUserId, Guid actingUserId, CancellationToken ct = default)
         {
-            var item = await GetAsync(companyId, id, ct);
-            if (item.Status != ExceptionStatus.Open) throw new InvalidOperationException("A closed exception cannot be reassigned.");
-            var before = item.OwnerUserId;
-            item.OwnerUserId = ownerUserId;
-            _audit.Record(companyId, actingUserId, "Exception.Assigned", "Controls", nameof(ExceptionItem), item.Id,
-                before: new { owner = before }, after: new { owner = ownerUserId });
-            await _db.SaveChangesAsync(ct);
-            return item;
+            return await _db.InTransactionAsync(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"exception-state:{companyId:N}:{id:N}", token);
+                var item = await GetAsync(companyId, id, token);
+                if (item.Status != ExceptionStatus.Open) throw new InvalidOperationException("A closed exception cannot be reassigned.");
+                var before = item.OwnerUserId;
+                item.OwnerUserId = ownerUserId;
+                _audit.Record(companyId, actingUserId, "Exception.Assigned", "Controls", nameof(ExceptionItem), item.Id,
+                    before: new { owner = before }, after: new { owner = ownerUserId });
+                await _db.SaveChangesAsync(token);
+                return item;
+            }, ct);
         }
 
         private void Close(ExceptionItem item, ExceptionStatus outcome, Guid? userId, string note)

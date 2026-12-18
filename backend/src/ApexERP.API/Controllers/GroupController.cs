@@ -57,20 +57,33 @@ namespace ApexERP.API.Controllers
             if (req.OwnershipPercentage is < 0 or > 100)
                 return BadRequest(new { error = "Ownership percentage must be between 0 and 100." });
 
-            var problem = await _scope.ValidateStructureChangeAsync(CompanyId, id, req.ParentCompanyId);
-            if (problem != null)
-                return problem == "Company not found." ? NotFound(new { error = problem }) : BadRequest(new { error = problem });
+            var tenantId = await _db.Companies.Where(c => c.Id == CompanyId)
+                .Select(c => c.TenantId).SingleOrDefaultAsync();
+            if (!tenantId.HasValue)
+                return Conflict(new { error = "The current company has no tenant assignment; group structure changes are blocked." });
 
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == id);
-            if (company == null) return NotFound();
+            // Serialize every group-tree mutation for this tenant. Validation and the update
+            // must share the same transaction/lock or two individually valid concurrent moves
+            // could combine into a circular hierarchy.
+            return await _db.InTransactionAsync<IActionResult>(async token =>
+            {
+                await _db.AcquireTransactionLockAsync($"group-structure:{tenantId.Value:N}", token);
 
-            var before = new { company.ParentCompanyId, company.OwnershipPercentage };
-            company.ParentCompanyId = req.ParentCompanyId;
-            company.OwnershipPercentage = req.OwnershipPercentage;
-            _audit.Record(CompanyId, UserId, "Group.StructureChanged", "Group", nameof(Company), company.Id,
-                before, new { company.ParentCompanyId, company.OwnershipPercentage });
-            await _db.SaveChangesAsync();
-            return Ok(new { company.Id, company.Name, company.ParentCompanyId, company.OwnershipPercentage });
+                var problem = await _scope.ValidateStructureChangeAsync(CompanyId, id, req.ParentCompanyId, token);
+                if (problem != null)
+                    return problem == "Company not found." ? NotFound(new { error = problem }) : BadRequest(new { error = problem });
+
+                var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == id, token);
+                if (company == null) return NotFound();
+
+                var before = new { company.ParentCompanyId, company.OwnershipPercentage };
+                company.ParentCompanyId = req.ParentCompanyId;
+                company.OwnershipPercentage = req.OwnershipPercentage;
+                _audit.Record(CompanyId, UserId, "Group.StructureChanged", "Group", nameof(Company), company.Id,
+                    before, new { company.ParentCompanyId, company.OwnershipPercentage });
+                await _db.SaveChangesAsync(token);
+                return Ok(new { company.Id, company.Name, company.ParentCompanyId, company.OwnershipPercentage });
+            });
         }
 
         [HttpGet("companies/{id}/structure")]
