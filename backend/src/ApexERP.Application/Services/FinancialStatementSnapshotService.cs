@@ -44,7 +44,7 @@ public sealed class FinancialStatementSnapshotService
             string.IsNullOrWhiteSpace(reportJson))
             throw new InvalidOperationException("A valid company, authenticated preparer, reporting period and report payload are required.");
 
-        using (JsonDocument.Parse(reportJson)) { }
+        using var parsedReport = JsonDocument.Parse(reportJson);
         var snapshot = new FinancialStatementReportSnapshot(
             Guid.NewGuid(), companyId, actorId, DateTime.UtcNow,
             periodStart.Date, periodEnd.Date, reportJson, string.Empty);
@@ -113,7 +113,7 @@ public sealed class FinancialStatementSnapshotService
         if (snapshot.CompanyId != companyId ||
             !string.Equals(Hash(snapshot), snapshot.SnapshotHash, StringComparison.Ordinal))
             throw new InvalidOperationException("A stored financial statement snapshot failed its integrity or company-scope check.");
-        using (JsonDocument.Parse(snapshot.ReportJson)) { }
+        using var parsedReport = JsonDocument.Parse(snapshot.ReportJson);
         return snapshot;
     }
 
