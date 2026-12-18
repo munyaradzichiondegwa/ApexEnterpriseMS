@@ -19,8 +19,11 @@ export default function GroupPage() {
   const [consolidated, setConsolidated] = useState<any>(null);
   const [comparativeConsolidated, setComparativeConsolidated] = useState<any>(null);
   const [consolidatedIncome, setConsolidatedIncome] = useState<any>(null);
+  const [comparativeConsolidatedIncome, setComparativeConsolidatedIncome] = useState<any>(null);
   const [incomeFrom, setIncomeFrom] = useState(defaultPeriodStart);
   const [incomeTo, setIncomeTo] = useState(defaultPeriodEnd);
+  const [comparativeIncomeFrom, setComparativeIncomeFrom] = useState(dateInput(new Date(Date.UTC(todayUtc.getUTCFullYear() - 1, todayUtc.getUTCMonth(), 1))));
+  const [comparativeIncomeTo, setComparativeIncomeTo] = useState(defaultComparativeEnd);
   const [currentAsOf, setCurrentAsOf] = useState(defaultPeriodEnd);
   const [comparativeAsOf, setComparativeAsOf] = useState(defaultComparativeEnd);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +94,21 @@ export default function GroupPage() {
       setError(null);
       setConsolidatedIncome((await api.get(
         `/group/consolidated-income-statement?from=${incomeFrom}&to=${incomeTo}`
+      )).data);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function loadComparativeConsolidatedIncome() {
+    if (!incomeFrom || !incomeTo || !comparativeIncomeFrom || !comparativeIncomeTo ||
+        incomeFrom > incomeTo || comparativeIncomeFrom > comparativeIncomeTo ||
+        incomeTo <= comparativeIncomeTo) {
+      setError("Select valid current and comparative profit-or-loss periods; the current period must end later.");
+      return;
+    }
+    try {
+      setError(null);
+      setComparativeConsolidatedIncome((await api.get(
+        `/group/consolidated-income-statement/comparative?currentFrom=${incomeFrom}&currentTo=${incomeTo}&comparativeFrom=${comparativeIncomeFrom}&comparativeTo=${comparativeIncomeTo}`
       )).data);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
@@ -193,6 +211,27 @@ export default function GroupPage() {
             <div><label className="label">Profit or loss to</label><input className="input" type="date" value={incomeTo} onChange={e => setIncomeTo(e.target.value)} /></div>
             <div className="flex items-end"><button className="btn-primary w-full" onClick={() => void loadConsolidatedIncome()} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Run consolidated profit or loss</button></div>
           </div>
+          <div className="card mb-4 grid grid-cols-1 md:grid-cols-5 gap-3">
+            <div><label className="label">Comparative profit or loss from</label><input className="input" type="date" value={comparativeIncomeFrom} onChange={e => setComparativeIncomeFrom(e.target.value)} /></div>
+            <div><label className="label">Comparative profit or loss to</label><input className="input" type="date" value={comparativeIncomeTo} onChange={e => setComparativeIncomeTo(e.target.value)} /></div>
+            <div className="md:col-span-3 flex items-end"><button className="btn-secondary w-full" onClick={() => void loadComparativeConsolidatedIncome()} disabled={!incomeFrom || !incomeTo || !comparativeIncomeFrom || !comparativeIncomeTo || incomeFrom > incomeTo || comparativeIncomeFrom > comparativeIncomeTo || incomeTo <= comparativeIncomeTo}>Run comparative profit-or-loss bridge</button></div>
+          </div>
+          {comparativeConsolidatedIncome && (
+            <div className="card overflow-x-auto mb-4">
+              <h3 className="font-semibold mb-1">Comparative consolidated profit or loss</h3>
+              <p className="text-xs text-slate-500 mb-3">Current {comparativeConsolidatedIncome.current.periodStart.slice(0, 10)} to {comparativeConsolidatedIncome.current.periodEnd.slice(0, 10)} · Comparative {comparativeConsolidatedIncome.comparative.periodStart.slice(0, 10)} to {comparativeConsolidatedIncome.comparative.periodEnd.slice(0, 10)} · {comparativeConsolidatedIncome.presentationCurrency}</p>
+              <table className="table-base">
+                <thead><tr><th>Account</th><th className="text-right">Current</th><th className="text-right">Comparative</th><th className="text-right">Movement</th></tr></thead>
+                <tbody>{comparativeConsolidatedIncome.accountMovements.map((line: any) => <tr key={line.code + "-" + line.type}><td>{line.code} — {line.name}</td><td className="text-right">{fmt(line.current)}</td><td className="text-right">{fmt(line.comparative)}</td><td className="text-right">{fmt(line.movement)}</td></tr>)}</tbody>
+                <tfoot>
+                  <tr className="font-semibold border-t"><td>Revenue movement</td><td></td><td></td><td className="text-right">{fmt(comparativeConsolidatedIncome.revenueMovement)}</td></tr>
+                  <tr><td>Expense movement</td><td></td><td></td><td className="text-right">{fmt(comparativeConsolidatedIncome.expenseMovement)}</td></tr>
+                  <tr className="font-semibold"><td>Net profit movement</td><td></td><td></td><td className="text-right">{fmt(comparativeConsolidatedIncome.netProfitMovement)}</td></tr>
+                </tfoot>
+              </table>
+              <p className="text-xs text-slate-500 mt-2">Each period is independently consolidated using its effective posting-date FX rates and linked intercompany eliminations. Review both periods' exceptions and rate evidence before reporting.</p>
+            </div>
+          )}
           {consolidatedIncome && (
             <div className="card overflow-x-auto mb-4">
               <h3 className="font-semibold mb-1">Consolidated statement of profit or loss</h3>
