@@ -756,6 +756,36 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
             "/api/v1/reports/full-statement-pack.pdf?from=2026-01-01&to=2026-01-31");
         Assert.Equal(HttpStatusCode.Forbidden, deniedExport.StatusCode);
 
+        // A posted movement to an equity account that is not independently classified as
+        // share capital must not be absorbed into a calculated "other movement" residual.
+        await using (var unexplainedEquitySeed = db.NewContext(null))
+        {
+            var unexplained = new JournalEntry
+            {
+                CompanyId = parentId, EntryNo = "P-2026-UNEXPLAINED-EQUITY",
+                Description = "Unclassified equity movement must fail group reconciliation",
+                EntryDate = new DateTime(2026, 1, 27), PeriodId = parentPeriod2026,
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            };
+            unexplainedEquitySeed.JournalEntries.Add(unexplained);
+            unexplainedEquitySeed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = unexplained.Id, GlAccountId = parentCashId,
+                    Debit = 5m, Credit = 0m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 5m, BaseCredit = 0m },
+                new JournalLine { JournalEntryId = unexplained.Id, GlAccountId = parentEquityId,
+                    Debit = 0m, Credit = 5m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 0m, BaseCredit = 5m });
+            await unexplainedEquitySeed.SaveChangesAsync();
+        }
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", AccessToken(tenantId, parentId, permissions));
+        var unexplainedEquityPackResponse = await client.GetAsync(groupPackUrl);
+        Assert.Equal(HttpStatusCode.OK, unexplainedEquityPackResponse.StatusCode);
+        var unexplainedEquityPack = await unexplainedEquityPackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var unexplainedEquity = unexplainedEquityPack.GetProperty("report").GetProperty("changesInEquity");
+        Assert.False(unexplainedEquity.GetProperty("isReconciled").GetBoolean());
+        Assert.Equal(5m, unexplainedEquity.GetProperty("reconciliationDifference").GetDecimal());
+        Assert.Contains(unexplainedEquity.GetProperty("reviewExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("not supported by independently evidenced equity transactions", StringComparison.Ordinal));
+
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(outsideTenantId, outsideCompanyId, permissions));
         var crossTenant = await client.GetAsync(
