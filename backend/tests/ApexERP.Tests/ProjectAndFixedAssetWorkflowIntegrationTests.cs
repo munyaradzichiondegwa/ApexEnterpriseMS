@@ -195,7 +195,6 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var expenseId = Guid.NewGuid();
         var clearingId = Guid.NewGuid();
         var periodId = Guid.NewGuid();
-        var journalId = Guid.NewGuid();
 
         await using (var seed = db.NewContext(null))
         {
