@@ -140,8 +140,10 @@ namespace ApexERP.Application.Services
             var departments = await _db.Departments.Where(x =>
                 x.CompanyId == companyId && x.IsActive && departmentIds.Contains(x.Id))
                 .ToDictionaryAsync(x => x.Id, ct);
-            var companyIsPublicSector = await _db.Companies.Where(x => x.Id == companyId)
-                .Select(x => x.IsPublicSectorEntity).SingleAsync(ct);
+            var company = await _db.Companies.FirstAsync(x => x.Id == companyId, ct);
+            var companyIsPublicSector = company.IsPublicSectorEntity;
+            var financialYear = FiscalCalendar.FiscalYearStart(
+                new DateTime(year, month, DateTime.DaysInMonth(year, month)), company.FiscalYearStartMonth).Year;
             if (employees.Any(e => e.DepartmentId.HasValue && !departments.ContainsKey(e.DepartmentId.Value)))
                 throw new InvalidOperationException("Every assigned employee department must remain active and belong to this company during payroll calculation.");
             if (companyIsPublicSector && employees.Any(e => !e.DepartmentId.HasValue ||
@@ -156,6 +158,9 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("A payroll department references a cost centre that is inactive or outside this company.");
             if (fundCentreIds.Count > 0 && await _db.FundCentres.CountAsync(x => x.CompanyId == companyId && !x.IsClosed && fundCentreIds.Contains(x.Id), ct) != fundCentreIds.Count)
                 throw new InvalidOperationException("A payroll department references a closed or foreign fund centre.");
+            if (fundCentreIds.Count > 0 && await _db.FundCentres.CountAsync(x =>
+                x.CompanyId == companyId && x.FinancialYear == financialYear && fundCentreIds.Contains(x.Id), ct) != fundCentreIds.Count)
+                throw new InvalidOperationException("A payroll department fund centre must belong to the payroll financial year.");
             if (grantIds.Count > 0 && await _db.Grants.CountAsync(x => x.CompanyId == companyId && grantIds.Contains(x.Id), ct) != grantIds.Count)
                 throw new InvalidOperationException("A payroll department references a grant outside this company.");
 
@@ -215,6 +220,20 @@ namespace ApexERP.Application.Services
 
             var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
                 ?? throw new InvalidOperationException("Company not found.");
+            if (company.IsPublicSectorEntity && run.Lines.Any(x => !x.FundCentreId.HasValue))
+                throw new InvalidOperationException("Public-sector payroll posting requires every payroll line to carry its approved fund-centre dimension.");
+            var lineCostCentreIds = run.Lines.Where(x => x.CostCentreId.HasValue).Select(x => x.CostCentreId!.Value).Distinct().ToList();
+            var lineFundCentreIds = run.Lines.Where(x => x.FundCentreId.HasValue).Select(x => x.FundCentreId!.Value).Distinct().ToList();
+            var lineGrantIds = run.Lines.Where(x => x.GrantId.HasValue).Select(x => x.GrantId!.Value).Distinct().ToList();
+            if (lineCostCentreIds.Count > 0 && await _db.CostCentres.CountAsync(x =>
+                x.CompanyId == companyId && x.IsActive && lineCostCentreIds.Contains(x.Id), ct) != lineCostCentreIds.Count)
+                throw new InvalidOperationException("Payroll cost-centre dimensions changed or became inactive after calculation; recalculate the draft.");
+            if (lineFundCentreIds.Count > 0 && await _db.FundCentres.CountAsync(x =>
+                x.CompanyId == companyId && !x.IsClosed && lineFundCentreIds.Contains(x.Id), ct) != lineFundCentreIds.Count)
+                throw new InvalidOperationException("Payroll fund-centre dimensions changed or closed after calculation; recalculate the draft.");
+            if (lineGrantIds.Count > 0 && await _db.Grants.CountAsync(x =>
+                x.CompanyId == companyId && lineGrantIds.Contains(x.Id), ct) != lineGrantIds.Count)
+                throw new InvalidOperationException("Payroll grant dimensions changed or became unavailable after calculation; recalculate the draft.");
             var functionalCurrency = company.FunctionalCurrency.Trim().ToUpperInvariant();
             var fxRate = 1m;
             if (!string.Equals(run.Currency, functionalCurrency, StringComparison.OrdinalIgnoreCase))
