@@ -95,3 +95,22 @@ No family below is marked complete by this branch. Each needs an API/service/UI/
 6. Update the main readiness tracker and README only with exact-head evidence. Keep provider-dependent integrations and live-production gates separate from application-code acceptance.
 
 **Production rule:** Do not execute tenant-wide, financial-close, statutory-filing, payment, or irreversible production actions as part of these branch changes. Require explicit configuration and independent approval where the workflow demands it.
+
+## Exact-head acceptance evidence — 18 December 2026
+
+**Verified source commit:** `100548973eaadb1c3dc27e465351eb4b4dea17e5`  
+**GitHub Actions:** [run #50191875144](https://github.com/munyaradzichiondegwa/ApexEnterpriseMS/actions/runs/50191875144)  
+**Result:** all three workflow jobs completed successfully on the same source commit.
+
+- **Backend:** Release build succeeded; PostgreSQL-backed integration suite **721 passed, 0 failed, 0 skipped**. This includes authenticated Organisation and Platform Administration HTTP integration coverage, tenant/platform identity separation, tenant-boundary denial cases, and the new Group, Exceptions and Public Sector concurrency acceptance tests.
+- **Frontend:** typecheck, Vitest, production build and production/full dependency audits passed.
+- **Playwright:** **13 browser tests passed**. The run includes Organisation legal-company branch administration, Platform Administration dedicated-token/tenant provisioning and rejection of tenant-admin credentials, as well as existing GL close, period close, AP/AR settlement, IFRS 18 and Payroll & HR workflows.
+- **Migration lifecycle:** model/migration drift check passed; clean database migration applied all **66** migrations; controlled rollback returned history to **63** and removed PostGIS; reapplication restored history to **66** and PostGIS.
+- **Database hardening:** append-only guards were applied twice; PostgreSQL RLS prerequisite and policy scripts, managed-Neon migration-history reconciliation tests, runtime-role provisioning tests and API boot checks passed.
+- **Recovery:** encrypted physical backup retrieval and isolated PITR restore passed. The rehearsal measured **4 seconds RPO / 3 seconds RTO**. Backup-loop, WAL archive health, restore and recovery-evidence validation tests passed.
+
+The PostgreSQL log contains deliberate constraint-violation messages from negative security/integrity tests; the test suite and migration job both completed successfully. These are expected rejection cases, not CI failures.
+
+**Release boundary:** PR #139 remains open and draft; no merge or production deployment was performed. The Vercel preview remains subject to the previously observed Free-plan build-rate quota. The CI recovery measurements are isolated rehearsal results, not a claim that the live Neon production environment has independently achieved those RPO/RTO figures. Live production RLS activation, production backup/restore evidence and operational approvals must still be verified against the actual production environment before release.
+
+The module-family acceptance work is materially advanced but is not a blanket certification of every CRM, Grants, Group, Public Sector, Tax, Reporting, Governance, Exceptions or administration workflow. The remaining acceptance matrix above remains open where coverage is not yet exhaustive. The documentation commit itself must pass the same exact-head workflow before this record is considered final.
