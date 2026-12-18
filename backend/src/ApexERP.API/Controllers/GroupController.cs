@@ -381,25 +381,37 @@ namespace ApexERP.API.Controllers
             if (from == default || to == default || from.Date > to.Date ||
                 (to.Date - from.Date).TotalDays > 3660)
                 return BadRequest(new { error = "A valid group financial statement-pack period is required." });
+            var tenantId = await _db.Companies.Where(x => x.Id == CompanyId)
+                .Select(x => x.TenantId).SingleOrDefaultAsync(ct);
+            if (!tenantId.HasValue)
+                return Conflict(new { error = "The current company has no tenant assignment; group snapshot sealing is blocked." });
+
             try
             {
-                var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, ct);
-                var reportJson = JsonSerializer.Serialize(pack, GroupStatementPackJsonOptions);
-                var groupCompanyIds = await _scope.GetVisibleCompanyIdsAsync(CompanyId);
-                var snapshot = await _groupSnapshots.CreateAsync(
-                    CompanyId, UserId, from, to, groupCompanyIds, reportJson, ct);
-                return Ok(new
+                // Use the same tenant-scoped tree lock as group-structure changes. The report
+                // calculation and frozen member list must describe one consistent group tree.
+                return await _db.InTransactionAsync<IActionResult>(async token =>
                 {
-                    snapshotId = snapshot.SnapshotId,
-                    snapshotHash = snapshot.SnapshotHash,
-                    snapshot.CreatedAtUtc,
-                    snapshot.PeriodStart,
-                    snapshot.PeriodEnd,
-                    snapshot.GroupCompanyIds,
-                    report = JsonDocument.Parse(snapshot.ReportJson).RootElement.Clone(),
-                    issueStatus = pack.Reconciliation.IsComplete
-                        ? "Complete — subject to approval"
-                        : "DRAFT — outstanding reconciliation or disclosure limitations"
+                    await _db.AcquireTransactionLockAsync($"group-structure:{tenantId.Value:N}", token);
+                    var pack = await _groupStatementPack.GetStatementPackAsync(CompanyId, from, to, token);
+                    var reportJson = JsonSerializer.Serialize(pack, GroupStatementPackJsonOptions);
+                    var groupCompanyIds = await _scope.GetVisibleCompanyIdsAsync(CompanyId);
+                    var snapshot = await _groupSnapshots.CreateAsync(
+                        CompanyId, UserId, from, to, groupCompanyIds, reportJson, token);
+                    using var reportDocument = JsonDocument.Parse(snapshot.ReportJson);
+                    return Ok(new
+                    {
+                        snapshotId = snapshot.SnapshotId,
+                        snapshotHash = snapshot.SnapshotHash,
+                        snapshot.CreatedAtUtc,
+                        snapshot.PeriodStart,
+                        snapshot.PeriodEnd,
+                        snapshot.GroupCompanyIds,
+                        report = reportDocument.RootElement.Clone(),
+                        issueStatus = pack.Reconciliation.IsComplete
+                            ? "Complete — subject to approval"
+                            : "DRAFT — outstanding reconciliation or disclosure limitations"
+                    });
                 });
             }
             catch (InvalidOperationException ex) { return BadRequest(new { error = ex.Message }); }
@@ -456,9 +468,14 @@ namespace ApexERP.API.Controllers
                 var snapshot = await _groupSnapshots.GetAsync(CompanyId, snapshotHash, ct);
                 if (snapshot == null) return NotFound();
                 using var document = JsonDocument.Parse(snapshot.ReportJson);
-                var rows = ReportingDocumentExportService.Flatten(document.RootElement)
+                var report = document.RootElement;
+                var rows = ReportingDocumentExportService.Flatten(report)
                     .Select(x => (x.Field, x.Value)).ToList();
+                var isComplete = report.TryGetProperty("reconciliation", out var reconciliation) &&
+                    reconciliation.TryGetProperty("isComplete", out var completeValue) && completeValue.GetBoolean();
                 rows.Insert(0, ("SnapshotHash", snapshot.SnapshotHash));
+                rows.Insert(1, ("IssueStatus", isComplete ? "Complete — subject to approval" :
+                    "DRAFT — outstanding reconciliation or disclosure limitations"));
                 var bytes = ReportingDocumentExportService.CreatePdf(
                     "APEXERP GROUP FINANCIAL STATEMENT SNAPSHOT", rows, snapshot.PeriodEnd);
                 return File(bytes, "application/pdf",
@@ -480,20 +497,26 @@ namespace ApexERP.API.Controllers
                 if (snapshot == null) return NotFound();
                 using var document = JsonDocument.Parse(snapshot.ReportJson);
                 var root = document.RootElement;
-                static IReadOnlyList<(string Field, string Value, bool IsNumber)> Rows(JsonElement section, string hash)
+                var isComplete = root.TryGetProperty("reconciliation", out var reconciliation) &&
+                    reconciliation.TryGetProperty("isComplete", out var completeValue) && completeValue.GetBoolean();
+                var issueStatus = isComplete ? "Complete — subject to approval" :
+                    "DRAFT — outstanding reconciliation or disclosure limitations";
+                static IReadOnlyList<(string Field, string Value, bool IsNumber)> Rows(
+                    JsonElement section, string hash, string status)
                 {
                     var rows = ReportingDocumentExportService.Flatten(section).ToList();
                     rows.Insert(0, ("SnapshotHash", hash, false));
+                    rows.Insert(1, ("IssueStatus", status, false));
                     return rows;
                 }
                 var sheets = new[]
                 {
-                    new ReportingExportSheet("Position", Rows(root.GetProperty("statementOfFinancialPosition"), snapshot.SnapshotHash)),
-                    new ReportingExportSheet("Profit or Loss", Rows(root.GetProperty("incomeStatement"), snapshot.SnapshotHash)),
-                    new ReportingExportSheet("Cash Flow", Rows(root.GetProperty("cashFlowStatement"), snapshot.SnapshotHash)),
-                    new ReportingExportSheet("Changes in Equity", Rows(root.GetProperty("changesInEquity"), snapshot.SnapshotHash)),
-                    new ReportingExportSheet("Notes", Rows(root.GetProperty("notes"), snapshot.SnapshotHash)),
-                    new ReportingExportSheet("Reconciliation", Rows(root.GetProperty("reconciliation"), snapshot.SnapshotHash))
+                    new ReportingExportSheet("Position", Rows(root.GetProperty("statementOfFinancialPosition"), snapshot.SnapshotHash, issueStatus)),
+                    new ReportingExportSheet("Profit or Loss", Rows(root.GetProperty("incomeStatement"), snapshot.SnapshotHash, issueStatus)),
+                    new ReportingExportSheet("Cash Flow", Rows(root.GetProperty("cashFlowStatement"), snapshot.SnapshotHash, issueStatus)),
+                    new ReportingExportSheet("Changes in Equity", Rows(root.GetProperty("changesInEquity"), snapshot.SnapshotHash, issueStatus)),
+                    new ReportingExportSheet("Notes", Rows(root.GetProperty("notes"), snapshot.SnapshotHash, issueStatus)),
+                    new ReportingExportSheet("Reconciliation", Rows(root.GetProperty("reconciliation"), snapshot.SnapshotHash, issueStatus))
                 };
                 var bytes = ReportingDocumentExportService.CreateXlsx(sheets);
                 return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
