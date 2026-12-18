@@ -10,15 +10,15 @@ public sealed record ProcurementCurrencySummary(string Currency, int PurchaseOrd
 public sealed record PayrollCurrencySummary(string Currency, int PostedRuns, int EmployeesPaid, decimal GrossPay, decimal NetPay);
 public sealed record ReportDataCoverageItem(string Module, string Source, int RecordCount, string AvailabilityStatus, string ReconciliationStatus);
 public sealed record ManagementPerformanceAccountLine(string AccountCode, string AccountName, string AccountType, decimal Amount);
-public sealed record ManagementPerformanceMonth(int Year, int Month, decimal Revenue, decimal Expenses, decimal OperatingResult);
+public sealed record ManagementPerformanceMonth(int Year, int Month, decimal Revenue, decimal Expenses, decimal NetResult);
 public sealed record ManagementPerformancePeriod(
     DateTime From, DateTime To, string FunctionalCurrency, decimal Revenue, decimal Expenses,
-    decimal OperatingResult, int PostedJournalCount,
+    decimal NetResult, int PostedJournalCount,
     IReadOnlyList<ManagementPerformanceMonth> MonthlyTrend,
     IReadOnlyList<ManagementPerformanceAccountLine> AccountBreakdown);
 public sealed record ManagementPerformanceComparison(
     ManagementPerformancePeriod Current, ManagementPerformancePeriod Comparative,
-    decimal RevenueMovement, decimal ExpenseMovement, decimal OperatingResultMovement);
+    decimal RevenueMovement, decimal ExpenseMovement, decimal NetResultMovement);
 
 public sealed record OperationalReportingSummary(
     DateTime AsOfDate,
@@ -124,7 +124,7 @@ public sealed class OperationalReportingService
         return new ManagementPerformanceComparison(current, comparative,
             current.Revenue - comparative.Revenue,
             current.Expenses - comparative.Expenses,
-            current.OperatingResult - comparative.OperatingResult);
+            current.NetResult - comparative.NetResult);
     }
 
     public async Task<OperationalReportingSummary> GetSummaryAsync(Guid companyId, CancellationToken ct = default)
