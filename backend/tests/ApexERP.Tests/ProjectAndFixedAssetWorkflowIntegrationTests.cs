@@ -175,6 +175,65 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
     }
 
     [PostgresFact]
+    public async Task Project_gl_bridge_uses_direct_project_journal_attribution_without_cost_centre()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var companyId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+        var managerId = Guid.NewGuid();
+        var roleId = Guid.NewGuid();
+        var projectId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var clearingId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Direct project GL tenant" });
+            seed.Companies.Add(new Company { Id = companyId, TenantId = tenantId, Name = "Direct project GL company", BaseCurrency = "USD", FunctionalCurrency = "USD" });
+            seed.Roles.Add(new Role { Id = roleId, CompanyId = companyId, Name = "Project Manager" });
+            seed.Users.Add(new User { Id = managerId, CompanyId = companyId, Email = "direct-project-manager@example.test", PasswordHash = "test-hash", RoleId = roleId, FirstName = "Direct", LastName = "Manager" });
+            seed.Projects.Add(new Project
+            {
+                Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-DIRECT",
+                Name = "Directly attributed project", ManagerId = managerId,
+                StartDate = new DateTime(2026, 1, 1), Budget = 1000m
+            });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 3,
+                StartDate = new DateTime(2026, 3, 1), EndDate = new DateTime(2026, 3, 31)
+            });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "6400", Name = "Project delivery expense", Type = GlAccountType.Expense, Currency = "USD", IsActive = true },
+                new GlAccount { Id = clearingId, CompanyId = companyId, Code = "2100", Name = "Project clearing liability", Type = GlAccountType.Liability, Currency = "USD", IsActive = true });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = journalId, CompanyId = companyId, PeriodId = periodId,
+                EntryNo = "PROJECT-DIRECT-001", EntryDate = new DateTime(2026, 3, 15),
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            });
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journalId, GlAccountId = expenseId, ProjectId = projectId, Debit = 250m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 250m, Narrative = "Direct project expense" },
+                new JournalLine { JournalEntryId = journalId, GlAccountId = clearingId, Credit = 250m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 250m, Narrative = "Clearing liability" });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var ctx = db.NewContext(companyId, tenantId: tenantId);
+        var reporting = new BudgetPerformanceReportingService(ctx, null!, null!, null!);
+        var report = await reporting.GetProjectGlBridgeAsync(companyId, projectId);
+
+        Assert.True(report.Comparable);
+        Assert.Equal("DirectProjectTag", report.AllocationStatus);
+        Assert.Equal(250m, report.PostedGlExpense);
+        Assert.Equal(750m, report.BudgetVariance);
+        var expense = Assert.Single(report.PostedExpenseByAccount);
+        Assert.Equal("6400", expense.AccountCode);
+        Assert.Equal(250m, expense.PostedExpense);
+    }
+
+    [PostgresFact]
     public async Task Monthly_depreciation_posts_once_and_updates_asset_and_ledger_atomically()
     {
         await using var db = await TestDb.CreateAsync();
