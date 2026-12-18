@@ -210,7 +210,7 @@ namespace ApexERP.Tests
             {
                 var actor = Guid.NewGuid();
                 await using var context = db.NewContext(caller, actor, tenantId);
-                var controller = new GroupController(context, null!, null!, null!, null!, null!,
+                var controller = new GroupController(context, null!, null!, null!, null!, null!, null!,
                     new GroupScopeService(context), new AuditService(context));
                 controller.ControllerContext = new ControllerContext
                 {
