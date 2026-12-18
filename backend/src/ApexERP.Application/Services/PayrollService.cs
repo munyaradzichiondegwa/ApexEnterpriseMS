@@ -135,6 +135,30 @@ namespace ApexERP.Application.Services
                 e.StartDate <= asOf && e.Currency.ToUpper() == currency).OrderBy(e => e.EmployeeNo).ToListAsync(ct);
             if (employees.Count == 0)
                 throw new InvalidOperationException($"No active employees with an effective start date are configured for payroll currency {currency}.");
+            var departmentIds = employees.Where(x => x.DepartmentId.HasValue)
+                .Select(x => x.DepartmentId!.Value).Distinct().ToList();
+            var departments = await _db.Departments.Where(x =>
+                x.CompanyId == companyId && x.IsActive && departmentIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
+            var companyIsPublicSector = await _db.Companies.Where(x => x.Id == companyId)
+                .Select(x => x.IsPublicSectorEntity).SingleAsync(ct);
+            if (employees.Any(e => e.DepartmentId.HasValue && !departments.ContainsKey(e.DepartmentId.Value)))
+                throw new InvalidOperationException("Every assigned employee department must remain active and belong to this company during payroll calculation.");
+            if (companyIsPublicSector && employees.Any(e => !e.DepartmentId.HasValue ||
+                !departments.TryGetValue(e.DepartmentId.Value, out var department) || !department.FundCentreId.HasValue))
+                throw new InvalidOperationException("Public-sector payroll requires every employee to be assigned to an active department with an approved fund centre before payroll can be calculated.");
+
+            var dimensionIds = departments.Values.ToList();
+            var costCentreIds = dimensionIds.Where(x => x.CostCentreId.HasValue).Select(x => x.CostCentreId!.Value).Distinct().ToList();
+            var fundCentreIds = dimensionIds.Where(x => x.FundCentreId.HasValue).Select(x => x.FundCentreId!.Value).Distinct().ToList();
+            var grantIds = dimensionIds.Where(x => x.GrantId.HasValue).Select(x => x.GrantId!.Value).Distinct().ToList();
+            if (costCentreIds.Count > 0 && await _db.CostCentres.CountAsync(x => x.CompanyId == companyId && x.IsActive && costCentreIds.Contains(x.Id), ct) != costCentreIds.Count)
+                throw new InvalidOperationException("A payroll department references a cost centre that is inactive or outside this company.");
+            if (fundCentreIds.Count > 0 && await _db.FundCentres.CountAsync(x => x.CompanyId == companyId && !x.IsClosed && fundCentreIds.Contains(x.Id), ct) != fundCentreIds.Count)
+                throw new InvalidOperationException("A payroll department references a closed or foreign fund centre.");
+            if (grantIds.Count > 0 && await _db.Grants.CountAsync(x => x.CompanyId == companyId && grantIds.Contains(x.Id), ct) != grantIds.Count)
+                throw new InvalidOperationException("A payroll department references a grant outside this company.");
+
             var rates = await _db.StatutoryRates
                 .Where(r => r.CompanyId == companyId && r.Currency == currency && r.ApprovedBy != null &&
                     r.EffectiveFrom <= asOf && (r.EffectiveTo == null || r.EffectiveTo >= asOf))
@@ -153,11 +177,16 @@ namespace ApexERP.Application.Services
                 var net = gross - paye - nssaEmployee - aidsLevy;
                 if (net < 0m)
                     throw new InvalidOperationException($"Statutory deductions exceed gross pay for employee {employee.EmployeeNo}.");
+                var department = employee.DepartmentId.HasValue
+                    ? departments.GetValueOrDefault(employee.DepartmentId.Value) : null;
                 lines.Add(new PayrollLine
                 {
                     PayrollRunId = runId, EmployeeId = employee.Id, BasicPay = employee.BasicSalary,
                     Allowances = allowances, GrossPay = gross, Paye = paye, NssaEmployee = nssaEmployee,
-                    NssaEmployer = nssaEmployer, AidsLevy = aidsLevy, NetPay = Math.Round(net, 6)
+                    NssaEmployer = nssaEmployer, AidsLevy = aidsLevy, NetPay = Math.Round(net, 6),
+                    CostCentreId = department?.CostCentreId,
+                    FundCentreId = department?.FundCentreId,
+                    GrantId = department?.GrantId
                 });
             }
             if (allowancesByEmployee != null && allowancesByEmployee.Keys.Any(id => employees.All(e => e.Id != id)))
@@ -211,15 +240,36 @@ namespace ApexERP.Application.Services
                 }
             }
 
-            var glLines = new List<GlLineRequest>
+            var glLines = new List<GlLineRequest>();
+            foreach (var dimension in run.Lines.GroupBy(line => new
+                { line.CostCentreId, line.FundCentreId, line.GrantId }))
             {
-                new(salariesExpenseAccountId, totalGross, 0, run.Currency, fxRate, null, "Gross salaries expense"),
-                new(nssaEmployerExpenseAccountId, totalNssaEmployer, 0, run.Currency, fxRate, null, "NSSA employer contribution expense"),
-                new(payeControlAccountId, 0, totalPaye, run.Currency, fxRate, null, "PAYE payable to ZIMRA"),
-                new(nssaControlAccountId, 0, totalNssaEmp + totalNssaEmployer, run.Currency, fxRate, null, "NSSA payable (employee + employer)"),
-                new(aidsLevyControlAccountId, 0, totalAidsLevy, run.Currency, fxRate, null, "AIDS Levy payable"),
-                new(netPayControlAccountId, 0, totalNet, run.Currency, fxRate, null, "Net salaries payable to employees")
-            };
+                var gross = dimension.Sum(line => line.GrossPay);
+                var employerNssa = dimension.Sum(line => line.NssaEmployer);
+                var paye = dimension.Sum(line => line.Paye);
+                var employeeNssa = dimension.Sum(line => line.NssaEmployee);
+                var aidsLevy = dimension.Sum(line => line.AidsLevy);
+                var net = dimension.Sum(line => line.NetPay);
+                glLines.Add(new GlLineRequest(salariesExpenseAccountId, gross, 0m, run.Currency,
+                    fxRate, dimension.Key.CostCentreId, "Gross salaries expense",
+                    dimension.Key.FundCentreId, dimension.Key.GrantId));
+                glLines.Add(new GlLineRequest(nssaEmployerExpenseAccountId, employerNssa, 0m, run.Currency,
+                    fxRate, dimension.Key.CostCentreId, "NSSA employer contribution expense",
+                    dimension.Key.FundCentreId, dimension.Key.GrantId));
+                glLines.Add(new GlLineRequest(payeControlAccountId, 0m, paye, run.Currency,
+                    fxRate, dimension.Key.CostCentreId, "PAYE payable to ZIMRA",
+                    dimension.Key.FundCentreId, dimension.Key.GrantId));
+                glLines.Add(new GlLineRequest(nssaControlAccountId, 0m, employeeNssa + employerNssa, run.Currency,
+                    fxRate, dimension.Key.CostCentreId, "NSSA payable (employee + employer)",
+                    dimension.Key.FundCentreId, dimension.Key.GrantId));
+                glLines.Add(new GlLineRequest(aidsLevyControlAccountId, 0m, aidsLevy, run.Currency,
+                    fxRate, dimension.Key.CostCentreId, "AIDS Levy payable",
+                    dimension.Key.FundCentreId, dimension.Key.GrantId));
+                glLines.Add(new GlLineRequest(netPayControlAccountId, 0m, net, run.Currency,
+                    fxRate, dimension.Key.CostCentreId, "Net salaries payable to employees",
+                    dimension.Key.FundCentreId, dimension.Key.GrantId));
+            }
+
 
             var je = await _gl.PostAsync(companyId, entryDate, JournalSource.Payroll,
                 $"Payroll {run.PeriodMonth}/{run.PeriodYear} {run.Currency}", $"PAYROLL-{run.PeriodYear}{run.PeriodMonth:D2}-{run.Currency}", glLines, ct);
