@@ -143,6 +143,10 @@ namespace ApexERP.Application.Services
                     i => i.Id == bom.FinishedItemId && i.CompanyId == companyId && i.IsActive, token)
                     ?? throw new InvalidOperationException("The finished-good item must be active and belong to this company.");
 
+                var company = await _db.Companies.FirstOrDefaultAsync(x => x.Id == companyId, token)
+                    ?? throw new InvalidOperationException("Company not found.");
+                if (string.IsNullOrWhiteSpace(company.FunctionalCurrency))
+                    throw new InvalidOperationException("Company functional currency is required for manufacturing cost absorption.");
                 var totalCost = wo.TotalMaterialCost + labourCost + overheadCost;
                 var unitCost = Math.Round(totalCost / qtyProduced, 6);
 
@@ -159,7 +163,7 @@ namespace ApexERP.Application.Services
                         var labourAbsorptionAccountId = await ResolveConfiguredAccountAsync(companyId,
                             "manufacturing.accounting.labourAbsorptionAccountId", GlAccountType.Expense,
                             "manufacturing labour absorption", token);
-                        lines.Add(new GlLineRequest(wipAccountId, labourCost, 0m, company.BaseCurrency,
+                        lines.Add(new GlLineRequest(wipAccountId, labourCost, 0m, company.FunctionalCurrency,
                             1m, wo.CostCentreId, "Capitalise direct manufacturing labour into WIP",
                             ProjectId: wo.ProjectId));
                         lines.Add(new GlLineRequest(labourAbsorptionAccountId, 0m, labourCost, company.BaseCurrency,
