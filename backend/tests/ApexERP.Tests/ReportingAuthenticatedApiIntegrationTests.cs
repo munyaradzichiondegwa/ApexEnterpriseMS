@@ -84,6 +84,12 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var subsidiaryPpeAccumulatedDepreciationId = Guid.NewGuid();
         var subsidiaryDepreciationExpenseId = Guid.NewGuid();
         var subsidiaryFixedAssetId = Guid.NewGuid();
+        var subsidiaryCustomerId = Guid.NewGuid();
+        var subsidiarySupplierId = Guid.NewGuid();
+        var unpostedArInvoiceId = Guid.NewGuid();
+        var unpostedApInvoiceId = Guid.NewGuid();
+        var unpostedArReceiptId = Guid.NewGuid();
+        var unpostedApPaymentId = Guid.NewGuid();
 
         const string permissions = """["group.consolidation.read","reports.financial.read","reports.export","equity.dividends.manage"]""";
         await using (var seed = db.NewContext(null))
@@ -513,6 +519,65 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Equal(HttpStatusCode.OK, readableGroupPackWithoutExport.StatusCode);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Bearer", AccessToken(tenantId, parentId, permissions));
+
+        // Historical AR/AP allocations without posted settlement journals must not be treated
+        // as valid receipts/payments when reconstructing reporting-date monetary balances.
+        await using (var unpostedSettlementSeed = db.NewContext(null))
+        {
+            unpostedSettlementSeed.Customers.Add(new Customer
+            {
+                Id = subsidiaryCustomerId, CompanyId = subsidiaryId, Code = "C-NOTE-01",
+                Name = "Note FX Customer", Currency = "EUR", IsActive = true
+            });
+            unpostedSettlementSeed.Suppliers.Add(new Supplier
+            {
+                Id = subsidiarySupplierId, CompanyId = subsidiaryId, Code = "S-NOTE-01",
+                Name = "Note FX Supplier", Currency = "EUR", GlAccountId = subsidiaryRevenueId
+            });
+            unpostedSettlementSeed.ArInvoices.Add(new ArInvoice
+            {
+                Id = unpostedArInvoiceId, CompanyId = subsidiaryId, CustomerId = subsidiaryCustomerId,
+                InvoiceNo = "AR-NOTE-UNPOSTED", InvoiceDate = new DateTime(2026, 1, 10),
+                DueDate = new DateTime(2026, 1, 31), Currency = "EUR", Total = 100m,
+                Outstanding = 80m, Status = InvoiceStatus.Posted
+            });
+            unpostedSettlementSeed.ApInvoices.Add(new ApInvoice
+            {
+                Id = unpostedApInvoiceId, CompanyId = subsidiaryId, SupplierId = subsidiarySupplierId,
+                InvoiceNo = "AP-NOTE-UNPOSTED", InvoiceDate = new DateTime(2026, 1, 10),
+                DueDate = new DateTime(2026, 1, 31), Currency = "EUR", Total = 60m,
+                Outstanding = 50m, Status = InvoiceStatus.Posted
+            });
+            unpostedSettlementSeed.ArReceipts.Add(new ArReceipt
+            {
+                Id = unpostedArReceiptId, CompanyId = subsidiaryId, ReceiptNo = "AR-RCPT-UNPOSTED",
+                CustomerId = subsidiaryCustomerId, ReceiptDate = new DateTime(2026, 1, 20),
+                Currency = "EUR", Amount = 20m
+            });
+            unpostedSettlementSeed.ApPayments.Add(new ApPayment
+            {
+                Id = unpostedApPaymentId, CompanyId = subsidiaryId, PaymentNo = "AP-PAY-UNPOSTED",
+                SupplierId = subsidiarySupplierId, PaymentDate = new DateTime(2026, 1, 22),
+                Currency = "EUR", Amount = 10m
+            });
+            unpostedSettlementSeed.ArReceiptAllocations.Add(new ArReceiptAllocation
+            {
+                ArReceiptId = unpostedArReceiptId, ArInvoiceId = unpostedArInvoiceId, AmountApplied = 20m
+            });
+            unpostedSettlementSeed.ApPaymentAllocations.Add(new ApPaymentAllocation
+            {
+                ApPaymentId = unpostedApPaymentId, ApInvoiceId = unpostedApInvoiceId, AmountApplied = 10m
+            });
+            await unpostedSettlementSeed.SaveChangesAsync();
+        }
+        var unpostedSettlementPackResponse = await client.GetAsync(groupPackUrl);
+        Assert.Equal(HttpStatusCode.OK, unpostedSettlementPackResponse.StatusCode);
+        var unpostedSettlementPack = await unpostedSettlementPackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.False(unpostedSettlementPack.GetProperty("notes").GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
+        Assert.Contains(unpostedSettlementPack.GetProperty("notes").GetProperty("translationExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("AR-NOTE-UNPOSTED", StringComparison.Ordinal));
+        Assert.Contains(unpostedSettlementPack.GetProperty("notes").GetProperty("translationExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("AP-NOTE-UNPOSTED", StringComparison.Ordinal));
 
         // Missing GBP/USD rate evidence must fail the group note translation closed.
         await using (var missingRateSeed = db.NewContext(null))
