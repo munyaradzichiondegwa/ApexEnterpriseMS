@@ -448,7 +448,11 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var groupPack = groupPackEnvelope.GetProperty("report");
         Assert.Equal("USD", groupPack.GetProperty("presentationCurrency").GetString());
         var groupEquity = groupPack.GetProperty("changesInEquity");
-        Assert.True(groupEquity.GetProperty("isReconciled").GetBoolean());
+        var baselineEquityDifference = groupEquity.GetProperty("reconciliationDifference").GetDecimal();
+        Assert.False(groupEquity.GetProperty("isReconciled").GetBoolean());
+        Assert.NotEqual(0m, baselineEquityDifference);
+        Assert.Contains(groupEquity.GetProperty("reviewExceptions").EnumerateArray(),
+            x => x.GetString()!.Contains("not supported by independently evidenced equity transactions", StringComparison.Ordinal));
         var ownershipAttribution = groupEquity.GetProperty("ownershipAttribution");
         Assert.Equal(15m, ownershipAttribution.GetProperty("profitAttributableToNonControllingInterests").GetDecimal());
         Assert.Equal(groupEquity.GetProperty("foreignCurrencyTranslationReserveMovement").GetDecimal(),
@@ -798,7 +802,8 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var unexplainedEquityPack = await unexplainedEquityPackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
         var unexplainedEquity = unexplainedEquityPack.GetProperty("report").GetProperty("changesInEquity");
         Assert.False(unexplainedEquity.GetProperty("isReconciled").GetBoolean());
-        Assert.Equal(5m, unexplainedEquity.GetProperty("reconciliationDifference").GetDecimal());
+        Assert.Equal(baselineEquityDifference + 5m,
+            unexplainedEquity.GetProperty("reconciliationDifference").GetDecimal());
         Assert.Contains(unexplainedEquity.GetProperty("reviewExceptions").EnumerateArray(),
             x => x.GetString()!.Contains("not supported by independently evidenced equity transactions", StringComparison.Ordinal));
 
