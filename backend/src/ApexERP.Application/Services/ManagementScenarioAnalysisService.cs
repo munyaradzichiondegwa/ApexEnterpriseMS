@@ -58,6 +58,7 @@ public sealed class ManagementScenarioAnalysisService
             join account in _db.GlAccounts.AsNoTracking() on line.GlAccountId equals account.Id
             where journal.CompanyId == companyId && account.CompanyId == companyId &&
                 (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                journal.Source != JournalSource.YearEnd &&
                 journal.EntryDate >= actualsStart && journal.EntryDate < endExclusive &&
                 (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
             group line by account.Type into g
