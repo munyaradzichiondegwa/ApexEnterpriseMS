@@ -13,11 +13,13 @@ namespace ApexERP.Application.Services
     {
         private readonly ApexErpDbContext _db;
         private readonly InventoryService _inventory;
+        private readonly GlPostingService _gl;
 
-        public ManufacturingService(ApexErpDbContext db, InventoryService inventory)
+        public ManufacturingService(ApexErpDbContext db, InventoryService inventory, GlPostingService gl)
         {
             _db = db;
             _inventory = inventory;
+            _gl = gl;
         }
 
         public async Task<decimal> CalculateStandardUnitCostAsync(Guid companyId, Guid bomHeaderId, CancellationToken ct = default)
@@ -144,6 +146,43 @@ namespace ApexERP.Application.Services
                 var totalCost = wo.TotalMaterialCost + labourCost + overheadCost;
                 var unitCost = Math.Round(totalCost / qtyProduced, 6);
 
+                // Material issues already debit WIP. Capitalise labour and overhead into the same
+                // WIP control before the finished-goods receipt clears WIP. Never accept a cost
+                // input without its explicit, company-owned absorption accounts.
+                if (labourCost > 0m || overheadCost > 0m)
+                {
+                    var wipAccountId = await ResolveConfiguredAccountAsync(companyId,
+                        "inventory.accounting.wipAccountId", GlAccountType.Asset, "work-in-progress asset", token);
+                    var lines = new List<GlLineRequest>();
+                    if (labourCost > 0m)
+                    {
+                        var labourAbsorptionAccountId = await ResolveConfiguredAccountAsync(companyId,
+                            "manufacturing.accounting.labourAbsorptionAccountId", GlAccountType.Expense,
+                            "manufacturing labour absorption", token);
+                        lines.Add(new GlLineRequest(wipAccountId, labourCost, 0m, company.BaseCurrency,
+                            1m, wo.CostCentreId, "Capitalise direct manufacturing labour into WIP",
+                            ProjectId: wo.ProjectId));
+                        lines.Add(new GlLineRequest(labourAbsorptionAccountId, 0m, labourCost, company.BaseCurrency,
+                            1m, wo.CostCentreId, "Apply direct manufacturing labour to WIP",
+                            ProjectId: wo.ProjectId));
+                    }
+                    if (overheadCost > 0m)
+                    {
+                        var overheadAbsorptionAccountId = await ResolveConfiguredAccountAsync(companyId,
+                            "manufacturing.accounting.overheadAbsorptionAccountId", GlAccountType.Expense,
+                            "manufacturing overhead absorption", token);
+                        lines.Add(new GlLineRequest(wipAccountId, overheadCost, 0m, company.BaseCurrency,
+                            1m, wo.CostCentreId, "Absorb manufacturing overhead into WIP",
+                            ProjectId: wo.ProjectId));
+                        lines.Add(new GlLineRequest(overheadAbsorptionAccountId, 0m, overheadCost, company.BaseCurrency,
+                            1m, wo.CostCentreId, "Apply manufacturing overhead to WIP",
+                            ProjectId: wo.ProjectId));
+                    }
+                    await _gl.PostAsync(companyId, date, JournalSource.Manufacturing,
+                        $"Manufacturing labour and overhead absorption: {wo.WoNo}",
+                        $"MFG-ABSORB-{wo.WoNo}", lines, token);
+                }
+
                 await _inventory.ReceiveAsync(companyId, finishedItem.Id, null, qtyProduced, unitCost, date,
                     MovementType.ProductionReceipt, wo.WoNo, wo.CostCentreId, token, wo.ProjectId);
 
@@ -156,5 +195,17 @@ namespace ApexERP.Application.Services
                 return wo;
             }, ct);
         }
+        private async Task<Guid> ResolveConfiguredAccountAsync(Guid companyId, string key,
+            GlAccountType expectedType, string description, CancellationToken ct)
+        {
+            var setting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+                x.CompanyId == companyId && x.Key == key, ct);
+            if (setting == null || !Guid.TryParse(setting.Value, out var accountId) ||
+                !await _db.GlAccounts.AnyAsync(x => x.Id == accountId && x.CompanyId == companyId &&
+                    x.IsActive && x.IsPostable && x.Type == expectedType, ct))
+                throw new InvalidOperationException($"Configure an active, postable {description} account in Manufacturing > Accounting Setup.");
+            return accountId;
+        }
+
     }
 }
