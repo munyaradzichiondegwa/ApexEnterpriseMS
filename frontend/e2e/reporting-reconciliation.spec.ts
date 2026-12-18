@@ -10,18 +10,20 @@ const reconciliation = {
   ],
 };
 
-async function prepareReportingUser(page: Page) {
+async function prepareReportingUser(page: Page, permissions = ["reports.financial.read"]) {
   await page.addInitScript(({ companyId }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
       userId: "e9fcaef2-6c4c-4d80-8c84-4dfbc49b0001",
       companyId,
       email: "reporting-reviewer@example.test",
       role: "ReportingReviewer",
-      permissions: ["reports.financial.read"],
+      permissions,
       expiresAt: "2027-12-31T23:59:59Z",
     }));
   }, { companyId });
 
+  let sealedSnapshot: any = null;
+  let fullExportUrl = "";
   await page.route("**/backend/api/v1/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -33,7 +35,7 @@ async function prepareReportingUser(page: Page) {
         userId: "e9fcaef2-6c4c-4d80-8c84-4dfbc49b0001",
         companyId,
         role: "ReportingReviewer",
-        permissions: ["reports.financial.read"],
+        permissions,
         expiresAt: "2027-12-31T23:59:59Z",
       }});
     }
@@ -59,8 +61,39 @@ async function prepareReportingUser(page: Page) {
       periodEnd: "2026-12-31T00:00:00",
       reconciliation,
     }});
+    if (path === "/reports/full-statement-snapshots" && request.method() === "GET") {
+      return route.fulfill({ json: sealedSnapshot ? [{
+        snapshotId: sealedSnapshot.snapshotId, companyId, createdBy: "reporting-preparer",
+        createdAtUtc: sealedSnapshot.createdAtUtc, periodStart: sealedSnapshot.periodStart,
+        periodEnd: sealedSnapshot.periodEnd, snapshotHash: sealedSnapshot.snapshotHash
+      }] : [] });
+    }
+    if (path === "/reports/full-statement-snapshots" && request.method() === "POST") {
+      const body = request.postDataJSON();
+      sealedSnapshot = {
+        snapshotId: "9c1a3a6b-2e3a-4e54-9e5f-0a6d2e6b0002",
+        companyId, createdBy: "reporting-preparer",
+        createdAtUtc: "2026-12-18T10:15:00Z",
+        periodStart: body.from + "T00:00:00",
+        periodEnd: body.to + "T00:00:00",
+        snapshotHash: "d".repeat(64),
+        report: { periodStart: body.from + "T00:00:00", periodEnd: body.to + "T00:00:00",
+          reportingContext: {}, statementPack: {}, reconciliation }
+      };
+      return route.fulfill({ json: sealedSnapshot });
+    }
+    if (path.startsWith("/reports/full-statement-snapshots/") && request.method() === "GET") {
+      return route.fulfill({ json: sealedSnapshot });
+    }
+    if (path === "/reports/full-statement-pack.pdf" || path === "/reports/full-statement-pack.xlsx") {
+      fullExportUrl = request.url();
+      return route.fulfill({ status: 200,
+        headers: { "content-type": path.endsWith(".pdf") ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+        body: "ApexERP sealed statement report fixture" });
+    }
     return route.fulfill({ json: [] });
   });
+  return { getFullExportUrl: () => fullExportUrl };
 }
 
 test("authenticated reporting user can inspect GL reconciliation exceptions", async ({ page }) => {
@@ -78,6 +111,7 @@ test("authenticated reporting user can inspect GL reconciliation exceptions", as
   await expect(page.getByRole("button", { name: "Export CSV" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Full Pack PDF" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Full Pack Excel" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Seal immutable full statement snapshot" })).toHaveCount(0);
 });
 
 test("reporting date filters reject a reversed period before refresh", async ({ page }) => {
@@ -89,4 +123,28 @@ test("reporting date filters reject a reversed period before refresh", async ({ 
   await dates.nth(1).fill("2026-01-01");
 
   await expect(page.getByRole("button", { name: "Refresh" })).toBeDisabled();
+});
+
+test("export-enabled reporting user seals, reopens and exports the same full statement snapshot", async ({ page }) => {
+  const api = await prepareReportingUser(page, ["reports.financial.read", "reports.export"]);
+  await page.goto("/reports");
+  await page.getByRole("button", { name: "Statement Reconciliation", exact: true }).click();
+
+  await expect(page.getByRole("heading", { name: "Financial statement reconciliation" })).toBeVisible();
+  await page.getByRole("button", { name: "Seal immutable full statement snapshot" }).click();
+  await expect(page.getByRole("button", { name: "Report snapshot sealed" })).toBeVisible();
+  await expect(page.getByText("SHA-256: " + "d".repeat(64))).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Saved financial statement snapshots" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Full Pack PDF" }).click();
+  await expect.poll(api.getFullExportUrl).toContain(".pdf?");
+  await expect.poll(api.getFullExportUrl).toContain("snapshotHash=" + "d".repeat(64));
+
+  await page.getByRole("button", { name: "Full Pack Excel" }).click();
+  await expect.poll(api.getFullExportUrl).toContain(".xlsx?");
+  await expect.poll(api.getFullExportUrl).toContain("snapshotHash=" + "d".repeat(64));
+
+  await page.getByRole("button", { name: "Open snapshot" }).click();
+  await expect(page.getByText("SHA-256: " + "d".repeat(64))).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("Reconciliation exceptions detected");
 });
