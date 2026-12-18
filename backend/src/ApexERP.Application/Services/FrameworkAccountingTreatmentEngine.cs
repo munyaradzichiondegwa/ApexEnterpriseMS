@@ -359,9 +359,10 @@ public static class FrameworkAccountingTreatmentEngine
             rightOfUseAsset = Math.Max(0m, initialRouAsset - accumulatedRouDepreciation);
             depreciation = input.LeaseElapsedMonths == 0 ? 0m :
                 Math.Round(initialRouAsset / input.LeaseTermMonths, scale, MidpointRounding.AwayFromZero);
-            leaseInterestExpense = Math.Max(0m, Math.Round(leaseLiability +
-                input.LeaseMonthlyPayment * input.LeaseElapsedMonths - initialLiability,
-                scale, MidpointRounding.AwayFromZero));
+            var openingLiabilityForPeriod = LeaseLiabilityAfterMonths(initialLiability,
+                input.LeaseMonthlyPayment, monthlyRate, Math.Max(0, input.LeaseElapsedMonths - 1), scale);
+            leaseInterestExpense = input.LeaseElapsedMonths == 0 ? 0m :
+                Math.Round(openingLiabilityForPeriod * monthlyRate, scale, MidpointRounding.AwayFromZero);
 
             var remainingMonths = input.LeaseTermMonths - input.LeaseElapsedMonths;
             var nextTwelveMonths = Math.Min(12, remainingMonths);
