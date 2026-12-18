@@ -1,8 +1,8 @@
 {
   "generatedFrom": "reporting-bi-framework-completion-audit-2026-12-18",
   "branch": "feature/reporting-bi-full-pack-snapshots-20261218",
-  "sourceFileCount": 68,
-  "migrationIdCount": 69,
+  "sourceFileCount": 69,
+  "migrationIdCount": 70,
   "migrations": [
     {
       "migrationId": "20260709065443_InitialCreate",
@@ -1544,6 +1544,34 @@
       ],
       "historyStatus": "recorded",
       "timestampGroup": "20261218130000"
+    },
+    {
+      "migrationId": "20261218150000_AddGrantBudgetCostCentreDimension",
+      "className": "AddGrantBudgetCostCentreDimension",
+      "file": "backend/src/ApexERP.Infrastructure/Data/Migrations/20261218150000_AddGrantBudgetCostCentreDimension.cs",
+      "sourceSha": "9eb8a8d2a66b7c0e774c814e1d5dab110e1a7b6f",
+      "operations": {
+        "AddColumn": 1,
+        "DropIndex": 1,
+        "CreateIndex": 2,
+        "AddForeignKey": 1,
+        "Sql": 1
+      },
+      "referencedIdentifiers": [
+        "GrantBudgetLines",
+        "CostCentreId",
+        "CostCentres",
+        "FK_GrantBudgetLines_CostCentres_CostCentreId",
+        "IX_GrantBudgetLines_CostCentreId",
+        "IX_GrantBudgetLines_GrantId",
+        "UX_GrantBudgetLines_DimensionPeriod",
+        "GrantId",
+        "GlAccountId",
+        "PeriodYear",
+        "PeriodMonth"
+      ],
+      "historyStatus": "unrecorded",
+      "timestampGroup": "20261218150000"
     },
     {
       "migrationId": "20261218150000_ProtectReportIssuanceEvents",
