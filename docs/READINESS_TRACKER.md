@@ -1476,3 +1476,5 @@ No production deployment, production financial-data mutation, statutory filing o
 - [ ] Complete prepared/reviewed/approved/published issuance workflow and independent reviewer controls before treating a snapshot as an approved report.
 
 - [x] Serialize snapshot creation with group-tree mutations using the existing tenant-scoped advisory transaction lock; require `reports.export` in addition to group-read for sealing and exports; hide those UI actions without export permission.
+
+- [x] Verify a later subsidiary re-parenting does not alter the frozen member list or payload of an earlier group snapshot.
