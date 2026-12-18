@@ -32,7 +32,18 @@ public sealed record FrameworkAccountingEngineInput(
     decimal TransactionPrice = 0m,
     decimal BillingToDate = 0m,
     bool VariableConsiderationPresent = false,
-    bool VariableConsiderationConstrained = false);
+    bool VariableConsiderationConstrained = false,
+    decimal LeaseMonthlyPayment = 0m,
+    int LeaseTermMonths = 0,
+    int LeaseElapsedMonths = 0,
+    decimal LeaseAnnualDiscountRate = 0m,
+    decimal LeaseInitialDirectCosts = 0m,
+    decimal LeaseIncentives = 0m,
+    decimal LeaseRestorationObligation = 0m,
+    bool LeaseFinanceClassification = false,
+    bool LeaseExemptionApplied = false,
+    bool LeasePurchaseOptionExerciseProbable = false,
+    bool LeaseVariablePayments = false);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -54,7 +65,10 @@ public sealed record FrameworkAccountingExecutionResult(
     string ValidationBoundary,
     decimal RecognisedAmount = 0m,
     decimal ContractAsset = 0m,
-    decimal ContractLiability = 0m);
+    decimal ContractLiability = 0m,
+    decimal RightOfUseAsset = 0m,
+    decimal LeaseLiability = 0m,
+    decimal LeaseInterestExpense = 0m);
 
 /// <summary>
 /// Deterministic first-slice framework engine. Only the explicit framework/topic treatment
@@ -78,6 +92,14 @@ public static class FrameworkAccountingTreatmentEngine
         "ifrs-sme.revenue.section23.performance-obligation",
         "us-gaap.revenue.asc606.performance-obligation",
         "ipsas.revenue.ipsas47.exchange-performance-obligation"
+    };
+
+    private static readonly HashSet<string> LeaseTreatments = new(StringComparer.Ordinal)
+    {
+        "ifrs.leases.lessee.right-of-use",
+        "ifrs-sme.leases.finance-lease",
+        "us-gaap.leases.finance-lease",
+        "ipsas.leases.lessee.right-of-use"
     };
 
     private static readonly HashSet<string> ProvisionTreatments = new(StringComparer.Ordinal)
@@ -107,6 +129,11 @@ public static class FrameworkAccountingTreatmentEngine
              (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.revenue.", StringComparison.Ordinal)) ||
              (framework == "US_GAAP" && treatmentCode.StartsWith("us-gaap.revenue.", StringComparison.Ordinal)) ||
              (framework == "IPSAS_ACCRUAL" && treatmentCode.StartsWith("ipsas.revenue.", StringComparison.Ordinal))) ||
+        topic == "leases" && LeaseTreatments.Contains(treatmentCode) &&
+            ((framework == "IFRS" && treatmentCode == "ifrs.leases.lessee.right-of-use") ||
+             (framework == "IFRS_FOR_SME" && treatmentCode == "ifrs-sme.leases.finance-lease") ||
+             (framework == "US_GAAP" && treatmentCode == "us-gaap.leases.finance-lease") ||
+             (framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas.leases.lessee.right-of-use")) ||
         topic == "provisions" && ProvisionTreatments.Contains(treatmentCode) &&
             ((framework == "IFRS" && treatmentCode.StartsWith("ifrs.", StringComparison.Ordinal)) ||
              (framework == "IFRS_FOR_SME" && treatmentCode.StartsWith("ifrs-sme.", StringComparison.Ordinal)) ||
@@ -141,6 +168,9 @@ public static class FrameworkAccountingTreatmentEngine
         var recognisedAmount = 0m;
         var contractAsset = 0m;
         var contractLiability = 0m;
+        var rightOfUseAsset = 0m;
+        var leaseLiability = 0m;
+        var leaseInterestExpense = 0m;
         var presentation = string.Empty;
         object disclosure;
 
@@ -298,6 +328,88 @@ public static class FrameworkAccountingTreatmentEngine
                 policyVersion = rule.Version
             };
         }
+        else if (rule.TopicCode == "leases")
+        {
+            if (input.LeaseExemptionApplied || input.LeasePurchaseOptionExerciseProbable || input.LeaseVariablePayments)
+                throw new InvalidOperationException("This fixed-payment lessee treatment excludes short-term/low-value exemptions, probable purchase-option exercise, and variable/index-linked payments; use a separately validated treatment.");
+            if ((rule.FrameworkCode is "IFRS_FOR_SME" or "US_GAAP") && !input.LeaseFinanceClassification)
+                throw new InvalidOperationException("The selected framework treatment is limited to finance leases; operating-lease classification requires a separately validated treatment.");
+            if (input.LeaseMonthlyPayment <= 0m || input.LeaseTermMonths is < 1 or > 1200 ||
+                input.LeaseElapsedMonths < 0 || input.LeaseElapsedMonths > input.LeaseTermMonths ||
+                input.LeaseAnnualDiscountRate < 0m || input.LeaseAnnualDiscountRate >= 1m ||
+                input.LeaseInitialDirectCosts < 0m || input.LeaseIncentives < 0m ||
+                input.LeaseRestorationObligation < 0m)
+                throw new InvalidOperationException("Lease measurement requires positive fixed monthly payments, a term of 1–1,200 months, valid elapsed months, a discount rate below 100%, and non-negative direct costs, incentives and restoration obligations.");
+
+            var monthlyRate = input.LeaseAnnualDiscountRate / 12m;
+            var growth = (decimal)Math.Pow((double)(1m + monthlyRate), input.LeaseTermMonths);
+            var initialLiability = monthlyRate == 0m
+                ? input.LeaseMonthlyPayment * input.LeaseTermMonths
+                : input.LeaseMonthlyPayment * (1m - 1m / growth) / monthlyRate;
+            initialLiability = Math.Round(initialLiability, scale, MidpointRounding.AwayFromZero);
+            var initialRouAsset = Math.Round(initialLiability + input.LeaseInitialDirectCosts +
+                input.LeaseRestorationObligation - input.LeaseIncentives, scale, MidpointRounding.AwayFromZero);
+            if (initialRouAsset <= 0m)
+                throw new InvalidOperationException("The initial right-of-use asset must be positive after direct costs, restoration obligations and lease incentives.");
+
+            leaseLiability = LeaseLiabilityAfterMonths(initialLiability, input.LeaseMonthlyPayment,
+                monthlyRate, input.LeaseElapsedMonths, scale);
+            var accumulatedRouDepreciation = Math.Round(initialRouAsset *
+                input.LeaseElapsedMonths / input.LeaseTermMonths, scale, MidpointRounding.AwayFromZero);
+            rightOfUseAsset = Math.Max(0m, initialRouAsset - accumulatedRouDepreciation);
+            depreciation = input.LeaseElapsedMonths == 0 ? 0m :
+                Math.Round(initialRouAsset / input.LeaseTermMonths, scale, MidpointRounding.AwayFromZero);
+            leaseInterestExpense = Math.Max(0m, Math.Round(leaseLiability +
+                input.LeaseMonthlyPayment * input.LeaseElapsedMonths - initialLiability,
+                scale, MidpointRounding.AwayFromZero));
+
+            var remainingMonths = input.LeaseTermMonths - input.LeaseElapsedMonths;
+            var nextTwelveMonths = Math.Min(12, remainingMonths);
+            var liabilityAfterNextTwelve = LeaseLiabilityAfterMonths(leaseLiability,
+                input.LeaseMonthlyPayment, monthlyRate, nextTwelveMonths, scale);
+            var currentLiability = Math.Max(0m, Math.Round(leaseLiability -
+                liabilityAfterNextTwelve, scale, MidpointRounding.AwayFromZero));
+            var nonCurrentLiability = Math.Max(0m, Math.Round(leaseLiability -
+                currentLiability, scale, MidpointRounding.AwayFromZero));
+            recognised = true;
+            recognitionBasis = rule.FrameworkCode == "IFRS_FOR_SME" || rule.FrameworkCode == "US_GAAP"
+                ? "Recognise a lessee finance lease at commencement using the present value of fixed lease payments; this executable slice does not cover operating leases."
+                : "Recognise a lessee right-of-use asset and lease liability at commencement using the present value of fixed lease payments; this executable slice excludes recognition exemptions and variable payments.";
+            presentation = "Non-current assets — right-of-use assets; current and non-current lease liabilities";
+            carryingAmount = rightOfUseAsset;
+            disclosure = new
+            {
+                topic = "leases",
+                currency = input.Currency.Trim().ToUpperInvariant(),
+                recognition = new { recognised, basis = recognitionBasis, commencementRecognition = true },
+                measurement = new
+                {
+                    model = "fixed-payment-lessee-right-of-use",
+                    paymentTiming = "month-end-in-arrears",
+                    monthlyPayment = input.LeaseMonthlyPayment,
+                    leaseTermMonths = input.LeaseTermMonths,
+                    elapsedMonths = input.LeaseElapsedMonths,
+                    annualDiscountRateNominal = input.LeaseAnnualDiscountRate,
+                    monthlyDiscountRate = monthlyRate,
+                    initialLeaseLiability = initialLiability,
+                    initialRightOfUseAsset = initialRouAsset,
+                    initialDirectCosts = input.LeaseInitialDirectCosts,
+                    leaseIncentives = input.LeaseIncentives,
+                    restorationObligationAtCommencement = input.LeaseRestorationObligation,
+                    accumulatedDepreciation = accumulatedRouDepreciation,
+                    periodDepreciation = depreciation,
+                    closingRightOfUseAsset = rightOfUseAsset,
+                    cumulativeInterestExpense = leaseInterestExpense,
+                    closingLeaseLiability = leaseLiability,
+                    currentLeaseLiability = currentLiability,
+                    nonCurrentLeaseLiability = nonCurrentLiability
+                },
+                presentation,
+                policyReference = rule.StandardReference,
+                policyEdition = rule.StandardEdition,
+                policyVersion = rule.Version
+            };
+        }
         else if (rule.TopicCode == "provisions")
         {
             if (input.SettlementYears < 0m || input.DiscountRate < 0m || input.DiscountRate >= 1m)
@@ -360,7 +472,20 @@ public static class FrameworkAccountingTreatmentEngine
             carryingAmount, presentation, input.Currency.Trim().ToUpperInvariant(),
             JsonSerializer.Serialize(disclosure, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
             "Executable calculation for this explicitly mapped topic only. It is not a complete framework engine, statutory compliance opinion or independent accounting certification.",
-            recognisedAmount, contractAsset, contractLiability);
+            recognisedAmount, contractAsset, contractLiability,
+            rightOfUseAsset, leaseLiability, leaseInterestExpense);
+    }
+
+    private static decimal LeaseLiabilityAfterMonths(decimal openingLiability, decimal monthlyPayment,
+        decimal monthlyRate, int months, int scale)
+    {
+        if (months <= 0) return Math.Round(openingLiability, scale, MidpointRounding.AwayFromZero);
+        var growth = (decimal)Math.Pow((double)(1m + monthlyRate), months);
+        var payments = monthlyRate == 0m
+            ? monthlyPayment * months
+            : monthlyPayment * (growth - 1m) / monthlyRate;
+        return Math.Max(0m, Math.Round(openingLiability * growth - payments,
+            scale, MidpointRounding.AwayFromZero));
     }
 
     private static int ReadRoundingScale(string? parametersJson)
