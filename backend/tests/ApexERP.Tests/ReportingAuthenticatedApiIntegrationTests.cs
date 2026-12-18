@@ -254,6 +254,46 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         Assert.Contains(groupCashFlow.GetProperty("rateEvidence").EnumerateArray(),
             x => x.GetProperty("sourceReference").GetString() == "API/FX/2026-01-01");
 
+        var groupPackUrl = "/api/v1/group/financial-statement-pack?from=2026-01-01&to=2026-01-31";
+        var groupPackResponse = await client.GetAsync(groupPackUrl);
+        Assert.Equal(HttpStatusCode.OK, groupPackResponse.StatusCode);
+        var groupPackEnvelope = await groupPackResponse.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        var groupPack = groupPackEnvelope.GetProperty("report");
+        Assert.Equal("USD", groupPack.GetProperty("presentationCurrency").GetString());
+        Assert.True(groupPack.GetProperty("changesInEquity").GetProperty("isReconciled").GetBoolean());
+        Assert.Equal(0m, groupPack.GetProperty("cashFlowStatement").GetProperty("reconciliationDifference").GetDecimal());
+        Assert.False(groupPack.GetProperty("notes").GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
+        var groupPackHash = groupPackEnvelope.GetProperty("reportHash").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(groupPackHash));
+
+        var groupPdfUrl = "/api/v1/group/financial-statement-pack.pdf?from=2026-01-01&to=2026-01-31";
+        var groupPdf1 = await client.GetByteArrayAsync(groupPdfUrl);
+        var groupPdf2 = await client.GetByteArrayAsync(groupPdfUrl);
+        Assert.Equal(groupPdf1, groupPdf2);
+        Assert.StartsWith("%PDF-1.4", Encoding.ASCII.GetString(groupPdf1));
+        Assert.Contains(groupPackHash!, Encoding.ASCII.GetString(groupPdf1));
+
+        var groupXlsxUrl = "/api/v1/group/financial-statement-pack.xlsx?from=2026-01-01&to=2026-01-31";
+        var groupXlsx1 = await client.GetByteArrayAsync(groupXlsxUrl);
+        var groupXlsx2 = await client.GetByteArrayAsync(groupXlsxUrl);
+        Assert.Equal(groupXlsx1, groupXlsx2);
+        using (var workbook = new ZipArchive(new MemoryStream(groupXlsx1), ZipArchiveMode.Read))
+        {
+            var workbookXml = await new StreamReader(workbook.GetEntry("xl/workbook.xml")!.Open()).ReadToEndAsync();
+            Assert.Contains("Changes in Equity", workbookXml);
+            Assert.Contains("Reconciliation", workbookXml);
+            var firstSheet = await new StreamReader(workbook.GetEntry("xl/worksheets/sheet1.xml")!.Open()).ReadToEndAsync();
+            Assert.Contains(groupPackHash!, firstSheet);
+        }
+
+        // A group reviewer may read the pack but cannot export without the separate reports.export permission.
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", AccessToken(tenantId, parentId, """["group.consolidation.read"]""", roleId, "Group Reviewer"));
+        var deniedGroupPdfWithoutExport = await client.GetAsync(groupPdfUrl);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedGroupPdfWithoutExport.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer", AccessToken(tenantId, parentId, permissions));
+
         var comparativeIncomeResponse = await client.GetAsync(
             "/api/v1/group/consolidated-income-statement/comparative?currentFrom=2026-01-01&currentTo=2026-01-31&comparativeFrom=2025-01-01&comparativeTo=2025-01-31");
         Assert.Equal(HttpStatusCode.OK, comparativeIncomeResponse.StatusCode);
