@@ -640,3 +640,7 @@ Inventory movement posting now accepts and validates company-scoped fund-centre 
 
 
 Manufacturing WIP attribution is also carried through a linked project's active grant: component issue, labour/overhead absorption and finished-goods receipt journals retain the project and grant dimensions. Project dates, cost-centre consistency and active grant ownership are revalidated at release/completion; invalid or inactive project-grant references block posting.
+
+
+### Executable lease accounting treatment — 18 December 2026
+Added a deterministic fixed-payment lessee lease treatment for IFRS, IFRS for SMEs, US GAAP and accrual IPSAS. It calculates commencement present value, initial right-of-use asset adjustments for direct costs, incentives and restoration obligations, subsequent monthly effective-interest liability roll-forward, straight-line ROU depreciation, and current/non-current lease-liability presentation. The SME and US GAAP treatment is limited to finance leases; short-term/low-value exemptions, operating leases under those frameworks, purchase-option exercise, and variable/index-linked payments fail closed. Cross-framework deterministic tests cover measurement, liability roll-forward, presentation splits and unsupported cases. This is a bounded executable treatment, not complete lease standard coverage or independent accounting validation; exact-head CI is required before acceptance.
