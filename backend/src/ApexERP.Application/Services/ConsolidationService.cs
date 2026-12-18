@@ -776,7 +776,7 @@ namespace ApexERP.Application.Services
                 select new
                 {
                     JournalId = journal.Id, journal.EntryNo, journal.CompanyId,
-                    CounterpartyId = account.IntercompanyCounterpartyCompanyId.Value
+                    CounterpartyId = account.IntercompanyCounterpartyCompanyId ?? Guid.Empty
                 }).Distinct().ToListAsync(ct);
             foreach (var orphan in orphanIntercompanyJournalAccounts
                 .Where(x => !linkedJournalIds.Contains(x.JournalId))
