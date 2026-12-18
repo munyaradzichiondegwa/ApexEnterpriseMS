@@ -23,7 +23,7 @@ namespace ApexERP.Application.Services
         }
 
         public async Task<PurchaseOrder> CreatePurchaseOrderAsync(Guid companyId, Guid vendorId, DateTime issueDate,
-            DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null, Guid? grantId = null, CancellationToken ct = default)
+            DateTime? expectedDelivery, IEnumerable<PoLineRequest> lines, Guid? fundCentreId = null, Guid? grantId = null, CancellationToken ct = default, Guid? projectId = null)
         {
             if (lines == null) throw new ArgumentNullException(nameof(lines));
             var requestedLines = lines.ToList();
@@ -52,6 +52,17 @@ namespace ApexERP.Application.Services
                 throw new InvalidOperationException("Every purchase-order item must be active and belong to this company.");
             var company = await _db.Companies.FirstOrDefaultAsync(c => c.Id == companyId, ct)
                 ?? throw new InvalidOperationException("Company not found.");
+            Project? project = null;
+            if (projectId.HasValue)
+            {
+                project = await _db.Projects.FirstOrDefaultAsync(p => p.Id == projectId.Value && p.CompanyId == companyId, ct)
+                    ?? throw new InvalidOperationException("The selected project does not belong to this company.");
+                if (project.Status is ProjectStatus.Completed or ProjectStatus.Cancelled)
+                    throw new InvalidOperationException("A procurement commitment cannot be created for a completed or cancelled project.");
+                if (project.GrantId.HasValue && grantId.HasValue && project.GrantId != grantId)
+                    throw new InvalidOperationException("The purchase-order grant must match the selected project's linked grant.");
+                grantId ??= project.GrantId;
+            }
             var poCurrency = (vendor.Currency ?? string.Empty).Trim().ToUpperInvariant();
             if (poCurrency.Length != 3 || poCurrency.Any(ch => ch < 'A' || ch > 'Z'))
                 throw new InvalidOperationException("The vendor must have a valid three-letter ISO currency before a purchase order can be created.");
@@ -81,6 +92,7 @@ namespace ApexERP.Application.Services
                 Currency = poCurrency,
                 FundCentreId = fundCentreId,
                 GrantId = grantId,
+                ProjectId = projectId,
                 Lines = lineEntities
             };
             _db.PurchaseOrders.Add(po);
@@ -191,8 +203,16 @@ namespace ApexERP.Application.Services
                         UnitCost = lr.UnitCost
                     });
 
+                    Guid? projectCostCentreId = null;
+                    if (po.ProjectId.HasValue)
+                    {
+                        var project = await _db.Projects.FirstOrDefaultAsync(
+                            p => p.Id == po.ProjectId.Value && p.CompanyId == companyId, token)
+                            ?? throw new InvalidOperationException("The purchase-order project no longer belongs to this company.");
+                        projectCostCentreId = project.CostCentreId;
+                    }
                     await _inventory.ReceiveAsync(companyId, lr.InventoryItemId, warehouseId, lr.QuantityReceived,
-                        lr.UnitCost, receiptDate, MovementType.GRN, grnNo, null, token);
+                        lr.UnitCost, receiptDate, MovementType.GRN, grnNo, projectCostCentreId, token, po.ProjectId);
                 }
 
                 po.Status = po.Lines.All(l => l.QuantityReceived >= l.QuantityOrdered)
