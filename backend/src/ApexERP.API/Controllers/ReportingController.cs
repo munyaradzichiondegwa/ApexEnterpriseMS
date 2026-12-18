@@ -552,6 +552,11 @@ namespace ApexERP.API.Controllers
             return Ok(await _reports.GetFinancialTrendAsync(CompanyId, from, to, ct));
         }
 
+        [HttpGet("zimbabwe-adoption-register")]
+        [HasPermission(Permissions.ReportsFinancialRead)]
+        public async Task<IActionResult> GetZimbabweAdoptionRegister(CancellationToken ct) =>
+            Ok(await _frameworkAccountingRules.GetZimbabweAdoptionRegisterAsync(CompanyId, ct));
+
         [HttpGet("framework-accounting-policies")]
         [HasPermission(Permissions.ReportsFinancialRead)]
         public async Task<IActionResult> ListFrameworkAccountingPolicies(
