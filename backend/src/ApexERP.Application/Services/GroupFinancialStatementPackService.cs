@@ -188,6 +188,13 @@ public sealed class GroupFinancialStatementPackService
                 x.DeclarationDate >= periodStart && x.DeclarationDate <= periodEnd)
             .OrderBy(x => x.DeclarationDate).ThenBy(x => x.Id)
             .ToListAsync(ct);
+        var declarationJournalIds = dividendRows.Where(x => x.DeclarationJournalEntryId.HasValue)
+            .Select(x => x.DeclarationJournalEntryId!.Value).Distinct().ToList();
+        var declarationJournals = declarationJournalIds.Count == 0
+            ? new Dictionary<Guid, JournalEntry>()
+            : await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(x => declarationJournalIds.Contains(x.Id))
+                .ToDictionaryAsync(x => x.Id, ct);
         var dividendCurrencies = dividendRows.Select(x => x.Currency.Trim().ToUpperInvariant()).Distinct().ToList();
         var dividendRates = await _db.ExchangeRates.IgnoreQueryFilters()
             .Where(x => groupIds.Contains(x.CompanyId) && x.RateDate < ReportingDates.EndExclusive(periodEnd) &&
@@ -240,33 +247,43 @@ public sealed class GroupFinancialStatementPackService
             }
 
             var eliminated = false;
-            switch (dividend.RecipientClassification)
+            var hasPostedDeclaration = dividend.DeclarationJournalEntryId.HasValue &&
+                declarationJournals.TryGetValue(dividend.DeclarationJournalEntryId.Value, out var declarationJournal) &&
+                declarationJournal.CompanyId == dividend.CompanyId &&
+                (declarationJournal.Status == JournalStatus.Posted || declarationJournal.Status == JournalStatus.Reversed) &&
+                declarationJournal.EntryDate.Date == dividend.DeclarationDate.Date;
+            if (!hasPostedDeclaration)
+                review.Add($"Dividend {dividend.Id} has no matching posted declaration journal on its declaration date; it is disclosed but excluded from attributed group equity distributions.");
+            else
             {
-                case DividendRecipientClassification.ParentOwners when dividend.CompanyId == closing.ParentCompanyId:
-                    if (presentationAmount.HasValue) parentOwnerDistributions += presentationAmount.Value;
-                    break;
-                case DividendRecipientClassification.NonControllingInterests when dividend.CompanyId != closing.ParentCompanyId:
-                    if (presentationAmount.HasValue) nciDistributions += presentationAmount.Value;
-                    break;
-                case DividendRecipientClassification.IntraGroupCompany:
-                    if (!dividend.RecipientCompanyId.HasValue || !groupCompanies.ContainsKey(dividend.RecipientCompanyId.Value) ||
-                        dividend.RecipientCompanyId.Value == dividend.CompanyId)
-                        review.Add($"Dividend {dividend.Id} is marked intra-group but its recipient is missing, outside this consolidation group, or the declaring company itself.");
-                    else
-                    {
-                        eliminated = true;
-                        if (presentationAmount.HasValue) intraGroupDistributions += presentationAmount.Value;
-                    }
-                    break;
-                case DividendRecipientClassification.ParentOwners:
-                    review.Add($"Dividend {dividend.Id} is classified as a parent-owner distribution but was declared by a subsidiary.");
-                    break;
-                case DividendRecipientClassification.NonControllingInterests when dividend.CompanyId == closing.ParentCompanyId:
-                    review.Add($"Dividend {dividend.Id} is classified as an NCI distribution but was declared by the parent company.");
-                    break;
-                default:
-                    review.Add($"Dividend {dividend.Id} has no recipient classification; it cannot be attributed between parent owners, NCI and intra-group distributions.");
-                    break;
+                switch (dividend.RecipientClassification)
+                {
+                    case DividendRecipientClassification.ParentOwners when dividend.CompanyId == closing.ParentCompanyId:
+                        if (presentationAmount.HasValue) parentOwnerDistributions += presentationAmount.Value;
+                        break;
+                    case DividendRecipientClassification.NonControllingInterests when dividend.CompanyId != closing.ParentCompanyId:
+                        if (presentationAmount.HasValue) nciDistributions += presentationAmount.Value;
+                        break;
+                    case DividendRecipientClassification.IntraGroupCompany:
+                        if (!dividend.RecipientCompanyId.HasValue || !groupCompanies.ContainsKey(dividend.RecipientCompanyId.Value) ||
+                            dividend.RecipientCompanyId.Value == dividend.CompanyId)
+                            review.Add($"Dividend {dividend.Id} is marked intra-group but its recipient is missing, outside this consolidation group, or the declaring company itself.");
+                        else
+                        {
+                            eliminated = true;
+                            if (presentationAmount.HasValue) intraGroupDistributions += presentationAmount.Value;
+                        }
+                        break;
+                    case DividendRecipientClassification.ParentOwners:
+                        review.Add($"Dividend {dividend.Id} is classified as a parent-owner distribution but was declared by a subsidiary.");
+                        break;
+                    case DividendRecipientClassification.NonControllingInterests when dividend.CompanyId == closing.ParentCompanyId:
+                        review.Add($"Dividend {dividend.Id} is classified as an NCI distribution but was declared by the parent company.");
+                        break;
+                    default:
+                        review.Add($"Dividend {dividend.Id} has no recipient classification; it cannot be attributed between parent owners, NCI and intra-group distributions.");
+                        break;
+                }
             }
 
             dividends.Add(new GroupDividendDisclosure(dividend.CompanyId, dividend.DeclarationDate, dividend.Amount,
