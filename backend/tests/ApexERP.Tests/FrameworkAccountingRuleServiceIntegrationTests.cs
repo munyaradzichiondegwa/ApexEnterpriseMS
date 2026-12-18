@@ -60,7 +60,7 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         Assert.Equal("Published", Assert.Single(listed).Status);
         var coverage = await service.GetCoverageAsync(companyId, "ZW", "IFRS", new DateTime(2026, 12, 18));
         Assert.False(coverage.CoverageComplete);
-        Assert.Contains(coverage.Requirements, x => x.TopicCode == "revenue" && x.Status == "Published entity policy");
+        Assert.Contains(coverage.Requirements, x => x.TopicCode == "revenue" && x.Status == "Policy configured — accounting engine integration and independent validation pending");
         Assert.Contains(coverage.Requirements, x => x.Status == "Policy configuration required");
         Assert.Contains("SI 137 of 2026", coverage.ComplianceBoundary);
     }
