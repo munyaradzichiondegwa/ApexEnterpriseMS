@@ -67,6 +67,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var parentEquityId = Guid.NewGuid();
         var parentRevenueId = Guid.NewGuid();
         var subsidiaryCashId = Guid.NewGuid();
+        var subsidiaryNonCashAssetSameCodeId = Guid.NewGuid();
         var subsidiaryEquityId = Guid.NewGuid();
         var subsidiaryRevenueId = Guid.NewGuid();
         var parentIntercompanyReceivableId = Guid.NewGuid();
@@ -117,6 +118,7 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 new GlAccount { Id = parentEquityId, CompanyId = parentId, Code = "3000", Name = "Parent capital", Type = GlAccountType.Equity, Currency = "USD" },
                 new GlAccount { Id = parentRevenueId, CompanyId = parentId, Code = "4000", Name = "Parent revenue", Type = GlAccountType.Income, Currency = "USD", CashFlowCategory = CashFlowCategory.Operating },
                 new GlAccount { Id = subsidiaryCashId, CompanyId = subsidiaryId, Code = "1000", Name = "Subsidiary cash", Type = GlAccountType.Asset, Currency = "EUR", CashFlowCategory = CashFlowCategory.CashAndCashEquivalents },
+                new GlAccount { Id = subsidiaryNonCashAssetSameCodeId, CompanyId = subsidiaryId, Code = "1000", Name = "Subsidiary non-cash receivable sharing cash code", Type = GlAccountType.Asset, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryEquityId, CompanyId = subsidiaryId, Code = "3000", Name = "Subsidiary capital", Type = GlAccountType.Equity, Currency = "EUR" },
                 new GlAccount { Id = subsidiaryRevenueId, CompanyId = subsidiaryId, Code = "4000", Name = "Subsidiary revenue", Type = GlAccountType.Income, Currency = "EUR", CashFlowCategory = CashFlowCategory.Operating },
                 new GlAccount { Id = parentIntercompanyReceivableId, CompanyId = parentId, Code = "1500", Name = "Due from group entity", Type = GlAccountType.Asset, Currency = "USD", CashFlowCategory = CashFlowCategory.Investing },
@@ -173,6 +175,10 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
                 subsidiaryCashId, 100m, subsidiaryEquityId, 100m);
             AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-SALE", new DateTime(2026, 1, 15),
                 subsidiaryCashId, 50m, subsidiaryRevenueId, 50m);
+            // The same chart code is reused for a non-cash receivable. It must not be counted
+            // as cash merely because the parent/subsidiary cash accounts share that code.
+            AddJournal(subsidiaryId, subsidiaryPeriod2026, "S-2026-NONCASH-ASSET", new DateTime(2026, 1, 22),
+                subsidiaryNonCashAssetSameCodeId, 25m, subsidiaryEquityId, 25m);
 
             // A parent-to-subsidiary settlement is represented by linked, opposite cash journals.
             // EUR 10 translated at the 1.5 transaction-date rate offsets USD 15 exactly.
