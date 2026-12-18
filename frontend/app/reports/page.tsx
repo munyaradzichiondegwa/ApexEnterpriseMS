@@ -189,6 +189,29 @@ export default function ReportsPage() {
       operational.grantAwardsByCurrency.forEach((line: any) => rows.push({ section: "Grant Awards", name: line.currency, amount: line.amount }));
       operational.grantBudgetsByCurrency.forEach((line: any) => rows.push({ section: "Grant Budgets", name: line.currency, amount: line.amount }));
       operational.latestBankReconciliationDifferencesByCurrency.forEach((line: any) => rows.push({ section: "Latest Bank Reconciliation Difference", name: line.currency, amount: line.amount }));
+      if (managementPerformance) {
+        const current = managementPerformance.current;
+        const prior = managementPerformance.comparative;
+        rows.push(
+          { section: "Management Financial Performance", name: "Current revenue", amount: current.revenue, details: current.functionalCurrency },
+          { section: "Management Financial Performance", name: "Comparative revenue", amount: prior.revenue, details: prior.functionalCurrency },
+          { section: "Management Financial Performance", name: "Revenue movement", amount: managementPerformance.revenueMovement },
+          { section: "Management Financial Performance", name: "Current expenses", amount: current.expenses, details: current.functionalCurrency },
+          { section: "Management Financial Performance", name: "Comparative expenses", amount: prior.expenses, details: prior.functionalCurrency },
+          { section: "Management Financial Performance", name: "Expense movement", amount: managementPerformance.expenseMovement },
+          { section: "Management Financial Performance", name: "Current operating result", amount: current.operatingResult, details: current.functionalCurrency },
+          { section: "Management Financial Performance", name: "Comparative operating result", amount: prior.operatingResult, details: prior.functionalCurrency },
+          { section: "Management Financial Performance", name: "Operating result movement", amount: managementPerformance.operatingResultMovement }
+        );
+        current.monthlyTrend.forEach((line: any) => rows.push({
+          section: "Management Monthly Trend", name: `${line.year}-${String(line.month).padStart(2, "0")}`,
+          amount: line.operatingResult, details: `Revenue ${line.revenue}; expenses ${line.expenses}`
+        }));
+        current.accountBreakdown.forEach((line: any) => rows.push({
+          section: "Management GL Account Detail", code: line.accountCode,
+          name: line.accountName, amount: line.amount, details: line.accountType
+        }));
+      }
     } else if (tab === "forecast" && cashForecast) {
       rows.push({ section: "Cash Forecast Metadata", name: "As of", details: cashForecast.asOf });
       rows.push({ section: "Cash Forecast Metadata", name: "Basis", details: cashForecast.basis });
