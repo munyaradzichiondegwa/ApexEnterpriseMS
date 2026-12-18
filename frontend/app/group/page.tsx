@@ -19,6 +19,7 @@ export default function GroupPage() {
   const [consolidated, setConsolidated] = useState<any>(null);
   const [comparativeConsolidated, setComparativeConsolidated] = useState<any>(null);
   const [consolidatedIncome, setConsolidatedIncome] = useState<any>(null);
+  const [groupCashFlow, setGroupCashFlow] = useState<any>(null);
   const [comparativeConsolidatedIncome, setComparativeConsolidatedIncome] = useState<any>(null);
   const [incomeFrom, setIncomeFrom] = useState(defaultPeriodStart);
   const [incomeTo, setIncomeTo] = useState(defaultPeriodEnd);
@@ -94,6 +95,19 @@ export default function GroupPage() {
       setError(null);
       setConsolidatedIncome((await api.get(
         `/group/consolidated-income-statement?from=${incomeFrom}&to=${incomeTo}`
+      )).data);
+    } catch (err) { setError(extractErrorMessage(err)); }
+  }
+
+  async function loadGroupCashFlow() {
+    if (!incomeFrom || !incomeTo || incomeFrom > incomeTo) {
+      setError("Select a valid group cash-flow period.");
+      return;
+    }
+    try {
+      setError(null);
+      setGroupCashFlow((await api.get(
+        `/group/consolidated-cash-flow-statement?from=${incomeFrom}&to=${incomeTo}`
       )).data);
     } catch (err) { setError(extractErrorMessage(err)); }
   }
@@ -267,6 +281,49 @@ export default function GroupPage() {
             </div>
           )}
           <button className="btn-secondary mb-4" onClick={() => loadConsolidated("")}>Run current Consolidation</button>
+          <button className="btn-secondary mb-4 ml-2" onClick={() => void loadGroupCashFlow()} disabled={!incomeFrom || !incomeTo || incomeFrom > incomeTo}>Run consolidated cash flow</button>
+          {groupCashFlow && (
+            <div className="card overflow-x-auto mb-4">
+              <h3 className="font-semibold mb-1">Consolidated statement of cash flows</h3>
+              <p className="text-xs text-slate-500 mb-3">{groupCashFlow.periodStart.slice(0, 10)} to {groupCashFlow.periodEnd.slice(0, 10)} · {groupCashFlow.presentationCurrency} · Direct method · transaction-date FX</p>
+              <table className="table-base">
+                <thead><tr><th>Activity</th><th>Journal / disclosure</th><th className="text-right">Amount ({groupCashFlow.presentationCurrency})</th></tr></thead>
+                <tbody>
+                  <tr className="font-semibold"><td>Operating activities</td><td></td><td className="text-right">{fmt(groupCashFlow.netCashFromOperating)}</td></tr>
+                  {groupCashFlow.operatingActivities.map((line: any, i: number) => <tr key={"op-" + i}><td></td><td>{line.description}</td><td className="text-right">{fmt(line.amount)}</td></tr>)}
+                  <tr className="font-semibold"><td>Investing activities</td><td></td><td className="text-right">{fmt(groupCashFlow.netCashFromInvesting)}</td></tr>
+                  {groupCashFlow.investingActivities.map((line: any, i: number) => <tr key={"inv-" + i}><td></td><td>{line.description}</td><td className="text-right">{fmt(line.amount)}</td></tr>)}
+                  <tr className="font-semibold"><td>Financing activities</td><td></td><td className="text-right">{fmt(groupCashFlow.netCashFromFinancing)}</td></tr>
+                  {groupCashFlow.financingActivities.map((line: any, i: number) => <tr key={"fin-" + i}><td></td><td>{line.description}</td><td className="text-right">{fmt(line.amount)}</td></tr>)}
+                  <tr><td>Unclassified cash movements</td><td>Require GL cash-flow classification</td><td className="text-right">{fmt(groupCashFlow.unclassifiedCashMovement)}</td></tr>
+                  <tr className="font-semibold border-t"><td>Net increase in cash</td><td></td><td className="text-right">{fmt(groupCashFlow.netIncreaseInCash)}</td></tr>
+                  <tr><td>Cash and cash equivalents at beginning</td><td></td><td className="text-right">{fmt(groupCashFlow.cashAtStart)}</td></tr>
+                  <tr><td>Effect of exchange-rate changes on cash</td><td>IAS 7 separate line</td><td className="text-right">{fmt(groupCashFlow.fxEffectOnCash)}</td></tr>
+                  <tr className="font-semibold"><td>Cash and cash equivalents at end</td><td></td><td className="text-right">{fmt(groupCashFlow.cashAtEnd)}</td></tr>
+                  <tr><td>Reconciliation difference</td><td></td><td className="text-right">{fmt(groupCashFlow.reconciliationDifference)}</td></tr>
+                </tbody>
+              </table>
+              {groupCashFlow.classificationExceptions.length > 0 && (
+                <div className="mt-3 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                  <strong>Classification exceptions ({groupCashFlow.classificationExceptions.length})</strong>
+                  <ul className="list-disc pl-5 mt-1">{groupCashFlow.classificationExceptions.map((x: string, i: number) => <li key={i}>{x}</li>)}</ul>
+                </div>
+              )}
+              {groupCashFlow.intercompanyCashEliminations.length > 0 && (
+                <p className="text-xs text-slate-500 mt-2">Matched intercompany cash settlement pairs eliminated: {groupCashFlow.intercompanyCashEliminations.length}. Unmatched or non-offsetting pairs remain disclosed as exceptions.</p>
+              )}
+              <details className="mt-3 border-t pt-3">
+                <summary className="cursor-pointer text-sm font-medium">FX rate evidence ({groupCashFlow.rateEvidence.length})</summary>
+                <table className="table-base mt-2">
+                  <thead><tr><th>Entity</th><th>Currency pair</th><th>Effective date</th><th>Rate date</th><th className="text-right">Applied rate</th><th>Source reference</th></tr></thead>
+                  <tbody>{groupCashFlow.rateEvidence.map((rate: any, i: number) => <tr key={rate.companyId + "-" + rate.effectiveDate + "-" + i}>
+                    <td>{rate.companyName}</td><td>{rate.fromCurrency}/{rate.toCurrency}</td><td>{String(rate.effectiveDate).slice(0, 10)}</td>
+                    <td>{String(rate.rateDate).slice(0, 10)}</td><td className="text-right">{fmt(rate.appliedRate)}</td><td>{rate.sourceReference || "—"}</td>
+                  </tr>)}</tbody>
+                </table>
+              </details>
+            </div>
+          )}
           {comparativeConsolidated && (
             <div className="card overflow-x-auto mb-4">
               <div className="flex flex-wrap justify-between gap-2 mb-3">
