@@ -2,14 +2,14 @@ import { expect, test, type Page } from "@playwright/test";
 
 const companyId = "b0f3a7aa-4a1c-4c4d-9d4f-4d8e9f3f0001";
 
-async function prepareGroupReviewer(page: Page) {
+async function prepareGroupReviewer(page: Page, permissions = ["group.consolidation.read"]) {
   await page.addInitScript(({ companyId }) => {
     localStorage.setItem("apexerp_user", JSON.stringify({
       userId: "e9fcaef2-6c4c-4d80-8c84-4dfbc49b0001",
       companyId,
       email: "group-reviewer@example.test",
       role: "GroupReviewer",
-      permissions: ["group.consolidation.read"],
+      permissions,
       expiresAt: "2027-12-31T23:59:59Z",
     }));
   }, { companyId });
@@ -18,6 +18,7 @@ async function prepareGroupReviewer(page: Page) {
   let comparativeIncomeUrl = "";
   let cashFlowUrl = "";
   let groupPackUrl = "";
+  const groupPackExportUrls: string[] = [];
   await page.route("**/backend/api/v1/**", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -25,7 +26,7 @@ async function prepareGroupReviewer(page: Page) {
     if (path === "/auth/refresh" && request.method() === "POST") {
       return route.fulfill({ json: {
         accessToken: "group-e2e-access-token", userId: "e9fcaef2-6c4c-4d80-8c84-4dfbc49b0001",
-        companyId, role: "GroupReviewer", permissions: ["group.consolidation.read"],
+        companyId, role: "GroupReviewer", permissions,
         expiresAt: "2027-12-31T23:59:59Z"
       }});
     }
@@ -93,9 +94,11 @@ async function prepareGroupReviewer(page: Page) {
       } }});
     }
     if (path === "/group/financial-statement-pack.pdf") {
+      groupPackExportUrls.push(request.url());
       return route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.4 e2e group pack" });
     }
     if (path === "/group/financial-statement-pack.xlsx") {
+      groupPackExportUrls.push(request.url());
       return route.fulfill({ status: 200,
         contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: "e2e-group-xlsx" });
     }
@@ -142,7 +145,8 @@ async function prepareGroupReviewer(page: Page) {
     getComparativeUrl: () => comparativeUrl,
     getComparativeIncomeUrl: () => comparativeIncomeUrl,
     getCashFlowUrl: () => cashFlowUrl,
-    getGroupPackUrl: () => groupPackUrl
+    getGroupPackUrl: () => groupPackUrl,
+    getGroupPackExportUrls: () => groupPackExportUrls
   };
 }
 
@@ -220,7 +224,7 @@ test("authenticated group reviewer can inspect transaction-date translated conso
 
 
 test("authenticated group reviewer can inspect the five-statement pack and download PDF/XLSX", async ({ page }) => {
-  const api = await prepareGroupReviewer(page);
+  const api = await prepareGroupReviewer(page, ["group.consolidation.read", "reports.export"]);
   await page.goto("/group");
   await page.getByRole("button", { name: "Consolidated Statements", exact: true }).click();
   await page.locator('input[type="date"]').nth(2).fill("2026-01-01");
@@ -239,8 +243,12 @@ test("authenticated group reviewer can inspect the five-statement pack and downl
   const pdfDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export group PDF" }).click();
   expect((await pdfDownload).suggestedFilename()).toContain(".pdf");
+  await expect.poll(api.getGroupPackExportUrls).toHaveLength(1);
+  await expect.poll(api.getGroupPackExportUrls).toContain(expect.stringContaining("financial-statement-pack.pdf"));
 
   const xlsxDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export group Excel" }).click();
   expect((await xlsxDownload).suggestedFilename()).toContain(".xlsx");
+  await expect.poll(api.getGroupPackExportUrls).toHaveLength(2);
+  await expect.poll(api.getGroupPackExportUrls).toContain(expect.stringContaining("financial-statement-pack.xlsx"));
 });
