@@ -406,7 +406,8 @@ public sealed class FrameworkAccountingRuleService
         if (normalizedFramework == "IPSAS_ACCRUAL") presentationTopics.Add("public-sector-statements");
         if (normalizedFramework == "IPSAS_CASH") presentationTopics.Add("cash-flows");
         var disclosureTopics = new HashSet<string>(StringComparer.Ordinal) { "notes-disclosures" };
-        if (normalizedFramework == "IPSAS_CASH") disclosureTopics.Add("disclosures");
+        if (normalizedFramework == "IPSAS_CASH")
+            disclosureTopics.UnionWith(new[] { "disclosures", "controlled-entities", "third-party-payments" });
         var nonRecognitionTopics = new HashSet<string>(presentationTopics, StringComparer.Ordinal);
         nonRecognitionTopics.UnionWith(disclosureTopics);
         nonRecognitionTopics.UnionWith(new[] { "first-time-adoption", "accounting-policies-estimates-errors", "budget-comparison" });
