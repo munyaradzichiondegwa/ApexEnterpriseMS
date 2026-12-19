@@ -477,6 +477,10 @@ namespace ApexERP.API.Controllers
             if ((grantId.HasValue && scenarioRequest.GrantId.HasValue && grantId != scenarioRequest.GrantId) ||
                 (projectId.HasValue && scenarioRequest.ProjectId.HasValue && projectId != scenarioRequest.ProjectId))
                 return BadRequest(new { error = "Dashboard scope selectors must match the scenario request scope." });
+            if (grantId.HasValue && projectId.HasValue &&
+                !scenarioRequest.GrantId.HasValue && !scenarioRequest.ProjectId.HasValue &&
+                !scenarioRequest.FundCentreId.HasValue)
+                return BadRequest(new { error = "Grant and project budgets may be reported together only when the scenario baseline has one explicit primary scope." });
 
             try
             {
