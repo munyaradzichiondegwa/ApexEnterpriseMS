@@ -129,8 +129,14 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new HyperinflationAccountingInput("ZWL", "CPI",
             new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
-            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m) },
-            1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "ZIMSTAT-CPI-2026-12", ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026");
+            new[] { new HyperinflationExposure(new DateTime(2025, 1, 1), 100m, "MONETARY-EXPOSURE-2025") },
+            1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "ZIMSTAT-CPI-2026-12",
+            RestatementItems: new[] { new HyperinflationRestatementItem("PPE", "non-monetary", 1000m,
+                new DateTime(2025, 1, 1), "PPE-REGISTER-2025") },
+            ThreeYearCumulativeInflationRate: 1.5m, EconomyAssessmentEvidenceReference: "ECONOMY-ASSESSMENT-2026",
+            PeriodStart: new DateTime(2025, 1, 1), CompleteRemeasurementSchedule: true,
+            ComparativeInformationRestated: true, StatementTotalsReconciled: true,
+            SourceFingerprint: "IAS29-SOURCE-SHA", StatementReconciliationEvidenceReference: "IAS29-STATEMENT-RECON-2026");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(2500m, result.CarryingAmount);
         Assert.Equal(-150m, result.RecognisedAmount);
@@ -322,9 +328,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             0m, default, 100m, true, true, false, "ZIMSTAT-CPI-2026",
             RestatementItems: new[]
             {
-                new HyperinflationRestatementItem("PPE", "non-monetary", 1000m, new DateTime(2025, 1, 1)),
-                new HyperinflationRestatementItem("EQUITY", "equity", 500m, new DateTime(2026, 1, 1)),
-                new HyperinflationRestatementItem("CASH", "monetary", 200m, new DateTime(2026, 1, 1))
+                new HyperinflationRestatementItem("PPE", "non-monetary", 1000m, new DateTime(2025, 1, 1), "PPE-REGISTER-2025"),
+                new HyperinflationRestatementItem("EQUITY", "equity", 500m, new DateTime(2026, 1, 1), "EQUITY-ROLLFORWARD-2026"),
+                new HyperinflationRestatementItem("CASH", "monetary", 200m, new DateTime(2026, 1, 1), "CASH-LEDGER-2026")
             });
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(3325m, result.CarryingAmount);
