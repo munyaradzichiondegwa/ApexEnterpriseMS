@@ -528,7 +528,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         var input = new FrameworkAccountingEngineInput(0m, "USD",
             EmployeeBenefitServiceRendered: true, EmployeeBenefitServiceEvidenceReference: "PAYROLL-SERVICE-2026-12", EmployeeBenefitCategory: "defined-benefit",
             EmployeeBenefitDefinedBenefitObligation: 800m, EmployeeBenefitPlanAssets: 1000m,
-            EmployeeBenefitCurrentServiceCost: 50m, EmployeeBenefitNetInterest: -16.68224299m,
+            EmployeeBenefitCurrentServiceCost: 50m, EmployeeBenefitNetInterest: -5.25m,
             EmployeeBenefitRemeasurement: 5m, EmployeeBenefitDiscountRate: 0.07m,
             EmployeeBenefitInterestCost: 48.73831776m, EmployeeBenefitOpeningObligation: 696.26168224m,
             EmployeeBenefitOpeningPlanAssets: 934.57943925m, EmployeeBenefitObligationBenefitsPaid: 0m,
@@ -540,6 +540,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             EmployeeBenefitObligationRollforwardEvidenceReference: "DBO-SURPLUS-ROLL",
             EmployeeBenefitPlanAssetsRollforwardEvidenceReference: "ASSET-SURPLUS-ROLL",
             EmployeeBenefitNetInterestEvidenceReference: "NET-INTEREST-SURPLUS",
+            EmployeeBenefitOpeningAssetCeiling: 75m,
             EmployeeBenefitAssetCeilingEvidenceReference: "ASSET-CEILING-ECONOMIC-BENEFIT-REPORT",
             EmployeeBenefitActuarialValuationReference: "ACT-VAL-SURPLUS",
             EmployeeBenefitActuarialValuationDate: new DateTime(2026, 12, 1), EmployeeBenefitActuarialRollForwardEvidenceReference: "ACTUARIAL-ROLL-FORWARD-2026-12",
@@ -565,7 +566,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         Assert.Throws<InvalidOperationException>(() =>
             FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
         var capped = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31),
-            input with { EmployeeBenefitAssetCeiling = 75m });
+            input with { EmployeeBenefitAssetCeiling = 75m, EmployeeBenefitAssetCeilingRemeasurement = 0m });
         Assert.Equal(-75m, capped.MeasuredCarryingAmount);
     }
 
