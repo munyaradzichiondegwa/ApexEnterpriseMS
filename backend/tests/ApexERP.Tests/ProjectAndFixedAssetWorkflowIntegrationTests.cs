@@ -497,6 +497,7 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         var wipAccountId = Guid.NewGuid();
         var salaryAccountId = Guid.NewGuid();
         var journalId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
 
         await using var seed = db.NewContext(null);
         seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Project labour reconciliation tenant" });
@@ -544,11 +545,17 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
         {
             CompanyId = companyId, Key = "inventory.accounting.wipAccountId", Value = wipAccountId.ToString("D")
         });
+        seed.AccountingPeriods.Add(new AccountingPeriod
+        {
+            Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 12,
+            StartDate = new DateTime(2026, 12, 1), EndDate = new DateTime(2026, 12, 31),
+            Status = PeriodStatus.Open
+        });
         seed.JournalEntries.Add(new JournalEntry
         {
             Id = journalId, CompanyId = companyId, EntryNo = $"JE-{journalId:N}",
             Description = "Project labour allocation", EntryDate = new DateTime(2026, 12, 15),
-            Source = allocationSource, Status = JournalStatus.Posted,
+            PeriodId = periodId, Source = allocationSource, Status = JournalStatus.Posted,
             Reference = $"PROJECT-LABOUR-{timesheetId:N}"
         });
         seed.JournalLines.AddRange(
