@@ -44,6 +44,24 @@ public sealed record HyperinflationAccountingInput(
     IReadOnlyList<HighInflationRemeasurementItem>? UsGaapRemeasurementItems = null,
     string ReportingCurrency = "USD");
 
+public sealed record FirstTimeAdoptionAdjustment(
+    string AccountCode, string AdjustmentType, decimal PreviousFrameworkAmount,
+    decimal FirstTimeAdoptionAmount, decimal EquityEffect, string ExemptionOrRequirementReference,
+    string ExemptionRationale, string EvidenceReference, bool IndependentlyApproved);
+public sealed record FirstTimeAdoptionComparativeAdjustment(
+    string AccountCode, decimal PreviousFrameworkProfitOrLossAmount,
+    decimal NewFrameworkProfitOrLossAmount, string StandardReference, string EvidenceReference);
+public sealed record FirstTimeAdoptionInput(
+    string PreviousFramework, string NewFramework, DateTime TransitionDate,
+    DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
+    decimal PreviousFrameworkOpeningEquity, decimal NewFrameworkOpeningEquity,
+    decimal PreviousFrameworkComparativeProfitOrLoss, decimal NewFrameworkComparativeProfitOrLoss,
+    IReadOnlyList<FirstTimeAdoptionAdjustment> OpeningAdjustments,
+    IReadOnlyList<FirstTimeAdoptionComparativeAdjustment> ComparativeAdjustments,
+    bool ExemptionScheduleComplete, bool ReconciliationToPreviousFrameworkComplete,
+    string SourceFingerprint, string ApprovalReference,
+    Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy);
+
 public sealed record AccountingPolicyTransitionInput(
     string ChangeType, string Reason, bool RequiredByNewStandard, bool MoreReliableAndRelevant,
     bool RetrospectiveApplicationPracticable, bool FirstTimeAdoption,
@@ -131,6 +149,8 @@ public static class FrameworkAccountingAdvancedEngine
                 (framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas.hyperinflation.ipsas10"),
             "accounting-policies-estimates-errors" =>
                 treatmentCode == $"{framework.ToLowerInvariant()}.policy-transition.controlled",
+            "first-time-adoption" => framework is "IFRS" or "IFRS_FOR_SME" or "IPSAS_ACCRUAL" &&
+                treatmentCode == $"{framework.ToLowerInvariant()}.first-time-adoption.controlled",
             "ifrs18-transition" => framework == "IFRS" && treatmentCode == "ifrs.presentation.ifrs18-transition",
             "presentation" or "notes-disclosures" => treatmentCode == $"{framework.ToLowerInvariant()}.presentation.statement-pack",
             "public-sector-statements" => framework == "IPSAS_ACCRUAL" && treatmentCode == "ipsas_accrual.presentation.statement-pack",
@@ -151,6 +171,7 @@ public static class FrameworkAccountingAdvancedEngine
             "foreign-currency" => ExecuteForeignCurrency(rule, asOfDate, (FxAccountingInput)input),
             "hyperinflation" => ExecuteHyperinflation(rule, asOfDate, (HyperinflationAccountingInput)input),
             "accounting-policies-estimates-errors" => ExecutePolicyTransition(rule, asOfDate, (AccountingPolicyTransitionInput)input),
+            "first-time-adoption" => ExecuteFirstTimeAdoption(rule, asOfDate, (FirstTimeAdoptionInput)input),
             "ifrs18-transition" when rule.FrameworkCode == "IFRS" => ExecuteIfrs18Transition(rule, asOfDate, (Ifrs18TransitionInput)input),
             "presentation" or "notes-disclosures" or "public-sector-statements" => ExecuteStatementPack(rule, asOfDate, (FrameworkStatementPackInput)input),
             _ => throw new InvalidOperationException("No advanced executable treatment is registered for this framework/topic.")
@@ -545,6 +566,69 @@ public static class FrameworkAccountingAdvancedEngine
         };
         return Result(rule, date, true, comparativeAdjustment, openingAdjustment, openingAdjustment, 0, 0, true,
             "Retrospective comparative restatement and opening equity adjustment, subject to standard-specific transition exceptions",
+            disclosure, []);
+    }
+
+    private static FrameworkAdvancedAccountingResult ExecuteFirstTimeAdoption(
+        FrameworkAccountingPolicyRule rule, DateTime date, FirstTimeAdoptionInput x)
+    {
+        var expectedFramework = rule.FrameworkCode;
+        if (x.NewFramework != expectedFramework ||
+            (expectedFramework == "IFRS" && x.PreviousFramework == "IFRS") ||
+            (expectedFramework == "IFRS_FOR_SME" && x.PreviousFramework == "IFRS_FOR_SME") ||
+            (expectedFramework == "IPSAS_ACCRUAL" && x.PreviousFramework == "IPSAS_ACCRUAL"))
+            throw new InvalidOperationException("First-time adoption must identify a distinct previous reporting framework and the selected target framework.");
+        if (x.TransitionDate == default || x.TransitionDate.Date > date.Date ||
+            x.ComparativePeriodStart == default || x.ComparativePeriodEnd < x.ComparativePeriodStart ||
+            x.ComparativePeriodEnd.Date >= x.TransitionDate.Date ||
+            x.OpeningAdjustments.Count == 0 || x.ComparativeAdjustments.Count == 0 ||
+            !x.ExemptionScheduleComplete || !x.ReconciliationToPreviousFrameworkComplete ||
+            string.IsNullOrWhiteSpace(x.SourceFingerprint) || string.IsNullOrWhiteSpace(x.ApprovalReference) ||
+            x.PreparedBy == Guid.Empty || x.ReviewedBy == Guid.Empty || x.ApprovedBy == Guid.Empty ||
+            x.PreparedBy == x.ReviewedBy || x.PreparedBy == x.ApprovedBy || x.ReviewedBy == x.ApprovedBy)
+            throw new InvalidOperationException("First-time adoption requires a transition date, comparative period, complete approved exemption schedule, previous-framework reconciliations, source evidence and three distinct preparer/reviewer/approver identities.");
+        var allowedAdjustmentTypes = new HashSet<string>(StringComparer.Ordinal)
+            { "recognise", "derecognise", "reclassify", "remeasure" };
+        if (x.OpeningAdjustments.Any(a => string.IsNullOrWhiteSpace(a.AccountCode) ||
+            !allowedAdjustmentTypes.Contains(a.AdjustmentType) ||
+            string.IsNullOrWhiteSpace(a.ExemptionOrRequirementReference) ||
+            string.IsNullOrWhiteSpace(a.ExemptionRationale) ||
+            string.IsNullOrWhiteSpace(a.EvidenceReference) || !a.IndependentlyApproved ||
+            Math.Round(a.FirstTimeAdoptionAmount - a.PreviousFrameworkAmount, 2) != Math.Round(a.EquityEffect, 2)))
+            throw new InvalidOperationException("Every opening adjustment requires a supported adjustment type, standard/exemption reference, rationale, evidence, independent approval and reconciled equity effect.");
+        if (x.OpeningAdjustments.GroupBy(a => a.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
+            throw new InvalidOperationException("First-time adoption opening adjustments contain duplicate account codes.");
+        if (x.ComparativeAdjustments.Any(a => string.IsNullOrWhiteSpace(a.AccountCode) ||
+            string.IsNullOrWhiteSpace(a.StandardReference) || string.IsNullOrWhiteSpace(a.EvidenceReference)))
+            throw new InvalidOperationException("Every comparative adjustment requires an account, standard reference and evidence.");
+        if (x.ComparativeAdjustments.GroupBy(a => a.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
+            throw new InvalidOperationException("First-time adoption comparative adjustments contain duplicate account codes.");
+        var openingEquityAdjustment = x.NewFrameworkOpeningEquity - x.PreviousFrameworkOpeningEquity;
+        var adjustmentScheduleEquityEffect = x.OpeningAdjustments.Sum(a => a.EquityEffect);
+        if (Math.Round(openingEquityAdjustment, 2) != Math.Round(adjustmentScheduleEquityEffect, 2))
+            throw new InvalidOperationException("The opening framework equity reconciliation does not agree to the sum of approved first-time adoption adjustments.");
+        var comparativeAdjustment = x.NewFrameworkComparativeProfitOrLoss - x.PreviousFrameworkComparativeProfitOrLoss;
+        var comparativeScheduleEffect = x.ComparativeAdjustments.Sum(a =>
+            a.NewFrameworkProfitOrLossAmount - a.PreviousFrameworkProfitOrLossAmount);
+        if (Math.Round(comparativeAdjustment, 2) != Math.Round(comparativeScheduleEffect, 2))
+            throw new InvalidOperationException("The comparative profit-or-loss reconciliation does not agree to the approved adjustment schedule.");
+        var disclosure = new
+        {
+            framework = expectedFramework, previousFramework = x.PreviousFramework,
+            transitionDate = x.TransitionDate, comparativePeriod = new { x.ComparativePeriodStart, x.ComparativePeriodEnd },
+            openingEquityReconciliation = new { x.PreviousFrameworkOpeningEquity, x.NewFrameworkOpeningEquity,
+                adjustment = openingEquityAdjustment, scheduleEquityEffect = adjustmentScheduleEquityEffect,
+                adjustments = x.OpeningAdjustments },
+            comparativeProfitOrLossReconciliation = new { x.PreviousFrameworkComparativeProfitOrLoss,
+                x.NewFrameworkComparativeProfitOrLoss, adjustment = comparativeAdjustment,
+                scheduleEffect = comparativeScheduleEffect, adjustments = x.ComparativeAdjustments },
+            x.ExemptionScheduleComplete, x.ReconciliationToPreviousFrameworkComplete,
+            x.SourceFingerprint, x.ApprovalReference, approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy },
+            transitionDisclosureComplete = true
+        };
+        return Result(rule, date, true, comparativeAdjustment, openingEquityAdjustment,
+            openingEquityAdjustment, 0, 0, true,
+            "First-time adoption opening statement of financial position and comparative reconciliations under the selected framework's transition standard",
             disclosure, []);
     }
 
