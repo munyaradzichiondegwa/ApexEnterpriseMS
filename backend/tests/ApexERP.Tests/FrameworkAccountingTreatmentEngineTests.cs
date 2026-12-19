@@ -68,6 +68,39 @@ public sealed class FrameworkAccountingTreatmentEngineTests
                     InventoryCostingMethod: "LIFO")));
     }
 
+    [Theory]
+    [InlineData("IFRS", "ifrs.inventory.lower-cost-nrv")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.inventory.lower-cost-nrv")]
+    [InlineData("US_GAAP", "us-gaap.inventory.non-lifo.lower-cost-nrv")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.inventory.exchange.lower-cost-nrv")]
+    public void Inventory_rejects_cost_formulas_without_an_executable_framework_treatment(
+        string framework, string treatmentCode)
+    {
+        foreach (var unsupported in new[] { "Standard Cost", "Moving Average", "", "   " })
+        {
+            Assert.Throws<InvalidOperationException>(() =>
+                FrameworkAccountingTreatmentEngine.Execute(
+                    Policy(framework, "inventory", treatmentCode), new DateTime(2025, 12, 31),
+                    new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
+                        CostReliablyMeasurable: true, NetRealisableValue: 85m,
+                        InventoryCostingMethod: unsupported)));
+        }
+    }
+
+    [Theory]
+    [InlineData("FIFO")]
+    [InlineData("Weighted Average")]
+    [InlineData("Specific Identification")]
+    public void Inventory_accepts_only_the_explicitly_supported_cost_formulas(string costingMethod)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy("IFRS", "inventory", "ifrs.inventory.lower-cost-nrv"), new DateTime(2025, 12, 31),
+            new FrameworkAccountingEngineInput(100m, "USD", ControlObtained: true,
+                CostReliablyMeasurable: true, NetRealisableValue: 85m,
+                InventoryCostingMethod: costingMethod));
+        Assert.Equal(85m, result.MeasuredCarryingAmount);
+    }
+
     [Fact]
     public void IPSAS_non_exchange_inventory_uses_current_replacement_cost()
     {
