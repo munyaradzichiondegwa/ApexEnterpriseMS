@@ -718,7 +718,21 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             malformedDisclosureCodesRule, new DateTime(2026, 12, 31), input);
         Assert.False(malformedDisclosureCodes.Complete);
         Assert.Contains(malformedDisclosureCodes.Exceptions,
-            issue => issue.Contains("requiredDisclosureCodes must be a non-empty array of non-blank strings"));
+            issue => issue.Contains("requiredDisclosureCodes must be a non-empty array of unique, non-blank strings"));
+
+        var duplicateDisclosureCodesRule = rule with
+        {
+            DisclosureTemplateJson = JsonSerializer.Serialize(new
+            {
+                requiredStatementCodes = statementCodes,
+                requiredDisclosureCodes = new[] { "framework-specific", "framework-specific" }
+            })
+        };
+        var duplicateDisclosureCodes = FrameworkAccountingAdvancedEngine.Execute(
+            duplicateDisclosureCodesRule, new DateTime(2026, 12, 31), input);
+        Assert.False(duplicateDisclosureCodes.Complete);
+        Assert.Contains(duplicateDisclosureCodes.Exceptions,
+            issue => issue.Contains("requiredDisclosureCodes must be a non-empty array of unique, non-blank strings"));
 
         var emptyStatementCodesRule = rule with
         {
@@ -732,7 +746,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             emptyStatementCodesRule, new DateTime(2026, 12, 31), input);
         Assert.False(emptyStatementCodes.Complete);
         Assert.Contains(emptyStatementCodes.Exceptions,
-            issue => issue.Contains("requiredStatementCodes must be a non-empty array of non-blank strings"));
+            issue => issue.Contains("requiredStatementCodes must be a non-empty array of unique, non-blank strings"));
 
         var mismatchedLine = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
             input with { Lines = StatementLines(framework, statementCodes, 999m, 600m, 400m,
