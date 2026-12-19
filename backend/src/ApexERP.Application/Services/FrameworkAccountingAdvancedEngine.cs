@@ -625,16 +625,21 @@ public static class FrameworkAccountingAdvancedEngine
         try
         {
             using var template = JsonDocument.Parse(rule.DisclosureTemplateJson);
-            if (template.RootElement.TryGetProperty("requiredStatementCodes", out var statementCodes) &&
-                statementCodes.ValueKind == JsonValueKind.Array)
-                requiredStatements = statementCodes.EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0).ToArray();
+            if (template.RootElement.ValueKind != JsonValueKind.Object)
+                exceptions.Add("The approved statement/disclosure template must be a JSON object.");
             else
-                exceptions.Add("The approved policy template does not define requiredStatementCodes.");
-            if (template.RootElement.TryGetProperty("requiredDisclosureCodes", out var disclosureCodes) &&
-                disclosureCodes.ValueKind == JsonValueKind.Array)
-                requiredDisclosures = disclosureCodes.EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0).ToArray();
-            else
-                exceptions.Add("The approved policy template does not define requiredDisclosureCodes.");
+            {
+                if (template.RootElement.TryGetProperty("requiredStatementCodes", out var statementCodes) &&
+                    statementCodes.ValueKind == JsonValueKind.Array)
+                    requiredStatements = statementCodes.EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0).ToArray();
+                else
+                    exceptions.Add("The approved policy template does not define requiredStatementCodes.");
+                if (template.RootElement.TryGetProperty("requiredDisclosureCodes", out var disclosureCodes) &&
+                    disclosureCodes.ValueKind == JsonValueKind.Array)
+                    requiredDisclosures = disclosureCodes.EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0).ToArray();
+                else
+                    exceptions.Add("The approved policy template does not define requiredDisclosureCodes.");
+            }
         }
         catch (JsonException)
         {
