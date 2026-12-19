@@ -104,15 +104,17 @@ export default function ReportsPage() {
       api.get(`/organisation/companies/${company}/cost-centres`).catch(() => ({ data: [] })),
       api.get(`/organisation/companies/${company}/segments`).catch(() => ({ data: [] })),
       api.get(`/public-sector/fund-centres?year=${year}`).catch(() => ({ data: [] })),
-      api.get("/grants").catch(() => ({ data: [] }))
-    ]).then(([branches, costCentres, segments, fundCentres, grants]) => {
+      api.get("/grants").catch(() => ({ data: [] })),
+      api.get("/projects").catch(() => ({ data: [] }))
+    ]).then(([branches, costCentres, segments, fundCentres, grants, projects]) => {
       if (!active) return;
       const options: Record<string, any[]> = {
         branch: branches.data ?? [],
         "cost-centre": costCentres.data ?? [],
         segment: segments.data ?? [],
         "fund-centre": fundCentres.data ?? [],
-        grant: grants.data ?? []
+        grant: grants.data ?? [],
+        project: projects.data ?? []
       };
       setDimensionOptions(options);
       setDimensionId(current => (options[dimensionType] ?? []).some((x: any) => x.id === current)
