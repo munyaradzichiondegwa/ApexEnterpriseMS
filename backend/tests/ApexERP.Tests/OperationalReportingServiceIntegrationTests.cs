@@ -223,8 +223,10 @@ public sealed class OperationalReportingServiceIntegrationTests
         Assert.Equal(10m, result.NetResultMovement);
         Assert.Equal(1, result.Current.PostedJournalCount);
         Assert.Equal(1, result.Comparative.PostedJournalCount);
-        Assert.Single(result.Current.MonthlyTrend);
-        Assert.Equal(60m, result.Current.MonthlyTrend[0].NetResult);
+        Assert.Equal(3, result.Current.MonthlyTrend.Count);
+        Assert.Equal(new ManagementPerformanceMonth(2026, 1, 100m, 40m, 60m), result.Current.MonthlyTrend[0]);
+        Assert.Equal(new ManagementPerformanceMonth(2026, 2, 0m, 0m, 0m), result.Current.MonthlyTrend[1]);
+        Assert.Equal(new ManagementPerformanceMonth(2026, 3, 0m, 0m, 0m), result.Current.MonthlyTrend[2]);
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetManagementPerformanceAsync(
             otherCompanyId,
             new DateTime(2026, 1, 1), new DateTime(2026, 3, 31),
