@@ -835,11 +835,13 @@ public static class FrameworkAccountingTreatmentEngine
                 var hasPlanAssetSettlementMovement = input.EmployeeBenefitPlanAssetSettlementMovement.Value != 0m;
                 if ((input.EmployeeBenefitPastServiceCost.GetValueOrDefault() != 0m ||
                      input.EmployeeBenefitPlanAmendmentOccurred) &&
-                    (string.IsNullOrWhiteSpace(input.EmployeeBenefitPastServiceCostEvidenceReference) ||
+                    (!input.EmployeeBenefitPastServiceCost.HasValue ||
+                     string.IsNullOrWhiteSpace(input.EmployeeBenefitPastServiceCostEvidenceReference) ||
                      !input.EmployeeBenefitPlanAmendmentOccurred ||
                      string.IsNullOrWhiteSpace(input.EmployeeBenefitPlanAmendmentEvidenceReference)))
                     throw new InvalidOperationException("A defined-benefit plan amendment and past-service cost require separately evidenced approval and measurement.");
                 if ((input.EmployeeBenefitSettlementOccurred ||
+                     input.EmployeeBenefitSettlementGainLoss.GetValueOrDefault() != 0m ||
                      hasObligationSettlementMovement || hasPlanAssetSettlementMovement) &&
                     (!input.EmployeeBenefitSettlementOccurred ||
                      !input.EmployeeBenefitSettlementGainLoss.HasValue ||
