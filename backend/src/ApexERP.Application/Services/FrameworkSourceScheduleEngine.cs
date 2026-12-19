@@ -37,7 +37,8 @@ public sealed record DeferredTaxJurisdictionResult(string Jurisdiction, string T
     decimal GrossDeferredTaxAsset, decimal ValuationAllowance, decimal NetDeferredTaxAsset,
     decimal DeferredTaxLiability);
 public sealed record TaxScheduleResult(decimal TaxableProfit, decimal CalculatedCurrentTax,
-    decimal CurrentTaxDifference, IReadOnlyList<DeferredTaxJurisdictionResult> DeferredTax,
+    decimal CurrentTaxExpenseDifference, decimal CurrentTaxDifference,
+    IReadOnlyList<DeferredTaxJurisdictionResult> DeferredTax,
     bool CurrentTaxReconciled, bool DeferredTaxEvidenceComplete);
 
 public sealed record ActuarialObligationMovement(decimal OpeningObligation, decimal CurrentServiceCost,
@@ -156,9 +157,10 @@ public static class FrameworkSourceScheduleEngine
             input.PermanentDeductions - input.TaxLossUtilised;
         var currentTax = Math.Max(0m, taxable * input.TaxRatePercent / 100m - input.TaxCredits);
         var roll = input.CurrentTax;
-        if (new[] { roll.OpeningPayable, roll.TaxPaid, roll.WithholdingCredits, roll.ClosingPayableReported }.Any(x => x < 0m))
-            throw new InvalidOperationException("Current-tax payable, payments, credits and closing balances must be non-negative.");
-        var currentClosing = roll.OpeningPayable + currentTax + roll.PriorPeriodAdjustment -
+        if (new[] { roll.OpeningPayable, roll.CurrentTaxExpense, roll.TaxPaid, roll.WithholdingCredits, roll.ClosingPayableReported }.Any(x => x < 0m))
+            throw new InvalidOperationException("Current-tax payable, expense, payments, credits and closing balances must be non-negative.");
+        var currentExpenseDifference = Math.Round(currentTax - roll.CurrentTaxExpense, 2, MidpointRounding.ToEven);
+        var currentClosing = roll.OpeningPayable + roll.CurrentTaxExpense + roll.PriorPeriodAdjustment -
             roll.TaxPaid - roll.WithholdingCredits;
         var currentDifference = Math.Round(currentClosing - roll.ClosingPayableReported, 2, MidpointRounding.ToEven);
         var deferred = new List<DeferredTaxJurisdictionResult>();
@@ -197,7 +199,8 @@ public static class FrameworkSourceScheduleEngine
                 group.Key.Currency, dta, allowance, Math.Max(0m, dta - allowance), dtl));
         }
         return new TaxScheduleResult(taxable, Math.Round(currentTax, 2, MidpointRounding.ToEven),
-            currentDifference, deferred, Math.Abs(currentDifference) <= 0.01m, complete);
+            currentExpenseDifference, currentDifference, deferred,
+            Math.Abs(currentExpenseDifference) <= 0.01m && Math.Abs(currentDifference) <= 0.01m, complete);
     }
 
     public static ActuarialScheduleResult ReconcileActuarialSchedule(ActuarialScheduleInput input)
