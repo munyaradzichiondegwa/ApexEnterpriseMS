@@ -1473,7 +1473,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new[]
             {
                 new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "REVENUE-STANDARD", "REVENUE-RECON-2026", true, "comparative-revenue"),
-                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1450m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026", true, "comparative-benefits")
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", -1500m, -1450m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026", true, "comparative-benefits")
             },
             true, true, "FRAMEWORK-TRANSITION-SOURCE-SHA", "FRAMEWORK-TRANSITION-APPROVAL",
             preparer, reviewer, approver,
@@ -1494,10 +1494,15 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new FirstTimeAdoptionRequirementAssessment("opening-provision", "IFRS for SMEs 35.7", true, "applied",
                 true, false, "Opening obligations remeasured under the third edition.", "SME-PROVISION-TRANSITION", true, Guid.NewGuid(), approvedAt),
             new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-23-revenue", "IFRS for SMEs Appendix A, A27–A36", true,
-                revenueRetrospective ? "applied" : "transition-relief", false, revenueRetrospective,
-                revenueRetrospective ? "Section 23 applied retrospectively with comparative adjustments." :
+                revenueRetrospective ? "applied" : "transition-relief", false, false,
+                revenueRetrospective ? "Section 23 is applied retrospectively; the comparative adjustment is separately reconciled to the comparative-revenue schedule." :
                     "Section 23 prospective election preserves the previous policy for contracts already in progress.",
                 "SME-REVENUE-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("comparative-revenue", "IFRS for SMEs Section 23", true,
+                revenueRetrospective ? "applied" : "transition-relief", false, revenueRetrospective,
+                revenueRetrospective ? "Comparative contract revenue is restated under the third edition." :
+                    "Comparative revenue is not restated under the prospective transition election.",
+                "SME-COMPARATIVE-REVENUE-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
             new FirstTimeAdoptionRequirementAssessment("comparative-benefits", "IFRS for SMEs Section 28", true, "applied",
                 false, true, "Comparative employee benefit amounts reconciled under the third edition.",
                 "SME-BENEFITS-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
@@ -1516,8 +1521,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-24-government-grants", "IFRS for SMEs Section 24", true, "no-adjustment",
                 false, false, "Government-grant conditions and unfulfilled obligations assessed under the third edition.",
                 "SME-SECTION24-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
-            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-28-employee-benefits", "IFRS for SMEs Section 28", true, "applied",
-                false, true, "Employee-benefit measurement and comparative disclosures reconciled through the comparative-benefits adjustment schedule.",
+            new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-28-employee-benefits", "IFRS for SMEs Section 28", true, "no-adjustment",
+                false, false, "Section 28 applicability is assessed separately; comparative employee-benefit movements are reconciled through the comparative-benefits schedule.",
                 "SME-SECTION28-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
             new FirstTimeAdoptionRequirementAssessment("sme-third-edition-section-30-foreign-currency", "IFRS for SMEs Section 30", true, "no-adjustment",
                 false, false, "Foreign-currency and hyperinflation transition impacts assessed; no additional opening adjustment identified.",
@@ -1546,7 +1551,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS for SMEs Section 23",
                     "SME-REVENUE-RESTATEMENT", true, "sme-third-edition-section-23-revenue"),
                 new FirstTimeAdoptionComparativeAdjustment("BENEFITS", -1500m, -1450m, "IFRS for SMEs Section 28",
-                    "SME-BENEFITS-RESTATEMENT", true, "sme-third-edition-section-28-employee-benefits")
+                    "SME-BENEFITS-RESTATEMENT", true, "comparative-benefits")
             }
             : new[]
             {
