@@ -360,7 +360,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     {
         var rule = Policy("US_GAAP", "hyperinflation", "us-gaap.hyperinflation.asc830-highly-inflationary");
         var input = new HyperinflationAccountingInput("ARS", "CPI",
-            new[] { new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
+            new[] { new HyperinflationIndexPoint(new DateTime(2024, 1, 1), 80m),
+                    new HyperinflationIndexPoint(new DateTime(2025, 1, 1), 100m),
                     new HyperinflationIndexPoint(new DateTime(2026, 12, 31), 250m) },
             new[] { new HyperinflationExposure(new DateTime(2026, 1, 1), 25m, "MONETARY-EXPOSURE-MOVEMENT-2026") },
             1000m, new DateTime(2025, 1, 1), 100m, true, true, false, "CPI-2026",
@@ -982,7 +983,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var election = new AccountingPolicyElection("PPE-MEASUREMENT", "revaluation",
             new[] { "cost", "revaluation" }, new DateTime(2026, 1, 1),
             "IAS 16.29", "BOARD-POLICY-APPROVAL-2026", approver,
-            new DateTime(2026, 1, 15), true);
+            new DateTime(2025, 12, 15), true);
         var input = new AccountingPolicyTransitionInput("change-policy",
             "Voluntary change provides more reliable and relevant information.",
             false, true, true, false, 1000m, 1020m, 200m, 205m, 250m, 255m,
