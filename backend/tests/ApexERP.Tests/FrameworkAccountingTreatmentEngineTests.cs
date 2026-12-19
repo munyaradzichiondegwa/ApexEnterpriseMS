@@ -461,7 +461,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
         var input = new FrameworkAccountingEngineInput(0m, "USD",
             EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "short-term",
-            EmployeeBenefitShortTermAmount: 450m);
+            EmployeeBenefitShortTermAmount: 450m, EmployeeBenefitShortTermSettlementMonths: 6);
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
         Assert.Equal(450m, result.MeasuredCarryingAmount);
         Assert.Throws<InvalidOperationException>(() =>
@@ -504,6 +504,30 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             input with { EmployeeBenefitTerminationOfferIrrevocable = true });
         Assert.Equal(750m, recognised.RecognisedAmount);
         Assert.Contains("Current termination-benefit", recognised.PresentationClassification);
+    }
+
+    [Fact]
+    public void Long_term_termination_benefit_is_discounted_and_does_not_require_current_service()
+    {
+        var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
+        var input = new FrameworkAccountingEngineInput(0m, "USD",
+            EmployeeBenefitServiceRendered: false, EmployeeBenefitCategory: "termination",
+            EmployeeBenefitTerminationAmount: 121m, EmployeeBenefitTerminationSettlementMonths: 24,
+            EmployeeBenefitDiscountRate: 0.10m, EmployeeBenefitTerminationOfferIrrevocable: true);
+        var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input);
+        Assert.Equal(100m, result.RecognisedAmount);
+        Assert.Contains("undiscountedTerminationBenefitAmount", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void Short_term_benefit_settled_after_twelve_months_is_not_classified_as_short_term()
+    {
+        var policy = Policy("IFRS", "employee-benefits", "ifrs.employee-benefits.ias19");
+        var input = new FrameworkAccountingEngineInput(0m, "USD",
+            EmployeeBenefitServiceRendered: true, EmployeeBenefitCategory: "short-term",
+            EmployeeBenefitShortTermAmount: 450m, EmployeeBenefitShortTermSettlementMonths: 13);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), input));
     }
 
 }
