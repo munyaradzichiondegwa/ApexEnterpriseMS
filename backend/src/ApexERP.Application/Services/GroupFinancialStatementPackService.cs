@@ -1047,6 +1047,24 @@ public sealed class GroupFinancialStatementPackService
                 .Select(a => a.InvoiceId).ToHashSet();
             var arAllocations = arAllocationRows.GroupBy(x => x.InvoiceId)
                 .ToDictionary(x => x.Key, x => x.Sum(y => y.AmountApplied));
+            var arCreditNoteRows = receivableIds.Count == 0 ? new List<(Guid CreditNoteId, Guid InvoiceId, decimal Amount, DateTime JournalDate)>() :
+                (await (
+                    from creditNote in _db.ArCreditNotes.IgnoreQueryFilters()
+                    join journal in _db.JournalEntries.IgnoreQueryFilters() on creditNote.JournalEntryId equals (Guid?)journal.Id
+                    where creditNote.CompanyId == company.Id && receivableIds.Contains(creditNote.ArInvoiceId) &&
+                        creditNote.Status == "Posted" && creditNote.JournalEntryId.HasValue &&
+                        journal.CompanyId == company.Id && journal.Status == JournalStatus.Posted
+                    select new { creditNote.Id, creditNote.ArInvoiceId, creditNote.Amount, journal.EntryDate }
+                ).ToListAsync(ct)).Select(x => (x.Id, x.ArInvoiceId, x.Amount, x.EntryDate)).ToList();
+            var arCreditNoteCounts = await _db.ArCreditNotes.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == company.Id && receivableIds.Contains(x.ArInvoiceId) && x.Status == "Posted")
+                .GroupBy(x => x.ArInvoiceId).Select(g => new { InvoiceId = g.Key, Count = g.Count() })
+                .ToListAsync(ct);
+            var arInvalidCreditNoteIds = arCreditNoteCounts
+                .Where(x => arCreditNoteRows.Count(row => row.InvoiceId == x.InvoiceId) != x.Count)
+                .Select(x => x.InvoiceId).ToHashSet();
+            var arCreditNotes = arCreditNoteRows.GroupBy(x => x.InvoiceId)
+                .ToDictionary(x => x.Key, x => x.Sum(y => y.Amount));
             foreach (var invoice in receivables)
             {
                 if (arInvalidAllocationIds.Contains(invoice.Id))
@@ -1054,21 +1072,31 @@ public sealed class GroupFinancialStatementPackService
                     exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has allocations without an eligible same-company posted receipt journal; translation is excluded.");
                     continue;
                 }
-                var allApplied = arAllocations.GetValueOrDefault(invoice.Id);
-                if (arAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
-                    allApplied > invoice.Total || invoice.Total < 0m)
+                if (arInvalidCreditNoteIds.Contains(invoice.Id))
                 {
-                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has negative or excessive allocations; historical closing-rate translation requires a classified credit-note or reversal lifecycle.");
+                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has posted credit notes without eligible same-company posted journals; translation is excluded.");
                     continue;
                 }
-                if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allApplied)) > 0.01m)
+                var allApplied = arAllocations.GetValueOrDefault(invoice.Id);
+                var allCredited = arCreditNotes.GetValueOrDefault(invoice.Id);
+                if (arAllocationRows.Any(x => x.InvoiceId == invoice.Id && x.AmountApplied < 0m) ||
+                    arCreditNoteRows.Any(x => x.InvoiceId == invoice.Id && x.Amount < 0m) ||
+                    allApplied + allCredited > invoice.Total || invoice.Total < 0m)
                 {
-                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated receipt allocations; historical closing-rate translation is not accepted until the adjustment is classified.");
+                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has negative or excessive posted receipt/credit-note movements; historical closing-rate translation is excluded.");
+                    continue;
+                }
+                if (Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allApplied - allCredited)) > 0.01m)
+                {
+                    exceptions.Add($"AR invoice {company.Name}/{invoice.InvoiceNo} has a current outstanding balance that does not reconcile to its dated posted receipts and credit notes; historical closing-rate translation is not accepted.");
                     continue;
                 }
                 var allocationsAtDate = arAllocationRows.Where(x =>
-                    x.InvoiceId == invoice.Id && x.ReceiptDate < endExclusive).Sum(x => x.AmountApplied);
-                var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate);
+                    x.InvoiceId == invoice.Id && x.ReceiptDate < endExclusive && x.JournalDate < endExclusive)
+                    .Sum(x => x.AmountApplied);
+                var creditsAtDate = arCreditNoteRows.Where(x =>
+                    x.InvoiceId == invoice.Id && x.JournalDate < endExclusive).Sum(x => x.Amount);
+                var outstandingAtDate = Math.Max(0m, invoice.Total - allocationsAtDate - creditsAtDate);
                 if (outstandingAtDate > 0m)
                     TryTranslate(company.Id, company.Name, invoice.Currency, periodEnd, outstandingAtDate,
                         "Trade receivables ageing", invoice.InvoiceNo, "Closing rate at reporting date");
