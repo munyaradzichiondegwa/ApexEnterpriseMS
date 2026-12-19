@@ -695,7 +695,7 @@ namespace ApexERP.Application.Services
                                 var originalGroups = sourceJournal.Lines.GroupBy(line => new
                                 {
                                     line.GlAccountId, line.Currency, line.ExchangeRate, line.CostCentreId,
-                                    line.FundCentreId, line.GrantId, line.ProjectId, line.TaxCodeId, line.Narrative
+                                    line.FundCentreId, line.GrantId, line.ProjectId, line.TaxCodeId
                                 }).ToDictionary(group => group.Key, group => new
                                 {
                                     Debit = group.Sum(line => line.Debit),
