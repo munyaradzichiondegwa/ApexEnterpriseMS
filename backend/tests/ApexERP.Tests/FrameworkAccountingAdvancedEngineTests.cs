@@ -1212,7 +1212,9 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             CashMovementReconciledToGl: true,
             RecipientObligationProgressEvidenceReference: "IPSAS48-PERFORMANCE-40PCT",
             ProviderTransferExpenseRecognisedPriorPeriods: 300m,
-            GrantRepaymentEvidenceReference: "IPSAS48-RECOVERY-50", GrantRepaymentReconciledToGl: true);
+            GrantRepaymentEvidenceReference: "IPSAS48-RECOVERY-50", GrantRepaymentReconciledToGl: true,
+            ProviderTransferCashDisbursedPriorPeriods: 300m,
+            ProviderTransferPriorDisbursementEvidenceReference: "IPSAS48-PRIOR-DISBURSEMENTS-2025");
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(50m, result.RecognisedAmount);
         Assert.Equal(0m, result.CarryingAmount);
