@@ -145,7 +145,18 @@ public sealed record FrameworkAccountingEngineInput(
     string? EmployeeBenefitTerminationDiscountRateEvidenceReference = null,
     IReadOnlyList<EmployeeBenefitProjectedBenefitCashFlow>? EmployeeBenefitProjectedBenefitCashFlows = null,
     decimal? EmployeeBenefitExpectedReturnRate = null,
-    string? EmployeeBenefitExpectedReturnRateEvidenceReference = null);
+    string? EmployeeBenefitExpectedReturnRateEvidenceReference = null,
+    string? EmployeeBenefitPastServiceCostEvidenceReference = null,
+    bool EmployeeBenefitPlanAmendmentOccurred = false,
+    string? EmployeeBenefitPlanAmendmentEvidenceReference = null,
+    bool EmployeeBenefitSettlementOccurred = false,
+    decimal? EmployeeBenefitSettlementGainLoss = null,
+    string? EmployeeBenefitSettlementEvidenceReference = null,
+    bool EmployeeBenefitCurtailmentOccurred = false,
+    decimal? EmployeeBenefitCurtailmentGainLoss = null,
+    string? EmployeeBenefitCurtailmentEvidenceReference = null,
+    string? EmployeeBenefitObligationSettlementEvidenceReference = null,
+    string? EmployeeBenefitPlanAssetSettlementEvidenceReference = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -820,6 +831,28 @@ public static class FrameworkAccountingTreatmentEngine
                     string.IsNullOrWhiteSpace(input.EmployeeBenefitObligationRollforwardEvidenceReference) ||
                     string.IsNullOrWhiteSpace(input.EmployeeBenefitPlanAssetsRollforwardEvidenceReference))
                     throw new InvalidOperationException("Defined-benefit accounting requires opening and closing obligation/plan-asset values, service/interest costs, contributions, benefits paid, actual asset returns, remeasurement, FX and settlement movements, plus separate roll-forward evidence.");
+                var hasObligationSettlementMovement = input.EmployeeBenefitObligationSettlementMovement.Value != 0m;
+                var hasPlanAssetSettlementMovement = input.EmployeeBenefitPlanAssetSettlementMovement.Value != 0m;
+                if ((input.EmployeeBenefitPastServiceCost.GetValueOrDefault() != 0m ||
+                     input.EmployeeBenefitPlanAmendmentOccurred) &&
+                    (string.IsNullOrWhiteSpace(input.EmployeeBenefitPastServiceCostEvidenceReference) ||
+                     !input.EmployeeBenefitPlanAmendmentOccurred ||
+                     string.IsNullOrWhiteSpace(input.EmployeeBenefitPlanAmendmentEvidenceReference)))
+                    throw new InvalidOperationException("A defined-benefit plan amendment and past-service cost require separately evidenced approval and measurement.");
+                if ((input.EmployeeBenefitSettlementOccurred ||
+                     hasObligationSettlementMovement || hasPlanAssetSettlementMovement) &&
+                    (!input.EmployeeBenefitSettlementOccurred ||
+                     !input.EmployeeBenefitSettlementGainLoss.HasValue ||
+                     string.IsNullOrWhiteSpace(input.EmployeeBenefitSettlementEvidenceReference) ||
+                     hasObligationSettlementMovement && string.IsNullOrWhiteSpace(input.EmployeeBenefitObligationSettlementEvidenceReference) ||
+                     hasPlanAssetSettlementMovement && string.IsNullOrWhiteSpace(input.EmployeeBenefitPlanAssetSettlementEvidenceReference)))
+                    throw new InvalidOperationException("Benefit settlements require an evidenced settlement gain/loss and separate obligation/plan-asset settlement movement evidence.");
+                if ((input.EmployeeBenefitCurtailmentOccurred ||
+                     input.EmployeeBenefitCurtailmentGainLoss.GetValueOrDefault() != 0m) &&
+                    (!input.EmployeeBenefitCurtailmentOccurred ||
+                     !input.EmployeeBenefitCurtailmentGainLoss.HasValue ||
+                     string.IsNullOrWhiteSpace(input.EmployeeBenefitCurtailmentEvidenceReference)))
+                    throw new InvalidOperationException("Benefit curtailments require an evidenced curtailment gain or loss.");
                 var obligationRollforward = input.EmployeeBenefitOpeningObligation.Value +
                     input.EmployeeBenefitCurrentServiceCost.Value + input.EmployeeBenefitInterestCost.Value +
                     (input.EmployeeBenefitPastServiceCost ?? 0m) + input.EmployeeBenefitObligationRemeasurement.Value +
@@ -949,7 +982,9 @@ public static class FrameworkAccountingTreatmentEngine
                         input.EmployeeBenefitInterestCost.Value -
                         input.EmployeeBenefitExpectedReturnOnPlanAssets.Value +
                         input.EmployeeBenefitPriorServiceCostAmortisation.Value +
-                        input.EmployeeBenefitActuarialGainLossAmortisation.Value;
+                        input.EmployeeBenefitActuarialGainLossAmortisation.Value +
+                        input.EmployeeBenefitSettlementGainLoss.GetValueOrDefault() +
+                        input.EmployeeBenefitCurtailmentGainLoss.GetValueOrDefault();
                     remeasurement = input.EmployeeBenefitRemeasurement ?? 0m;
                     recognitionBasis = "US GAAP ASC 715 defined-benefit pension cost is calculated from service cost, interest cost, expected return on plan assets and applicable amortisation components; funded-status recognition requires the applicable ASC 715 policy and valuation evidence.";
                 }
@@ -959,7 +994,9 @@ public static class FrameworkAccountingTreatmentEngine
                         !input.EmployeeBenefitRemeasurement.HasValue)
                         throw new InvalidOperationException("The selected defined-benefit treatment requires separately evidenced net interest (which may be income on a net asset) and actuarial remeasurement from the valuation report.");
                     periodExpense = input.EmployeeBenefitCurrentServiceCost.Value +
-                        (input.EmployeeBenefitPastServiceCost ?? 0m) + input.EmployeeBenefitNetInterest.Value;
+                        (input.EmployeeBenefitPastServiceCost ?? 0m) + input.EmployeeBenefitNetInterest.Value +
+                        input.EmployeeBenefitSettlementGainLoss.GetValueOrDefault() +
+                        input.EmployeeBenefitCurtailmentGainLoss.GetValueOrDefault();
                     remeasurement = input.EmployeeBenefitRemeasurement.Value;
                     recognitionBasis = "Defined-benefit measurement uses the actuarially determined present value of the obligation less fair value of plan assets; service cost, net interest and remeasurement are separately identified under the selected framework policy.";
                 }
