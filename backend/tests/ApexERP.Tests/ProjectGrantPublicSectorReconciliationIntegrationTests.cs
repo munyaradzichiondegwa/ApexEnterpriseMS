@@ -179,12 +179,24 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
     public async Task Project_bridge_rejects_a_reference_only_or_duplicated_payroll_allocation_journal()
     {
         await using var db = await TestDb.CreateAsync();
-        var scenario = await SeedProjectPayrollAllocationAsync(db, JournalSource.Manual, duplicate: true);
+        var scenario = await SeedProjectPayrollAllocationAsync(db, JournalSource.Manual, duplicate: false);
         await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
         var result = await CreateReconciliationService(context).RunAsync(
             scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
         Assert.Equal("Unreconciled", result.Status);
         Assert.Contains("original posted payroll journal", result.Explanation, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("exactly one original allocation journal", result.Explanation, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [PostgresFact]
+    public async Task Project_bridge_rejects_duplicate_original_allocation_journals_even_when_references_match()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var scenario = await SeedProjectPayrollAllocationAsync(db, JournalSource.Payroll, duplicate: true);
+        await using var context = db.NewContext(scenario.CompanyId, tenantId: scenario.TenantId);
+        var result = await CreateReconciliationService(context).RunAsync(
+            scenario.CompanyId, "Project", new DateTime(2026, 12, 31), scenario.ActorId);
+        Assert.Equal("Unreconciled", result.Status);
         Assert.Contains("exactly one original allocation journal", result.Explanation, StringComparison.OrdinalIgnoreCase);
     }
 
