@@ -366,15 +366,36 @@ public sealed class InvoiceCompanyScopedReferenceIntegrationTests
     {
         await using var db = await TestDb.CreateAsync();
         var f = await SeedAsync(db);
+        var periodId = Guid.NewGuid();
+        var journalId = Guid.NewGuid();
         await using (var seed = db.NewContext(f.CompanyA, tenantId: f.TenantA))
         {
+            seed.AccountingPeriods.Add(new AccountingPeriod
+            {
+                Id = periodId, CompanyId = f.CompanyA, Year = 2026, PeriodNo = 10,
+                StartDate = new DateTime(2026, 10, 1), EndDate = new DateTime(2026, 10, 31),
+                Status = PeriodStatus.Open
+            });
+            seed.JournalEntries.Add(new JournalEntry
+            {
+                Id = journalId, CompanyId = f.CompanyA, EntryNo = "ECL-JE-001",
+                EntryDate = new DateTime(2026, 10, 1), PeriodId = periodId,
+                Source = JournalSource.Manual, Status = JournalStatus.Posted
+            });
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = journalId, GlAccountId = f.GlA,
+                    Debit = 200m, Credit = 0m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 200m, BaseCredit = 0m },
+                new JournalLine { JournalEntryId = journalId, GlAccountId = f.GlA,
+                    Debit = 0m, Credit = 200m, Currency = "USD", ExchangeRate = 1m,
+                    BaseDebit = 0m, BaseCredit = 200m });
             seed.ArInvoices.AddRange(
                 new ArInvoice
                 {
                     CompanyId = f.CompanyA, InvoiceNo = "ECL-POSTED", CustomerId = f.CustomerA,
                     InvoiceDate = new DateTime(2026, 10, 1), DueDate = new DateTime(2026, 11, 14),
                     Currency = "USD", ExchangeRate = 1m, Subtotal = 200m, Total = 200m,
-                    Outstanding = 200m, Status = InvoiceStatus.Posted
+                    Outstanding = 200m, Status = InvoiceStatus.Posted, JournalEntryId = journalId
                 },
                 new ArInvoice
                 {
