@@ -508,6 +508,25 @@ public sealed class ConsolidationIntercompanyIntegrationTests
         Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "US-GAAP-606-842-REVENUE-LEASES");
         Assert.Contains(pack.QualitativeDisclosureChecklist, x => x.Code == "IPSAS-24-BUDGET");
 
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "FX-TRANSLATION" && x.Required);
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "INTERCOMPANY-ELIMINATIONS" && x.Required);
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "GROUP-IFRS10-CONTROL-NCI" &&
+            x.Status == "Applicability review required");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "GROUP-IFRS-SME-SECTION9" &&
+            x.Status == "Applicability review required");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "GROUP-US-GAAP-ASC810-VIE" &&
+            x.Status == "Applicability review required");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "GROUP-IPSAS35-36-37" &&
+            x.Status == "Applicability review required");
+        Assert.Contains(pack.QualitativeDisclosureChecklist, x =>
+            x.Scope == "Group" && x.Code == "FX-TRANSLATION" && x.Status == "Missing");
+
         var revaluations = pack.Notes.TranslatedAmounts
             .Where(x => x.CompanyId == group.CompanyAId && x.Schedule == "PPE revaluation movement").ToList();
         var depreciation = pack.Notes.TranslatedAmounts
