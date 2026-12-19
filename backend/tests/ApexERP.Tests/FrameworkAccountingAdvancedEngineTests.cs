@@ -1611,7 +1611,6 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             ComparativeSubtotals: new Ifrs18ComparativeSubtotals(1000m, 1000m, -100m, 0m, 0m),
             HasManagementDefinedPerformanceMeasures: true,
-            MpmReconciliationComplete: true,
             MpmReconciliations: new[]
             {
                 new Ifrs18MpmReconciliationLine("Adjusted operating profit", 1050m,
