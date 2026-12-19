@@ -279,14 +279,21 @@ namespace ApexERP.Application.Services
                     return false;
 
                 var payrollJournalIds = sourceRuns.Select(x => x.JournalEntryId!.Value).Distinct().ToList();
+                if (payrollJournalIds.Count != sourceRuns.Count)
+                    return false;
                 var payrollJournals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
                     .Where(x => x.CompanyId == companyId && payrollJournalIds.Contains(x.Id))
-                    .ToListAsync(ct);
+                    .ToDictionaryAsync(x => x.Id, ct);
                 if (payrollJournals.Count != payrollJournalIds.Count ||
-                    payrollJournals.Any(x => x.Source != JournalSource.Payroll ||
-                        x.Status != JournalStatus.Posted ||
-                        Math.Abs(x.Lines.Sum(line => line.BaseDebit) -
-                            x.Lines.Sum(line => line.BaseCredit)) > Tolerance))
+                    sourceRuns.Any(run =>
+                    {
+                        var journal = payrollJournals[run.JournalEntryId!.Value];
+                        return journal.Source != JournalSource.Payroll ||
+                            journal.Status != JournalStatus.Posted ||
+                            journal.EntryDate.Year != year || journal.EntryDate.Month != month ||
+                            Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
+                                journal.Lines.Sum(line => line.BaseCredit)) > Tolerance;
+                    }))
                     return false;
 
                 var related = events.Where(x => x.EntityId == filingId && x.Id != filing.Id).ToList();
