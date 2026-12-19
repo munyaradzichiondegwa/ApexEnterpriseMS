@@ -152,29 +152,86 @@ namespace ApexERP.Application.Services
             using var crossTenant = _db.CrossTenantScope();
             var company = await _db.Companies.AsNoTracking().SingleOrDefaultAsync(x => x.Id == companyId, ct)
                 ?? throw new InvalidOperationException("Company not found in the authorised tenant scope.");
-            var ageing = await _ar.GetAgeingAsync(companyId, asOfDate, ct);
-            if (ageing.Count == 0 || ageing.All(x => x.Total <= 0m))
-                throw new InvalidOperationException("No positive open receivable exposure exists for the selected reporting date.");
+            var endExclusive = ReportingDates.EndExclusive(asOfDate);
+            var invoices = await _db.ArInvoices.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && x.InvoiceDate < endExclusive &&
+                    x.Status == InvoiceStatus.Posted && x.JournalEntryId.HasValue)
+                .ToListAsync(ct);
+            if (invoices.Count == 0)
+                throw new InvalidOperationException("No posted, journal-backed AR invoice population exists for the selected reporting date.");
+            var invoiceIds = invoices.Select(x => x.Id).ToArray();
+            var invoiceJournalIds = invoices.Select(x => x.JournalEntryId!.Value).Distinct().ToArray();
+            var postedInvoiceJournalIds = await _db.JournalEntries.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && invoiceJournalIds.Contains(x.Id) &&
+                    x.Status == JournalStatus.Posted && x.EntryDate < endExclusive)
+                .Select(x => x.Id).ToListAsync(ct);
+            if (invoices.Any(x => !postedInvoiceJournalIds.Contains(x.JournalEntryId!.Value)))
+                throw new InvalidOperationException("Every AR exposure must reconcile to a same-company posted source journal at the reporting date.");
+            var allocationRows = await (
+                from allocation in _db.ArReceiptAllocations.IgnoreQueryFilters()
+                join receipt in _db.ArReceipts.IgnoreQueryFilters() on allocation.ArReceiptId equals receipt.Id
+                join journal in _db.JournalEntries.IgnoreQueryFilters() on receipt.JournalEntryId equals (Guid?)journal.Id
+                where receipt.CompanyId == companyId && receipt.JournalEntryId.HasValue &&
+                    journal.CompanyId == companyId && journal.Status == JournalStatus.Posted &&
+                    invoiceIds.Contains(allocation.ArInvoiceId)
+                select new { allocation.ArInvoiceId, receipt.ReceiptDate, allocation.AmountApplied }
+            ).ToListAsync(ct);
+            var allocationCounts = await _db.ArReceiptAllocations.IgnoreQueryFilters()
+                .Where(x => invoiceIds.Contains(x.ArInvoiceId))
+                .GroupBy(x => x.ArInvoiceId)
+                .Select(group => new { InvoiceId = group.Key, Count = group.Count() })
+                .ToListAsync(ct);
+            if (allocationCounts.Any(x => allocationRows.Count(row => row.ArInvoiceId == x.InvoiceId) != x.Count))
+                throw new InvalidOperationException("AR receipt allocations without valid same-company posted receipt journals prevent ECL source reconciliation.");
+            var creditNotes = await _db.ArCreditNotes.IgnoreQueryFilters()
+                .Where(x => x.CompanyId == companyId && invoiceIds.Contains(x.ArInvoiceId) && x.Status == "Posted")
+                .ToListAsync(ct);
+            if (creditNotes.Count > 0)
+                throw new InvalidOperationException("Posted AR credit notes are present; reconcile their dated source journals and invoice effects before calculating ECL.");
+            var fxRates = await _db.ExchangeRates.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.RateDate < endExclusive && x.Rate > 0m)
+                .ToListAsync(ct);
             var exposures = new List<EclReceivable>();
-            foreach (var customer in ageing)
+            foreach (var invoice in invoices)
             {
-                if (customer.Current > 0m)
-                    exposures.Add(new EclReceivable($"{customer.CustomerId:N}:CURRENT",
-                        customer.CustomerId.ToString("N"), 0, customer.Current));
-                if (customer.Days30 > 0m)
-                    exposures.Add(new EclReceivable($"{customer.CustomerId:N}:DAYS-01-30",
-                        customer.CustomerId.ToString("N"), 1, customer.Days30));
-                if (customer.Days60 > 0m)
-                    exposures.Add(new EclReceivable($"{customer.CustomerId:N}:DAYS-31-60",
-                        customer.CustomerId.ToString("N"), 31, customer.Days60));
-                if (customer.Days90Plus > 0m)
-                    exposures.Add(new EclReceivable($"{customer.CustomerId:N}:DAYS-61-PLUS",
-                        customer.CustomerId.ToString("N"), 61, customer.Days90Plus));
+                var allocations = allocationRows.Where(x => x.ArInvoiceId == invoice.Id).ToArray();
+                var allocationTotal = allocations.Sum(x => x.AmountApplied);
+                if (allocations.Any(x => x.AmountApplied < 0m) || invoice.Total < 0m ||
+                    allocationTotal > invoice.Total ||
+                    Math.Abs(invoice.Outstanding - Math.Max(0m, invoice.Total - allocationTotal)) > 0.01m)
+                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} does not reconcile to its posted receipt-allocation history; ECL is blocked until the source movement is classified.");
+                if (invoice.ExchangeRate <= 0m)
+                    throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has no valid transaction exchange rate.");
+                var outstandingAtDate = Math.Max(0m, invoice.Total -
+                    allocations.Where(x => x.ReceiptDate < endExclusive).Sum(x => x.AmountApplied));
+                if (outstandingAtDate <= 0m) continue;
+                var from = invoice.Currency.Trim().ToUpperInvariant();
+                var to = company.FunctionalCurrency.Trim().ToUpperInvariant();
+                decimal closingRate;
+                if (from == to) closingRate = 1m;
+                else
+                {
+                    var direct = fxRates.Where(x => x.FromCurrency.Equals(from, StringComparison.OrdinalIgnoreCase) &&
+                        x.ToCurrency.Equals(to, StringComparison.OrdinalIgnoreCase));
+                    var inverse = fxRates.Where(x => x.FromCurrency.Equals(to, StringComparison.OrdinalIgnoreCase) &&
+                        x.ToCurrency.Equals(from, StringComparison.OrdinalIgnoreCase));
+                    var selected = ExchangeRateResolver.SelectEffectiveRate(direct, inverse, asOfDate.Date);
+                    if (selected == null)
+                        throw new InvalidOperationException($"AR invoice {invoice.InvoiceNo} has no effective {from}/{to} closing rate at the ECL reporting date.");
+                    closingRate = selected.IsInverse ? 1m / selected.Rate.Rate : selected.Rate.Rate;
+                }
+                var daysPastDue = Math.Max(0, (asOfDate.Date - invoice.DueDate.Date).Days);
+                exposures.Add(new EclReceivable(invoice.Id.ToString("N"),
+                    invoice.CustomerId.ToString("N"), daysPastDue,
+                    Math.Round(outstandingAtDate * closingRate, 2, MidpointRounding.ToEven)));
             }
+            if (exposures.Count == 0 || exposures.All(x => x.Exposure <= 0m))
+                throw new InvalidOperationException("No positive posted AR exposure remains after dated receipts and closing-rate translation.");
             var basis = new SourceScheduleBasis(approvedPolicyRuleId, company.FunctionalCurrency,
-                new[] { $"AR-AGEING:{companyId:N}:{asOfDate:yyyyMMdd}",
-                    $"AR-OPEN-INVOICE-SUBLEDGER:{companyId:N}:{asOfDate:yyyyMMdd}" },
-                "IFRS 9 simplified-approach lifetime ECL provision matrix; source exposure derived from open AR invoices grouped by customer and ageing band.");
+                new[] { $"AR-POSTED-INVOICES:{companyId:N}:{asOfDate:yyyyMMdd}",
+                    $"AR-POSTED-RECEIPT-ALLOCATIONS:{companyId:N}:{asOfDate:yyyyMMdd}",
+                    $"AR-CLOSING-FX-RATES:{companyId:N}:{asOfDate:yyyyMMdd}" },
+                "IFRS 9 simplified-approach lifetime ECL provision matrix; dated posted invoice and receipt-allocation history, reconciled to current outstanding balances, translated at reporting-date closing rates.");
             return FrameworkSourceScheduleEngine.CalculateExpectedCreditLoss(basis, exposures, scenarios);
         }
 
