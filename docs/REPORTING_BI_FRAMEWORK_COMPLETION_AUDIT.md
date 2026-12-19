@@ -1076,3 +1076,9 @@ The following implementation and acceptance changes were added to the Reporting 
 - Consolidation acceptance remains grounded in the existing FX, reciprocal elimination, duplicate journal ownership, unmatched/orphan, wrong-company, NCI, equity attribution and group-pack API tests. No consolidation exception is silently converted into an elimination.
 
 **Verification boundary:** latest documentation-inclusive code head `23ede17380905a25158913c8de89f41c432d8f83`; exact-head GitHub Actions push run `50554006989` is pending. Do not mark these additions accepted until backend/PostgreSQL, migrations/hardening, frontend and browser jobs pass on this exact head. Still open: governed approval and resolution of policy differences, source models and complete executable schedules for leases, current/deferred tax, actuarial benefits, ECL and other topic-specific disclosures, full consolidated-note review, and independent accounting validation. No framework compliance certification, merge or deployment is claimed.
+
+### Final review corrections before exact-head acceptance — 20 December 2026
+- Removed a duplicate US GAAP revenue/lease disclosure switch label found during source review; ASC 606/842 now uses its own explicit evidence status.
+- Added authenticated API assertions that cross-framework shared topics remain incomplete when entity policies are missing, cannot be reported consistent, and expose the non-equivalence comparison basis.
+- Added focused tests for actual AR/AP ageing row counts and explicit absence of linked lease, tax and actuarial schedules. These tests verify evidence boundaries, not statutory completeness.
+- The previous exact-head run references were superseded by subsequent test and source corrections. Final backend/PostgreSQL, migration/hardening, frontend and browser verification must run against the documentation-inclusive PR head; no pass is claimed before completion.
