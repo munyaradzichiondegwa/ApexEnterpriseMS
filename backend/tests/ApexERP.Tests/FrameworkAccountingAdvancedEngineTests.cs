@@ -511,9 +511,6 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
             OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
             OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) },
-            MainBusinessActivityAssessmentComplete: true,
-            MainBusinessActivityAssessmentEvidenceReference: "MAIN-BUSINESS-ACTIVITY-ASSESSMENT-2027",
-            MainBusinessActivityDeclarations: Array.Empty<Ifrs18MainBusinessActivityDeclaration>(),
             TransitionDisclosureEvidence: transitionEvidence);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
         Assert.True(result.Complete);
