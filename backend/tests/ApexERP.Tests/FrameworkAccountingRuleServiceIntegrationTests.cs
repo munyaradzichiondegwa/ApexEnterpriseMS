@@ -90,6 +90,7 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         var sme = await service.GetCoverageAsync(companyId, "ZW", "IFRS_FOR_SME", new DateTime(2026, 12, 31));
         var usGaap = await service.GetCoverageAsync(companyId, "US", "US_GAAP", new DateTime(2026, 12, 31));
         var ipsas = await service.GetCoverageAsync(companyId, "ZW", "IPSAS_ACCRUAL", new DateTime(2026, 12, 31));
+        var ipsasCash = await service.GetCoverageAsync(companyId, "ZW", "IPSAS_CASH", new DateTime(2026, 12, 31));
 
         Assert.True(ifrs.Requirements.Count >= 18);
         Assert.True(sme.Requirements.Count >= 17);
@@ -108,6 +109,15 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         Assert.Contains(usGaap.Requirements, x => x.TopicCode == "business-combinations" && x.StandardReference.Contains("805"));
         Assert.Contains(ipsas.Requirements, x => x.TopicCode == "government-grants-transfers" && x.StandardReference.Contains("IPSAS 48"));
         Assert.Contains(ipsas.Requirements, x => x.TopicCode == "subsequent-events" && x.StandardReference == "IPSAS 14");
+        Assert.Contains(ipsasCash.Requirements, x => x.TopicCode == "cash-basis-recognition");
+        Assert.Contains(ipsasCash.Requirements, x => x.TopicCode == "cash-flows");
+        Assert.Contains(ipsasCash.Requirements, x => x.TopicCode == "controlled-entities");
+        Assert.Contains(ipsasCash.Requirements, x => x.TopicCode == "third-party-payments");
+        Assert.Contains(ipsasCash.Requirements, x => x.TopicCode == "disclosures");
+        Assert.False(ipsasCash.RecognitionMeasurementEngineComplete);
+        Assert.False(ipsasCash.PresentationEngineComplete);
+        Assert.False(ipsasCash.DisclosureTemplateEngineComplete);
+        Assert.False(ipsasCash.CoverageComplete);
     }
     [PostgresFact]
     public async Task Advanced_framework_treatment_can_be_published_and_executed_through_effective_policy_service()
