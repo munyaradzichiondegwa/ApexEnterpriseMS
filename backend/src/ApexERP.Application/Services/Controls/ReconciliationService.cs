@@ -1104,6 +1104,60 @@ namespace ApexERP.Application.Services
                     }
 
                     var mappingIds = mappings.Select(x => x.Id).ToList();
+                    var componentEvidence = await (from component in _db.InvoiceTaxComponents.AsNoTracking()
+                        join journal in _db.JournalEntries.AsNoTracking() on component.JournalEntryId equals journal.Id
+                        join line in _db.JournalLines.AsNoTracking() on component.JournalLineId equals line.Id
+                        where component.CompanyId == companyId && mappingIds.Contains(component.TaxAccountMappingId) &&
+                            journal.CompanyId == companyId && line.JournalEntryId == journal.Id &&
+                            line.GlAccountId == component.GlAccountId &&
+                            (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
+                            journal.EntryDate < endExclusive
+                        select new
+                        {
+                            component.InvoiceKind, component.InvoiceId, component.TaxAccountMappingId,
+                            component.MappingVersionNumber, component.TaxCodeId, component.TaxType,
+                            component.GlAccountId, component.JournalEntryId, component.JournalLineId,
+                            JournalDate = journal.EntryDate
+                        }).ToListAsync(ct);
+                    var invalidTaxSourceEvidence = componentEvidence.Any(component =>
+                    {
+                        var mapping = mappings.SingleOrDefault(x => x.Id == component.TaxAccountMappingId);
+                        return mapping == null || mapping.VersionNumber != component.MappingVersionNumber ||
+                            mapping.GlAccountId != component.GlAccountId || mapping.TaxCodeId != component.TaxCodeId ||
+                            mapping.TaxType != component.TaxType ||
+                            component.JournalDate < mapping.EffectiveFrom ||
+                            (mapping.EffectiveTo.HasValue && component.JournalDate >= mapping.EffectiveTo.Value) ||
+                            component.InvoiceKind is not ("AR" or "AP");
+                    });
+                    var arSourceIds = componentEvidence.Where(x => x.InvoiceKind == "AR")
+                        .Select(x => x.InvoiceId).Distinct().ToList();
+                    var apSourceIds = componentEvidence.Where(x => x.InvoiceKind == "AP")
+                        .Select(x => x.InvoiceId).Distinct().ToList();
+                    var arSourceJournals = arSourceIds.Count == 0
+                        ? new Dictionary<Guid, Guid?>()
+                        : await _db.ArInvoices.AsNoTracking().Where(x => x.CompanyId == companyId && arSourceIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, x => x.JournalEntryId, ct);
+                    var apSourceJournals = apSourceIds.Count == 0
+                        ? new Dictionary<Guid, Guid?>()
+                        : await _db.ApInvoices.AsNoTracking().Where(x => x.CompanyId == companyId && apSourceIds.Contains(x.Id))
+                            .ToDictionaryAsync(x => x.Id, x => x.JournalEntryId, ct);
+                    invalidTaxSourceEvidence |= componentEvidence.Any(component =>
+                        component.InvoiceKind == "AR"
+                            ? !arSourceJournals.TryGetValue(component.InvoiceId, out var arJournalId) ||
+                              arJournalId != component.JournalEntryId
+                            : component.InvoiceKind == "AP"
+                                ? !apSourceJournals.TryGetValue(component.InvoiceId, out var apJournalId) ||
+                                  apJournalId != component.JournalEntryId
+                                : true);
+                    if (invalidTaxSourceEvidence)
+                    {
+                        sub = 0m;
+                        gl = 0m;
+                        hasBlockingExceptions = true;
+                        basis = "Tax reconciliation is blocked: one or more immutable invoice tax components do not resolve to the exact same-company source invoice, approved mapping version, effective period and posted journal.";
+                        break;
+                    }
+
                     var componentLines = await (from component in _db.InvoiceTaxComponents
                         join journal in _db.JournalEntries on component.JournalEntryId equals journal.Id
                         join line in _db.JournalLines on component.JournalLineId equals line.Id
