@@ -81,7 +81,8 @@ public sealed record FrameworkAccountingEngineInput(
     bool EmployeeBenefitTerminationOfferIrrevocable = false,
     bool EmployeeBenefitTerminationRestructuringRecognised = false,
     decimal? EmployeeBenefitTerminationAmount = null,
-    int? EmployeeBenefitTerminationSettlementMonths = null);
+    int? EmployeeBenefitTerminationSettlementMonths = null,
+    int? EmployeeBenefitShortTermSettlementMonths = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -552,11 +553,11 @@ public static class FrameworkAccountingTreatmentEngine
         else if (rule.TopicCode == "employee-benefits")
         {
             var category = input.EmployeeBenefitCategory.Trim().ToLowerInvariant();
-            if (!input.EmployeeBenefitServiceRendered)
-                throw new InvalidOperationException("Employee-benefit recognition requires evidence that the employee rendered the related service.");
             if (input.EmployeeBenefitContribution < 0m || input.EmployeeBenefitDiscountRate < 0m ||
                 input.EmployeeBenefitDiscountRate >= 1m)
                 throw new InvalidOperationException("Employee-benefit contributions and discount rates must be non-negative and the discount rate must be below 100%.");
+            if (category != "termination" && !input.EmployeeBenefitServiceRendered)
+                throw new InvalidOperationException("Employee-benefit accrual requires evidence that the employee rendered the related service.");
 
             if (category == "defined-contribution")
             {
@@ -577,8 +578,11 @@ public static class FrameworkAccountingTreatmentEngine
             }
             else if (category == "short-term")
             {
-                if (!input.EmployeeBenefitShortTermAmount.HasValue || input.EmployeeBenefitShortTermAmount.Value < 0m)
-                    throw new InvalidOperationException("Short-term benefits require a non-negative, evidenced undiscounted settlement estimate.");
+                if (!input.EmployeeBenefitShortTermAmount.HasValue || input.EmployeeBenefitShortTermAmount.Value < 0m ||
+                    !input.EmployeeBenefitShortTermSettlementMonths.HasValue ||
+                    input.EmployeeBenefitShortTermSettlementMonths.Value < 0 ||
+                    input.EmployeeBenefitShortTermSettlementMonths.Value > 12)
+                    throw new InvalidOperationException("Short-term benefits require an evidenced undiscounted estimate expected to be settled within 12 months after the reporting period.");
                 recognised = true;
                 recognisedAmount = Math.Round(input.EmployeeBenefitShortTermAmount.Value, scale, MidpointRounding.AwayFromZero);
                 carryingAmount = recognisedAmount;
@@ -589,6 +593,7 @@ public static class FrameworkAccountingTreatmentEngine
                     topic = "employee-benefits", category,
                     currency = input.Currency.Trim().ToUpperInvariant(),
                     serviceRendered = true, undiscountedSettlementAmount = recognisedAmount,
+                    settlementMonths = input.EmployeeBenefitShortTermSettlementMonths,
                     expenseRecognised = recognisedAmount, recognitionBasis,
                     policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
                     policyVersion = rule.Version
@@ -601,15 +606,22 @@ public static class FrameworkAccountingTreatmentEngine
                     !input.EmployeeBenefitTerminationSettlementMonths.HasValue || input.EmployeeBenefitTerminationSettlementMonths.Value < 0)
                     throw new InvalidOperationException("Termination benefits require an irrevocable offer or recognised restructuring, a supported settlement estimate and settlement timing.");
                 recognised = true;
-                recognisedAmount = Math.Round(input.EmployeeBenefitTerminationAmount.Value, scale, MidpointRounding.AwayFromZero);
+                var terminationMonths = input.EmployeeBenefitTerminationSettlementMonths.Value;
+                var terminationDiscountFactor = terminationMonths > 12 && input.EmployeeBenefitDiscountRate > 0m
+                    ? (decimal)Math.Pow((double)(1m + input.EmployeeBenefitDiscountRate), terminationMonths / 12m)
+                    : 1m;
+                recognisedAmount = Math.Round(input.EmployeeBenefitTerminationAmount.Value / terminationDiscountFactor,
+                    scale, MidpointRounding.AwayFromZero);
                 carryingAmount = recognisedAmount;
-                presentation = input.EmployeeBenefitTerminationSettlementMonths.Value <= 12
+                presentation = terminationMonths <= 12
                     ? "Current termination-benefit expense and payable" : "Non-current termination-benefit expense and payable";
                 recognitionBasis = "Recognise termination benefits at the earlier of the date the entity can no longer withdraw the offer and the date it recognises a related restructuring cost."; 
                 disclosure = new { topic = "employee-benefits", category,
                     terminationOfferIrrevocable = input.EmployeeBenefitTerminationOfferIrrevocable,
                     restructuringRecognised = input.EmployeeBenefitTerminationRestructuringRecognised,
-                    terminationBenefitAmount = recognisedAmount,
+                    undiscountedTerminationBenefitAmount = input.EmployeeBenefitTerminationAmount,
+                    discountRate = input.EmployeeBenefitDiscountRate,
+                    recognisedTerminationBenefitAmount = recognisedAmount,
                     settlementMonths = input.EmployeeBenefitTerminationSettlementMonths,
                     recognitionBasis, presentation, policyReference = rule.StandardReference,
                     policyEdition = rule.StandardEdition, policyVersion = rule.Version };
@@ -633,8 +645,11 @@ public static class FrameworkAccountingTreatmentEngine
                     !input.EmployeeBenefitSensitivityObligationIncrease1Pct.HasValue ||
                     !input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue)
                     throw new InvalidOperationException("Defined-benefit accounting requires a dated actuarial valuation, named and credentialled actuary, method, mortality assumptions, obligation and plan assets, current/non-current settlement split, sensitivity analysis and current service cost.");
-                if (input.EmployeeBenefitDiscountRate <= 0m)
-                    throw new InvalidOperationException("Defined-benefit actuarial valuation requires a positive discount rate supported by the actuarial report.");
+                if (input.EmployeeBenefitDiscountRate <= 0m ||
+                    (input.EmployeeBenefitAssetCeiling.HasValue && input.EmployeeBenefitAssetCeiling.Value < 0m) ||
+                    (input.EmployeeBenefitSalaryGrowthRate.HasValue && input.EmployeeBenefitSalaryGrowthRate.Value < 0m) ||
+                    (input.EmployeeBenefitInflationRate.HasValue && input.EmployeeBenefitInflationRate.Value < 0m))
+                    throw new InvalidOperationException("Defined-benefit discount rate, asset-ceiling amount and demographic/financial assumptions must be valid non-negative actuarial inputs.");
                 var expectedMethod = rule.FrameworkCode == "US_GAAP" ? "projected-benefit-obligation" : "projected-unit-credit";
                 if (!string.Equals(input.EmployeeBenefitActuarialValuationMethod, expectedMethod, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"The selected framework requires the approved actuarial method {expectedMethod}.");
@@ -664,9 +679,8 @@ public static class FrameworkAccountingTreatmentEngine
                 else
                 {
                     if (!input.EmployeeBenefitNetInterest.HasValue ||
-                        input.EmployeeBenefitNetInterest.Value < 0m ||
                         !input.EmployeeBenefitRemeasurement.HasValue)
-                        throw new InvalidOperationException("The selected defined-benefit treatment requires separately evidenced net interest and actuarial remeasurement from the valuation report.");
+                        throw new InvalidOperationException("The selected defined-benefit treatment requires separately evidenced net interest (which may be income on a net asset) and actuarial remeasurement from the valuation report.");
                     periodExpense = input.EmployeeBenefitCurrentServiceCost.Value +
                         (input.EmployeeBenefitPastServiceCost ?? 0m) + input.EmployeeBenefitNetInterest.Value;
                     remeasurement = input.EmployeeBenefitRemeasurement.Value;
