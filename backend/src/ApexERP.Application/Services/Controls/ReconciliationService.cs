@@ -1521,8 +1521,9 @@ namespace ApexERP.Application.Services
                                 x.SourceReference == sourceReference).ToList();
                             var reversalEvents = events.Where(x => x.EventType == "RealisationReversed" &&
                                 x.SourceReference == sourceReference).ToList();
+                            JournalEntry? originalJournal = null;
                             var originalValid = invoice.JournalEntryId.HasValue &&
-                                commitmentInvoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out var originalJournal) &&
+                                commitmentInvoiceJournals.TryGetValue(invoice.JournalEntryId.Value, out originalJournal) &&
                                 originalJournal.CompanyId == companyId &&
                                 originalJournal.Source == JournalSource.AP &&
                                 originalJournal.Status == JournalStatus.Reversed &&
@@ -1532,8 +1533,9 @@ namespace ApexERP.Application.Services
                                 originalJournal.Lines.All(line => validCommitmentJournalAccountIds.Contains(line.GlAccountId)) &&
                                 HasExactFundCentreInvoiceMovement(originalJournal, commitment.FundCentreId,
                                     invoice, originalAmount);
+                            JournalEntry? reversalJournal = null;
                             var reversalValid = originalValid && invoice.ReversalJournalEntryId.HasValue &&
-                                commitmentInvoiceJournals.TryGetValue(invoice.ReversalJournalEntryId.Value, out var reversalJournal) &&
+                                commitmentInvoiceJournals.TryGetValue(invoice.ReversalJournalEntryId.Value, out reversalJournal) &&
                                 reversalJournal.CompanyId == companyId &&
                                 reversalJournal.Source == JournalSource.AP &&
                                 reversalJournal.Status == JournalStatus.Posted &&
