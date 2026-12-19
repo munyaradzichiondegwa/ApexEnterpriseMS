@@ -312,8 +312,9 @@ public sealed class ManagementScenarioAnalysisService
                 {
                     var growth = account.AccountType == GlAccountType.Income.ToString()
                         ? assumption.MonthlyRevenueGrowthPercent : assumption.MonthlyExpenseGrowthPercent;
-                    var projected = Math.Round(accountBalances[account.AccountId] * (1m + growth / 100m), 2);
-                    accountBalances[account.AccountId] = projected;
+                    var unroundedProjection = accountBalances[account.AccountId] * (1m + growth / 100m);
+                    accountBalances[account.AccountId] = unroundedProjection;
+                    var projected = Math.Round(unroundedProjection, 2);
                     accountProjections.Add(new ManagementScenarioAccountProjection(
                         account.AccountId, account.AccountCode, account.AccountName, account.AccountType,
                         periodStart, projected));
