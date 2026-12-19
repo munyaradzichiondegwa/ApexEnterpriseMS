@@ -1,0 +1,508 @@
+using System.Text.Json;
+
+namespace ApexERP.Application.Services;
+
+public sealed record GrantAccountingInput(
+    string Role, string GrantNature, decimal AwardAmount, decimal CashReceived,
+    decimal EligibleCostsIncurred, decimal RelatedExpenseRecognised,
+    bool ReasonableAssuranceOfReceipt, bool ConditionsSatisfied,
+    bool HasSubstantiveBarrier, bool HasRightOfReturnOrRelease,
+    bool IsNotForProfitEntity, bool IsBindingArrangement,
+    bool RecipientHasEnforceableObligations, decimal RecipientObligationProgressPercent,
+    bool ResourceControlled, bool AmountReliablyMeasurable,
+    decimal DeferredIncomeOpening, decimal AssetCost, int AssetUsefulLifeMonths,
+    int AssetElapsedMonths, bool GrantRepayable, decimal RepaymentAmount,
+    bool RepaymentConditionBreach, bool DonorRestrictionOnly);
+
+public sealed record FxAccountingInput(
+    string Currency, string FunctionalCurrency, string PresentationCurrency,
+    string ItemType, decimal ForeignCurrencyAmount, decimal FunctionalCarryingAmount,
+    decimal TransactionDateRate, decimal ClosingRate, decimal HistoricalRate,
+    decimal FairValueAtMeasurementDate, decimal FairValueDateRate,
+    bool IsForeignOperation, decimal OpeningNetAssetsFunctional,
+    decimal ClosingNetAssetsFunctional, decimal IncomeExpenseAtTransactionRates,
+    decimal OpeningCta, bool ExchangeabilityAssessmentComplete,
+    bool RateEstimationMethodApproved, string RateEvidenceReference);
+
+public sealed record HyperinflationIndexPoint(DateTime Date, decimal Index);
+public sealed record HyperinflationExposure(DateTime ExposureDate, decimal NetMonetaryPosition);
+public sealed record HyperinflationAccountingInput(
+    string FunctionalCurrency, string PriceIndexName, IReadOnlyList<HyperinflationIndexPoint> IndexPoints,
+    IReadOnlyList<HyperinflationExposure> Exposures, decimal HistoricalCostAmount,
+    DateTime HistoricalCostDate, decimal OpeningNetMonetaryPosition,
+    bool EconomyAssessmentApproved, bool FunctionalCurrencyIsHyperinflationary,
+    bool CurrentCostBasis, string IndexSourceReference);
+
+public sealed record AccountingPolicyTransitionInput(
+    string ChangeType, string Reason, bool RequiredByNewStandard, bool MoreReliableAndRelevant,
+    bool RetrospectiveApplicationPracticable, bool FirstTimeAdoption,
+    decimal OpeningEquityBefore, decimal OpeningEquityAfter,
+    decimal ComparativeProfitOrLossAsReported, decimal ComparativeProfitOrLossRestated,
+    decimal CurrentProfitOrLossUnderOldPolicy, decimal CurrentProfitOrLossUnderNewPolicy,
+    string PreviousPolicyReference, string NewPolicyReference,
+    DateTime EffectiveDate, string EvidenceReference, Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy);
+
+public sealed record Ifrs18TransitionLine(
+    string AccountCode, string AccountName, string PreviousCategory, string Ifrs18Category,
+    decimal ComparativeAmount, bool MappingApproved, string EvidenceReference);
+public sealed record Ifrs18TransitionInput(
+    DateTime FirstApplicationPeriodStart, DateTime FirstApplicationPeriodEnd,
+    DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
+    IReadOnlyList<Ifrs18TransitionLine> ComparativeLines,
+    decimal ComparativeProfitOrLossBefore, decimal ComparativeProfitOrLossAfter,
+    bool MpmReconciliationComplete, bool RequiredNoteDisclosuresComplete,
+    bool OperatingExpenseNatureFunctionComplete, bool AccountMappingsApproved,
+    string SourceFingerprint, string ApprovalReference);
+
+public sealed record StatementLineInput(string StatementCode, string LineCode, decimal Amount,
+    bool MappingApproved, bool SourceReconciled, string SourceFingerprint);
+public sealed record FrameworkStatementPackInput(
+    string FrameworkCode, DateTime PeriodStart, DateTime PeriodEnd, string Currency,
+    IReadOnlyList<StatementLineInput> Lines, decimal TotalAssets, decimal TotalLiabilities,
+    decimal TotalEquity, decimal OpeningCash, decimal ClosingCash, decimal NetCashMovement,
+    decimal FxEffectOnCash, decimal OpeningEquity, decimal ClosingEquity,
+    decimal TotalComprehensiveIncome, decimal OwnerTransactions,
+    bool ComparativePeriodPresent, bool AccountingPoliciesNotePresent,
+    bool MaterialJudgementsNotePresent, bool EstimationUncertaintyNotePresent,
+    bool RelatedPartyNotePresent, bool CommitmentsContingenciesNotePresent,
+    bool TaxNotePresent, bool CashFlowNotePresent, bool FrameworkSpecificNotesComplete,
+    bool BudgetComparisonRequired, bool BudgetComparisonComplete,
+    bool PublicSectorServicePerformanceDisclosuresComplete,
+    string SourceFingerprint);
+
+public sealed record FrameworkAdvancedAccountingResult(
+    string FrameworkCode, string TopicCode, string TreatmentCode, DateTime AsOfDate,
+    bool Recognised, decimal RecognisedAmount, decimal CarryingAmount,
+    decimal EquityAdjustment, decimal OtherComprehensiveIncome,
+    decimal ExchangeDifference, bool Complete, string Presentation,
+    string DisclosureScheduleJson, IReadOnlyList<string> Exceptions);
+
+/// <summary>
+/// Framework-specific advanced accounting calculations and release gates. Inputs must be
+/// sourced from approved subledgers, valuation reports, effective-dated rate/index registers
+/// and reviewed policy records. This engine does not infer missing accounting judgements.
+/// </summary>
+public static class FrameworkAccountingAdvancedEngine
+{
+    public static FrameworkAdvancedAccountingResult Execute(
+        FrameworkAccountingPolicyRule rule, DateTime asOfDate, object input)
+    {
+        if (rule.Status != "Published" || rule.EffectiveFrom.Date > asOfDate.Date ||
+            (rule.EffectiveTo.HasValue && rule.EffectiveTo.Value.Date < asOfDate.Date))
+            throw new InvalidOperationException("The framework policy is not published and effective on the requested date.");
+        return rule.TopicCode switch
+        {
+            "government-grants-transfers" => ExecuteGrant(rule, asOfDate, (GrantAccountingInput)input),
+            "foreign-currency" => ExecuteForeignCurrency(rule, asOfDate, (FxAccountingInput)input),
+            "hyperinflation" => ExecuteHyperinflation(rule, asOfDate, (HyperinflationAccountingInput)input),
+            "accounting-policies-estimates-errors" => ExecutePolicyTransition(rule, asOfDate, (AccountingPolicyTransitionInput)input),
+            "ifrs18-transition" when rule.FrameworkCode == "IFRS" => ExecuteIfrs18Transition(rule, asOfDate, (Ifrs18TransitionInput)input),
+            "presentation" => ExecuteStatementPack(rule, asOfDate, (FrameworkStatementPackInput)input),
+            _ => throw new InvalidOperationException("No advanced executable treatment is registered for this framework/topic.")
+        };
+    }
+
+    private static FrameworkAdvancedAccountingResult ExecuteGrant(
+        FrameworkAccountingPolicyRule rule, DateTime date, GrantAccountingInput x)
+    {
+        if (x.AwardAmount <= 0 || x.CashReceived < 0 || x.EligibleCostsIncurred < 0 ||
+            x.RelatedExpenseRecognised < 0 || x.RepaymentAmount < 0 ||
+            x.RecipientObligationProgressPercent is < 0 or > 100)
+            throw new InvalidOperationException("Grant values and obligation progress are invalid.");
+        var framework = rule.FrameworkCode;
+        var role = x.Role.Trim().ToLowerInvariant();
+        var nature = x.GrantNature.Trim().ToLowerInvariant();
+        decimal recognised = 0, carrying = 0, equity = 0;
+        var exceptions = new List<string>();
+        var presentation = "";
+        string basis;
+
+        if (framework == "US_GAAP")
+        {
+            if (!x.IsNotForProfitEntity)
+                throw new InvalidOperationException("ASC 958-605 contribution accounting is not a general business-entity government-grant model. A separately approved authoritative policy is required.");
+            if (role != "recipient")
+                throw new InvalidOperationException("This ASC 958-605 slice addresses recipient contributions only; provider-side government assistance requires a separately scoped authoritative policy.");
+            var conditional = x.HasSubstantiveBarrier && x.HasRightOfReturnOrRelease;
+            if (conditional && x.DonorRestrictionOnly)
+                exceptions.Add("Donor restriction is not itself a substantive condition; assess the barrier and right-of-return/release separately.");
+            if (conditional)
+            {
+                recognised = 0;
+                carrying = x.CashReceived;
+                basis = "Conditional contribution: defer recognition until the substantive barrier is substantially met; cash received in advance is a refundable advance liability.";
+                presentation = "Refundable advance / conditional contribution liability";
+            }
+            else
+            {
+                recognised = x.CashReceived > 0 ? x.CashReceived : x.AwardAmount;
+                carrying = recognised;
+                basis = "Unconditional contribution recognised when received or when an unconditional promise is made; donor restrictions affect classification and release, not whether a condition exists.";
+                presentation = "Contribution revenue, classified with donor restrictions as applicable";
+            }
+        }
+        else if (framework == "IFRS" || framework == "IFRS_FOR_SME")
+        {
+            if (role != "recipient")
+                throw new InvalidOperationException("IAS 20 and the SME grant section address recipient accounting; provider-side transfers require a separately applicable expense standard.");
+            if (!x.ReasonableAssuranceOfReceipt)
+            {
+                basis = "No recognition until reasonable assurance exists that the entity will comply with attached conditions and receive the grant.";
+                recognised = 0;
+                carrying = x.CashReceived;
+                presentation = "Advance received pending reasonable assurance";
+            }
+            else if (x.RepaymentConditionBreach && x.GrantRepayable)
+            {
+                recognised = -x.RepaymentAmount;
+                carrying = -x.RepaymentAmount;
+                basis = "Repayable grant following breach is treated as a change in estimate/repayment under the applicable grant standard; prior recognition and presentation method must be reversed consistently.";
+                presentation = "Grant repayment payable and reversal of prior grant benefit";
+            }
+            else if (nature == "asset")
+            {
+                if (x.AssetCost <= 0 || x.AssetUsefulLifeMonths <= 0 ||
+                    x.AssetElapsedMonths < 0 || x.AssetElapsedMonths > x.AssetUsefulLifeMonths)
+                    throw new InvalidOperationException("Asset-related grant requires asset cost, useful life and elapsed-life evidence.");
+                var systematicRelease = x.AwardAmount * x.AssetElapsedMonths / x.AssetUsefulLifeMonths;
+                recognised = Math.Round(systematicRelease, 2, MidpointRounding.AwayFromZero);
+                carrying = Math.Max(0, x.AwardAmount - recognised);
+                basis = "Asset-related grant is recognised systematically over the useful life using the entity's approved deferred-income or net-asset presentation policy.";
+                presentation = "Deferred grant income or deduction from related asset carrying amount; selected policy must be consistently applied and disclosed";
+            }
+            else if (nature == "income")
+            {
+                recognised = Math.Min(x.AwardAmount, Math.Min(x.EligibleCostsIncurred, x.RelatedExpenseRecognised));
+                carrying = Math.Max(0, x.AwardAmount - recognised);
+                basis = "Income-related grant is recognised systematically in the periods in which the related compensable expenses are recognised; advance amounts remain deferred.";
+                presentation = "Other income or deduction from related expense under the approved consistent presentation policy";
+            }
+            else
+                throw new InvalidOperationException("Grant nature must be asset or income under this treatment.");
+        }
+        else if (framework == "IPSAS_ACCRUAL")
+        {
+            if (role == "recipient")
+            {
+                if (!x.ResourceControlled || !x.AmountReliablyMeasurable)
+                    throw new InvalidOperationException("IPSAS 47 non-exchange resource recognition requires control of a measurable resource.");
+                if (x.IsBindingArrangement && !x.RecipientHasEnforceableObligations)
+                    throw new InvalidOperationException("A binding arrangement must identify enforceable recipient obligations before applying the binding-arrangement revenue model.");
+                recognised = x.IsBindingArrangement
+                    ? x.AwardAmount * x.RecipientObligationProgressPercent / 100m
+                    : x.AwardAmount;
+                carrying = Math.Max(0, x.AwardAmount - recognised);
+                basis = x.IsBindingArrangement
+                    ? "IPSAS 47 binding-arrangement revenue is recognised as enforceable recipient obligations are satisfied; unsatisfied obligations remain a liability."
+                    : "IPSAS 47 non-binding non-exchange resources are recognised when controlled and measurable, subject to any present obligation that requires liability recognition.";
+                presentation = x.IsBindingArrangement ? "Non-exchange revenue and liability for unsatisfied obligations" : "Non-exchange revenue; disclose restrictions and any present obligations";
+            }
+            else if (role == "provider")
+            {
+                if (!x.IsBindingArrangement && x.RecipientHasEnforceableObligations)
+                    throw new InvalidOperationException("Provider-side enforceable recipient obligations require a binding-arrangement assessment.");
+                if (x.IsBindingArrangement)
+                {
+                    if (!x.RecipientHasEnforceableObligations)
+                        throw new InvalidOperationException("IPSAS 48 binding-arrangement transfer requires enforceable recipient obligations.");
+                    recognised = x.AwardAmount * x.RecipientObligationProgressPercent / 100m;
+                    carrying = Math.Max(0, x.AwardAmount - recognised);
+                    basis = "IPSAS 48 transfer expense under a binding arrangement is recognised as the recipient satisfies enforceable obligations; unsatisfied consideration remains a prepayment/asset where the provider has an enforceable right.";
+                }
+                else
+                {
+                    recognised = x.CashReceived > 0 ? x.CashReceived : x.AwardAmount;
+                    carrying = 0;
+                    basis = "IPSAS 48 transfer expense without an enforceable binding arrangement is recognised when the provider has no enforceable right to require recipient performance and the transfer obligation is present.";
+                }
+                presentation = "Transfer expense; any enforceable prepayment is presented as an asset";
+            }
+            else throw new InvalidOperationException("IPSAS transfer role must be recipient or provider.");
+        }
+        else throw new InvalidOperationException("No grant treatment is registered for this framework.");
+
+        var complete = exceptions.Count == 0;
+        var disclosure = new
+        {
+            standard = rule.StandardReference, edition = rule.StandardEdition, role, nature,
+            award = x.AwardAmount, cashReceived = x.CashReceived,
+            conditions = new { x.ReasonableAssuranceOfReceipt, x.ConditionsSatisfied, x.HasSubstantiveBarrier,
+                x.HasRightOfReturnOrRelease, x.IsBindingArrangement, x.RecipientHasEnforceableObligations,
+                x.RecipientObligationProgressPercent, x.DonorRestrictionOnly },
+            measurement = new { recognised, deferredOrPrepaidBalance = carrying, x.EligibleCostsIncurred,
+                x.RelatedExpenseRecognised, x.AssetCost, x.AssetUsefulLifeMonths, x.AssetElapsedMonths,
+                x.GrantRepayable, x.RepaymentConditionBreach, x.RepaymentAmount },
+            recognitionBasis = basis, presentation, exceptions
+        };
+        return Result(rule, date, recognised != 0, recognised, carrying, 0, 0, 0, complete, presentation, disclosure, exceptions);
+    }
+
+    private static FrameworkAdvancedAccountingResult ExecuteForeignCurrency(
+        FrameworkAccountingPolicyRule rule, DateTime date, FxAccountingInput x)
+    {
+        ValidateCurrency(x.Currency); ValidateCurrency(x.FunctionalCurrency); ValidateCurrency(x.PresentationCurrency);
+        if (x.Currency == x.FunctionalCurrency || x.TransactionDateRate <= 0 || x.ClosingRate <= 0 ||
+            x.HistoricalRate <= 0 || x.FairValueDateRate <= 0 || x.ForeignCurrencyAmount < 0 ||
+            string.IsNullOrWhiteSpace(x.RateEvidenceReference))
+            throw new InvalidOperationException("Foreign-currency accounting requires distinct currencies, positive evidenced rates and non-negative source balances.");
+        var item = x.ItemType.Trim().ToLowerInvariant();
+        var framework = rule.FrameworkCode;
+        if (framework == "US_GAAP" && !x.ExchangeabilityAssessmentComplete)
+            throw new InvalidOperationException("ASC 830 translation requires a documented functional-currency and exchangeability assessment.");
+        if (framework == "IFRS" && !x.ExchangeabilityAssessmentComplete)
+            throw new InvalidOperationException("IAS 21 requires an exchangeability assessment; where exchangeability is lacking, an approved estimated spot-rate method and disclosures are required.");
+        if (!x.ExchangeabilityAssessmentComplete && !x.RateEstimationMethodApproved)
+            throw new InvalidOperationException("A lack-of-exchangeability rate cannot be used without an approved estimation method.");
+        decimal amount, difference = 0, cta = 0;
+        string basis, presentation;
+        if (item == "monetary")
+        {
+            amount = Math.Round(x.ForeignCurrencyAmount * x.ClosingRate, 2, MidpointRounding.AwayFromZero);
+            difference = amount - x.FunctionalCarryingAmount;
+            basis = "Foreign-currency monetary item is retranslated at the closing rate; exchange difference is recognised in profit or loss except where a specific standard requires equity treatment.";
+            presentation = "Monetary asset or liability at closing rate; exchange gain/loss in profit or loss subject to applicable exception";
+        }
+        else if (item == "non-monetary-historical-cost")
+        {
+            amount = Math.Round(x.ForeignCurrencyAmount * x.HistoricalRate, 2, MidpointRounding.AwayFromZero);
+            basis = "Non-monetary item measured at historical cost retains the transaction-date exchange rate; it is not retranslated at the closing rate.";
+            presentation = "Non-monetary asset/liability at historical transaction-date rate";
+        }
+        else if (item == "non-monetary-fair-value")
+        {
+            amount = Math.Round(x.FairValueAtMeasurementDate * x.FairValueDateRate, 2, MidpointRounding.AwayFromZero);
+            basis = "Non-monetary item measured at fair value uses the exchange rate at the date fair value was measured; related gain/loss follows the underlying fair-value recognition location.";
+            presentation = "Fair-value-measured non-monetary item at valuation-date exchange rate";
+        }
+        else if (item == "foreign-operation")
+        {
+            if (!x.IsForeignOperation || x.OpeningNetAssetsFunctional < 0 || x.ClosingNetAssetsFunctional < 0)
+                throw new InvalidOperationException("Foreign-operation translation requires a verified foreign-operation scope and non-negative net-asset source balances.");
+            var closingTranslated = x.ClosingNetAssetsFunctional * x.ClosingRate;
+            var openingTranslated = x.OpeningNetAssetsFunctional * x.HistoricalRate;
+            cta = Math.Round(closingTranslated - openingTranslated - x.IncomeExpenseAtTransactionRates,
+                2, MidpointRounding.AwayFromZero) + x.OpeningCta;
+            amount = Math.Round(closingTranslated, 2, MidpointRounding.AwayFromZero);
+            basis = "Foreign operation assets and liabilities are translated at closing rates, income and expenses at transaction-date rates (or a valid approximation); resulting translation difference is accumulated in OCI/CTA subject to disposal and NCI allocation.";
+            presentation = "Foreign-operation translation reserve in OCI/equity";
+        }
+        else throw new InvalidOperationException("Foreign-currency item type is unsupported; choose monetary, non-monetary-historical-cost, non-monetary-fair-value or foreign-operation.");
+        var disclosure = new
+        {
+            standard = rule.StandardReference, edition = rule.StandardEdition, item,
+            currencies = new { x.Currency, x.FunctionalCurrency, x.PresentationCurrency },
+            rates = new { x.TransactionDateRate, x.ClosingRate, x.HistoricalRate, x.FairValueDateRate,
+                evidence = x.RateEvidenceReference, x.ExchangeabilityAssessmentComplete, x.RateEstimationMethodApproved },
+            foreignCurrencyAmount = x.ForeignCurrencyAmount, functionalCarryingAmount = x.FunctionalCarryingAmount,
+            translatedAmount = amount, exchangeDifference = difference, cta,
+            recognitionBasis = basis, presentation
+        };
+        return Result(rule, date, true, difference, amount, 0, cta, difference, true, presentation, disclosure, []);
+    }
+
+    private static FrameworkAdvancedAccountingResult ExecuteHyperinflation(
+        FrameworkAccountingPolicyRule rule, DateTime date, HyperinflationAccountingInput x)
+    {
+        if (!x.EconomyAssessmentApproved || !x.FunctionalCurrencyIsHyperinflationary)
+            throw new InvalidOperationException("Hyperinflation accounting requires an approved economy assessment establishing that the entity's functional currency is hyperinflationary.");
+        if (x.IndexPoints.Count < 2 || x.Exposures.Count == 0 || x.HistoricalCostAmount < 0 ||
+            x.HistoricalCostDate == default || string.IsNullOrWhiteSpace(x.IndexSourceReference))
+            throw new InvalidOperationException("Hyperinflation restatement requires dated price-index history, monetary-position exposure movements, source register and historical-cost date.");
+        var endIndex = x.IndexPoints.Where(p => p.Date.Date <= date.Date).OrderByDescending(p => p.Date).FirstOrDefault()
+            ?? throw new InvalidOperationException("No general price index exists on or before the reporting date.");
+        if (endIndex.Index <= 0) throw new InvalidOperationException("General price index must be positive.");
+        decimal RestatementIndex(DateTime sourceDate)
+        {
+            var point = x.IndexPoints.Where(p => p.Date.Date <= sourceDate.Date).OrderByDescending(p => p.Date).FirstOrDefault()
+                ?? throw new InvalidOperationException($"No index point is available on or before {sourceDate:yyyy-MM-dd}.");
+            if (point.Index <= 0 || sourceDate.Date > date.Date)
+                throw new InvalidOperationException("Index point is invalid or post-dates the reporting period.");
+            return endIndex.Index / point.Index;
+        }
+        var restatedCost = Math.Round(x.HistoricalCostAmount * RestatementIndex(x.HistoricalCostDate), 2, MidpointRounding.AwayFromZero);
+        decimal monetaryGainLoss = 0;
+        foreach (var exposure in x.Exposures)
+        {
+            if (exposure.ExposureDate.Date > date.Date)
+                throw new InvalidOperationException("A monetary exposure cannot post-date the reporting period.");
+            monetaryGainLoss += -exposure.NetMonetaryPosition * (RestatementIndex(exposure.ExposureDate) - 1m);
+        }
+        monetaryGainLoss = Math.Round(monetaryGainLoss, 2, MidpointRounding.AwayFromZero);
+        var basis = rule.FrameworkCode switch
+        {
+            "IFRS" => "IAS 29 restates non-monetary items, equity and performance amounts using a general price index into end-of-period measuring units; net monetary gain/loss is recognised in profit or loss.",
+            "IFRS_FOR_SME" => "The SME hyperinflation section requires restatement of financial statements into end-of-period measuring units using a general price index and disclosure of the net monetary result.",
+            "US_GAAP" => "ASC 830 highly inflationary economy accounting uses the reporting currency as the functional currency for the affected foreign entity; this is a translation model, not IAS 29 general-index restatement.",
+            "IPSAS_ACCRUAL" => "IPSAS 10 restates financial statements into the measuring unit current at the reporting date using a general price index and separately recognises the net monetary gain or loss.",
+            _ => throw new InvalidOperationException("Hyperinflation treatment is not available for this framework.")
+        };
+        if (rule.FrameworkCode == "US_GAAP")
+            throw new InvalidOperationException("US GAAP ASC 830 highly inflationary accounting is a functional-currency remeasurement/translation workflow, not the IAS 29/IPSAS 10 general-index model. Use the separate US GAAP highly-inflationary translation profile.");
+        var disclosure = new
+        {
+            standard = rule.StandardReference, edition = rule.StandardEdition, x.FunctionalCurrency,
+            x.PriceIndexName, indexSourceReference = x.IndexSourceReference, reportingDateIndex = endIndex.Index,
+            historicalCost = x.HistoricalCostAmount, historicalCostDate = x.HistoricalCostDate,
+            restatementFactor = RestatementIndex(x.HistoricalCostDate), restatedHistoricalCost = restatedCost,
+            netMonetaryPositionResult = monetaryGainLoss, x.CurrentCostBasis,
+            comparativeInformationMustAlsoBeRestated = true, recognitionBasis = basis
+        };
+        return Result(rule, date, true, monetaryGainLoss, restatedCost, 0, 0, monetaryGainLoss, true,
+            "Restated non-monetary balances and equity in end-of-period measuring units; net monetary result in profit or loss",
+            disclosure, []);
+    }
+
+    private static FrameworkAdvancedAccountingResult ExecutePolicyTransition(
+        FrameworkAccountingPolicyRule rule, DateTime date, AccountingPolicyTransitionInput x)
+    {
+        var type = x.ChangeType.Trim().ToLowerInvariant();
+        if (x.EffectiveDate == default || x.EffectiveDate.Date > date.Date ||
+            string.IsNullOrWhiteSpace(x.Reason) || string.IsNullOrWhiteSpace(x.EvidenceReference) ||
+            string.IsNullOrWhiteSpace(x.PreviousPolicyReference) || string.IsNullOrWhiteSpace(x.NewPolicyReference) ||
+            x.PreparedBy == Guid.Empty || x.ReviewedBy == Guid.Empty || x.ApprovedBy == Guid.Empty ||
+            x.PreparedBy == x.ReviewedBy || x.PreparedBy == x.ApprovedBy || x.ReviewedBy == x.ApprovedBy)
+            throw new InvalidOperationException("Policy transition requires an effective date, rationale, evidence, prior/new policy references and three distinct preparer, reviewer and approver identities.");
+        if (type == "change-estimate")
+        {
+            var delta = x.CurrentProfitOrLossUnderNewPolicy - x.CurrentProfitOrLossUnderOldPolicy;
+            return Result(rule, date, true, delta, delta, 0, 0, 0, true,
+                "Current and future periods prospectively; no retrospective comparative restatement",
+                new { x.ChangeType, x.Reason, x.EffectiveDate, currentPeriodEffect = delta,
+                    futurePeriods = "Apply prospectively where affected", x.PreviousPolicyReference,
+                    x.NewPolicyReference, x.EvidenceReference, approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy } }, []);
+        }
+        if (type is not ("change-policy" or "prior-period-error" or "first-time-adoption"))
+            throw new InvalidOperationException("Transition type must be change-policy, change-estimate, prior-period-error or first-time-adoption.");
+        if (type == "change-policy" && !x.RequiredByNewStandard && !x.MoreReliableAndRelevant)
+            throw new InvalidOperationException("A voluntary accounting-policy change must provide more reliable and relevant information.");
+        if (!x.RetrospectiveApplicationPracticable && !x.FirstTimeAdoption)
+            throw new InvalidOperationException("Retrospective application is impracticable; the engine requires the earliest practicable date and evidence rather than inventing an opening adjustment.");
+        var openingAdjustment = x.OpeningEquityAfter - x.OpeningEquityBefore;
+        var comparativeAdjustment = x.ComparativeProfitOrLossRestated - x.ComparativeProfitOrLossAsReported;
+        var disclosure = new
+        {
+            x.ChangeType, x.Reason, x.RequiredByNewStandard, x.MoreReliableAndRelevant,
+            x.RetrospectiveApplicationPracticable, x.FirstTimeAdoption, x.EffectiveDate,
+            openingEquityBefore = x.OpeningEquityBefore, openingEquityAfter = x.OpeningEquityAfter,
+            openingEquityAdjustment = openingAdjustment,
+            comparativeProfitOrLossAsReported = x.ComparativeProfitOrLossAsReported,
+            comparativeProfitOrLossRestated = x.ComparativeProfitOrLossRestated,
+            comparativeAdjustment, x.PreviousPolicyReference, x.NewPolicyReference, x.EvidenceReference,
+            approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy }
+        };
+        return Result(rule, date, true, comparativeAdjustment, openingAdjustment, openingAdjustment, 0, 0, true,
+            "Retrospective comparative restatement and opening equity adjustment, subject to standard-specific transition exceptions",
+            disclosure, []);
+    }
+
+    private static FrameworkAdvancedAccountingResult ExecuteIfrs18Transition(
+        FrameworkAccountingPolicyRule rule, DateTime date, Ifrs18TransitionInput x)
+    {
+        if (x.FirstApplicationPeriodStart < new DateTime(2027, 1, 1) ||
+            x.ComparativePeriodEnd >= x.FirstApplicationPeriodStart ||
+            x.ComparativePeriodStart > x.ComparativePeriodEnd ||
+            x.FirstApplicationPeriodEnd < x.FirstApplicationPeriodStart ||
+            x.ComparativeLines.Count == 0 || string.IsNullOrWhiteSpace(x.SourceFingerprint) ||
+            string.IsNullOrWhiteSpace(x.ApprovalReference))
+            throw new InvalidOperationException("IFRS 18 transition requires the first applicable annual period, its preceding comparative period, source fingerprint and approved transition reference.");
+        if (x.ComparativeLines.Any(l => !l.MappingApproved || string.IsNullOrWhiteSpace(l.EvidenceReference) ||
+            string.IsNullOrWhiteSpace(l.AccountCode) || string.IsNullOrWhiteSpace(l.Ifrs18Category)))
+            throw new InvalidOperationException("Every comparative account line requires an approved IFRS 18 category and evidence.");
+        var before = x.ComparativeLines.Sum(l => l.ComparativeAmount);
+        var after = x.ComparativeProfitOrLossAfter;
+        var beforeProfit = x.ComparativeProfitOrLossBefore;
+        var adjustments = x.ComparativeLines.GroupBy(l => new { l.PreviousCategory, l.Ifrs18Category })
+            .Select(g => new { g.Key.PreviousCategory, g.Key.Ifrs18Category,
+                Amount = g.Sum(l => l.ComparativeAmount), AccountCount = g.Count() }).ToArray();
+        var exceptions = new List<string>();
+        if (Math.Round(before, 2) != Math.Round(beforeProfit, 2))
+            exceptions.Add("Comparative account-line total does not reconcile to the originally reported profit-or-loss amount.");
+        if (Math.Round(after, 2) != Math.Round(beforeProfit, 2))
+            exceptions.Add("IFRS 18 category reclassification must preserve total comparative profit or loss.");
+        if (!x.MpmReconciliationComplete) exceptions.Add("Management-defined performance measure reconciliations are incomplete.");
+        if (!x.RequiredNoteDisclosuresComplete) exceptions.Add("IFRS 18 required note disclosures are incomplete.");
+        if (!x.OperatingExpenseNatureFunctionComplete) exceptions.Add("Operating expenses by nature/function and the required single-function presentation analysis are incomplete.");
+        if (!x.AccountMappingsApproved) exceptions.Add("Not all account mappings have independent approval.");
+        var disclosure = new
+        {
+            standard = "IFRS 18", firstApplicationPeriod = new { x.FirstApplicationPeriodStart, x.FirstApplicationPeriodEnd },
+            comparativePeriod = new { x.ComparativePeriodStart, x.ComparativePeriodEnd },
+            comparativeReconciliation = new { originallyReportedProfitOrLoss = beforeProfit,
+                restatedProfitOrLoss = after, adjustments, totalProfitOrLossPreserved = Math.Round(before, 2) == Math.Round(after, 2) },
+            x.MpmReconciliationComplete, x.RequiredNoteDisclosuresComplete,
+            x.OperatingExpenseNatureFunctionComplete, x.AccountMappingsApproved,
+            x.SourceFingerprint, x.ApprovalReference,
+            retrospectiveApplication = true,
+            exceptions
+        };
+        return Result(rule, date, true, after - beforeProfit, 0, 0, 0, 0, exceptions.Count == 0,
+            "Comparative period restated for IFRS 18 presentation and disclosure; preserve reported total profit or loss",
+            disclosure, exceptions);
+    }
+
+    private static FrameworkAdvancedAccountingResult ExecuteStatementPack(
+        FrameworkAccountingPolicyRule rule, DateTime date, FrameworkStatementPackInput x)
+    {
+        if (x.FrameworkCode != rule.FrameworkCode || x.PeriodStart == default ||
+            x.PeriodEnd < x.PeriodStart || string.IsNullOrWhiteSpace(x.Currency) ||
+            string.IsNullOrWhiteSpace(x.SourceFingerprint))
+            throw new InvalidOperationException("Statement pack requires matching framework, valid reporting period, currency and source fingerprint.");
+        var exceptions = new List<string>();
+        if (Math.Round(x.TotalAssets, 2) != Math.Round(x.TotalLiabilities + x.TotalEquity, 2))
+            exceptions.Add("Statement of financial position does not balance.");
+        if (Math.Round(x.ClosingCash, 2) != Math.Round(x.OpeningCash + x.NetCashMovement + x.FxEffectOnCash, 2))
+            exceptions.Add("Cash flow does not reconcile opening to closing cash including FX effects.");
+        if (Math.Round(x.ClosingEquity, 2) != Math.Round(x.OpeningEquity + x.TotalComprehensiveIncome + x.OwnerTransactions, 2))
+            exceptions.Add("Changes in equity do not reconcile opening to closing equity.");
+        if (!x.ComparativePeriodPresent) exceptions.Add("Required comparative information is missing.");
+        if (!x.AccountingPoliciesNotePresent) exceptions.Add("Accounting policies note is missing.");
+        if (!x.MaterialJudgementsNotePresent) exceptions.Add("Material judgements note is missing.");
+        if (!x.EstimationUncertaintyNotePresent) exceptions.Add("Estimation uncertainty note is missing.");
+        if (!x.RelatedPartyNotePresent) exceptions.Add("Related-party disclosures are missing.");
+        if (!x.CommitmentsContingenciesNotePresent) exceptions.Add("Commitments and contingencies disclosures are missing.");
+        if (!x.TaxNotePresent) exceptions.Add("Tax disclosure schedule is missing or not applicable with documented rationale.");
+        if (!x.CashFlowNotePresent) exceptions.Add("Cash and cash-flow disclosure schedule is missing.");
+        if (!x.FrameworkSpecificNotesComplete) exceptions.Add("Framework-specific notes and disclosure requirements are incomplete.");
+        if (x.BudgetComparisonRequired && !x.BudgetComparisonComplete)
+            exceptions.Add("Required original/final budget comparison and basis reconciliation are incomplete.");
+        if (rule.FrameworkCode == "IPSAS_ACCRUAL" && !x.PublicSectorServicePerformanceDisclosuresComplete)
+            exceptions.Add("IPSAS public-sector service-performance and accountability disclosures are incomplete.");
+        if (x.Lines.Any(l => !l.MappingApproved || !l.SourceReconciled || string.IsNullOrWhiteSpace(l.SourceFingerprint)))
+            exceptions.Add("One or more statement lines lack approved mapping, source reconciliation or provenance.");
+        var disclosure = new
+        {
+            framework = rule.FrameworkCode, standardReference = rule.StandardReference,
+            period = new { x.PeriodStart, x.PeriodEnd }, x.Currency, x.SourceFingerprint,
+            statements = new { statementOfFinancialPosition = new { x.TotalAssets, x.TotalLiabilities, x.TotalEquity },
+                cashFlow = new { x.OpeningCash, x.ClosingCash, x.NetCashMovement, x.FxEffectOnCash },
+                changesInEquity = new { x.OpeningEquity, x.ClosingEquity, x.TotalComprehensiveIncome, x.OwnerTransactions } },
+            lineCount = x.Lines.Count, mappedLineCount = x.Lines.Count(l => l.MappingApproved),
+            sourceReconciledLineCount = x.Lines.Count(l => l.SourceReconciled),
+            notes = new { x.ComparativePeriodPresent, x.AccountingPoliciesNotePresent,
+                x.MaterialJudgementsNotePresent, x.EstimationUncertaintyNotePresent, x.RelatedPartyNotePresent,
+                x.CommitmentsContingenciesNotePresent, x.TaxNotePresent, x.CashFlowNotePresent,
+                x.FrameworkSpecificNotesComplete, x.BudgetComparisonRequired, x.BudgetComparisonComplete,
+                x.PublicSectorServicePerformanceDisclosuresComplete },
+            exceptions
+        };
+        return Result(rule, date, true, 0, x.TotalAssets, 0, 0, 0, exceptions.Count == 0,
+            "Framework-specific five-statement pack with source-linked disclosure checklist; issuance blocked when any required reconciliation or note is incomplete",
+            disclosure, exceptions);
+    }
+
+    private static FrameworkAdvancedAccountingResult Result(
+        FrameworkAccountingPolicyRule rule, DateTime date, bool recognised, decimal recognisedAmount,
+        decimal carrying, decimal equity, decimal oci, decimal exchangeDifference, bool complete,
+        string presentation, object disclosure, IReadOnlyList<string> exceptions) =>
+        new(rule.FrameworkCode, rule.TopicCode, rule.ExecutableTreatmentCode ?? "",
+            date.Date, recognised, recognisedAmount, carrying, equity, oci, exchangeDifference,
+            complete, presentation, JsonSerializer.Serialize(disclosure, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+            exceptions);
+
+    private static void ValidateCurrency(string currency)
+    {
+        if (string.IsNullOrWhiteSpace(currency) || currency.Length != 3 ||
+            currency.Any(ch => ch < 'A' || ch > 'Z'))
+            throw new InvalidOperationException("Currency codes must be uppercase ISO 4217 three-letter codes.");
+    }
+}
