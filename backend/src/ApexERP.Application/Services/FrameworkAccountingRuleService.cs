@@ -59,7 +59,12 @@ public sealed record GroupAccountingPolicyConsistencyReport(
     Guid RootCompanyId, string FrameworkCode, string JurisdictionCode, DateTime AsOfDate,
     int CompanyCount, bool PolicyConfigurationComplete, bool PoliciesConsistent,
     IReadOnlyList<GroupPolicyTopicConsistency> Topics,
-    string ComplianceBoundary);
+    string ComplianceBoundary)
+{
+    public IReadOnlyList<GroupPolicyDifferenceCase> DifferenceCases { get; init; } =
+        Array.Empty<GroupPolicyDifferenceCase>();
+    public IReadOnlyList<string> UngovernedDifferenceTopics { get; init; } = Array.Empty<string>();
+}
 
 public sealed record GroupPolicyDifferenceDraftRequest(
     string FrameworkCode, string JurisdictionCode, DateTime AsOfDate, string TopicCode,
@@ -878,9 +883,21 @@ public sealed class FrameworkAccountingRuleService
         if (!allConfigured)
             boundary += " One or more group companies lack an authoritative jurisdiction/framework profile; the group policy assessment is incomplete.";
 
+        var differenceCases = await ListGroupPolicyDifferenceCasesAsync(rootCompanyId, ct);
+        var relevantCases = differenceCases.Where(x => x.FrameworkCode == normalizedFramework &&
+            x.JurisdictionCode == normalizedJurisdiction && x.AsOfDate.Date == asOf).ToArray();
+        var approvedTopics = relevantCases.Where(x => x.Status is "Approved" or "Resolved")
+            .Select(x => x.TopicCode).ToHashSet(StringComparer.Ordinal);
+        var ungovernedDifferences = topics.Where(x => x.Complete && !x.Consistent &&
+                !approvedTopics.Contains(x.TopicCode))
+            .Select(x => x.TopicCode).OrderBy(x => x, StringComparer.Ordinal).ToArray();
         return new GroupAccountingPolicyConsistencyReport(rootCompanyId, normalizedFramework,
             normalizedJurisdiction, asOf, companyIds.Count, policyComplete, policyConsistent,
-            topics, boundary);
+            topics, boundary)
+        {
+            DifferenceCases = relevantCases,
+            UngovernedDifferenceTopics = ungovernedDifferences
+        };
     }
 
     private static int ConfiguredJurisdictionCount(
@@ -911,6 +928,8 @@ public sealed class FrameworkAccountingRuleService
         var report = await GetGroupPolicyConsistencyAsync(rootCompanyId, jurisdiction, framework, request.AsOfDate, ct);
         var topicStatus = report.Topics.SingleOrDefault(x => x.TopicCode == topic)
             ?? throw new InvalidOperationException("The topic is not in the controlled group framework catalogue.");
+        if (!topicStatus.Complete)
+            throw new InvalidOperationException("Missing company policies or jurisdiction/framework profiles must be completed before a policy-difference case can be approved.");
         if (topicStatus.Consistent)
             throw new InvalidOperationException("A policy-difference case cannot be opened for a topic already assessed as consistent.");
         if (string.IsNullOrWhiteSpace(request.DifferenceSummary) || request.DifferenceSummary.Trim().Length < 20 ||
