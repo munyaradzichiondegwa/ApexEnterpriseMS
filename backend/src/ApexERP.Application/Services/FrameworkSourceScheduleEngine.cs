@@ -24,7 +24,10 @@ public sealed record LeaseScheduleInput(SourceScheduleBasis Basis, LeaseLiabilit
     LeaseRightOfUseMovement RightOfUseAsset, IReadOnlyList<LeaseMaturityBucket> Maturities);
 public sealed record LeaseScheduleResult(decimal CalculatedLiability, decimal LiabilityDifference,
     decimal CalculatedRightOfUseAsset, decimal RightOfUseDifference, decimal UndiscountedMaturities,
-    bool Reconciled);
+    bool Reconciled)
+{
+    public IReadOnlyList<string> SourceEvidenceReferences { get; init; } = Array.Empty<string>();
+}
 
 public sealed record TaxTemporaryDifference(string Jurisdiction, string TaxAuthority, string Currency,
     string Description, decimal TaxBaseDifference, decimal EnactedRatePercent, bool IsDeductible,
@@ -42,7 +45,10 @@ public sealed record DeferredTaxJurisdictionResult(string Jurisdiction, string T
 public sealed record TaxScheduleResult(decimal TaxableProfit, decimal CalculatedCurrentTax,
     decimal CurrentTaxExpenseDifference, decimal CurrentTaxDifference,
     IReadOnlyList<DeferredTaxJurisdictionResult> DeferredTax,
-    bool CurrentTaxReconciled, bool DeferredTaxEvidenceComplete);
+    bool CurrentTaxReconciled, bool DeferredTaxEvidenceComplete)
+{
+    public IReadOnlyList<string> SourceEvidenceReferences { get; init; } = Array.Empty<string>();
+}
 
 public sealed record ActuarialObligationMovement(decimal OpeningObligation, decimal CurrentServiceCost,
     decimal PastServiceCost, decimal InterestCost, decimal ActuarialLoss, decimal ActuarialGain,
@@ -58,7 +64,10 @@ public sealed record ActuarialScheduleInput(SourceScheduleBasis Basis, string Ac
     PlanAssetMovement PlanAssets, IReadOnlyList<ActuarialSensitivity> Sensitivities);
 public sealed record ActuarialScheduleResult(decimal CalculatedObligation, decimal ObligationDifference,
     decimal CalculatedPlanAssets, decimal PlanAssetDifference, decimal NetDefinedBenefitLiability,
-    IReadOnlyList<ActuarialSensitivity> Sensitivities, bool Reconciled);
+    IReadOnlyList<ActuarialSensitivity> Sensitivities, bool Reconciled)
+{
+    public IReadOnlyList<string> SourceEvidenceReferences { get; init; } = Array.Empty<string>();
+}
 
 public sealed record FairValueMeasurement(string InstrumentReference, string Description,
     decimal FairValue, string Currency, int HierarchyLevel, string ValuationTechnique,
@@ -70,7 +79,10 @@ public sealed record FairValueScheduleInput(SourceScheduleBasis Basis,
     IReadOnlyList<FairValueMeasurement> Measurements, LevelThreeMovement LevelThreeMovement);
 public sealed record FairValueScheduleResult(decimal LevelOneTotal, decimal LevelTwoTotal,
     decimal LevelThreeTotal, decimal LevelThreeCalculatedClosing, decimal LevelThreeDifference,
-    int MeasurementCount, bool HierarchyEvidenceComplete, bool Reconciled);
+    int MeasurementCount, bool HierarchyEvidenceComplete, bool Reconciled)
+{
+    public IReadOnlyList<string> SourceEvidenceReferences { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>
 /// Calculates structured schedule mechanics using a caller-supplied policy identifier and source
@@ -151,7 +163,10 @@ public static class FrameworkSourceScheduleEngine
         var rouDifference = Math.Round(rou - r.ClosingReported, 2, MidpointRounding.ToEven);
         return new LeaseScheduleResult(liability, liabilityDifference, rou, rouDifference,
             input.Maturities.Sum(x => x.UndiscountedPayments),
-            Math.Abs(liabilityDifference) <= 0.01m && Math.Abs(rouDifference) <= 0.01m);
+            Math.Abs(liabilityDifference) <= 0.01m && Math.Abs(rouDifference) <= 0.01m)
+        {
+            SourceEvidenceReferences = input.Basis.SourceEvidenceReferences
+        };
     }
 
     public static TaxScheduleResult CalculateTaxSchedule(TaxScheduleInput input)
@@ -210,7 +225,10 @@ public static class FrameworkSourceScheduleEngine
         }
         return new TaxScheduleResult(taxable, Math.Round(currentTax, 2, MidpointRounding.ToEven),
             currentExpenseDifference, currentDifference, deferred,
-            Math.Abs(currentExpenseDifference) <= 0.01m && Math.Abs(currentDifference) <= 0.01m, complete);
+            Math.Abs(currentExpenseDifference) <= 0.01m && Math.Abs(currentDifference) <= 0.01m, complete)
+        {
+            SourceEvidenceReferences = input.Basis.SourceEvidenceReferences
+        };
     }
 
     public static ActuarialScheduleResult ReconcileActuarialSchedule(ActuarialScheduleInput input)
@@ -241,7 +259,10 @@ public static class FrameworkSourceScheduleEngine
         var assetDifference = Math.Round(assets - p.ClosingFairValueReported, 2, MidpointRounding.ToEven);
         return new ActuarialScheduleResult(obligation, obligationDifference, assets, assetDifference,
             Math.Round(obligation - assets, 2, MidpointRounding.ToEven), input.Sensitivities,
-            Math.Abs(obligationDifference) <= 0.01m && Math.Abs(assetDifference) <= 0.01m);
+            Math.Abs(obligationDifference) <= 0.01m && Math.Abs(assetDifference) <= 0.01m)
+        {
+            SourceEvidenceReferences = input.Basis.SourceEvidenceReferences
+        };
     }
 
     public static FairValueScheduleResult ReconcileFairValueSchedule(FairValueScheduleInput input)
@@ -271,7 +292,10 @@ public static class FrameworkSourceScheduleEngine
         return new FairValueScheduleResult(input.Measurements.Where(x => x.HierarchyLevel == 1).Sum(x => x.FairValue),
             input.Measurements.Where(x => x.HierarchyLevel == 2).Sum(x => x.FairValue), level3Total,
             calculatedLevel3, difference, input.Measurements.Count, complete,
-            complete && Math.Abs(difference) <= 0.01m);
+            complete && Math.Abs(difference) <= 0.01m)
+        {
+            SourceEvidenceReferences = input.Basis.SourceEvidenceReferences
+        };
     }
 
     private static void ValidateBasis(SourceScheduleBasis basis)
