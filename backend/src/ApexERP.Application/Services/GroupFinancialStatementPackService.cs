@@ -984,23 +984,37 @@ public sealed class GroupFinancialStatementPackService
                 join journal in _db.JournalEntries.IgnoreQueryFilters() on line.JournalEntryId equals journal.Id
                 join account in _db.GlAccounts.IgnoreQueryFilters() on line.GlAccountId equals account.Id
                 join costCentre in _db.CostCentres.IgnoreQueryFilters() on line.CostCentreId equals costCentre.Id
-                join segment in _db.Segments.IgnoreQueryFilters() on costCentre.SegmentId equals segment.Id
+                join mappedSegment in _db.Segments.IgnoreQueryFilters()
+                    on costCentre.SegmentId equals (Guid?)mappedSegment.Id into segmentMatches
+                from segment in segmentMatches.DefaultIfEmpty()
                 where journal.CompanyId == company.Id && account.CompanyId == company.Id &&
-                    costCentre.CompanyId == company.Id && segment.CompanyId == company.Id &&
+                    costCentre.CompanyId == company.Id &&
                     (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed) &&
                     journal.Source != JournalSource.YearEnd &&
                     journal.EntryDate >= ReportingDates.StartInclusive(periodStart) &&
                     journal.EntryDate < endExclusive &&
                     (account.Type == GlAccountType.Income || account.Type == GlAccountType.Expense)
-                select new { segment.Name, journal.EntryDate, account.Type, line.BaseDebit, line.BaseCredit }
+                select new
+                {
+                    SegmentId = costCentre.SegmentId,
+                    SegmentName = segment == null ? null : segment.Name,
+                    SegmentCompanyId = segment == null ? (Guid?)null : segment.CompanyId,
+                    journal.EntryDate, account.Type, line.BaseDebit, line.BaseCredit
+                }
             ).ToListAsync(ct);
             foreach (var row in segmentRows)
             {
+                if (!row.SegmentId.HasValue || !row.SegmentCompanyId.HasValue ||
+                    row.SegmentCompanyId.Value != company.Id || string.IsNullOrWhiteSpace(row.SegmentName))
+                {
+                    exceptions.Add($"Segment reporting for {company.Name} has a posted revenue/expense journal line assigned to a cost centre without a valid same-company segment mapping; the segment note is incomplete.");
+                    continue;
+                }
                 var signed = row.Type == GlAccountType.Income
                     ? row.BaseCredit - row.BaseDebit
                     : row.BaseDebit - row.BaseCredit;
                 TryTranslate(company.Id, company.Name, functionalCurrency, row.EntryDate, signed,
-                    "Segment reporting", row.Name + (row.Type == GlAccountType.Income ? " revenue" : " expense"),
+                    "Segment reporting", row.SegmentName + (row.Type == GlAccountType.Income ? " revenue" : " expense"),
                     "Underlying journal transaction-date rate");
             }
         }
