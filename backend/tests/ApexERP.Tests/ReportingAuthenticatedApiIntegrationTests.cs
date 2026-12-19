@@ -901,7 +901,9 @@ public sealed class ReportingAuthenticatedApiIntegrationTests
         var missingRateNotes = missingRatePack.GetProperty("report").GetProperty("notes");
         Assert.False(missingRateNotes.GetProperty("amountsTranslatedToPresentationCurrency").GetBoolean());
         var historicalChf = Assert.Single(missingRateNotes.GetProperty("translatedAmounts").EnumerateArray(),
-            x => x.GetProperty("description").GetString() == "Historical-rate group note transaction");
+            x => x.GetProperty("schedule").GetString() == "Intra-group transaction disclosure" &&
+                x.GetProperty("sourceCurrency").GetString() == "CHF" &&
+                x.GetProperty("effectiveDate").GetDateTime().Date == new DateTime(2026, 1, 10));
         Assert.Equal(10m, historicalChf.GetProperty("functionalAmount").GetDecimal());
         Assert.Equal(11m, historicalChf.GetProperty("presentationAmount").GetDecimal());
         Assert.Contains(missingRateNotes.GetProperty("rateEvidence").EnumerateArray(),
