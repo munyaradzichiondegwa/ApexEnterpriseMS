@@ -32,7 +32,13 @@ public sealed record GroupEntityNotesDisclosure(
     Guid CompanyId, string CompanyName, string FunctionalCurrency, NotesToFinancialStatementsResult Notes);
 public sealed record GroupIntercompanyDisclosure(
     Guid TransactionId, DateTime TransactionDate, string FromCompany, string ToCompany,
-    decimal Amount, string Currency, string Status);
+    decimal Amount, string Currency, string Status)
+{
+    public Guid? SourceJournalEntryId { get; init; }
+    public Guid? MirrorJournalEntryId { get; init; }
+    public string SourceJournalEvidenceStatus { get; init; } = "Not assessed";
+    public string MirrorJournalEvidenceStatus { get; init; } = "Not assessed";
+}
 public sealed record GroupNoteRateEvidence(
     Guid CompanyId, string CompanyName, string FromCurrency, string ToCurrency,
     DateTime EffectiveDate, DateTime RateDate, decimal QuotedRate, decimal AppliedRate,
@@ -1037,15 +1043,50 @@ public sealed class GroupFinancialStatementPackService
             .Select(x => new
             {
                 x.Id, x.TransactionDate, x.FromCompanyId, x.ToCompanyId,
-                x.Description, x.Amount, x.Currency, x.Status
+                x.Description, x.Amount, x.Currency, x.Status,
+                x.SourceJournalEntryId, x.MirrorJournalEntryId
             }).ToListAsync(ct);
+        var intercompanyJournalIds = intercompany
+            .SelectMany(x => new[] { x.SourceJournalEntryId, x.MirrorJournalEntryId })
+            .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
+        var intercompanyJournalEvidence = intercompanyJournalIds.Count == 0
+            ? new Dictionary<Guid, (Guid CompanyId, JournalStatus Status)>()
+            : await _db.JournalEntries.IgnoreQueryFilters()
+                .Where(journal => intercompanyJournalIds.Contains(journal.Id))
+                .Select(journal => new { journal.Id, journal.CompanyId, journal.Status })
+                .ToDictionaryAsync(journal => journal.Id,
+                    journal => (journal.CompanyId, journal.Status), ct);
+        string ResolveIntercompanyJournalEvidence(Guid? journalId, Guid expectedCompanyId)
+        {
+            if (!journalId.HasValue) return "Missing link";
+            if (!intercompanyJournalEvidence.TryGetValue(journalId.Value, out var evidence))
+                return "Missing journal";
+            if (evidence.CompanyId != expectedCompanyId) return "Wrong company";
+            return evidence.Status is JournalStatus.Posted or JournalStatus.Reversed
+                ? evidence.Status.ToString()
+                : "Not posted";
+        }
+
         var internalNotes = new List<GroupIntercompanyDisclosure>();
         foreach (var item in intercompany)
         {
+            var sourceEvidenceStatus = ResolveIntercompanyJournalEvidence(
+                item.SourceJournalEntryId, item.FromCompanyId);
+            var mirrorEvidenceStatus = ResolveIntercompanyJournalEvidence(
+                item.MirrorJournalEntryId, item.ToCompanyId);
+            if (sourceEvidenceStatus is not ("Posted" or "Reversed") ||
+                mirrorEvidenceStatus is not ("Posted" or "Reversed"))
+                exceptions.Add($"Intra-group transaction {item.Id} lacks a valid same-company posted source/mirror journal pair (source: {sourceEvidenceStatus}; mirror: {mirrorEvidenceStatus}); its note disclosure remains an exception.");
             internalNotes.Add(new GroupIntercompanyDisclosure(item.Id, item.TransactionDate,
                 companyNames.GetValueOrDefault(item.FromCompanyId, "Unknown group entity"),
                 companyNames.GetValueOrDefault(item.ToCompanyId, "Unknown group entity"),
-                item.Amount, item.Currency, item.Status.ToString()));
+                item.Amount, item.Currency, item.Status.ToString())
+            {
+                SourceJournalEntryId = item.SourceJournalEntryId,
+                MirrorJournalEntryId = item.MirrorJournalEntryId,
+                SourceJournalEvidenceStatus = sourceEvidenceStatus,
+                MirrorJournalEvidenceStatus = mirrorEvidenceStatus
+            });
             TryTranslate(item.FromCompanyId, companyNames.GetValueOrDefault(item.FromCompanyId, "Unknown group entity"),
                 item.Currency, item.TransactionDate, item.Amount, "Intra-group transaction disclosure",
                 string.IsNullOrWhiteSpace(item.Description) ? item.Id.ToString() : item.Description,
