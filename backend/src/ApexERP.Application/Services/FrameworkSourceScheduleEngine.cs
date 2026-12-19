@@ -70,9 +70,10 @@ public sealed record FairValueScheduleResult(decimal LevelOneTotal, decimal Leve
     int MeasurementCount, bool HierarchyEvidenceComplete, bool Reconciled);
 
 /// <summary>
-/// Executes source-evidence schedules from approved policy context and traceable source references.
-/// It validates reconciliations and evidence boundaries; it does not invent loss rates, actuarial
-/// valuations, tax law, lease cash flows or fair-value inputs.
+/// Calculates structured schedule mechanics using a caller-supplied policy identifier and source
+/// references. It validates reconciliations and evidence boundaries, but does not itself retrieve or
+/// authenticate those records; callers must resolve the approved policy and source evidence first.
+/// It does not invent loss rates, actuarial valuations, tax law, lease cash flows or fair-value inputs.
 /// </summary>
 public static class FrameworkSourceScheduleEngine
 {
