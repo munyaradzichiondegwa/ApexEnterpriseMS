@@ -1963,3 +1963,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Reconciliation now evaluates invoice and settlement reversal eligibility using the compensating journal's effective date, preserving pre-reversal historical balances and restoring outstanding balances after reversal.
 - Added PostgreSQL acceptance for AP payments and AR receipts with reversals after the earlier as-of date, asserting both periods tie to GL.
 - Keep AP/AR bridge partial until exact-head tests pass and remaining credit-note, FX and allocation-evidence scenarios are accepted.
+
+
+### AP/AR lifecycle timing and management drill-through provenance — implementation; verification pending — 19 December 2026
+- Added AP/AR as-of acceptance for both source-invoice reversals and settlement reversals, validating pre- and post-effective-date subledger-to-GL balances.
+- Added exact source journal IDs to each monthly dimensional drill-down aggregate and assertions for segment/project drill-through.
+- Management account actuals also carry source journal IDs at aggregate and monthly levels. All of these additions remain unaccepted until exact-head backend/PostgreSQL, migration/hardening, frontend and browser jobs complete successfully.
