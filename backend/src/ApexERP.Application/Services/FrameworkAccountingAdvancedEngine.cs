@@ -616,6 +616,7 @@ public static class FrameworkAccountingAdvancedEngine
         }).ToArray();
         var comparativeItems = x.ComparativeRestatementItems ?? Array.Empty<HyperinflationRestatementItem>();
         object[] comparativeRestatedItems = Array.Empty<object>();
+        decimal comparativeRestatedTotal = 0m;
         if (rule.FrameworkCode != "US_GAAP")
         {
             if (comparativeItems.Count == 0 ||
@@ -626,13 +627,16 @@ public static class FrameworkAccountingAdvancedEngine
                     item.ItemType is not ("non-monetary" or "current-cost" or "equity" or "income-expense" or "monetary")) ||
                 comparativeItems.GroupBy(item => item.AccountCode, StringComparer.Ordinal).Any(group => group.Count() > 1))
                 throw new InvalidOperationException("Comparative IAS 29/IPSAS 10 schedules require unique, evidenced prior-period statement lines with valid measurement dates and supported monetary, current-cost, non-monetary, equity or income/expense classifications.");
-            comparativeRestatedItems = comparativeItems.Select(item => (object)new
+            comparativeRestatedItems = comparativeItems.Select(item =>
             {
-                item.AccountCode, item.ItemType, originalAmount = item.Amount, item.MeasurementDate,
-                factor = item.ItemType is "monetary" or "current-cost" ? 1m : RestatementIndex(item.MeasurementDate),
-                restatedAmount = Math.Round(item.ItemType is "monetary" or "current-cost" ? item.Amount :
-                    item.Amount * RestatementIndex(item.MeasurementDate), 2, MidpointRounding.AwayFromZero),
-                item.EvidenceReference
+                var factor = item.ItemType is "monetary" or "current-cost" ? 1m : RestatementIndex(item.MeasurementDate);
+                var restatedAmount = Math.Round(item.Amount * factor, 2, MidpointRounding.AwayFromZero);
+                comparativeRestatedTotal += restatedAmount;
+                return (object)new
+                {
+                    item.AccountCode, item.ItemType, originalAmount = item.Amount, item.MeasurementDate,
+                    factor, restatedAmount, item.EvidenceReference
+                };
             }).ToArray();
         }
         decimal monetaryGainLoss = 0m;
