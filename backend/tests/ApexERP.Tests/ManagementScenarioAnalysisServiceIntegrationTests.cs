@@ -131,6 +131,15 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         Assert.Equal(400m, result.MonthlyActuals[0].OperatingResult);
         Assert.Equal(1200m, result.MonthlyActuals[2].Revenue);
         Assert.Equal(700m, result.MonthlyActuals[2].OperatingExpense);
+        Assert.Equal(result.ActualRevenue, result.ActualAccountBreakdown
+            .Where(x => x.AccountType == GlAccountType.Income.ToString()).Sum(x => x.Amount));
+        Assert.Equal(result.ActualOperatingExpense, result.ActualAccountBreakdown
+            .Where(x => x.AccountType == GlAccountType.Expense.ToString()).Sum(x => x.Amount));
+        Assert.Contains(result.ActualAccountBreakdown, x =>
+            x.AccountId == revenueId && x.JournalCount > 0 && x.LineCount > 0);
+        Assert.Contains(result.ActualAccountBreakdown, x =>
+            x.AccountId == expenseId && x.JournalCount > 0 && x.LineCount > 0);
+        Assert.DoesNotContain(result.ActualAccountBreakdown, x => x.AccountId == cashId);
 
         var baseline = result.Scenarios.Single(x => x.Name == "Baseline");
         Assert.Equal(2533.34m, baseline.TotalProjectedRevenue);
