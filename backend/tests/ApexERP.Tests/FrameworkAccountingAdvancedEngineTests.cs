@@ -367,8 +367,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
     [Fact]
     public void Advanced_engine_rejects_framework_role_and_treatment_code_mismatch()
     {
-        Assert.False(FrameworkAccountingAdvancedEngine.IsSupported("IPSAS_ACCRUAL",
-            "government-grants-transfers", "ipsas.grants.ipsas47-recipient") == false);
+        Assert.True(FrameworkAccountingAdvancedEngine.IsSupported("IPSAS_ACCRUAL",
+            "government-grants-transfers", "ipsas.grants.ipsas47-recipient"));
         var wrongRolePolicy = Policy("IPSAS_ACCRUAL", "government-grants-transfers",
             "ipsas.grants.ipsas47-recipient");
         var input = new GrantAccountingInput("provider", "transfer", 100m, 100m, 0m, 0m,
