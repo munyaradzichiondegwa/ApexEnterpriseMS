@@ -61,6 +61,19 @@ public sealed record GroupAccountingPolicyConsistencyReport(
     IReadOnlyList<GroupPolicyTopicConsistency> Topics,
     string ComplianceBoundary);
 
+public sealed record GroupPolicyDifferenceDraftRequest(
+    string FrameworkCode, string JurisdictionCode, DateTime AsOfDate, string TopicCode,
+    string DifferenceSummary, string AccountingAssessment, string RemediationAction,
+    Guid RemediationOwnerId, DateTime RemediationDueDate, IReadOnlyList<string> EvidenceReferences);
+
+public sealed record GroupPolicyDifferenceCase(
+    Guid CaseId, Guid RootCompanyId, string FrameworkCode, string JurisdictionCode,
+    DateTime AsOfDate, string TopicCode, string DifferenceSummary, string AccountingAssessment,
+    string RemediationAction, Guid RemediationOwnerId, DateTime RemediationDueDate,
+    IReadOnlyList<string> EvidenceReferences, string Status, Guid CreatedBy, DateTime CreatedAt,
+    Guid? ReviewedBy, DateTime? ReviewedAt, Guid? ApprovedBy, DateTime? ApprovedAt,
+    Guid? ResolvedBy, DateTime? ResolvedAt, IReadOnlyList<string> ResolutionEvidence);
+
 /// <summary>
 /// Effective-dated, maker-checker accounting-policy configuration for framework-specific
 /// recognition, measurement, presentation and disclosure. It stores entity-approved policy
@@ -824,6 +837,130 @@ public sealed class FrameworkAccountingRuleService
         IReadOnlyDictionary<Guid, (string Jurisdiction, string Framework)> configurations) =>
         configurations.Values.Where(x => !string.IsNullOrWhiteSpace(x.Jurisdiction))
             .Select(x => x.Jurisdiction).Distinct(StringComparer.Ordinal).Count();
+
+    public async Task<IReadOnlyList<GroupPolicyDifferenceCase>> ListGroupPolicyDifferenceCasesAsync(
+        Guid rootCompanyId, CancellationToken ct = default)
+    {
+        var prefix = GroupPolicyDifferenceKeyPrefix(rootCompanyId);
+        return (await _db.CompanySettings.AsNoTracking()
+                .Where(x => x.CompanyId == rootCompanyId && x.Key.StartsWith(prefix))
+                .Select(x => x.Value).ToListAsync(ct))
+            .Select(value => JsonSerializer.Deserialize<GroupPolicyDifferenceCase>(value, JsonOptions))
+            .Where(value => value != null).Cast<GroupPolicyDifferenceCase>()
+            .OrderBy(x => x.RemediationDueDate).ThenBy(x => x.TopicCode, StringComparer.Ordinal).ToArray();
+    }
+
+    public async Task<GroupPolicyDifferenceCase> CreateGroupPolicyDifferenceCaseAsync(
+        Guid rootCompanyId, Guid actorId, GroupPolicyDifferenceDraftRequest request, CancellationToken ct = default)
+    {
+        if (rootCompanyId == Guid.Empty || actorId == Guid.Empty || request.RemediationOwnerId == Guid.Empty)
+            throw new InvalidOperationException("A root company, preparer and remediation owner are required.");
+        var framework = NormalizeFramework(request.FrameworkCode);
+        var jurisdiction = NormalizeJurisdiction(request.JurisdictionCode);
+        var topic = NormalizeTopic(request.TopicCode);
+        var report = await GetGroupPolicyConsistencyAsync(rootCompanyId, jurisdiction, framework, request.AsOfDate, ct);
+        var topicStatus = report.Topics.SingleOrDefault(x => x.TopicCode == topic)
+            ?? throw new InvalidOperationException("The topic is not in the controlled group framework catalogue.");
+        if (topicStatus.Consistent)
+            throw new InvalidOperationException("A policy-difference case cannot be opened for a topic already assessed as consistent.");
+        if (string.IsNullOrWhiteSpace(request.DifferenceSummary) || request.DifferenceSummary.Trim().Length < 20 ||
+            string.IsNullOrWhiteSpace(request.AccountingAssessment) || request.AccountingAssessment.Trim().Length < 30 ||
+            string.IsNullOrWhiteSpace(request.RemediationAction) || request.RemediationAction.Trim().Length < 20 ||
+            request.RemediationDueDate.Date < DateTime.UtcNow.Date)
+            throw new InvalidOperationException("A substantive difference, accounting assessment, dated remediation action and future due date are required.");
+        var evidence = (request.EvidenceReferences ?? Array.Empty<string>())
+            .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+        if (evidence.Length == 0 || evidence.Any(x => x.Length > 500))
+            throw new InvalidOperationException("At least one bounded source or working-paper evidence reference is required.");
+        var item = new GroupPolicyDifferenceCase(Guid.NewGuid(), rootCompanyId, framework, jurisdiction,
+            request.AsOfDate.Date, topic, request.DifferenceSummary.Trim(), request.AccountingAssessment.Trim(),
+            request.RemediationAction.Trim(), request.RemediationOwnerId, request.RemediationDueDate.Date,
+            evidence, "Draft", actorId, DateTime.UtcNow, null, null, null, null, null, null,
+            Array.Empty<string>());
+        var key = GroupPolicyDifferenceKeyPrefix(rootCompanyId) + item.CaseId.ToString("N");
+        await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"group-policy-difference:{rootCompanyId:N}:{item.CaseId:N}", token);
+            _db.CompanySettings.Add(new CompanySetting { CompanyId = rootCompanyId, Key = key,
+                Value = JsonSerializer.Serialize(item, JsonOptions) });
+            _audit.Record(rootCompanyId, actorId, "GroupPolicyDifference.DraftCreated", "Reporting",
+                nameof(GroupPolicyDifferenceCase), item.CaseId, null,
+                new { item.TopicCode, item.FrameworkCode, item.JurisdictionCode, item.RemediationOwnerId, item.RemediationDueDate });
+            await _db.SaveChangesAsync(token);
+        }, ct);
+        return item;
+    }
+
+    public Task<GroupPolicyDifferenceCase> ReviewGroupPolicyDifferenceCaseAsync(
+        Guid rootCompanyId, Guid caseId, Guid reviewerId, CancellationToken ct = default) =>
+        ChangeGroupPolicyDifferenceCaseAsync(rootCompanyId, caseId, reviewerId, "Draft", "Reviewed",
+            item => item with { Status = "Reviewed", ReviewedBy = reviewerId, ReviewedAt = DateTime.UtcNow },
+            "GroupPolicyDifference.Reviewed", ct);
+
+    public Task<GroupPolicyDifferenceCase> ApproveGroupPolicyDifferenceCaseAsync(
+        Guid rootCompanyId, Guid caseId, Guid approverId, CancellationToken ct = default) =>
+        ChangeGroupPolicyDifferenceCaseAsync(rootCompanyId, caseId, approverId, "Reviewed", "Approved",
+            item => item with { Status = "Approved", ApprovedBy = approverId, ApprovedAt = DateTime.UtcNow },
+            "GroupPolicyDifference.Approved", ct);
+
+    public Task<GroupPolicyDifferenceCase> ReturnGroupPolicyDifferenceCaseForRemediationAsync(
+        Guid rootCompanyId, Guid caseId, Guid reviewerId, string reason, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 20)
+            throw new InvalidOperationException("A substantive remediation-return reason is required.");
+        return ChangeGroupPolicyDifferenceCaseAsync(rootCompanyId, caseId, reviewerId, "Draft", "RemediationRequired",
+            item => item with { Status = "RemediationRequired",
+                AccountingAssessment = item.AccountingAssessment + " | Review return: " + reason.Trim(),
+                ReviewedBy = reviewerId, ReviewedAt = DateTime.UtcNow },
+            "GroupPolicyDifference.ReturnedForRemediation", ct);
+    }
+
+    public async Task<GroupPolicyDifferenceCase> ResolveGroupPolicyDifferenceCaseAsync(
+        Guid rootCompanyId, Guid caseId, Guid resolverId, IReadOnlyList<string> resolutionEvidence,
+        CancellationToken ct = default)
+    {
+        var evidence = (resolutionEvidence ?? Array.Empty<string>())
+            .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+        if (evidence.Length == 0)
+            throw new InvalidOperationException("Resolution requires at least one source-backed remediation evidence reference.");
+        return await ChangeGroupPolicyDifferenceCaseAsync(rootCompanyId, caseId, resolverId, "Approved", "Resolved",
+            item => item with { Status = "Resolved", ResolvedBy = resolverId,
+                ResolvedAt = DateTime.UtcNow, ResolutionEvidence = evidence },
+            "GroupPolicyDifference.Resolved", ct);
+    }
+
+    private async Task<GroupPolicyDifferenceCase> ChangeGroupPolicyDifferenceCaseAsync(
+        Guid rootCompanyId, Guid caseId, Guid actorId, string expectedStatus, string nextStatus,
+        Func<GroupPolicyDifferenceCase, GroupPolicyDifferenceCase> change, string auditEvent,
+        CancellationToken ct)
+    {
+        if (rootCompanyId == Guid.Empty || caseId == Guid.Empty || actorId == Guid.Empty)
+            throw new InvalidOperationException("A root company, case and actor are required.");
+        return await _db.InTransactionAsync(async token =>
+        {
+            await _db.AcquireTransactionLockAsync($"group-policy-difference:{rootCompanyId:N}:{caseId:N}", token);
+            var key = GroupPolicyDifferenceKeyPrefix(rootCompanyId) + caseId.ToString("N");
+            var setting = await _db.CompanySettings.FirstOrDefaultAsync(x =>
+                x.CompanyId == rootCompanyId && x.Key == key, token)
+                ?? throw new InvalidOperationException("Group policy-difference case not found in the root company scope.");
+            var item = JsonSerializer.Deserialize<GroupPolicyDifferenceCase>(setting.Value, JsonOptions)
+                ?? throw new InvalidOperationException("Group policy-difference case data is invalid.");
+            if (item.Status != expectedStatus)
+                throw new InvalidOperationException($"Only a {expectedStatus} case can move to {nextStatus}.");
+            if (actorId == item.CreatedBy || actorId == item.ReviewedBy || actorId == item.ApprovedBy)
+                throw new InvalidOperationException("The preparer, reviewer and approver must be different people.");
+            var updated = change(item);
+            setting.Value = JsonSerializer.Serialize(updated, JsonOptions);
+            _audit.Record(rootCompanyId, actorId, auditEvent, "Reporting",
+                nameof(GroupPolicyDifferenceCase), item.CaseId, new { item.Status },
+                new { updated.Status, updated.TopicCode, updated.RemediationOwnerId, updated.RemediationDueDate });
+            await _db.SaveChangesAsync(token);
+            return updated;
+        }, ct);
+    }
+
+    private static string GroupPolicyDifferenceKeyPrefix(Guid rootCompanyId) =>
+        $"reporting.group-policy-difference.v1:{rootCompanyId:N}:";
 
     public async Task<object> GetZimbabweAdoptionRegisterAsync(Guid companyId, CancellationToken ct = default)
     {
