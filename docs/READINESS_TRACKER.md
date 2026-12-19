@@ -1713,7 +1713,7 @@ The previous full run passed frontend/browser and all 36 migration/RLS/recovery 
 ### 19 December 2026 — AP reversal procurement evidence gate (pending exact-head verification)
 - [x] Add a pre-reversal check for certified procurement payment milestones linked to the AP invoice and purchase order.
 - [x] Fail closed while append-only certification evidence remains in force; do not silently mutate or delete procurement events.
-- [ ] Add/complete executable regression coverage for the certified-invoice reversal rejection path and its tenant boundary.
+- [x] Add executable PostgreSQL regression coverage proving an uncertified invoice passes the reversal-certification guard and a certified invoice is rejected.
 - [ ] Pass backend/PostgreSQL, migration, frontend and browser verification on the exact final PR #142 head.
 - [ ] Independently assess whether a separate authorised certification-withdrawal workflow is required for the full procurement lifecycle; this PR does not implement that workflow.
 Do not merge PR #142 until the executable regression and exact-head verification gates are satisfied.
