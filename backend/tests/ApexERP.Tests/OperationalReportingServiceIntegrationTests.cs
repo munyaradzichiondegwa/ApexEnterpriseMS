@@ -221,6 +221,11 @@ public sealed class OperationalReportingServiceIntegrationTests
         Assert.Equal(20m, result.RevenueMovement);
         Assert.Equal(10m, result.ExpenseMovement);
         Assert.Equal(10m, result.NetResultMovement);
+        Assert.Equal(60m, result.Current.NetMarginPercent);
+        Assert.Equal(62.5m, result.Comparative.NetMarginPercent);
+        Assert.Equal(25m, result.RevenueMovementPercent);
+        Assert.Equal(33.33m, result.ExpenseMovementPercent);
+        Assert.Equal(20m, result.NetResultMovementPercent);
         Assert.Equal(1, result.Current.PostedJournalCount);
         Assert.Equal(1, result.Comparative.PostedJournalCount);
         Assert.Equal(3, result.Current.MonthlyTrend.Count);
