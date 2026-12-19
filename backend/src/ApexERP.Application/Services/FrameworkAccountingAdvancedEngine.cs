@@ -778,12 +778,17 @@ public static class FrameworkAccountingAdvancedEngine
             exceptions.Add("IFRS 18 MPM names must be unique within the comparative reporting period.");
         var expenseLines = x.OperatingExpenseLines ?? Array.Empty<Ifrs18OperatingExpenseLine>();
         var expenseMethod = x.OperatingExpensePresentationMethod?.Trim().ToLowerInvariant();
+        var mappedOperatingExpense = Math.Abs(x.ComparativeLines
+            .Where(line => line.Ifrs18Category == "Operating" && line.ComparativeAmount < 0m)
+            .Sum(line => line.ComparativeAmount));
         if (expenseMethod is not ("nature" or "function") || !x.TotalOperatingExpenses.HasValue ||
             x.TotalOperatingExpenses.Value < 0m || expenseLines.Count == 0 ||
             expenseLines.Any(line => string.IsNullOrWhiteSpace(line.ExpenseCode) ||
                 line.Classification != expenseMethod || line.Amount < 0m ||
                 string.IsNullOrWhiteSpace(line.EvidenceReference) || !line.MappingApproved) ||
-            Math.Round(expenseLines.Sum(line => line.Amount), 2) != Math.Round(x.TotalOperatingExpenses.Value, 2))
+            expenseLines.GroupBy(line => line.ExpenseCode, StringComparer.Ordinal).Any(group => group.Count() > 1) ||
+            Math.Round(expenseLines.Sum(line => line.Amount), 2) != Math.Round(x.TotalOperatingExpenses.Value, 2) ||
+            Math.Round(mappedOperatingExpense, 2) != Math.Round(x.TotalOperatingExpenses.Value, 2))
             exceptions.Add("IFRS 18 operating expenses require a complete approved analysis by nature or function, with source evidence and an exact reconciliation to the comparative operating expense total.");
         if (Math.Round(before, 2) != Math.Round(beforeProfit, 2))
             exceptions.Add("Comparative account-line total does not reconcile to the originally reported profit-or-loss amount.");
