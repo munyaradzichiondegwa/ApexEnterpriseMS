@@ -100,7 +100,8 @@ public sealed class BudgetPerformanceReportingService
     /// substituted for a period result.
     /// </summary>
     public async Task<BudgetPerformanceReport> GetGrantPeriodAsync(
-        Guid companyId, Guid grantId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default)
+        Guid companyId, Guid grantId, DateTime periodStart, DateTime periodEnd,
+        CancellationToken ct = default, Guid? costCentreId = null)
     {
         if (periodStart == default || periodEnd == default || periodStart.Date > periodEnd.Date ||
             (periodEnd.Date - periodStart.Date).TotalDays > 3660)
@@ -111,11 +112,15 @@ public sealed class BudgetPerformanceReportingService
         var grant = await _db.Grants.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == grantId && x.CompanyId == companyId, ct)
             ?? throw new InvalidOperationException("Grant not found in the authenticated company.");
+        if (costCentreId.HasValue && !await _db.CostCentres.AnyAsync(
+            x => x.Id == costCentreId.Value && x.CompanyId == companyId, ct))
+            throw new InvalidOperationException("The selected grant cost centre is not in the authenticated company.");
 
         var firstYear = start.Year;
         var lastYear = periodEnd.Date.Year;
         var budgetLines = await _db.GrantBudgetLines.AsNoTracking()
-            .Where(x => x.GrantId == grantId && x.PeriodYear >= firstYear && x.PeriodYear <= lastYear)
+            .Where(x => x.GrantId == grantId && x.PeriodYear >= firstYear && x.PeriodYear <= lastYear &&
+                (!costCentreId.HasValue || x.CostCentreId == costCentreId.Value))
             .ToListAsync(ct);
         var budgetAccountIdsForPeriod = budgetLines.Select(x => x.GlAccountId).Distinct().ToList();
         var ownedBudgetAccountCount = await _db.GlAccounts.AsNoTracking()
@@ -165,7 +170,8 @@ public sealed class BudgetPerformanceReportingService
                 j.Source != JournalSource.YearEnd &&
                 j.EntryDate >= start && j.EntryDate < endExclusive)
             .SelectMany(j => j.Lines)
-            .Where(line => line.GrantId == grantId)
+            .Where(line => line.GrantId == grantId &&
+                (!costCentreId.HasValue || line.CostCentreId == costCentreId.Value))
             .GroupBy(line => new { line.GlAccountId, line.CostCentreId })
             .Select(group => new
             {
