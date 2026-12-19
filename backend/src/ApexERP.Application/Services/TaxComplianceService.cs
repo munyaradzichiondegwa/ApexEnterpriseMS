@@ -355,7 +355,10 @@ namespace ApexERP.Application.Services
             Guid companyId, ApInvoice invoice, JournalEntry original, CancellationToken ct)
         {
             if (invoice.VatAmount < 0m || invoice.WhtAmount < 0m ||
-                invoice.ExchangeRate <= 0m || string.IsNullOrWhiteSpace(invoice.Currency))
+                invoice.ExchangeRate <= 0m || string.IsNullOrWhiteSpace(invoice.Currency) ||
+                original.Lines.Count < 2 ||
+                Math.Abs(original.Lines.Sum(x => x.Debit) - original.Lines.Sum(x => x.Credit)) > 0.005m ||
+                Math.Abs(original.Lines.Sum(x => x.BaseDebit) - original.Lines.Sum(x => x.BaseCredit)) > 0.005m)
                 return false;
 
             bool ValidCurrencyAndRate(JournalLine line) =>
@@ -366,7 +369,8 @@ namespace ApexERP.Application.Services
             {
                 if (!invoice.VatInputAccountId.HasValue ||
                     !await _db.GlAccounts.AnyAsync(x => x.Id == invoice.VatInputAccountId.Value &&
-                        x.CompanyId == companyId && x.Type == GlAccountType.Asset, ct))
+                        x.CompanyId == companyId && x.IsActive && x.IsPostable &&
+                        x.Type == GlAccountType.Asset, ct))
                     return false;
 
                 var vatLines = original.Lines.Where(x => x.GlAccountId == invoice.VatInputAccountId.Value).ToList();
@@ -382,7 +386,8 @@ namespace ApexERP.Application.Services
             {
                 if (!invoice.WhtPayableAccountId.HasValue ||
                     !await _db.GlAccounts.AnyAsync(x => x.Id == invoice.WhtPayableAccountId.Value &&
-                        x.CompanyId == companyId && x.Type == GlAccountType.Liability, ct))
+                        x.CompanyId == companyId && x.IsActive && x.IsPostable &&
+                        x.Type == GlAccountType.Liability, ct))
                     return false;
 
                 var whtLines = original.Lines.Where(x => x.GlAccountId == invoice.WhtPayableAccountId.Value).ToList();
