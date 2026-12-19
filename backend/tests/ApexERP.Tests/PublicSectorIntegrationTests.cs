@@ -6529,6 +6529,7 @@ namespace ApexERP.Tests
             var fundCentreId = Guid.NewGuid();
             var budgetAccountId = Guid.NewGuid();
             var actualOnlyAccountId = Guid.NewGuid();
+            var cashAccountId = Guid.NewGuid();
             var budgetVersionId = Guid.NewGuid();
 
             await using (var seed = db.NewContext(null))
@@ -6560,6 +6561,12 @@ namespace ApexERP.Tests
                     {
                         Id = actualOnlyAccountId, CompanyId = companyId, Code = "6199",
                         Name = "Unbudgeted expense", Type = GlAccountType.Expense,
+                        Currency = "USD", IsActive = true
+                    },
+                    new GlAccount
+                    {
+                        Id = cashAccountId, CompanyId = companyId, Code = "1000",
+                        Name = "Operating bank", Type = GlAccountType.Asset,
                         Currency = "USD", IsActive = true
                     });
                 seed.PublicSectorBudgetVersions.Add(new PublicSectorBudgetVersion
@@ -6601,6 +6608,11 @@ namespace ApexERP.Tests
                         JournalEntryId = journal.Id, GlAccountId = actualOnlyAccountId,
                         Debit = 25m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 25m,
                         FundCentreId = fundCentreId
+                    },
+                    new JournalLine
+                    {
+                        JournalEntryId = journal.Id, GlAccountId = cashAccountId,
+                        Credit = 85m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 85m
                     });
                 await seed.SaveChangesAsync();
             }
