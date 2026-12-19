@@ -980,9 +980,21 @@ public sealed class FrameworkAccountingRuleService
     {
         if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 20)
             throw new InvalidOperationException("A substantive remediation-return reason is required.");
-        return ChangeGroupPolicyDifferenceCaseAsync(rootCompanyId, caseId, reviewerId, "Draft", "RemediationRequired",
+        return ReturnForRemediationCoreAsync(rootCompanyId, caseId, reviewerId, reason.Trim(), ct);
+    }
+
+    private async Task<GroupPolicyDifferenceCase> ReturnForRemediationCoreAsync(
+        Guid rootCompanyId, Guid caseId, Guid reviewerId, string reason, CancellationToken ct)
+    {
+        var current = (await ListGroupPolicyDifferenceCasesAsync(rootCompanyId, ct))
+            .SingleOrDefault(x => x.CaseId == caseId)
+            ?? throw new InvalidOperationException("Group policy-difference case not found.");
+        if (current.Status is not ("Draft" or "Reviewed"))
+            throw new InvalidOperationException("Only a Draft or Reviewed policy-difference case can be returned for remediation.");
+        return await ChangeGroupPolicyDifferenceCaseAsync(rootCompanyId, caseId, reviewerId,
+            current.Status, "RemediationRequired",
             item => item with { Status = "RemediationRequired",
-                AccountingAssessment = item.AccountingAssessment + " | Review return: " + reason.Trim(),
+                AccountingAssessment = item.AccountingAssessment + " | Review return: " + reason,
                 ReviewedBy = reviewerId, ReviewedAt = DateTime.UtcNow },
             "GroupPolicyDifference.ReturnedForRemediation", ct);
     }
@@ -1052,7 +1064,9 @@ public sealed class FrameworkAccountingRuleService
                 ?? throw new InvalidOperationException("Group policy-difference case data is invalid.");
             if (item.Status != expectedStatus)
                 throw new InvalidOperationException($"Only a {expectedStatus} case can move to {nextStatus}.");
-            if (actorId == item.CreatedBy || actorId == item.ReviewedBy || actorId == item.ApprovedBy)
+            if (actorId == item.CreatedBy ||
+                (nextStatus != "RemediationRequired" && actorId == item.ReviewedBy) ||
+                actorId == item.ApprovedBy)
                 throw new InvalidOperationException("The preparer, reviewer and approver must be different people.");
             var updated = change(item);
             setting.Value = JsonSerializer.Serialize(updated, JsonOptions);
