@@ -472,9 +472,8 @@ namespace ApexERP.API.Controllers
             if (publicSectorFinancialYear.HasValue &&
                 (publicSectorFinancialYear.Value < 1900 || publicSectorFinancialYear.Value > 2200))
                 return BadRequest(new { error = "The public-sector financial year is outside the supported range." });
-            if (grantId == Guid.Empty || projectId == Guid.Empty ||
-                new[] { publicSectorFinancialYear.HasValue, grantId.HasValue, projectId.HasValue }.Count(x => x) > 1)
-                return BadRequest(new { error = "Select at most one approved budget scope: public-sector financial year, grant, or project." });
+            if (grantId == Guid.Empty || projectId == Guid.Empty)
+                return BadRequest(new { error = "Grant and project selectors must be valid non-empty identifiers." });
 
             try
             {
@@ -493,6 +492,15 @@ namespace ApexERP.API.Controllers
                 var projectGlBridge = projectId.HasValue
                     ? await _budgetPerformance.GetProjectGlBridgeAsync(CompanyId, projectId.Value, ct)
                     : null;
+                // Keep each approved scope independent: a public-sector vote, grant award and
+                // project budget are separate control populations and must never be added
+                // together or substituted for one another in the management dashboard.
+                var budgetBases = new[]
+                {
+                    approvedPublicSectorBudget?.BasisNote,
+                    approvedGrantBudget?.BasisNote,
+                    projectGlBridge?.BasisNote
+                }.Where(x => !string.IsNullOrWhiteSpace(x)).Cast<string>().ToArray();
                 return Ok(new
                 {
                     CompanyId,
@@ -508,10 +516,10 @@ namespace ApexERP.API.Controllers
                         Endpoint = "/api/reports/dimensions/{dimensionType}/{dimensionId}?from={from}&to={to}",
                         SupportedDimensions = new[] { "branch", "cost-centre", "segment", "project", "fund-centre", "grant" }
                     },
-                    BudgetBasis = approvedPublicSectorBudget?.BasisNote ??
-                        approvedGrantBudget?.BasisNote ??
-                        projectGlBridge?.BasisNote ??
-                        "No approved budget scope was requested; no budget is inferred. Project GL cost and billable value remain separate measures."
+                    BudgetBases = budgetBases,
+                    BudgetBasis = budgetBases.Length == 0
+                        ? "No approved budget scope was requested; no budget is inferred. Project GL cost and billable value remain separate measures."
+                        : string.Join(" | ", budgetBases)
                 });
             }
             catch (ArgumentException ex) { return BadRequest(new { error = ex.Message }); }
