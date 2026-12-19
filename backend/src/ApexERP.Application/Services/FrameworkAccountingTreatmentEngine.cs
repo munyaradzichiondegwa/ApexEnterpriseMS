@@ -166,7 +166,6 @@ public sealed record FrameworkAccountingEngineInput(
     string? EmployeeBenefitCapitalisationEvidenceReference = null,
     decimal? EmployeeBenefitOpeningAssetCeiling = null,
     decimal? EmployeeBenefitAssetCeilingRemeasurement = null,
-    string? EmployeeBenefitAssetCeilingEvidenceReference = null,
     DateTime EmployeeBenefitReportingPeriodStart = default,
     IReadOnlyList<EmployeeBenefitNetPositionMovement>? EmployeeBenefitNetPositionMovements = null);
 
