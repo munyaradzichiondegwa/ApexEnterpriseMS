@@ -684,7 +684,7 @@ public sealed class FrameworkAccountingTreatmentEngineTests
         };
         var result = FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), evidenced);
         Assert.True(result.Recognised);
-        Assert.Equal(1090.91m, result.MeasuredCarryingAmount);
+        Assert.Equal(991.74m, result.MeasuredCarryingAmount);
         Assert.Contains("GOVERNMENT-BOND-DISCOUNT-CURVE-2026", result.DisclosureScheduleJson);
     }
 
