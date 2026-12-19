@@ -299,4 +299,74 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
             service.CreateDraftAsync(companyId, preparer, invalidUsOverride));
     }
 
+
+    [PostgresFact]
+    public async Task Group_policy_consistency_detects_divergent_subsidiary_policy_without_overwriting_it()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var parentId = Guid.NewGuid();
+        var subsidiaryId = Guid.NewGuid();
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation { Id = tenantId, Name = "Group policy tenant" });
+            seed.Companies.AddRange(
+                new Company
+                {
+                    Id = parentId, TenantId = tenantId, Name = "Group policy parent",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD"
+                },
+                new Company
+                {
+                    Id = subsidiaryId, TenantId = tenantId, ParentCompanyId = parentId,
+                    Name = "Group policy subsidiary", BaseCurrency = "USD", FunctionalCurrency = "USD"
+                });
+            await seed.SaveChangesAsync();
+        }
+
+        async Task PublishRevenuePolicy(Guid companyId, string measurementPolicy)
+        {
+            await using var context = db.NewContext(companyId, tenantId: tenantId);
+            var service = new FrameworkAccountingRuleService(context, new AuditService(context));
+            var request = new FrameworkAccountingPolicyDraftRequest(
+                "IFRS", "GB", "IFRS 2026", "revenue", "IFRS 15", 1,
+                new DateTime(2026, 1, 1), null,
+                "Recognise revenue when control of the promised good or service transfers to the customer.",
+                measurementPolicy,
+                "Present contract assets and contract liabilities separately with the related note cross-reference.",
+                """{"requiredSchedules":["contract balances","disaggregation"],"comparatives":true}""",
+                "Approved group revenue policy based on the nature of customer contracts and the entity's performance obligations.",
+                "https://www.ifrs.org/issued-standards/list-of-standards/ifrs-15-revenue-from-contracts-with-customers/");
+            var preparer = Guid.NewGuid();
+            var reviewer = Guid.NewGuid();
+            var approver = Guid.NewGuid();
+            var publisher = Guid.NewGuid();
+            await service.CreateDraftAsync(companyId, preparer, request);
+            await service.ReviewAsync(companyId, "GB", "IFRS", "revenue", 1, reviewer);
+            await service.ApproveAsync(companyId, "GB", "IFRS", "revenue", 1, approver);
+            await service.PublishAsync(companyId, "GB", "IFRS", "revenue", 1, publisher);
+        }
+
+        await PublishRevenuePolicy(parentId,
+            "Measure the transaction price using approved consideration and constrained variable consideration.");
+        await PublishRevenuePolicy(subsidiaryId,
+            "Measure the transaction price using approved consideration and constrained variable consideration, with a separately documented subsidiary-specific contract adjustment.");
+
+        await using var groupContext = db.NewContext(parentId, tenantId: tenantId);
+        var groupService = new FrameworkAccountingRuleService(groupContext, new AuditService(groupContext));
+        var report = await groupService.GetGroupPolicyConsistencyAsync(
+            parentId, "GB", "IFRS", new DateTime(2026, 12, 31));
+
+        Assert.Equal(2, report.CompanyCount);
+        Assert.True(report.PolicyConfigurationComplete);
+        Assert.False(report.PoliciesConsistent);
+        var revenue = Assert.Single(report.Topics, topic => topic.TopicCode == "revenue");
+        Assert.True(revenue.Complete);
+        Assert.False(revenue.Consistent);
+        Assert.Equal(2, revenue.Companies.Count);
+        Assert.All(revenue.Companies, company =>
+            Assert.Equal("Policy difference requires group accountant assessment", company.Status));
+        Assert.Contains("does not impose a parent policy", report.ComplianceBoundary);
+    }
+
 }
