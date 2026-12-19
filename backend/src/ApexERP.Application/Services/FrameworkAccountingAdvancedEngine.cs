@@ -20,6 +20,8 @@ public sealed record GrantAccountingInput(
     decimal GrantReceivableRecognisedThisPeriod = 0m,
     string? GrantReceivableEvidenceReference = null,
     bool GrantReceivableReconciledToArGl = false,
+    string? GrantRepaymentEvidenceReference = null,
+    bool GrantRepaymentReconciledToGl = false,
     string? RecipientObligationProgressEvidenceReference = null,
     decimal? RecipientPresentObligationAmount = null,
     string? RecipientPresentObligationEvidenceReference = null,
