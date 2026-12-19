@@ -310,6 +310,11 @@ namespace ApexERP.Application.Services
             var transactionJournalIds = new HashSet<Guid>(groupIntercompanyTransactions
                 .SelectMany(t => new[] { t.SourceJournalEntryId, t.MirrorJournalEntryId })
                 .Where(id => id.HasValue).Select(id => id!.Value));
+            var duplicateLinkedJournalIds = groupIntercompanyTransactions
+                .SelectMany(t => new[] { t.SourceJournalEntryId, t.MirrorJournalEntryId })
+                .Where(id => id.HasValue).Select(id => id!.Value)
+                .GroupBy(id => id).Where(grouping => grouping.Count() > 1)
+                .Select(grouping => grouping.Key).ToHashSet();
 
             // Discover posted intercompany-account journal activity that has no transaction
             // register entry. Such activity is an exception and must not be silently eliminated.
@@ -341,6 +346,23 @@ namespace ApexERP.Application.Services
                 }).ToListAsync(ct);
 
             var orphanedIntercompanyAccountIds = new HashSet<Guid>();
+            // Reused source/mirror journals make the transaction register ambiguous. Keep
+            // every affected reciprocal account visible rather than allowing a balanced pair
+            // to be eliminated solely because its balances happen to offset.
+            foreach (var duplicateLine in orphanedIntercompanyLines.Where(line =>
+                duplicateLinkedJournalIds.Contains(line.JournalEntryId)))
+                orphanedIntercompanyAccountIds.Add(duplicateLine.AccountId);
+            foreach (var transaction in groupIntercompanyTransactions.Where(transaction =>
+                (transaction.SourceJournalEntryId.HasValue &&
+                    duplicateLinkedJournalIds.Contains(transaction.SourceJournalEntryId.Value)) ||
+                (transaction.MirrorJournalEntryId.HasValue &&
+                    duplicateLinkedJournalIds.Contains(transaction.MirrorJournalEntryId.Value))))
+            {
+                intercompanyExceptions.Add(new IntercompanyEliminationException(
+                    transaction.FromCompanyId, transaction.ToCompanyId,
+                    $"IC-DUPLICATE-{transaction.Id:N}", transaction.Amount, 0m, transaction.Amount,
+                    "A source or mirror journal is linked by more than one intercompany transaction; affected reciprocal balances were not eliminated."));
+            }
             foreach (var orphan in orphanedIntercompanyLines
                 .GroupBy(x => new { x.JournalEntryId, x.EntryNo, x.EntryDate, x.CompanyId,
                     x.CounterpartyCompanyId, x.AccountId, x.AccountCode })
