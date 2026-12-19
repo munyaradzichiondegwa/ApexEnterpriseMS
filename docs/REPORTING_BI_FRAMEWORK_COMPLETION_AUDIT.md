@@ -765,3 +765,8 @@ The latest engineering increment tightens several calculation paths beyond evide
 - **Transitions and IFRS 18:** IFRS 1 opening reclassifications preserve equity and comparative adjustment lines require independent approval. IFRS 18 requires a separately evidenced transition note schedule set and effective-dated, independently approved main-business-activity judgements for investing/financing amounts classified as operating.
 
 These changes are executable controls over supplied, source-backed schedules. They do not replace source-system extraction, full actuarial model production, independent standard-by-standard review or statutory adoption analysis. Exact-head CI and independent accounting validation remain mandatory.
+
+
+### 19 December 2026 — ASC 832 business-entity government grants
+
+The US GAAP grant profile separates ASC 958-605 not-for-profit contributions from ASC 832 business-entity government grants under ASU 2025-10. The business-entity path validates government-grant scope, probable receipt/compliance evidence, entity classification, effective date or approved early adoption, and the selected transition method. It implements asset-related grants under deferred-income or cost-accumulation approaches, income-related grant matching and immediate support/past-cost recognition, tangible nonmonetary fair-value disclosure, and repayment against unamortised deferred income or asset cost with depreciation catch-up. The path remains dependent on independently reviewed scope, cost, probability, fair-value, transition and posted-GL evidence; it does not claim completion of every ASC 832 disclosure or independent technical validation.
