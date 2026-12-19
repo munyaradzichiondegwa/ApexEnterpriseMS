@@ -105,14 +105,23 @@ namespace ApexERP.Application.Services
             var wipDebit = allocation.Lines.Where(x =>
                 x.Narrative == "Capitalise approved project timesheet labour into WIP" &&
                 x.Debit > 0m && x.Credit == 0m).Sum(x => x.Debit);
-            var reclassification = allocation.Lines.Where(x =>
-                x.Narrative == "Project labour allocation - salary reclassification" ||
+            var salaryReclassification = allocation.Lines.Where(x =>
+                x.Narrative == "Project labour allocation - salary reclassification")
+                .Sum(x => x.Credit);
+            var employerReclassification = allocation.Lines.Where(x =>
                 x.Narrative == "Project labour allocation - employer contribution reclassification")
                 .Sum(x => x.Credit);
+            var employeeLabourCost = payrollLine.GrossPay + payrollLine.NssaEmployer;
+            if (employeeLabourCost <= 0m)
+                return "the employee payroll line has no positive gross salary plus employer NSSA cost to allocate.";
+            var expectedSalaryAllocation = Math.Round(
+                allocatedAmount * payrollLine.GrossPay / employeeLabourCost, 6, MidpointRounding.AwayFromZero);
+            var expectedEmployerAllocation = allocatedAmount - expectedSalaryAllocation;
             if (Math.Abs(wipDebit - allocatedAmount) > Tolerance ||
-                Math.Abs(reclassification - allocatedAmount) > Tolerance ||
-                allocatedAmount > payrollLine.GrossPay + payrollLine.NssaEmployer + Tolerance)
-                return "the allocation amount does not tie to its exact WIP debit, salary/NSSA reclassification and employee payroll-line ceiling.";
+                Math.Abs(salaryReclassification - expectedSalaryAllocation) > Tolerance ||
+                Math.Abs(employerReclassification - expectedEmployerAllocation) > Tolerance ||
+                allocatedAmount > employeeLabourCost + Tolerance)
+                return "the allocation amount or salary/employer-NSSA split does not tie to the exact WIP debit and original employee payroll-line proportions.";
 
             return null;
         }
