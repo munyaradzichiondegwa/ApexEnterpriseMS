@@ -39,6 +39,30 @@ public sealed class ManagementScenarioAnalysisIntegrationTests
                     new JournalLine { JournalEntryId = journal.Id, GlAccountId = revenueId, Credit = 1000m, BaseCredit = 1000m, Currency = "USD", ExchangeRate = 1m },
                     new JournalLine { JournalEntryId = journal.Id, GlAccountId = expenseId, Debit = 600m, BaseDebit = 600m, Currency = "USD", ExchangeRate = 1m });
             }
+
+            var otherRevenue = new GlAccount
+            {
+                CompanyId = otherCompanyId, Code = "4000", Name = "Other company revenue",
+                Type = GlAccountType.Income, Currency = "USD"
+            };
+            seed.GlAccounts.Add(otherRevenue);
+            var excludedPopulation = new[]
+            {
+                new JournalEntry { CompanyId = companyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-DRAFT",
+                    EntryDate = new DateTime(2026, 12, 10), Source = JournalSource.Manual, Status = JournalStatus.Draft },
+                new JournalEntry { CompanyId = companyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-YEAR-END",
+                    EntryDate = new DateTime(2026, 12, 10), Source = JournalSource.YearEnd, Status = JournalStatus.Posted },
+                new JournalEntry { CompanyId = companyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-OUTSIDE",
+                    EntryDate = new DateTime(2026, 9, 30), Source = JournalSource.Manual, Status = JournalStatus.Posted },
+                new JournalEntry { CompanyId = otherCompanyId, PeriodId = Guid.NewGuid(), EntryNo = "SCENARIO-OTHER-COMPANY",
+                    EntryDate = new DateTime(2026, 12, 10), Source = JournalSource.Manual, Status = JournalStatus.Posted }
+            };
+            seed.JournalEntries.AddRange(excludedPopulation);
+            seed.JournalLines.AddRange(
+                new JournalLine { JournalEntryId = excludedPopulation[0].Id, GlAccountId = revenueId, Credit = 9000m, BaseCredit = 9000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = excludedPopulation[1].Id, GlAccountId = revenueId, Credit = 8000m, BaseCredit = 8000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = excludedPopulation[2].Id, GlAccountId = revenueId, Credit = 7000m, BaseCredit = 7000m, Currency = "USD", ExchangeRate = 1m },
+                new JournalLine { JournalEntryId = excludedPopulation[3].Id, GlAccountId = otherRevenue.Id, Credit = 6000m, BaseCredit = 6000m, Currency = "USD", ExchangeRate = 1m });
             await seed.SaveChangesAsync();
         }
 
