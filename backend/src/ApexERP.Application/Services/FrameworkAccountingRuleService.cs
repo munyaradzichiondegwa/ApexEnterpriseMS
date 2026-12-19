@@ -40,6 +40,20 @@ public sealed record FrameworkPolicyCoverage(
     bool CoverageComplete, IReadOnlyList<FrameworkRequirementCoverage> Requirements,
     string ComplianceBoundary, bool IndependentAccountingValidationComplete = false);
 
+public sealed record GroupCompanyPolicyStatus(
+    Guid CompanyId, string Status, int? Version, string? StandardEdition,
+    string? StandardReference, bool IsLocalOverride, string? LocalPronouncementReference);
+
+public sealed record GroupPolicyTopicConsistency(
+    string TopicCode, string TopicName, bool Complete, bool Consistent,
+    IReadOnlyList<GroupCompanyPolicyStatus> Companies);
+
+public sealed record GroupAccountingPolicyConsistencyReport(
+    Guid RootCompanyId, string FrameworkCode, string JurisdictionCode, DateTime AsOfDate,
+    int CompanyCount, bool PolicyConfigurationComplete, bool PoliciesConsistent,
+    IReadOnlyList<GroupPolicyTopicConsistency> Topics,
+    string ComplianceBoundary);
+
 /// <summary>
 /// Effective-dated, maker-checker accounting-policy configuration for framework-specific
 /// recognition, measurement, presentation and disclosure. It stores entity-approved policy
@@ -598,6 +612,83 @@ public sealed class FrameworkAccountingRuleService
         if (!FrameworkAccountingAdvancedEngine.IsSupported(f, t, rule.ExecutableTreatmentCode ?? ""))
             throw new InvalidOperationException("The published policy does not reference a registered advanced framework treatment.");
         return FrameworkAccountingAdvancedEngine.Execute(rule, asOfDate.Date, input);
+    }
+
+
+    /// <summary>
+    /// Compares the effective, published accounting-policy decisions across the root company
+    /// and its active subsidiaries. This is a group consistency control, not an automatic
+    /// policy override: missing or divergent subsidiary policies remain visible exceptions.
+    /// </summary>
+    public async Task<GroupAccountingPolicyConsistencyReport> GetGroupPolicyConsistencyAsync(
+        Guid rootCompanyId, string jurisdiction, string framework, DateTime asOfDate,
+        CancellationToken ct = default)
+    {
+        if (rootCompanyId == Guid.Empty) throw new InvalidOperationException("A root company is required.");
+        var normalizedJurisdiction = NormalizeJurisdiction(jurisdiction);
+        var normalizedFramework = NormalizeFramework(framework);
+        if (!Requirements.TryGetValue(normalizedFramework, out var requirements))
+            throw new InvalidOperationException("The selected framework is not supported by the controlled group policy catalogue.");
+
+        var scope = new GroupScopeService(_db);
+        var parentMap = await scope.LoadParentMapAsync(ct);
+        if (!parentMap.ContainsKey(rootCompanyId))
+            throw new InvalidOperationException("The root company is outside the caller's active tenant group.");
+        var companyIds = GroupGraph.Descendants(parentMap, rootCompanyId);
+        companyIds.Add(rootCompanyId);
+        var prefix = $"{KeyPrefix}{normalizedJurisdiction}:{normalizedFramework}:";
+        List<FrameworkAccountingPolicyRule> rules;
+        using (_db.CrossTenantScope())
+        {
+            var rows = await _db.CompanySettings.AsNoTracking()
+                .Where(x => companyIds.Contains(x.CompanyId) && x.Key.StartsWith(prefix))
+                .ToListAsync(ct);
+            rules = rows.Select(x => Deserialize(x.Value)).ToList();
+        }
+
+        var asOf = asOfDate.Date;
+        var topics = new List<GroupPolicyTopicConsistency>();
+        foreach (var requirement in requirements)
+        {
+            var companyRules = companyIds.OrderBy(id => id).Select(companyId =>
+            {
+                var effective = rules.Where(rule => rule.CompanyId == companyId &&
+                        rule.TopicCode == requirement.Code && rule.Status == "Published" &&
+                        rule.EffectiveFrom.Date <= asOf &&
+                        (!rule.EffectiveTo.HasValue || rule.EffectiveTo.Value.Date >= asOf))
+                    .OrderByDescending(rule => rule.IsLocalOverride)
+                    .ThenByDescending(rule => rule.EffectiveFrom)
+                    .ThenByDescending(rule => rule.Version)
+                    .FirstOrDefault();
+                return (CompanyId: companyId, Rule: effective);
+            }).ToArray();
+
+            var configured = companyRules.Where(item => item.Rule != null).Select(item => item.Rule!).ToArray();
+            var signatures = configured.Select(rule => JsonSerializer.Serialize(new
+            {
+                rule.StandardEdition, rule.StandardReference, rule.RecognitionPolicy,
+                rule.MeasurementPolicy, rule.PresentationPolicy, rule.DisclosureTemplateJson,
+                rule.IsLocalOverride, rule.LocalAuthority, rule.LocalInstrumentReference,
+                rule.LocalPronouncementReference, rule.ExecutableTreatmentCode,
+                rule.TreatmentParametersJson
+            }, JsonOptions)).Distinct(StringComparer.Ordinal).Count();
+            var complete = configured.Length == companyIds.Count;
+            var consistent = complete && signatures == 1;
+            var companyStatuses = companyRules.Select(item => item.Rule is null
+                ? new GroupCompanyPolicyStatus(item.CompanyId, "Policy configuration required",
+                    null, null, null, false, null)
+                : new GroupCompanyPolicyStatus(item.CompanyId,
+                    consistent ? "Aligned" : "Policy difference requires group accountant assessment",
+                    item.Rule.Version, item.Rule.StandardEdition, item.Rule.StandardReference,
+                    item.Rule.IsLocalOverride, item.Rule.LocalPronouncementReference)).ToArray();
+            topics.Add(new GroupPolicyTopicConsistency(requirement.Code, requirement.Name,
+                complete, consistent, companyStatuses));
+        }
+
+        return new GroupAccountingPolicyConsistencyReport(rootCompanyId, normalizedFramework,
+            normalizedJurisdiction, asOf, companyIds.Count,
+            topics.All(topic => topic.Complete), topics.All(topic => topic.Consistent), topics,
+            "Group policy comparison is limited to the selected framework, jurisdiction and effective date. It does not impose a parent policy on subsidiaries, resolve legally required local differences, validate accounting judgements, or certify compliance. Every divergence requires documented group-accountant assessment and independent approval.");
     }
 
     public async Task<object> GetZimbabweAdoptionRegisterAsync(Guid companyId, CancellationToken ct = default)
