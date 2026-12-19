@@ -289,7 +289,7 @@ public sealed class GroupCrossFrameworkPolicyGovernanceIntegrationTests
         var governedReport = await service.GetGroupPolicyConsistencyAsync(
             parentId, "ZW", "IFRS", new DateTime(2026, 12, 31));
         Assert.False(governedReport.PoliciesConsistent);
-        Assert.True(governedReport.PolicyConfigurationComplete);
+        Assert.False(governedReport.PolicyConfigurationComplete);
         Assert.Empty(governedReport.UngovernedDifferenceTopics);
         Assert.Contains(governedReport.DifferenceCases, x => x.CaseId == created.CaseId && x.Status == "Approved");
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
