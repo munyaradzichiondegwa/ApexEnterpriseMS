@@ -12,7 +12,9 @@ public sealed record GrantAccountingInput(
     bool ResourceControlled, bool AmountReliablyMeasurable,
     decimal DeferredIncomeOpening, decimal AssetCost, int AssetUsefulLifeMonths,
     int AssetElapsedMonths, bool GrantRepayable, decimal RepaymentAmount,
-    bool RepaymentConditionBreach, bool DonorRestrictionOnly);
+    bool RepaymentConditionBreach, bool DonorRestrictionOnly,
+    int AssetMonthsThisPeriod = 0, string AssetGrantPresentation = "deferred-income",
+    decimal AssetDepreciationThisPeriod = 0m);
 
 public sealed record FxAccountingInput(
     string Currency, string FunctionalCurrency, string PresentationCurrency,
@@ -134,7 +136,8 @@ public static class FrameworkAccountingAdvancedEngine
         FrameworkAccountingPolicyRule rule, DateTime date, GrantAccountingInput x)
     {
         if (x.AwardAmount <= 0 || x.CashReceived < 0 || x.EligibleCostsIncurred < 0 ||
-            x.RelatedExpenseRecognised < 0 || x.RepaymentAmount < 0 ||
+            x.RelatedExpenseRecognised < 0 || x.RepaymentAmount < 0 || x.DeferredIncomeOpening < 0 ||
+            x.AssetDepreciationThisPeriod < 0 || x.AssetMonthsThisPeriod < 0 ||
             x.RecipientObligationProgressPercent is < 0 or > 100)
             throw new InvalidOperationException("Grant values and obligation progress are invalid.");
         var framework = rule.FrameworkCode;
@@ -154,17 +157,17 @@ public static class FrameworkAccountingAdvancedEngine
             var conditional = x.HasSubstantiveBarrier && x.HasRightOfReturnOrRelease;
             if (conditional && x.DonorRestrictionOnly)
                 exceptions.Add("Donor restriction is not itself a substantive condition; assess the barrier and right-of-return/release separately.");
-            if (conditional)
+            if (conditional && !x.ConditionsSatisfied)
             {
                 recognised = 0;
-                carrying = x.CashReceived;
+                carrying = x.DeferredIncomeOpening + x.CashReceived;
                 basis = "Conditional contribution: defer recognition until the substantive barrier is substantially met; cash received in advance is a refundable advance liability.";
                 presentation = "Refundable advance / conditional contribution liability";
             }
             else
             {
-                recognised = x.CashReceived > 0 ? x.CashReceived : x.AwardAmount;
-                carrying = recognised;
+                recognised = x.DeferredIncomeOpening + (x.CashReceived > 0 ? x.CashReceived : x.AwardAmount);
+                carrying = 0;
                 basis = "Unconditional contribution recognised when received or when an unconditional promise is made; donor restrictions affect classification and release, not whether a condition exists.";
                 presentation = "Contribution revenue, classified with donor restrictions as applicable";
             }
@@ -192,17 +195,32 @@ public static class FrameworkAccountingAdvancedEngine
                 if (x.AssetCost <= 0 || x.AssetUsefulLifeMonths <= 0 ||
                     x.AssetElapsedMonths < 0 || x.AssetElapsedMonths > x.AssetUsefulLifeMonths)
                     throw new InvalidOperationException("Asset-related grant requires asset cost, useful life and elapsed-life evidence.");
-                var systematicRelease = x.AwardAmount * x.AssetElapsedMonths / x.AssetUsefulLifeMonths;
-                recognised = Math.Round(systematicRelease, 2, MidpointRounding.AwayFromZero);
-                carrying = Math.Max(0, x.AwardAmount - recognised);
-                basis = "Asset-related grant is recognised systematically over the useful life using the entity's approved deferred-income or net-asset presentation policy.";
-                presentation = "Deferred grant income or deduction from related asset carrying amount; selected policy must be consistently applied and disclosed";
+                var assetPresentation = x.AssetGrantPresentation.Trim().ToLowerInvariant();
+                if (assetPresentation == "deferred-income")
+                {
+                    var availableDeferred = x.DeferredIncomeOpening + x.CashReceived;
+                    var currentRelease = x.AwardAmount * x.AssetMonthsThisPeriod / x.AssetUsefulLifeMonths;
+                    recognised = Math.Round(Math.Min(availableDeferred, currentRelease), 2, MidpointRounding.AwayFromZero);
+                    carrying = Math.Max(0, availableDeferred - recognised);
+                    basis = "Asset-related grant is released systematically over the asset's useful life; opening deferred income and current-period receipts reconcile to the closing deferred grant balance.";
+                    presentation = "Deferred grant income released to profit or loss over the related asset's useful life";
+                }
+                else if (assetPresentation == "deduct-asset")
+                {
+                    var grantDeduction = Math.Min(x.AwardAmount, x.AssetCost);
+                    recognised = 0;
+                    carrying = Math.Max(0, x.AssetCost - grantDeduction - x.AssetDepreciationThisPeriod);
+                    basis = "Asset-related grant is deducted in arriving at the carrying amount of the related asset; depreciation is calculated on the reduced depreciable base.";
+                    presentation = "Grant deducted from related asset carrying amount; no separate deferred-income balance";
+                }
+                else throw new InvalidOperationException("Asset grant presentation must be deferred-income or deduct-asset.");
             }
             else if (nature == "income")
             {
-                recognised = Math.Min(x.AwardAmount, Math.Min(x.EligibleCostsIncurred, x.RelatedExpenseRecognised));
-                carrying = Math.Max(0, x.AwardAmount - recognised);
-                basis = "Income-related grant is recognised systematically in the periods in which the related compensable expenses are recognised; advance amounts remain deferred.";
+                var availableDeferred = x.DeferredIncomeOpening + x.CashReceived;
+                recognised = Math.Min(availableDeferred, Math.Min(x.EligibleCostsIncurred, x.RelatedExpenseRecognised));
+                carrying = Math.Max(0, availableDeferred - recognised);
+                basis = "Income-related grant is recognised in the current period only to the extent that eligible related expenses are recognised; opening deferred income and current receipts reconcile to the closing deferred balance.";
                 presentation = "Other income or deduction from related expense under the approved consistent presentation policy";
             }
             else
@@ -258,7 +276,8 @@ public static class FrameworkAccountingAdvancedEngine
                 x.HasRightOfReturnOrRelease, x.IsBindingArrangement, x.RecipientHasEnforceableObligations,
                 x.RecipientObligationProgressPercent, x.DonorRestrictionOnly },
             measurement = new { recognised, deferredOrPrepaidBalance = carrying, x.EligibleCostsIncurred,
-                x.RelatedExpenseRecognised, x.AssetCost, x.AssetUsefulLifeMonths, x.AssetElapsedMonths,
+                x.RelatedExpenseRecognised, x.AssetCost, x.AssetUsefulLifeMonths, x.AssetElapsedMonths, x.AssetMonthsThisPeriod,
+                x.AssetGrantPresentation, x.AssetDepreciationThisPeriod, x.DeferredIncomeOpening,
                 x.GrantRepayable, x.RepaymentConditionBreach, x.RepaymentAmount },
             recognitionBasis = basis, presentation, exceptions
         };
