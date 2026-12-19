@@ -113,12 +113,14 @@ namespace ApexERP.Application.Services
                         continue;
                     }
                     var vatLines = journal.Lines.Where(x => x.GlAccountId == account.Id).ToList();
-                    if (vatLines.Count != 1 || vatLines[0].Debit != 0m ||
-                        vatLines[0].Credit != invoice.VatAmount ||
-                        !string.Equals(vatLines[0].Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
-                        vatLines[0].ExchangeRate != invoice.ExchangeRate ||
-                        Math.Abs(vatLines[0].BaseCredit - invoice.VatAmount * invoice.ExchangeRate) > 0.005m ||
-                        Math.Abs(vatLines[0].BaseDebit) > 0.005m)
+                    if (vatLines.Count == 0 || vatLines.Any(x => x.Debit != 0m || x.Credit <= 0m ||
+                            !string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) ||
+                            x.ExchangeRate != invoice.ExchangeRate ||
+                            Math.Abs(x.BaseCredit - x.Credit * invoice.ExchangeRate) > 0.005m ||
+                            Math.Abs(x.BaseDebit) > 0.005m) ||
+                        vatLines.Where(x => x.TaxCodeId.HasValue).GroupBy(x => x.TaxCodeId).Any(x => x.Count() != 1) ||
+                        (vatLines.Count > 1 && vatLines.Any(x => !x.TaxCodeId.HasValue)) ||
+                        Math.Abs(vatLines.Sum(x => x.Credit) - invoice.VatAmount) > 0.005m)
                     {
                         exceptions.Add($"AR invoice {invoice.InvoiceNo} VAT component does not match its exact posted VAT output control-account line and was excluded from output VAT.");
                         continue;
@@ -198,12 +200,15 @@ namespace ApexERP.Application.Services
         {
             if (!invoice.VatOutputAccountId.HasValue || invoice.VatAmount <= 0m)
                 return invoice.VatAmount <= 0m;
-            var matches = journal.Lines.Where(x => x.GlAccountId == invoice.VatOutputAccountId.Value &&
-                x.Debit == 0m && x.Credit == invoice.VatAmount &&
-                string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
-                x.ExchangeRate == invoice.ExchangeRate &&
-                Math.Abs(x.BaseCredit - invoice.VatAmount * invoice.ExchangeRate) <= 0.005m).ToList();
-            return matches.Count == 1;
+            var matches = journal.Lines.Where(x => x.GlAccountId == invoice.VatOutputAccountId.Value).ToList();
+            return matches.Count > 0 && matches.All(x => x.Debit == 0m && x.Credit > 0m &&
+                    string.Equals(x.Currency, invoice.Currency, StringComparison.OrdinalIgnoreCase) &&
+                    x.ExchangeRate == invoice.ExchangeRate &&
+                    Math.Abs(x.BaseCredit - x.Credit * invoice.ExchangeRate) <= 0.005m &&
+                    Math.Abs(x.BaseDebit) <= 0.005m) &&
+                !(matches.Count > 1 && matches.Any(x => !x.TaxCodeId.HasValue)) &&
+                !matches.Where(x => x.TaxCodeId.HasValue).GroupBy(x => x.TaxCodeId).Any(x => x.Count() != 1) &&
+                Math.Abs(matches.Sum(x => x.Credit) - invoice.VatAmount) <= 0.005m;
         }
 
         private static bool HasExactCreditNoteLines(ArCreditNote note, ArInvoice invoice, JournalEntry journal)
