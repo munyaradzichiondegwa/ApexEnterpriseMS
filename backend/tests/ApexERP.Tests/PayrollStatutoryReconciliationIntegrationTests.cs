@@ -239,6 +239,27 @@ public sealed class PayrollStatutoryReconciliationIntegrationTests
         Assert.Equal(0m, onReversalDate.SubledgerTotal);
         Assert.Equal(0m, onReversalDate.GlTotal);
 
+        // An evidenced payment above the immutable ZIMRA liability must block the close.
+        context.AuditLogs.Add(new AuditLogEntry
+        {
+            Id = Guid.NewGuid(), CompanyId = companyId, Module = "Payroll",
+            EntityType = "PayrollStatutoryReturn", EntityId = filingId,
+            Action = "PayrollStatutoryReturn.PaymentConfirmed",
+            Timestamp = new DateTime(2026, 3, 31, 12, 0, 0, DateTimeKind.Utc),
+            AfterValueJson = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                Agency = "ZIMRA", PaidAt = new DateTime(2026, 3, 31, 12, 0, 0, DateTimeKind.Utc),
+                Amount = 104m, PaymentReference = "PAY-ZIMRA-OVER",
+                EvidenceReference = "evidence/payment/zimra-over"
+            })
+        });
+        await context.SaveChangesAsync();
+        var overpaidReturn = await service.RunAsync(
+            companyId, "PayrollStatutory", new DateTime(2026, 4, 1), Guid.NewGuid());
+        Assert.Equal("Unreconciled", overpaidReturn.Status);
+        Assert.Equal(0m, overpaidReturn.SubledgerTotal);
+        Assert.Equal(0m, overpaidReturn.GlTotal);
+
         // Posted journals are immutable. Introduce a separate, balanced posted adjustment
         // that reduces the PAYE liability by one unit instead of editing the original payroll journal.
         var adjustmentId = Guid.NewGuid();
