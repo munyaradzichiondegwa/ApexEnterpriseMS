@@ -976,3 +976,11 @@ The new tests and query changes require exact-head backend/PostgreSQL, frontend 
 - Source identities are retrieved from the same company-scoped, posted/reversed, non-year-end and period-bounded population as the reported balances. This enables reviewers to trace the aggregate back to its ledger evidence without treating counts as sufficient provenance.
 - PostgreSQL acceptance now checks that each source-ID list is distinct, non-empty and agrees with its journal count at aggregate and monthly levels.
 - This is management-report traceability, not a substitute for source-subledger reconciliation or transaction-level permission controls. Exact-head CI is required before acceptance.
+
+
+## AP/AR payment and receipt reversal as-of reconciliation — 19 December 2026
+
+- AP and AR invoice subledger populations now retain a source invoice through its historical reporting dates and exclude it only from periods on or after an effective posted compensating reversal.
+- AP payment and AR receipt allocations are eligible only until their posted compensating journal becomes effective. A currently reversed settlement therefore remains reflected in earlier as-of periods but is restored to the open invoice balance from the reversal date.
+- Added PostgreSQL acceptance covering both AP and AR, checking pre-reversal and post-reversal subledger totals against the complete GL control-account balance.
+- This corrects settlement lifecycle timing; it does not close the remaining AP/AR credit-note, FX revaluation, allocation integrity and broader source-evidence cases. Exact-head CI is required.
