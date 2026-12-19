@@ -962,7 +962,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new[]
             {
                 new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS15", "REVENUE-RECON-2026", true, "comparative-revenue"),
-                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", 1500m, 1550m, "IAS19", "EXPENSE-RECON-2026", true, "comparative-benefits")
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", -1500m, -1550m, "IAS19", "EXPENSE-RECON-2026", true, "comparative-benefits")
             },
             true, true, "IFRS1-SOURCE-SHA", "IFRS1-APPROVAL", preparer, reviewer, approver,
             RequirementAssessments: FirstTimeAdoptionAssessments("IFRS", preparer, reviewer, new DateTime(2026, 12, 31)));
@@ -1545,13 +1545,13 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             {
                 new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS for SMEs Section 23",
                     "SME-REVENUE-RESTATEMENT", true, "sme-third-edition-section-23-revenue"),
-                new FirstTimeAdoptionComparativeAdjustment("BENEFITS", 1500m, 1550m, "IFRS for SMEs Section 28",
-                    "SME-BENEFITS-RESTATEMENT", true, "comparative-benefits")
+                new FirstTimeAdoptionComparativeAdjustment("BENEFITS", -1500m, -1450m, "IFRS for SMEs Section 28",
+                    "SME-BENEFITS-RESTATEMENT", true, "sme-third-edition-section-28-employee-benefits")
             }
             : new[]
             {
-                new FirstTimeAdoptionComparativeAdjustment("BENEFITS", 1500m, 1550m, "IFRS for SMEs Section 28",
-                    "SME-BENEFITS-RESTATEMENT", true, "comparative-benefits")
+                new FirstTimeAdoptionComparativeAdjustment("BENEFITS", -1500m, -1450m, "IFRS for SMEs Section 28",
+                    "SME-BENEFITS-RESTATEMENT", true, "sme-third-edition-section-28-employee-benefits")
             };
         return new FirstTimeAdoptionInput("IFRS_FOR_SME_2015", "IFRS_FOR_SME",
             new DateTime(2026, 1, 1), new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
