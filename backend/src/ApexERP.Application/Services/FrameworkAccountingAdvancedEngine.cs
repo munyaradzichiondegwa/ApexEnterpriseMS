@@ -105,7 +105,12 @@ public sealed record FirstTimeAdoptionAdjustment(
 public sealed record FirstTimeAdoptionComparativeAdjustment(
     string AccountCode, decimal PreviousFrameworkProfitOrLossAmount,
     decimal NewFrameworkProfitOrLossAmount, string StandardReference, string EvidenceReference,
-    bool IndependentlyApproved = false);
+    bool IndependentlyApproved = false, string? RequirementReference = null);
+public sealed record FirstTimeAdoptionRequirementAssessment(
+    string RequirementCode, string StandardParagraph, bool Applicable, string Outcome,
+    bool OpeningAdjustmentRequired, bool ComparativeAdjustmentRequired,
+    string Rationale, string EvidenceReference, bool IndependentlyApproved,
+    Guid ApprovedBy, DateTime ApprovedAt);
 public sealed record FirstTimeAdoptionInput(
     string PreviousFramework, string NewFramework, DateTime TransitionDate,
     DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
@@ -115,7 +120,8 @@ public sealed record FirstTimeAdoptionInput(
     IReadOnlyList<FirstTimeAdoptionComparativeAdjustment> ComparativeAdjustments,
     bool ExemptionScheduleComplete, bool ReconciliationToPreviousFrameworkComplete,
     string SourceFingerprint, string ApprovalReference,
-    Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy);
+    Guid PreparedBy, Guid ReviewedBy, Guid ApprovedBy,
+    IReadOnlyList<FirstTimeAdoptionRequirementAssessment>? RequirementAssessments = null);
 
 public sealed record AccountingPolicyElection(
     string ElectionCode, string SelectedOption, IReadOnlyList<string> PermittedOptions,
@@ -1073,6 +1079,37 @@ public static class FrameworkAccountingAdvancedEngine
             x.PreparedBy == Guid.Empty || x.ReviewedBy == Guid.Empty || x.ApprovedBy == Guid.Empty ||
             x.PreparedBy == x.ReviewedBy || x.PreparedBy == x.ApprovedBy || x.ReviewedBy == x.ApprovedBy)
             throw new InvalidOperationException("First-time adoption requires a transition date, comparative period, complete approved exemption schedule, previous-framework reconciliations, source evidence and three distinct preparer/reviewer/approver identities.");
+        using var transitionParameters = JsonDocument.Parse(rule.TreatmentParametersJson);
+        if (!transitionParameters.RootElement.TryGetProperty("requiredTransitionRequirementCodes", out var requiredCodesElement) ||
+            requiredCodesElement.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException("The approved first-time-adoption policy must contain a versioned requiredTransitionRequirementCodes matrix.");
+        var requiredCodes = requiredCodesElement.EnumerateArray().Select(value => value.GetString() ?? "")
+            .Where(value => value.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+        var assessments = x.RequirementAssessments ?? Array.Empty<FirstTimeAdoptionRequirementAssessment>();
+        if (requiredCodes.Length == 0 || assessments.Count != requiredCodes.Length ||
+            assessments.Select(item => item.RequirementCode).Distinct(StringComparer.Ordinal).Count() != assessments.Count ||
+            requiredCodes.Except(assessments.Select(item => item.RequirementCode), StringComparer.Ordinal).Any() ||
+            assessments.Any(item => !requiredCodes.Contains(item.RequirementCode, StringComparer.Ordinal) ||
+                string.IsNullOrWhiteSpace(item.StandardParagraph) ||
+                string.IsNullOrWhiteSpace(item.Outcome) || string.IsNullOrWhiteSpace(item.Rationale) ||
+                string.IsNullOrWhiteSpace(item.EvidenceReference) || !item.IndependentlyApproved ||
+                item.ApprovedBy == Guid.Empty || item.ApprovedBy == x.PreparedBy ||
+                item.ApprovedBy == x.ReviewedBy || item.ApprovedAt == default || item.ApprovedAt.Date > date.Date ||
+                (!item.Applicable && (item.Outcome != "not-applicable" ||
+                    item.OpeningAdjustmentRequired || item.ComparativeAdjustmentRequired)) ||
+                (item.Applicable && item.Outcome is not ("applied" or "transition-relief" or "no-adjustment"))))
+            throw new InvalidOperationException("Every standard-edition transition requirement and exemption must have one independently approved applicability/outcome assessment, paragraph reference, rationale and evidence record.");
+        foreach (var assessment in assessments)
+        {
+            var openingExists = x.OpeningAdjustments.Any(adjustment =>
+                adjustment.ExemptionOrRequirementReference == assessment.RequirementCode);
+            var comparativeExists = x.ComparativeAdjustments.Any(adjustment =>
+                adjustment.RequirementReference == assessment.RequirementCode);
+            if (assessment.OpeningAdjustmentRequired != openingExists ||
+                assessment.ComparativeAdjustmentRequired != comparativeExists ||
+                (assessment.Outcome == "not-applicable" && (openingExists || comparativeExists)))
+                throw new InvalidOperationException($"First-time adoption requirement {assessment.RequirementCode} does not reconcile to its required opening/comparative adjustment schedule.");
+        }
         var allowedAdjustmentTypes = new HashSet<string>(StringComparer.Ordinal)
             { "recognise", "derecognise", "reclassify", "remeasure" };
         if (x.OpeningAdjustments.Any(a => string.IsNullOrWhiteSpace(a.AccountCode) ||
@@ -1096,7 +1133,8 @@ public static class FrameworkAccountingAdvancedEngine
             throw new InvalidOperationException("First-time adoption opening adjustments contain duplicate account codes.");
         if (x.ComparativeAdjustments.Any(a => string.IsNullOrWhiteSpace(a.AccountCode) ||
             string.IsNullOrWhiteSpace(a.StandardReference) || string.IsNullOrWhiteSpace(a.EvidenceReference) ||
-            !a.IndependentlyApproved))
+            string.IsNullOrWhiteSpace(a.RequirementReference) ||
+            !requiredCodes.Contains(a.RequirementReference, StringComparer.Ordinal) || !a.IndependentlyApproved))
             throw new InvalidOperationException("Every comparative adjustment requires an account, standard reference and evidence.");
         if (x.ComparativeAdjustments.GroupBy(a => a.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
             throw new InvalidOperationException("First-time adoption comparative adjustments contain duplicate account codes.");
@@ -1120,6 +1158,7 @@ public static class FrameworkAccountingAdvancedEngine
                 x.NewFrameworkComparativeProfitOrLoss, adjustment = comparativeAdjustment,
                 scheduleEffect = comparativeScheduleEffect, adjustments = x.ComparativeAdjustments },
             x.ExemptionScheduleComplete, x.ReconciliationToPreviousFrameworkComplete,
+            requiredTransitionRequirementCodes = requiredCodes, requirementAssessments = assessments,
             x.SourceFingerprint, x.ApprovalReference, approval = new { x.PreparedBy, x.ReviewedBy, x.ApprovedBy },
             transitionDisclosureComplete = true
         };
