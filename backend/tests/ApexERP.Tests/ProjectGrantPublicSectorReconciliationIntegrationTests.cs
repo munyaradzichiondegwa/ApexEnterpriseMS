@@ -389,9 +389,10 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
         original.Id = originalReversalJournalId;
         original.Source = JournalSource.AP;
         seed.JournalEntries.Add(original);
-        var reversal = MakeJournal("GRANT-REVERSAL", "REVERSAL:AP:INV-GRANT-REV-001",
+        var reversal = MakeJournal("GRANT-REVERSAL", "INV-GRANT-REV-001",
             JournalStatus.Posted, payableId, expenseId, corruptReversal ? 9m : 10m, original.Id);
         reversal.Id = reversalJournalId;
+        reversal.Source = JournalSource.AP;
         seed.JournalEntries.Add(reversal);
         if (!missingApInvoice)
         {
