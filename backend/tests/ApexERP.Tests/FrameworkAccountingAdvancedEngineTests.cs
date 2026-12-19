@@ -1758,7 +1758,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new GrantAccountingInput("recipient", "income", 1000m, 100m, 0m, 0m,
             true, false, false, false, true, false, false, 0m,
             true, true, 0m, 0m, 0, 0, true, 100m, true, true,
-            GrantRepaymentEvidenceReference: "ASC958-REFUND-100", GrantRepaymentReconciledToGl: true);
+            GrantRepaymentEvidenceReference: "ASC958-REFUND-100", GrantRepaymentReconciledToGl: true,
+            GrantCashMovementEvidenceReference: "ASC958-CASH-REFUND-100", CashMovementReconciledToGl: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(0m, result.RecognisedAmount);
         Assert.Equal(0m, result.CarryingAmount);
