@@ -26,7 +26,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var template = topic is "presentation" or "notes-disclosures" or "public-sector-statements"
             ? JsonSerializer.Serialize(new { requiredStatementCodes = statements, requiredDisclosureCodes = disclosures })
             : "{}";
-        var treatmentParameters = topic == "first-time-adoption"
+        var treatmentParameters = topic is "first-time-adoption" or "third-edition-transition"
             ? JsonSerializer.Serialize(new { requiredTransitionRequirementCodes = new[]
                 { "opening-ppe", "opening-provision", "comparative-revenue", "comparative-benefits" } })
             : "{}";
@@ -1406,6 +1406,127 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Equal(150m, result.EquityAdjustment);
         Assert.Equal(50m, result.RecognisedAmount);
         Assert.True(result.Complete);
+    }
+
+    private static FirstTimeAdoptionRequirementAssessment[] SmeThirdEditionTransitionAssessments(
+        Guid preparer, Guid reviewer, DateTime approvedAt, bool revenueRetrospective)
+    {
+        return new[]
+        {
+            new FirstTimeAdoptionRequirementAssessment("opening-ppe", "IFRS for SMEs 35.9–35.10", true, "applied",
+                true, false, "PPE transition recognition and measurement reliefs assessed.", "SME-PPE-TRANSITION", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("opening-provision", "IFRS for SMEs 35.7", true, "applied",
+                true, false, "Opening obligations remeasured under the third edition.", "SME-PROVISION-TRANSITION", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("comparative-revenue", "IFRS for SMEs Appendix A, A27–A36", true,
+                revenueRetrospective ? "applied" : "transition-relief", false, revenueRetrospective,
+                revenueRetrospective ? "Section 23 applied retrospectively with comparative adjustments." :
+                    "Section 23 prospective election preserves the previous policy for contracts already in progress.",
+                "SME-REVENUE-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt),
+            new FirstTimeAdoptionRequirementAssessment("comparative-benefits", "IFRS for SMEs Section 28", true, "applied",
+                false, true, "Comparative employee benefit amounts reconciled under the third edition.",
+                "SME-BENEFITS-TRANSITION-ASSESSMENT", true, Guid.NewGuid(), approvedAt)
+        };
+    }
+
+    private static FirstTimeAdoptionInput SmeThirdEditionTransitionInput(bool revenueRetrospective = false)
+    {
+        var preparer = Guid.NewGuid();
+        var reviewer = Guid.NewGuid();
+        var approvedAt = new DateTime(2027, 12, 31);
+        var comparativeAdjustments = revenueRetrospective
+            ? new[]
+            {
+                new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "IFRS for SMEs Section 23",
+                    "SME-REVENUE-RESTATEMENT", true, "comparative-revenue"),
+                new FirstTimeAdoptionComparativeAdjustment("BENEFITS", 1500m, 1550m, "IFRS for SMEs Section 28",
+                    "SME-BENEFITS-RESTATEMENT", true, "comparative-benefits")
+            }
+            : new[]
+            {
+                new FirstTimeAdoptionComparativeAdjustment("BENEFITS", 1500m, 1550m, "IFRS for SMEs Section 28",
+                    "SME-BENEFITS-RESTATEMENT", true, "comparative-benefits")
+            };
+        return new FirstTimeAdoptionInput("IFRS_FOR_SME_2015", "IFRS_FOR_SME",
+            new DateTime(2026, 1, 1), new DateTime(2026, 1, 1), new DateTime(2026, 12, 31),
+            1000m, 1150m, 500m, revenueRetrospective ? 650m : 550m,
+            new[]
+            {
+                new FirstTimeAdoptionAdjustment("PPE", "remeasure", "asset", 1000m, 1200m, 200m,
+                    "opening-ppe", "Third-edition transition measurement and exemption assessed.", "SME-PPE-OPENING-2026", true),
+                new FirstTimeAdoptionAdjustment("PROVISION", "remeasure", "liability", 200m, 250m, -50m,
+                    "opening-provision", "Third-edition transition obligation recognition and measurement assessed.", "SME-PROVISION-OPENING-2026", true)
+            },
+            comparativeAdjustments, true, true, "SME-THIRD-EDITION-SOURCE-SHA", "SME-THIRD-EDITION-APPROVAL",
+            preparer, reviewer, Guid.NewGuid(),
+            RequirementAssessments: SmeThirdEditionTransitionAssessments(preparer, reviewer, approvedAt, revenueRetrospective),
+            PreviousStandardEdition: "2015", TargetStandardEdition: "2025",
+            DateOfInitialApplication: new DateTime(2027, 1, 1),
+            RevenueTransitionMethod: revenueRetrospective ? "retrospective" : "prospective",
+            RevenueContractsInProgress: revenueRetrospective ? Array.Empty<SmeRevenueContractTransition>() :
+                new[] { new SmeRevenueContractTransition("CUSTOMER-CONTRACT-2026-07", new DateTime(2026, 7, 1),
+                    false, 300m, 300m, "IFRS-SME-2015-SECTION23", "CONTRACT-REVENUE-ROLLFORWARD", true) },
+            RevenueTransitionDisclosureComplete: true,
+            RevenueTransitionDisclosureEvidenceReference: "SME-REVENUE-TRANSITION-NOTE",
+            ConsolidationExceptionAssessmentComplete: true,
+            ConsolidationExceptionAssessmentEvidenceReference: "SME-CONSOLIDATION-EXCEPTION-ASSESSMENT",
+            ConsolidationExceptionApplied: !revenueRetrospective,
+            ConsolidationExceptionEvidence: revenueRetrospective ? null :
+                new SmeConsolidationExceptionEvidence(true, true, true, true, true,
+                    "Example Investment Entity Ltd", "London, United Kingdom", "United Kingdom",
+                    "PARENT-FULL-IFRS-INVESTMENT-ENTITY-REPORTS"));
+    }
+
+    [Fact]
+    public void SME_third_edition_transition_supports_prospective_revenue_and_2026_consolidation_exception()
+    {
+        var rule = Policy("IFRS_FOR_SME", "third-edition-transition", "ifrs-sme.transition.third-edition-2025")
+            with { StandardEdition = "2025" };
+        var input = SmeThirdEditionTransitionInput();
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
+        Assert.True(result.Complete);
+        Assert.Equal(150m, result.EquityAdjustment);
+        Assert.Equal(50m, result.RecognisedAmount);
+        Assert.Contains("prospective", result.DisclosureScheduleJson);
+        Assert.Contains("Example Investment Entity Ltd", result.DisclosureScheduleJson);
+        Assert.Contains("consolidatedFinancialStatementsRequired", result.DisclosureScheduleJson);
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
+                input with { RevenueContractsInProgress = new[] {
+                    input.RevenueContractsInProgress![0] with { RevenueReportedForCurrentPeriod = 250m } } }));
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
+                input with { ConsolidationExceptionEvidence = null }));
+    }
+
+    [Fact]
+    public void SME_third_edition_transition_supports_retrospective_revenue_election()
+    {
+        var rule = Policy("IFRS_FOR_SME", "third-edition-transition", "ifrs-sme.transition.third-edition-2025")
+            with { StandardEdition = "2025" };
+        var input = SmeThirdEditionTransitionInput(revenueRetrospective: true);
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
+        Assert.True(result.Complete);
+        Assert.Equal(150m, result.EquityAdjustment);
+        Assert.Equal(150m, result.RecognisedAmount);
+        Assert.Contains("retrospective", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void SME_third_edition_transition_requires_early_application_disclosure_and_parent_eligibility()
+    {
+        var rule = Policy("IFRS_FOR_SME", "third-edition-transition", "ifrs-sme.transition.third-edition-2025")
+            with { StandardEdition = "2025" };
+        var input = SmeThirdEditionTransitionInput() with
+        {
+            DateOfInitialApplication = new DateTime(2026, 1, 1)
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input));
+        var early = input with { EarlyApplicationApproved = true, EarlyApplicationDisclosed = true };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
+                early with { ConsolidationExceptionEvidence = early.ConsolidationExceptionEvidence! with {
+                    ParentMeasuresSubsidiariesAtFairValueThroughProfitOrLoss = false } }));
     }
 
     [Fact]
