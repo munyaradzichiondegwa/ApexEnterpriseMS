@@ -158,7 +158,7 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         var publisher = Guid.NewGuid();
         var draft = new FrameworkAccountingPolicyDraftRequest(
             "IFRS", "GB", "IFRS Accounting Standards 2026", "foreign-currency", "IAS 21", 1,
-            new DateTime(2026, 1, 1), null,
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 30),
             "Recognise foreign currency monetary items at the transaction-date spot rate initially.",
             "Remeasure monetary items using the closing spot rate at each reporting date.",
             "Present exchange differences in profit or loss except for specified net-investment and OCI cases.",
@@ -182,6 +182,8 @@ public sealed class FrameworkAccountingRuleServiceIntegrationTests
         var completeTemplateDraft = draft with
         {
             Version = 2,
+            EffectiveFrom = new DateTime(2026, 12, 31),
+            EffectiveTo = null,
             DisclosureTemplateJson = """{"requiredSchedules":["monetary-items","exchange-differences"],"comparatives":true}"""
         };
         await service.CreateDraftAsync(companyId, preparer, completeTemplateDraft);
