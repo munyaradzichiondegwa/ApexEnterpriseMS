@@ -136,9 +136,16 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
         Assert.Equal(result.ActualOperatingExpense, result.ActualAccountBreakdown
             .Where(x => x.AccountType == GlAccountType.Expense.ToString()).Sum(x => x.Amount));
         Assert.Contains(result.ActualAccountBreakdown, x =>
-            x.AccountId == revenueId && x.JournalCount > 0 && x.LineCount > 0);
+            x.AccountId == revenueId && x.JournalCount > 0 && x.LineCount > 0 &&
+            x.SourceJournalIds.Count == x.JournalCount);
         Assert.Contains(result.ActualAccountBreakdown, x =>
-            x.AccountId == expenseId && x.JournalCount > 0 && x.LineCount > 0);
+            x.AccountId == expenseId && x.JournalCount > 0 && x.LineCount > 0 &&
+            x.SourceJournalIds.Count == x.JournalCount);
+        Assert.All(result.ActualAccountBreakdown, account =>
+        {
+            Assert.Equal(account.JournalCount, account.SourceJournalIds.Distinct().Count());
+            Assert.NotEmpty(account.SourceJournalIds);
+        });
         Assert.DoesNotContain(result.ActualAccountBreakdown, x => x.AccountId == cashId);
         Assert.Equal(3, result.MonthlyAccountBreakdown.Select(x => x.PeriodStart).Distinct().Count());
         Assert.DoesNotContain(result.MonthlyAccountBreakdown, x => x.AccountId == cashId);
@@ -154,6 +161,8 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
             {
                 Assert.True(row.JournalCount > 0);
                 Assert.True(row.LineCount > 0);
+                Assert.Equal(row.JournalCount, row.SourceJournalIds.Distinct().Count());
+                Assert.NotEmpty(row.SourceJournalIds);
             });
         }
 
