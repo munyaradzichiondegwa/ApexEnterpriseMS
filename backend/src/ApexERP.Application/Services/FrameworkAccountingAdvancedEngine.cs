@@ -2068,8 +2068,9 @@ public static class FrameworkAccountingAdvancedEngine
                     var parsedCodes = configuredCodes.Where(value => value.ValueKind == JsonValueKind.String)
                         .Select(value => value.GetString() ?? string.Empty).ToArray();
                     if (configuredCodes.Length == 0 || parsedCodes.Length != configuredCodes.Length ||
-                        parsedCodes.Any(string.IsNullOrWhiteSpace))
-                        exceptions.Add("requiredStatementCodes must be a non-empty array of non-blank strings; invalid entries cannot be silently ignored.");
+                        parsedCodes.Any(string.IsNullOrWhiteSpace) ||
+                        parsedCodes.Distinct(StringComparer.Ordinal).Count() != parsedCodes.Length)
+                        exceptions.Add("requiredStatementCodes must be a non-empty array of unique, non-blank strings; invalid or duplicate entries cannot be silently ignored.");
                     else
                         requiredStatements = requiredStatements.Concat(parsedCodes)
                             .Distinct(StringComparer.Ordinal).ToArray();
@@ -2083,8 +2084,9 @@ public static class FrameworkAccountingAdvancedEngine
                     var parsedCodes = configuredCodes.Where(value => value.ValueKind == JsonValueKind.String)
                         .Select(value => value.GetString() ?? string.Empty).ToArray();
                     if (configuredCodes.Length == 0 || parsedCodes.Length != configuredCodes.Length ||
-                        parsedCodes.Any(string.IsNullOrWhiteSpace))
-                        exceptions.Add("requiredDisclosureCodes must be a non-empty array of non-blank strings; invalid entries cannot be silently ignored.");
+                        parsedCodes.Any(string.IsNullOrWhiteSpace) ||
+                        parsedCodes.Distinct(StringComparer.Ordinal).Count() != parsedCodes.Length)
+                        exceptions.Add("requiredDisclosureCodes must be a non-empty array of unique, non-blank strings; invalid or duplicate entries cannot be silently ignored.");
                     else
                         requiredDisclosures = requiredDisclosures.Concat(parsedCodes)
                             .Distinct(StringComparer.Ordinal).ToArray();
