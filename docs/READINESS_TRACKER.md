@@ -1951,3 +1951,9 @@ Historical workflow #50479984443 on head 7ef81befa61eccaa6848375d524552b811def8c
 - Consolidated PPE additions now test cross-entity aggregation by disclosure caption, including total and contributing entity count while retaining source-level translated movements.
 - Added negative exact-reversal acceptance for project labour and payroll statutory bridges; added monthly account drilldown reconciliation in management analytics.
 - Exact-head CI is pending. Do not close the workstream or merge until all backend/PostgreSQL, migration/hardening, frontend and browser checks pass.
+
+
+### Management analytics source traceability — 19 December 2026
+- Added distinct source journal IDs to aggregate and monthly account actuals, preserving drill-through provenance alongside amount, journal count and line count.
+- Acceptance asserts source IDs are non-empty, distinct and consistent with journal counts.
+- Await exact-head backend/PostgreSQL, migration/hardening, frontend and browser verification. This does not close approved-budget/forecast integration or the remaining subledger bridges.
