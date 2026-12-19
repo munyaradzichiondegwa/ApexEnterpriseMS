@@ -1000,3 +1000,10 @@ The new tests and query changes require exact-head backend/PostgreSQL, frontend 
 - Missing links, missing journals, wrong-company journals and non-posted journals are recorded as group-note translation exceptions, keeping the note pack incomplete rather than presenting an unsupported intercompany disclosure as clean.
 - Added PostgreSQL group-pack acceptance for a matched intercompany transaction, verifying both source/mirror journal identities and posted evidence statuses.
 - This strengthens note provenance; it does not replace the consolidation engine's reciprocal balance and P&L elimination controls or close remaining framework-specific group disclosure requirements. Exact-head CI is required.
+
+
+## Unified management dashboard budget scope composition — 19 December 2026
+
+- The management dashboard now accepts public-sector financial-year, grant-period and project-budget scopes together when explicitly selected.
+- Each budget population remains a separate response object with its own basis and comparability controls. The dashboard does not aggregate or substitute unlike budgets; `BudgetBases` exposes each selected basis while the existing singular `BudgetBasis` remains available as a combined explanatory string.
+- Authenticated API acceptance now confirms multiple selectors pass request validation and reach company-scoped service resolution. The fixture uses unknown IDs and therefore expects a scoped conflict, not a successful multi-budget result; valid multi-scope positive acceptance remains to be added.
