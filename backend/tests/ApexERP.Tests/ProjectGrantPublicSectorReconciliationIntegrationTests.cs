@@ -279,7 +279,7 @@ public sealed class ProjectGrantPublicSectorReconciliationIntegrationTests
                 Narrative = line.Narrative
             }).ToList()
         };
-        reversal.Lines[0].Currency = "EUR";
+        reversal.Lines.First().Currency = "EUR";
         context.JournalEntries.Add(reversal);
         await context.SaveChangesAsync();
 
