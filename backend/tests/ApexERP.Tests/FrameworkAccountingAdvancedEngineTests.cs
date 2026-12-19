@@ -29,7 +29,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var treatmentParameters = topic == "third-edition-transition"
             ? JsonSerializer.Serialize(new { requiredTransitionRequirementCodes = new[]
                 {
-                    "opening-ppe", "opening-provision", "comparative-benefits",
+                    "opening-ppe", "opening-provision", "comparative-revenue", "comparative-benefits",
                     "sme-third-edition-section-9-control", "sme-third-edition-section-11-financial-instruments",
                     "sme-third-edition-section-12-fair-value", "sme-third-edition-section-19-business-combinations",
                     "sme-third-edition-section-23-revenue", "sme-third-edition-section-24-government-grants",
@@ -524,7 +524,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             _ => line
         }).ToArray();
         var lineRestatement = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
-            input with { ComparativeLines = restatedLines });
+            input with { ComparativeLines = restatedLines, TotalOperatingExpenses = 290m,
+                OperatingExpenseLines = new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 290m, "EXPENSE-NOTE-2026", true) } });
         Assert.True(lineRestatement.Complete, string.Join("; ", lineRestatement.Exceptions));
         Assert.Contains("AmountDifference", lineRestatement.DisclosureScheduleJson);
         Assert.Throws<InvalidOperationException>(() =>
@@ -605,12 +606,14 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var input = new FrameworkStatementPackInput(framework, new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines,
             1000m, 600m, 400m, 100m, 150m, 40m, 10m,
-            400m, 450m, 60m, -10m, true, true, true, true, true, true, true,
+            350m, 400m, 60m, -10m, true, true, true, true, true, true, true,
             true, true, true, false, true, "PACK-SHA",
             statementCodes, disclosureCodes, true, true, true, DisclosureEvidence: DisclosureEvidence(disclosureCodes, "PACK-SHA"), ComparativePeriodStart: new DateTime(2025, 1, 1),
             ComparativePeriodEnd: new DateTime(2025, 12, 31),
             ComparativeLines: ComparativeStatementLines(lines),
-            ComparativeSourceFingerprint: "COMPARATIVE-SOURCE-SHA");
+            ComparativeSourceFingerprint: "COMPARATIVE-SOURCE-SHA",
+            PublicSectorServicePerformanceLines: new[] { new PublicSectorServicePerformanceLine("SERVICE-1", "Services delivered", 100m, 95m, "units", "SERVICE-EVIDENCE", true) });
+        input = input with { BudgetComparisonRequired = false };
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.True(result.Complete, string.Join("; ", result.Exceptions));
         var mismatchedLine = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
@@ -1055,7 +1058,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         var assistance = new[]
         {
             new IpsasCashBasisExternalAssistanceLine("Donor A", "Project assistance", 50m,
-                new DateTime(2026, 8, 1), "EXTERNAL-ASSISTANCE-001", true)
+                new DateTime(2026, 8, 1), "EXTERNAL-ASSISTANCE-001", true, "Restricted to the approved project.")
         };
         var controlled = new[]
         {
@@ -1502,7 +1505,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             new[]
             {
                 new FirstTimeAdoptionComparativeAdjustment("REVENUE", 2000m, 2100m, "REVENUE-STANDARD", "REVENUE-RECON-2026", true, "comparative-revenue"),
-                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", -1500m, -1450m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026", true, "comparative-benefits")
+                new FirstTimeAdoptionComparativeAdjustment("EXPENSE", -1500m, -1550m, "BENEFITS-STANDARD", "EXPENSE-RECON-2026", true, "comparative-benefits")
             },
             true, true, "FRAMEWORK-TRANSITION-SOURCE-SHA", "FRAMEWORK-TRANSITION-APPROVAL",
             preparer, reviewer, approver,
