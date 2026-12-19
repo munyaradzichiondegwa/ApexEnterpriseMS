@@ -659,7 +659,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "ipsas-control-and-consolidation", "ipsas-public-sector-related-parties" };
         disclosures = FrameworkDisclosures("IPSAS_ACCRUAL", disclosures);
         var lines = StatementLines("IPSAS_ACCRUAL", statements, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m);
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m, sourceFingerprint: "IPSAS-PACK");
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines,
             1000m, 600m, 400m, 100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m,
@@ -868,7 +868,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
                 "visits", "SERVICE-REPORT-2026", true)
         };
         var lines = StatementLines("IPSAS_ACCRUAL", statements, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m, budget);
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m, budget, "IPSAS-PUBLIC-SECTOR");
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
             100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m,
@@ -1103,7 +1103,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         decimal totalAssets, decimal totalLiabilities, decimal totalEquity,
         decimal openingCash, decimal closingCash, decimal netCashMovement, decimal fxEffectOnCash,
         decimal openingEquity, decimal closingEquity, decimal totalComprehensiveIncome, decimal ownerTransactions,
-        IEnumerable<PublicSectorBudgetComparisonLine>? budgetLines = null)
+        IEnumerable<PublicSectorBudgetComparisonLine>? budgetLines = null,
+        string sourceFingerprint = "PACK-SHA")
     {
         var position = framework == "US_GAAP" ? "balance-sheet" : "statement-of-financial-position";
         var performance = framework switch
@@ -1121,7 +1122,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         };
         var result = new List<StatementLineInput>();
         void Add(string statement, string line, decimal amount) =>
-            result.Add(new StatementLineInput(statement, line, amount, true, true, $"SRC-{statement}-{line}"));
+            result.Add(new StatementLineInput(statement, line, amount, true, true, sourceFingerprint));
         foreach (var statement in statementCodes)
         {
             if (statement == position)
@@ -1379,7 +1380,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "estimation-uncertainty", "related-parties", "commitments-contingencies", "tax",
             "cash-and-cash-flows", "framework-specific" });
         var lines = StatementLines("IFRS", statements, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m);
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m, sourceFingerprint: "IFRS-DISCLOSURE-FAIL");
         var evidence = DisclosureEvidence(disclosures, "IFRS-DISCLOSURE-FAIL").Select(item => item with
         {
             SourceReconciledToGl = false,
@@ -1415,7 +1416,7 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             "ipsas-service-concessions", "ipsas-heritage-assets", "ipsas-control-and-consolidation",
             "ipsas-public-sector-related-parties" });
         var lines = StatementLines("IPSAS_ACCRUAL", statements, 1000m, 600m, 400m,
-            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m);
+            100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m, sourceFingerprint: "IPSAS-EMPTY-EVIDENCE");
         var input = new FrameworkStatementPackInput("IPSAS_ACCRUAL", new DateTime(2026, 1, 1),
             new DateTime(2026, 12, 31), "USD", lines, 1000m, 600m, 400m,
             100m, 150m, 40m, 10m, 350m, 400m, 60m, -10m,
