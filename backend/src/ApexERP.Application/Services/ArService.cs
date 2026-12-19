@@ -279,7 +279,7 @@ namespace ApexERP.Application.Services
         {
             var openInvoices = await _db.ArInvoices
                 .Include(i => i.Customer)
-                .Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status != InvoiceStatus.Cancelled)
+                .Where(i => i.CompanyId == companyId && i.Outstanding > 0 && i.Status == InvoiceStatus.Posted)
                 .ToListAsync(ct);
 
             return openInvoices
