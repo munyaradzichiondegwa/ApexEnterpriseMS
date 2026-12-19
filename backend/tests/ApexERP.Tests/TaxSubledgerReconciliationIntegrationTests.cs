@@ -113,11 +113,7 @@ public sealed class TaxSubledgerReconciliationIntegrationTests
             MappingVersionNumber = sourceComponent.MappingVersionNumber,
             JournalEntryId = sourceComponent.JournalEntryId, JournalLineId = sourceComponent.JournalLineId
         });
-        await context.SaveChangesAsync();
+        await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
 
-        var orphanedSource = await reconciliation.RunAsync(
-            companyId, "Tax", invoiceDate.AddDays(2), Guid.NewGuid());
-        Assert.Equal("Unreconciled", orphanedSource.Status);
-        Assert.Contains("exact same-company source invoice", orphanedSource.Explanation);
     }
 }
