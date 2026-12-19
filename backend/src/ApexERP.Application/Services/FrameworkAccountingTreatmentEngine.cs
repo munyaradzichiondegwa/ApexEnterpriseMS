@@ -759,9 +759,10 @@ public static class FrameworkAccountingTreatmentEngine
                     !input.EmployeeBenefitSalaryGrowthRate.HasValue || string.IsNullOrWhiteSpace(input.EmployeeBenefitSalaryGrowthEvidenceReference) ||
                     !input.EmployeeBenefitInflationRate.HasValue || string.IsNullOrWhiteSpace(input.EmployeeBenefitInflationEvidenceReference) ||
                     !input.EmployeeBenefitCurrentPortion.HasValue || !input.EmployeeBenefitNonCurrentPortion.HasValue ||
-                    !input.EmployeeBenefitSensitivityObligationIncrease1Pct.HasValue ||
-                    !input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue ||
-                    string.IsNullOrWhiteSpace(input.EmployeeBenefitSensitivityEvidenceReference))
+                    ((rule.FrameworkCode is "IFRS" or "IPSAS_ACCRUAL") &&
+                     (!input.EmployeeBenefitSensitivityObligationIncrease1Pct.HasValue ||
+                      !input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue ||
+                      string.IsNullOrWhiteSpace(input.EmployeeBenefitSensitivityEvidenceReference))))
                     throw new InvalidOperationException("Defined-benefit accounting requires a dated actuarial valuation, named and credentialled actuary, method, mortality assumptions, obligation and plan assets, current/non-current settlement split, sensitivity analysis and current service cost.");
                 if (input.EmployeeBenefitDiscountRate <= -1m ||
                     (input.EmployeeBenefitAssetCeiling.HasValue && input.EmployeeBenefitAssetCeiling.Value < 0m) ||
@@ -829,10 +830,16 @@ public static class FrameworkAccountingTreatmentEngine
                     throw new InvalidOperationException("The net actuarial remeasurement must reconcile to the obligation remeasurement less the plan-asset remeasurement.");
 
                 var netPosition = input.EmployeeBenefitDefinedBenefitObligation.Value - input.EmployeeBenefitPlanAssets.Value;
-                if (input.EmployeeBenefitSensitivityObligationIncrease1Pct.Value < 0m || input.EmployeeBenefitSensitivityObligationDecrease1Pct.Value < 0m)
+                if ((input.EmployeeBenefitSensitivityObligationIncrease1Pct.HasValue &&
+                     input.EmployeeBenefitSensitivityObligationIncrease1Pct.Value < 0m) ||
+                    (input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue &&
+                     input.EmployeeBenefitSensitivityObligationDecrease1Pct.Value < 0m))
                     throw new InvalidOperationException("Actuarial sensitivity amounts cannot be negative.");
                 var sensitivityScenarios = input.EmployeeBenefitSensitivityScenarios ?? Array.Empty<EmployeeBenefitActuarialSensitivity>();
-                var requiredSensitivityAssumptions = new[] { "discount-rate", "salary-growth", "inflation", "mortality-longevity" };
+                var sensitivityRequired = rule.FrameworkCode is "IFRS" or "IPSAS_ACCRUAL";
+                var requiredSensitivityAssumptions = sensitivityRequired
+                    ? new[] { "discount-rate", "salary-growth", "inflation", "mortality-longevity" }
+                    : Array.Empty<string>();
                 if (sensitivityScenarios.Select(scenario => scenario.AssumptionCode).Distinct(StringComparer.Ordinal).Count() != sensitivityScenarios.Count ||
                     requiredSensitivityAssumptions.Any(required => !sensitivityScenarios.Any(scenario => scenario.AssumptionCode == required)) ||
                     sensitivityScenarios.Any(scenario => string.IsNullOrWhiteSpace(scenario.IncreaseScenario) ||
@@ -840,12 +847,16 @@ public static class FrameworkAccountingTreatmentEngine
                         scenario.DecreaseScenarioObligation < 0m || string.IsNullOrWhiteSpace(scenario.Methodology) ||
                         string.IsNullOrWhiteSpace(scenario.Limitations) || string.IsNullOrWhiteSpace(scenario.EvidenceReference) ||
                         string.IsNullOrWhiteSpace(scenario.PriorPeriodChangeExplanation)))
-                    throw new InvalidOperationException("Defined-benefit disclosures require separate evidenced sensitivity analyses for discount rate, salary growth, inflation and mortality/longevity, including methods, limitations and changes from the prior period.");
-                var discountSensitivity = sensitivityScenarios.Single(scenario => scenario.AssumptionCode == "discount-rate");
-                if (discountSensitivity.IncreaseScenarioObligation != input.EmployeeBenefitSensitivityObligationIncrease1Pct.Value ||
-                    discountSensitivity.DecreaseScenarioObligation != input.EmployeeBenefitSensitivityObligationDecrease1Pct.Value ||
-                    string.IsNullOrWhiteSpace(input.EmployeeBenefitSensitivityEvidenceReference))
-                    throw new InvalidOperationException("The discount-rate sensitivity note must reconcile to the actuarial report's approved one-percentage-point sensitivity amounts and evidence.");
+                    throw new InvalidOperationException("Actuarial sensitivity schedules contain duplicate, incomplete or unsupported assumption scenarios.");
+                if (sensitivityRequired && string.IsNullOrWhiteSpace(input.EmployeeBenefitSensitivityEvidenceReference))
+                    throw new InvalidOperationException("IAS 19/IPSAS 39 require evidenced sensitivity analyses for significant actuarial assumptions.");
+                var discountSensitivity = sensitivityScenarios.SingleOrDefault(scenario => scenario.AssumptionCode == "discount-rate");
+                if (discountSensitivity != null &&
+                    (!input.EmployeeBenefitSensitivityObligationIncrease1Pct.HasValue ||
+                     !input.EmployeeBenefitSensitivityObligationDecrease1Pct.HasValue ||
+                     discountSensitivity.IncreaseScenarioObligation != input.EmployeeBenefitSensitivityObligationIncrease1Pct.Value ||
+                     discountSensitivity.DecreaseScenarioObligation != input.EmployeeBenefitSensitivityObligationDecrease1Pct.Value))
+                    throw new InvalidOperationException("The discount-rate sensitivity note must reconcile to the actuarial report's approved one-percentage-point sensitivity amounts.");
                 var maturityBands = input.EmployeeBenefitMaturityAnalysis ?? Array.Empty<EmployeeBenefitMaturityBand>();
                 var requiredMaturityBands = new[] { "less-than-one-year", "one-to-five-years", "over-five-years" };
                 if (requiredMaturityBands.Any(required => !maturityBands.Any(band => band.TimeBand == required)) ||
