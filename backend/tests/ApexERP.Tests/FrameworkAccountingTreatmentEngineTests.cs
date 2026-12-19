@@ -1039,4 +1039,76 @@ public sealed class FrameworkAccountingTreatmentEngineTests
             Assert.Equal(0m, result.MeasuredCarryingAmount);
         }
     }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.borrowing-costs.ias23.qualifying-asset", 100m)]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.borrowing-costs.section25.expense", 0m)]
+    [InlineData("US_GAAP", "us-gaap.borrowing-costs.asc835-20.qualifying-asset", 100m)]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.borrowing-costs.ipsas5.qualifying-asset", 100m)]
+    public void Borrowing_costs_follow_framework_specific_qualifying_asset_capitalisation(
+        string framework, string treatmentCode, decimal expectedCapitalised)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "borrowing-costs", treatmentCode), new DateTime(2026, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                BorrowingCostsTotalInterest: 100m,
+                BorrowingCostsSpecificBorrowingInterest: 60m,
+                BorrowingCostsTemporaryInvestmentIncome: 10m,
+                BorrowingCostsWeightedAverageAccumulatedExpenditures: 500m,
+                BorrowingCostsGeneralCapitalisationRate: 0.10m,
+                BorrowingCostsQualifyingAsset: true,
+                BorrowingCostsDirectlyAttributable: true,
+                BorrowingCostsExpendituresIncurred: true,
+                BorrowingCostsConstructionActivitiesInProgress: true,
+                BorrowingCostsEvidenceReference: "BORROWING-COSTS-001"));
+
+        Assert.Equal(expectedCapitalised > 0m, result.Recognised);
+        Assert.Equal(expectedCapitalised, result.MeasuredCarryingAmount);
+        Assert.Contains("borrowing-costs", result.DisclosureScheduleJson);
+        Assert.Contains("BORROWING-COSTS-001", result.DisclosureScheduleJson);
+    }
+
+    [Theory]
+    [InlineData("IFRS", "ifrs.borrowing-costs.ias23.qualifying-asset")]
+    [InlineData("IFRS_FOR_SME", "ifrs-sme.borrowing-costs.section25.expense")]
+    [InlineData("US_GAAP", "us-gaap.borrowing-costs.asc835-20.qualifying-asset")]
+    [InlineData("IPSAS_ACCRUAL", "ipsas.borrowing-costs.ipsas5.qualifying-asset")]
+    public void Borrowing_costs_are_not_capitalised_during_suspension_or_after_completion(
+        string framework, string treatmentCode)
+    {
+        var result = FrameworkAccountingTreatmentEngine.Execute(
+            Policy(framework, "borrowing-costs", treatmentCode), new DateTime(2026, 12, 31),
+            new FrameworkAccountingEngineInput(0m, "USD",
+                BorrowingCostsTotalInterest: 100m,
+                BorrowingCostsSpecificBorrowingInterest: 100m,
+                BorrowingCostsQualifyingAsset: true,
+                BorrowingCostsDirectlyAttributable: true,
+                BorrowingCostsExpendituresIncurred: true,
+                BorrowingCostsConstructionActivitiesInProgress: true,
+                BorrowingCostsSuspended: true,
+                BorrowingCostsEvidenceReference: "BORROWING-COSTS-SUSPENDED"));
+
+        Assert.False(result.Recognised);
+        Assert.Equal(0m, result.MeasuredCarryingAmount);
+        Assert.Contains("Finance costs", result.PresentationClassification);
+    }
+
+    [Fact]
+    public void Borrowing_costs_reject_invalid_general_capitalisation_rate_and_unreconciled_investment_income()
+    {
+        var policy = Policy("IFRS", "borrowing-costs", "ifrs.borrowing-costs.ias23.qualifying-asset");
+        var invalidRate = new FrameworkAccountingEngineInput(0m, "USD",
+            BorrowingCostsTotalInterest: 100m, BorrowingCostsGeneralCapitalisationRate: 1.5m,
+            BorrowingCostsEvidenceReference: "BORROWING-COSTS-INVALID");
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), invalidRate));
+        var invalidOffset = invalidRate with
+        {
+            BorrowingCostsGeneralCapitalisationRate = 0.1m,
+            BorrowingCostsSpecificBorrowingInterest = 10m,
+            BorrowingCostsTemporaryInvestmentIncome = 20m
+        };
+        Assert.Throws<InvalidOperationException>(() =>
+            FrameworkAccountingTreatmentEngine.Execute(policy, new DateTime(2026, 12, 31), invalidOffset));
+    }
 }
