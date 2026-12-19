@@ -197,7 +197,8 @@ public sealed class ProjectAndFixedAssetWorkflowIntegrationTests
             {
                 Id = projectId, CompanyId = companyId, ProjectNo = "PRJ-DIRECT",
                 Name = "Directly attributed project", ManagerId = managerId,
-                StartDate = new DateTime(2026, 1, 1), Budget = 1000m
+                StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 3, 31),
+                Status = ProjectStatus.Completed, Budget = 1000m
             });
             seed.AccountingPeriods.Add(new AccountingPeriod
             {
