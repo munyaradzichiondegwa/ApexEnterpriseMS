@@ -119,3 +119,14 @@ The above are executable engineering controls, not independent validation of eve
 - Cash Basis IPSAS is handled separately from accrual IPSAS. Its cash statement, comparative cash balances/movements, budget comparison, third-party payments, external assistance, controlled entities, restrictions and commitments require structured source schedules and period-specific note evidence.
 
 A passing engine result only establishes that the submitted schedules satisfy these executable controls. It does not establish the completeness of source-system extraction, applicability of every disclosure paragraph, independent audit acceptance or local statutory adoption.
+
+
+### Additional calculation and transition evidence — 19 December 2026
+
+- Employee-benefit obligation and plan-asset interest must reconcile to opening balances and approved rates; projected cash flows must reproduce the actuarial present value; plan amendment, settlement and curtailment events require separate evidence.
+- Grant repayments are treated separately by framework and role: IAS 20 deferred-income/asset deductions, ASC 958 refundable advances, IPSAS 47 recipient obligations and IPSAS 48 provider recoveries. Cash repayment evidence must match a posted, grant-tagged bank journal and offset.
+- Foreign-operation CTA includes owners/NCI allocation and disposal recycling/reattribution; net-investment monetary-item OCI requires settlement-intention evidence.
+- Hyperinflation monetary gains/losses distinguish opening positions from dated period movements; historical-cost controls tie to the restatement schedule.
+- IFRS 1 comparative adjustments require independent approval; IFRS 18 transition notes and main-business-activity category exceptions require explicit evidence.
+
+These controls improve execution coverage but do not establish completeness of all standard disclosures, source populations or independent compliance certification.
