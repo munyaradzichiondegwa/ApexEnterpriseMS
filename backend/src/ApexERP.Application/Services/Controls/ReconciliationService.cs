@@ -1083,7 +1083,8 @@ namespace ApexERP.Application.Services
                     var validGrantBudgetAccountIds = budgetAccountIds.Count == 0
                         ? new List<Guid>()
                         : await _db.GlAccounts.AsNoTracking()
-                            .Where(x => x.CompanyId == companyId && budgetAccountIds.Contains(x.Id))
+                            .Where(x => x.CompanyId == companyId && x.IsActive && x.IsPostable &&
+                                budgetAccountIds.Contains(x.Id))
                             .Select(x => x.Id).ToListAsync(ct);
                     var invalidGrantBudgetAccounts =
                         validGrantBudgetAccountIds.Count != budgetAccountIds.Count;
