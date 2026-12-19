@@ -541,12 +541,14 @@ namespace ApexERP.Application.Services
                                 var expectedInvoiceStatus = journal.Status == JournalStatus.Reversed
                                     ? invoice.Status == InvoiceStatus.Cancelled
                                     : invoice.Status is InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid;
+                                var exactInvoiceReference = journal.Reference ==
+                                    $"AP:{invoice.InvoiceNo}:{invoice.Id:D}";
                                 var taggedExpense = grantJournalLines.Where(line =>
                                     line.GrantId == invoice.GrantId &&
                                     grantAccounts.TryGetValue(line.GlAccountId, out var account) &&
                                     account.Type == GlAccountType.Expense)
                                     .Sum(line => line.BaseDebit - line.BaseCredit);
-                                if (!expectedInvoiceStatus ||
+                                if (!expectedInvoiceStatus || !exactInvoiceReference ||
                                     Math.Abs(taggedExpense - invoice.Subtotal * invoice.ExchangeRate) > Tolerance)
                                     invalidGrantSourceJournals = true;
                                 if (journal.Status == JournalStatus.Reversed)
