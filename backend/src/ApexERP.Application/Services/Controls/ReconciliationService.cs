@@ -72,6 +72,28 @@ namespace ApexERP.Application.Services
         // ---------------------------------------------------------------------------------------------
         // Runs
         // ---------------------------------------------------------------------------------------------
+        private static bool GrantJournalReversesExactly(JournalEntry original, JournalEntry reversal)
+        {
+            if (reversal.CompanyId != original.CompanyId ||
+                reversal.ReversalOfId != original.Id ||
+                reversal.Status != JournalStatus.Posted ||
+                original.Status != JournalStatus.Reversed ||
+                !string.Equals(reversal.Reference, original.Reference, StringComparison.Ordinal))
+                return false;
+
+            var originalAmounts = original.Lines.Where(line => line.GrantId.HasValue)
+                .GroupBy(line => new { line.GrantId, line.GlAccountId })
+                .ToDictionary(group => group.Key,
+                    group => group.Sum(line => line.BaseDebit - line.BaseCredit));
+            var reversalAmounts = reversal.Lines.Where(line => line.GrantId.HasValue)
+                .GroupBy(line => new { line.GrantId, line.GlAccountId })
+                .ToDictionary(group => group.Key,
+                    group => group.Sum(line => line.BaseDebit - line.BaseCredit));
+            return originalAmounts.Count > 0 && originalAmounts.Count == reversalAmounts.Count &&
+                originalAmounts.All(pair => reversalAmounts.TryGetValue(pair.Key, out var amount) &&
+                    Math.Abs(pair.Value + amount) <= Tolerance);
+        }
+
         public async Task<ReconciliationRun> RunAsync(Guid companyId, string area, DateTime asOf, Guid? userId, CancellationToken ct = default)
         {
             asOf = asOf.Date;
@@ -462,6 +484,82 @@ namespace ApexERP.Application.Services
                         select new { line.GrantId, line.GlAccountId, line.BaseDebit, line.BaseCredit }).ToListAsync(ct);
                     var accountIds = budgetAccountIds.Concat(taggedLines.Select(x => x.GlAccountId))
                         .Distinct().ToList();
+                    var grantJournals = await _db.JournalEntries.AsNoTracking().Include(x => x.Lines)
+                        .Where(journal => journal.CompanyId == companyId &&
+                            journal.EntryDate < endExclusive &&
+                            journal.Lines.Any(line => line.GrantId.HasValue &&
+                                grants.Contains(line.GrantId.Value)))
+                        .ToListAsync(ct);
+                    var grantAccountIds = grantJournals.SelectMany(journal => journal.Lines)
+                        .Where(line => line.GrantId.HasValue).Select(line => line.GlAccountId)
+                        .Distinct().ToList();
+                    var grantAccounts = grantAccountIds.Count == 0
+                        ? new Dictionary<Guid, GlAccount>()
+                        : await _db.GlAccounts.AsNoTracking().Where(account =>
+                            account.CompanyId == companyId && grantAccountIds.Contains(account.Id))
+                            .ToDictionaryAsync(account => account.Id, ct);
+                    var invalidGrantSourceJournals = false;
+                    foreach (var journal in grantJournals)
+                    {
+                        var grantJournalLines = journal.Lines.Where(line => line.GrantId.HasValue).ToList();
+                        if (string.IsNullOrWhiteSpace(journal.Reference) ||
+                            grantJournalLines.Count == 0 ||
+                            Math.Abs(journal.Lines.Sum(line => line.BaseDebit) -
+                                journal.Lines.Sum(line => line.BaseCredit)) > Tolerance ||
+                            grantJournalLines.Any(line => !grantAccounts.ContainsKey(line.GlAccountId)))
+                        {
+                            invalidGrantSourceJournals = true;
+                            continue;
+                        }
+
+                        foreach (var grantGroup in grantJournalLines.GroupBy(line => line.GrantId!.Value))
+                        {
+                            var taggedMovement = grantGroup.Sum(line => line.BaseDebit - line.BaseCredit);
+                            var hasBankMovement = grantGroup.Any(line =>
+                                grantAccounts.TryGetValue(line.GlAccountId, out var account) && account.IsBankAccount);
+                            if (hasBankMovement &&
+                                (Math.Abs(taggedMovement) > Tolerance ||
+                                 !grantGroup.Any(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                     out var account) && !account.IsBankAccount)))
+                                invalidGrantSourceJournals = true;
+                        }
+
+                        if (journal.Status == JournalStatus.Reversed)
+                        {
+                            var reversals = grantJournals.Where(candidate =>
+                                candidate.ReversalOfId == journal.Id &&
+                                candidate.Status == JournalStatus.Posted).ToList();
+                            if (reversals.Count != 1 ||
+                                !GrantJournalReversesExactly(journal, reversals[0]))
+                                invalidGrantSourceJournals = true;
+                        }
+                        else if (journal.ReversalOfId.HasValue)
+                        {
+                            var original = grantJournals.SingleOrDefault(candidate =>
+                                candidate.Id == journal.ReversalOfId.Value);
+                            if (journal.Status != JournalStatus.Posted || original == null ||
+                                original.Status != JournalStatus.Reversed ||
+                                !GrantJournalReversesExactly(original, journal))
+                                invalidGrantSourceJournals = true;
+                        }
+
+                        if (journal.Reference.StartsWith("GRANT-RECOVERY-", StringComparison.Ordinal))
+                        {
+                            var recoveryLines = grantJournalLines;
+                            if (journal.Source != JournalSource.Manual ||
+                                recoveryLines.Count != 2 ||
+                                recoveryLines.Any(line => !grantAccounts.ContainsKey(line.GlAccountId)) ||
+                                recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                    out var account) && account.Type == GlAccountType.Expense &&
+                                    line.Debit > 0m && line.Credit == 0m) != 1 ||
+                                recoveryLines.Count(line => grantAccounts.TryGetValue(line.GlAccountId,
+                                    out var account) && account.Type == GlAccountType.Income &&
+                                    line.Credit > 0m && line.Debit == 0m) != 1 ||
+                                Math.Abs(recoveryLines.Sum(line => line.Debit) -
+                                    recoveryLines.Sum(line => line.Credit)) > Tolerance)
+                                invalidGrantSourceJournals = true;
+                        }
+                    }
                     var unpostedGrantActivity = await (from line in _db.JournalLines.AsNoTracking()
                         join journal in _db.JournalEntries.AsNoTracking() on line.JournalEntryId equals journal.Id
                         where line.GrantId.HasValue && grants.Contains(line.GrantId.Value) &&
@@ -477,13 +575,16 @@ namespace ApexERP.Application.Services
                         !x.GrantId.HasValue || !validGrantIds.Contains(x.GrantId.Value));
                     sub = taggedLines.Sum(x => x.BaseDebit - x.BaseCredit);
                     gl = await GlDebitBalanceAsync(companyId, accountIds, asOf, ct);
-                    hasBlockingExceptions = grants.Count == 0 || unpostedGrantActivity || invalidGrantAttribution ||
+                    hasBlockingExceptions = grants.Count == 0 || unpostedGrantActivity ||
+                        invalidGrantAttribution || invalidGrantSourceJournals ||
                         (taggedLines.Count == 0 && budgetAccountIds.Count > 0);
                     basis = "Grant receipts, receivables, expenditure, recoveries and reversals are sourced from grant-tagged posted/reversed journal lines; approved grant-budget accounts are included in the GL comparison even where no grant-tagged activity exists. Untagged/manual movements on those shared accounts remain visible as differences. Draft journals, missing grant attribution and absent source activity against configured grant budgets block sign-off. Cash/receivable evidence and framework grant-recognition controls remain separately enforced by GrantService.";
                     if (unpostedGrantActivity)
                         basis += " Unposted grant-tagged journal activity exists.";
                     if (invalidGrantAttribution)
                         basis += " Grant journal attribution does not resolve to a grant owned by this company.";
+                    if (invalidGrantSourceJournals)
+                        basis += " One or more grant receipt, expenditure, recovery or reversal source journals are unbalanced, lack exact source evidence, or do not reverse the original grant-tagged journal lines.";
                     break;
                 }
                 case "PublicSector":
