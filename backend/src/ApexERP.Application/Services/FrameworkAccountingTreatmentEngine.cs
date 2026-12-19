@@ -95,7 +95,14 @@ public sealed record FrameworkAccountingEngineInput(
     string? EmployeeBenefitMultiEmployerEvidenceReference = null,
     string? EmployeeBenefitSalaryGrowthEvidenceReference = null,
     string? EmployeeBenefitInflationEvidenceReference = null,
-    string? EmployeeBenefitDiscountRateEvidenceReference = null);
+    string? EmployeeBenefitDiscountRateEvidenceReference = null,
+    string? EmployeeBenefitMultiEmployerInsufficientInformationReason = null,
+    string? EmployeeBenefitMultiEmployerFundingArrangement = null,
+    string? EmployeeBenefitMultiEmployerContributionRateMethod = null,
+    decimal? EmployeeBenefitMultiEmployerMinimumFundingRequirement = null,
+    string? EmployeeBenefitMultiEmployerOtherEntityLiabilityDescription = null,
+    string? EmployeeBenefitMultiEmployerDeficitAllocationTerms = null,
+    string? EmployeeBenefitMultiEmployerWindUpWithdrawalTerms = null);
 
 public sealed record FrameworkAccountingExecutionResult(
     Guid PolicyRuleId,
@@ -588,7 +595,15 @@ public static class FrameworkAccountingTreatmentEngine
                 if (!input.EmployeeBenefitMultiEmployerContributionPayable.HasValue ||
                     input.EmployeeBenefitMultiEmployerContributionPayable.Value < 0m ||
                     !input.EmployeeBenefitMultiEmployerDeficitFundingObligation.HasValue ||
-                    input.EmployeeBenefitMultiEmployerDeficitFundingObligation.Value < 0m)
+                    input.EmployeeBenefitMultiEmployerDeficitFundingObligation.Value < 0m ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitMultiEmployerInsufficientInformationReason) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitMultiEmployerFundingArrangement) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitMultiEmployerContributionRateMethod) ||
+                    !input.EmployeeBenefitMultiEmployerMinimumFundingRequirement.HasValue ||
+                    input.EmployeeBenefitMultiEmployerMinimumFundingRequirement.Value < 0m ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitMultiEmployerOtherEntityLiabilityDescription) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitMultiEmployerDeficitAllocationTerms) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitMultiEmployerWindUpWithdrawalTerms))
                     throw new InvalidOperationException("A multi-employer defined-benefit plan accounted for as defined contribution requires the entity's contribution payable and any contractual deficit-funding obligation.");
                 recognised = true;
                 recognisedAmount = Math.Round(input.EmployeeBenefitMultiEmployerContributionPayable.Value, scale, MidpointRounding.AwayFromZero);
@@ -602,6 +617,13 @@ public static class FrameworkAccountingTreatmentEngine
                     reliableAllocationAvailable = false,
                     contributionPayable = input.EmployeeBenefitMultiEmployerContributionPayable,
                     deficitFundingObligation = input.EmployeeBenefitMultiEmployerDeficitFundingObligation,
+                    insufficientInformationReason = input.EmployeeBenefitMultiEmployerInsufficientInformationReason,
+                    fundingArrangement = input.EmployeeBenefitMultiEmployerFundingArrangement,
+                    contributionRateMethod = input.EmployeeBenefitMultiEmployerContributionRateMethod,
+                    minimumFundingRequirement = input.EmployeeBenefitMultiEmployerMinimumFundingRequirement,
+                    liabilityForOtherParticipatingEntities = input.EmployeeBenefitMultiEmployerOtherEntityLiabilityDescription,
+                    deficitAllocationTerms = input.EmployeeBenefitMultiEmployerDeficitAllocationTerms,
+                    windUpAndWithdrawalTerms = input.EmployeeBenefitMultiEmployerWindUpWithdrawalTerms,
                     planEvidenceReference = input.EmployeeBenefitMultiEmployerEvidenceReference,
                     policyReference = rule.StandardReference, policyEdition = rule.StandardEdition,
                     policyVersion = rule.Version, recognitionBasis, presentation
