@@ -206,6 +206,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         var expenseId = Guid.NewGuid();
         var offsetId = Guid.NewGuid();
         var journalId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
 
         await using var seed = db.NewContext(null);
         seed.CustomerOrganisations.Add(new CustomerOrganisation
@@ -231,6 +232,12 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
             IndirectCostRatePct = 10m, RestrictionsJson = "{}", EnforceRestriction = true,
             Status = GrantStatus.Active
         });
+        seed.AccountingPeriods.Add(new AccountingPeriod
+        {
+            Id = periodId, CompanyId = companyId, Year = 2026, PeriodNo = 6,
+            StartDate = new DateTime(2026, 6, 1), EndDate = new DateTime(2026, 6, 30),
+            Status = PeriodStatus.Open
+        });
         seed.GlAccounts.AddRange(
             new GlAccount
             {
@@ -248,7 +255,7 @@ public sealed class GrantIndirectCostFunctionalCurrencyIntegrationTests
         {
             Id = journalId, CompanyId = companyId, EntryNo = $"JE-{journalId:N}",
             Description = "Grant source evidence", EntryDate = new DateTime(2026, 6, 15),
-            Source = JournalSource.Manual,
+            PeriodId = periodId, Source = JournalSource.Manual,
             Status = reverseOriginal ? JournalStatus.Reversed : JournalStatus.Posted,
             Reference = "GRANT-RECEIPT-RECON-001"
         });
