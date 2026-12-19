@@ -1117,6 +1117,17 @@ namespace ApexERP.Application.Services
                             account.CompanyId == companyId && account.IsActive && account.IsPostable &&
                             grantAccountIds.Contains(account.Id))
                             .ToDictionaryAsync(account => account.Id, ct);
+                    var grantApPeriodIds = grantJournals.Where(journal => journal.Source == JournalSource.AP)
+                        .Select(journal => journal.PeriodId).Distinct().ToList();
+                    var grantApPeriods = grantApPeriodIds.Count == 0
+                        ? new Dictionary<Guid, AccountingPeriod>()
+                        : await _db.AccountingPeriods.AsNoTracking()
+                            .Where(period => period.CompanyId == companyId && grantApPeriodIds.Contains(period.Id))
+                            .ToDictionaryAsync(period => period.Id, ct);
+                    bool HasValidGrantApPeriod(JournalEntry journal) =>
+                        grantApPeriods.TryGetValue(journal.PeriodId, out var period) &&
+                        journal.EntryDate.Date >= period.StartDate.Date &&
+                        journal.EntryDate.Date <= period.EndDate.Date;
                     var invalidGrantSourceJournals = grantJournals
                         .Where(journal => !journal.ReversalOfId.HasValue && journal.Reference != null &&
                             (journal.Reference.StartsWith("GRANT-RECEIPT-", StringComparison.Ordinal) ||
@@ -1164,7 +1175,8 @@ namespace ApexERP.Application.Services
                                     ? invoice.Status == InvoiceStatus.Cancelled
                                     : invoice.Status is InvoiceStatus.Posted or InvoiceStatus.Partial or InvoiceStatus.Paid;
                                 var exactInvoiceReference = journal.Reference == invoice.InvoiceNo &&
-                                    journal.EntryDate.Date == invoice.InvoiceDate.Date;
+                                    journal.EntryDate.Date == invoice.InvoiceDate.Date &&
+                                    HasValidGrantApPeriod(journal);
                                 var exactInvoiceCurrency = invoice.ExchangeRate > 0m &&
                                     !string.IsNullOrWhiteSpace(invoice.Currency) &&
                                     journal.Lines.All(line =>
@@ -1181,6 +1193,9 @@ namespace ApexERP.Application.Services
                                     (isApReversal ? -1m : 1m);
                                 if (!expectedInvoiceStatus || !exactInvoiceReference || !exactInvoiceCurrency ||
                                     invoice.Subtotal <= 0m ||
+                                    isApReversal && (!invoice.ReversedAtUtc.HasValue ||
+                                        !invoice.ReversedBy.HasValue ||
+                                        string.IsNullOrWhiteSpace(invoice.ReversalReason)) ||
                                     Math.Abs(taggedExpense - expectedExpenseMovement) > Tolerance)
                                     invalidGrantSourceJournals = true;
                                 if (journal.Status == JournalStatus.Reversed)
