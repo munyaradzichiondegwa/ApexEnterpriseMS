@@ -1871,3 +1871,8 @@ Exact source head `210894d41e9fcc0a56e120b123643b53a230a243` passed [workflow 50
 - Grant recovery reversals are validated against the exact original journal rather than the original posting direction. PostgreSQL acceptance covers the exact recovery reversal and missing reversal evidence.
 - Commitment-ledger sequence gaps and orphan AP realisation evidence are rejected. Framework acceptance covers statement control totals, comparative mapping, IFRS 18 expense analysis, IPSAS external assistance and SME transition elections.
 - Passing automated acceptance does not constitute independent accounting certification. Remaining specialised framework coverage, authoritative disclosure review and source-to-ledger lifecycle scenarios remain tracked separately. No merge or production deployment is implied.
+
+
+## Reporting & BI continuation — management analytics controls (19 December 2026)
+
+Management performance reporting now preserves every calendar month in the selected period, including zero-activity months; reports net margin and comparative percentage movement; and excludes year-end transfers. Journal and GL-account company scope is enforced in performance and dimension drill-down queries. Dimension analytics also rejects authenticated-company mismatches. PostgreSQL tests cover the new positive and negative cases, and the reporting UI surfaces the new KPIs. Exact-head CI remains the acceptance gate. The wider Reporting & BI workstream remains partial: framework disclosure completeness, full source-to-ledger lifecycle reconciliation, consolidated-note/presentation coverage, broader budget/forecast integration, and independent accounting and release evidence remain outstanding.
