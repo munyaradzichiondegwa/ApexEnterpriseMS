@@ -552,4 +552,54 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Contains("AR-GRANT-RECEIVABLE-001", result.DisclosureScheduleJson);
     }
 
+    [Fact]
+    public void IFRS18_function_expense_presentation_requires_reconciled_nature_analysis()
+    {
+        var rule = Policy("IFRS", "ifrs18-transition", "ifrs.presentation.ifrs18-transition");
+        var lines = new[]
+        {
+            new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000"),
+            new Ifrs18TransitionLine("5000", "Operating expenses", "Expenses", "Operating", -300m, true, "GL-5000"),
+            new Ifrs18TransitionLine("6000", "Interest", "Finance", "Financing", -100m, true, "GL-6000")
+        };
+        var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
+            900m, 900m, true, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL",
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            ComparativeSubtotals: new Ifrs18ComparativeSubtotals(1000m, 1000m, -100m, 0m, 0m),
+            OperatingExpensePresentationMethod: "function", TotalOperatingExpenses: 300m,
+            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "function", 300m, "FUNCTION-EXPENSE-2026", true) });
+        var incomplete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
+        Assert.False(incomplete.Complete);
+        Assert.Contains(incomplete.Exceptions, issue => issue.Contains("expense-by-nature"));
+        var complete = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31),
+            input with { OperatingExpenseNatureLines = new[]
+            {
+                new Ifrs18OperatingExpenseLine("EMPLOYEE-BENEFITS", "nature", 200m, "NATURE-EMPLOYEE-2026", true),
+                new Ifrs18OperatingExpenseLine("DEPRECIATION", "nature", 100m, "NATURE-DEPRECIATION-2026", true)
+            } });
+        Assert.True(complete.Complete);
+    }
+
+    [Fact]
+    public void IFRS18_entities_without_management_defined_performance_measures_do_not_need_an_MPM_reconciliation()
+    {
+        var rule = Policy("IFRS", "ifrs18-transition", "ifrs.presentation.ifrs18-transition");
+        var lines = new[]
+        {
+            new Ifrs18TransitionLine("4000", "Sales", "Revenue", "Operating", 1300m, true, "GL-4000"),
+            new Ifrs18TransitionLine("5000", "Operating expenses", "Expenses", "Operating", -300m, true, "GL-5000"),
+            new Ifrs18TransitionLine("6000", "Interest", "Finance", "Financing", -100m, true, "GL-6000")
+        };
+        var input = new Ifrs18TransitionInput(new DateTime(2027, 1, 1), new DateTime(2027, 12, 31),
+            new DateTime(2026, 1, 1), new DateTime(2026, 12, 31), lines,
+            900m, 900m, false, true, true, true, "SHA256-REPORT", "IFRS18-TRANSITION-APPROVAL",
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+            ComparativeSubtotals: new Ifrs18ComparativeSubtotals(1000m, 1000m, -100m, 0m, 0m),
+            OperatingExpensePresentationMethod: "nature", TotalOperatingExpenses: 300m,
+            OperatingExpenseLines: new[] { new Ifrs18OperatingExpenseLine("ADMIN", "nature", 300m, "EXPENSE-NOTE-2026", true) });
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2027, 12, 31), input);
+        Assert.True(result.Complete);
+    }
+
 }
