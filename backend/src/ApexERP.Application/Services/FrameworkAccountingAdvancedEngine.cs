@@ -104,7 +104,8 @@ public sealed record FirstTimeAdoptionAdjustment(
     string ExemptionRationale, string EvidenceReference, bool IndependentlyApproved);
 public sealed record FirstTimeAdoptionComparativeAdjustment(
     string AccountCode, decimal PreviousFrameworkProfitOrLossAmount,
-    decimal NewFrameworkProfitOrLossAmount, string StandardReference, string EvidenceReference);
+    decimal NewFrameworkProfitOrLossAmount, string StandardReference, string EvidenceReference,
+    bool IndependentlyApproved = false);
 public sealed record FirstTimeAdoptionInput(
     string PreviousFramework, string NewFramework, DateTime TransitionDate,
     DateTime ComparativePeriodStart, DateTime ComparativePeriodEnd,
@@ -1054,14 +1055,15 @@ public static class FrameworkAccountingAdvancedEngine
         FrameworkAccountingPolicyRule rule, DateTime date, FirstTimeAdoptionInput x)
     {
         var expectedFramework = rule.FrameworkCode;
-        if (x.NewFramework != expectedFramework ||
-            (expectedFramework == "IFRS" && x.PreviousFramework == "IFRS") ||
-            (expectedFramework == "IFRS_FOR_SME" && x.PreviousFramework == "IFRS_FOR_SME") ||
-            (expectedFramework == "IPSAS_ACCRUAL" && x.PreviousFramework == "IPSAS_ACCRUAL"))
-            throw new InvalidOperationException("First-time adoption must identify a distinct previous reporting framework and the selected target framework.");
+        var supportedPreviousFrameworks = new HashSet<string>(StringComparer.Ordinal)
+            { "LOCAL_GAAP", "IFRS", "IFRS_FOR_SME", "US_GAAP", "IPSAS_ACCRUAL", "IPSAS_CASH" };
+        if (x.NewFramework != expectedFramework || !supportedPreviousFrameworks.Contains(x.PreviousFramework) ||
+            x.PreviousFramework == expectedFramework)
+            throw new InvalidOperationException("First-time adoption must identify a supported, distinct previous reporting framework and the selected target framework.");
         if (x.TransitionDate == default || x.TransitionDate.Date > date.Date ||
             x.ComparativePeriodStart.Date != x.TransitionDate.Date ||
-            x.ComparativePeriodEnd < x.ComparativePeriodStart ||
+            x.ComparativePeriodEnd.Date != x.TransitionDate.Date.AddYears(1).AddDays(-1) ||
+            x.ComparativePeriodEnd.Date > date.Date ||
             x.OpeningAdjustments.Count == 0 || x.ComparativeAdjustments.Count == 0 ||
             !x.ExemptionScheduleComplete || !x.ReconciliationToPreviousFrameworkComplete ||
             string.IsNullOrWhiteSpace(x.SourceFingerprint) || string.IsNullOrWhiteSpace(x.ApprovalReference) ||
@@ -1080,6 +1082,9 @@ public static class FrameworkAccountingAdvancedEngine
         foreach (var adjustment in x.OpeningAdjustments)
         {
             var difference = adjustment.FirstTimeAdoptionAmount - adjustment.PreviousFrameworkAmount;
+            if (adjustment.AdjustmentType == "reclassify" &&
+                (Math.Round(difference, 2) != 0m || Math.Round(adjustment.EquityEffect, 2) != 0m))
+                throw new InvalidOperationException($"A first-time adoption reclassification must preserve the account balance and opening equity for account {adjustment.AccountCode}.");
             var expectedEquityEffect = adjustment.AccountNature == "liability" ? -difference : difference;
             if (Math.Round(expectedEquityEffect, 2) != Math.Round(adjustment.EquityEffect, 2))
                 throw new InvalidOperationException($"First-time adoption equity effect does not reconcile for account {adjustment.AccountCode}.");
@@ -1087,7 +1092,8 @@ public static class FrameworkAccountingAdvancedEngine
         if (x.OpeningAdjustments.GroupBy(a => a.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
             throw new InvalidOperationException("First-time adoption opening adjustments contain duplicate account codes.");
         if (x.ComparativeAdjustments.Any(a => string.IsNullOrWhiteSpace(a.AccountCode) ||
-            string.IsNullOrWhiteSpace(a.StandardReference) || string.IsNullOrWhiteSpace(a.EvidenceReference)))
+            string.IsNullOrWhiteSpace(a.StandardReference) || string.IsNullOrWhiteSpace(a.EvidenceReference) ||
+            !a.IndependentlyApproved))
             throw new InvalidOperationException("Every comparative adjustment requires an account, standard reference and evidence.");
         if (x.ComparativeAdjustments.GroupBy(a => a.AccountCode, StringComparer.Ordinal).Any(g => g.Count() > 1))
             throw new InvalidOperationException("First-time adoption comparative adjustments contain duplicate account codes.");
