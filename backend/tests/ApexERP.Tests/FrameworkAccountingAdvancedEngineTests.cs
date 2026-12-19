@@ -734,6 +734,20 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Contains(duplicateDisclosureCodes.Exceptions,
             issue => issue.Contains("requiredDisclosureCodes must be a non-empty array of unique, non-blank strings"));
 
+        var duplicateStatementCodesRule = rule with
+        {
+            DisclosureTemplateJson = JsonSerializer.Serialize(new
+            {
+                requiredStatementCodes = new[] { statementCodes[0], statementCodes[0] },
+                requiredDisclosureCodes = disclosureCodes
+            })
+        };
+        var duplicateStatementCodes = FrameworkAccountingAdvancedEngine.Execute(
+            duplicateStatementCodesRule, new DateTime(2026, 12, 31), input);
+        Assert.False(duplicateStatementCodes.Complete);
+        Assert.Contains(duplicateStatementCodes.Exceptions,
+            issue => issue.Contains("requiredStatementCodes must be a non-empty array of unique, non-blank strings"));
+
         var emptyStatementCodesRule = rule with
         {
             DisclosureTemplateJson = JsonSerializer.Serialize(new
