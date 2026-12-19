@@ -279,4 +279,104 @@ public sealed class ManagementScenarioAnalysisServiceIntegrationTests
                 GrantId = Guid.NewGuid(), ProjectId = Guid.NewGuid()
             }));
     }
+    [PostgresFact]
+    public async Task Scenario_analysis_filters_actuals_and_account_projections_to_the_selected_grant_and_cost_centre()
+    {
+        await using var db = await TestDb.CreateAsync();
+        var tenantId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+        var donorId = Guid.NewGuid();
+        var grantId = Guid.NewGuid();
+        var costCentreId = Guid.NewGuid();
+        var periodId = Guid.NewGuid();
+        var revenueId = Guid.NewGuid();
+        var expenseId = Guid.NewGuid();
+        var cashId = Guid.NewGuid();
+        var asOf = DateTime.UtcNow.Date;
+        var start = new DateTime(asOf.Year, asOf.Month, 1).AddMonths(-2);
+
+        await using (var seed = db.NewContext(null))
+        {
+            seed.CustomerOrganisations.Add(new CustomerOrganisation
+                { Id = tenantId, Name = "Scoped scenario tenant", IsActive = true });
+            seed.Companies.Add(new Company
+                { Id = companyId, TenantId = tenantId, Name = "Scoped scenario company",
+                    BaseCurrency = "USD", FunctionalCurrency = "USD", IsActive = true });
+            seed.Customers.Add(new Customer
+                { Id = donorId, CompanyId = companyId, Code = "DONOR-SCN",
+                    Name = "Scenario donor", Currency = "USD", IsActive = true });
+            seed.Grants.Add(new Grant
+                { Id = grantId, CompanyId = companyId, GrantNo = "GR-SCN",
+                    Title = "Scenario grant", DonorCustomerId = donorId, AwardAmount = 10000m,
+                    Currency = "USD", StartDate = start, EndDate = asOf.AddYears(1),
+                    IndirectCostRatePct = 0m, RestrictionsJson = "{}", EnforceRestriction = true,
+                    Status = GrantStatus.Active });
+            seed.CostCentres.Add(new CostCentre
+                { Id = costCentreId, CompanyId = companyId, Code = "CC-SCN", Name = "Grant cost centre" });
+            seed.GlAccounts.AddRange(
+                new GlAccount { Id = revenueId, CompanyId = companyId, Code = "4100",
+                    Name = "Grant income", Type = GlAccountType.Income, Currency = "USD" },
+                new GlAccount { Id = expenseId, CompanyId = companyId, Code = "6100",
+                    Name = "Grant expense", Type = GlAccountType.Expense, Currency = "USD" },
+                new GlAccount { Id = cashId, CompanyId = companyId, Code = "1000",
+                    Name = "Cash", Type = GlAccountType.Asset, Currency = "USD" });
+            seed.AccountingPeriods.Add(new AccountingPeriod
+                { Id = periodId, CompanyId = companyId, Year = asOf.Year, PeriodNo = 1,
+                    StartDate = start, EndDate = asOf.AddDays(1), Status = PeriodStatus.Open });
+
+            var revenues = new[] { 100m, 200m, 300m };
+            var expenses = new[] { 50m, 60m, 70m };
+            for (var month = 0; month < 3; month++)
+            {
+                var journal = new JournalEntry
+                    { CompanyId = companyId, PeriodId = periodId, EntryNo = $"GR-SCN-{month}",
+                        EntryDate = start.AddMonths(month).AddDays(10), Source = JournalSource.Manual,
+                        Status = JournalStatus.Posted };
+                seed.JournalEntries.Add(journal);
+                seed.JournalLines.AddRange(
+                    new JournalLine { JournalEntryId = journal.Id, GlAccountId = cashId,
+                        Debit = revenues[month], Currency = "USD", ExchangeRate = 1m, BaseDebit = revenues[month] },
+                    new JournalLine { JournalEntryId = journal.Id, GlAccountId = revenueId,
+                        Credit = revenues[month], Currency = "USD", ExchangeRate = 1m,
+                        BaseCredit = revenues[month], GrantId = grantId, CostCentreId = costCentreId },
+                    new JournalLine { JournalEntryId = journal.Id, GlAccountId = expenseId,
+                        Debit = expenses[month], Currency = "USD", ExchangeRate = 1m,
+                        BaseDebit = expenses[month], GrantId = grantId, CostCentreId = costCentreId },
+                    new JournalLine { JournalEntryId = journal.Id, GlAccountId = cashId,
+                        Credit = expenses[month], Currency = "USD", ExchangeRate = 1m, BaseCredit = expenses[month] });
+
+                var unrelated = new JournalEntry
+                    { CompanyId = companyId, PeriodId = periodId, EntryNo = $"UNSCOPED-{month}",
+                        EntryDate = start.AddMonths(month).AddDays(11), Source = JournalSource.Manual,
+                        Status = JournalStatus.Posted };
+                seed.JournalEntries.Add(unrelated);
+                seed.JournalLines.AddRange(
+                    new JournalLine { JournalEntryId = unrelated.Id, GlAccountId = cashId,
+                        Debit = 1000m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 1000m },
+                    new JournalLine { JournalEntryId = unrelated.Id, GlAccountId = revenueId,
+                        Credit = 1000m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 1000m },
+                    new JournalLine { JournalEntryId = unrelated.Id, GlAccountId = expenseId,
+                        Debit = 500m, Currency = "USD", ExchangeRate = 1m, BaseDebit = 500m },
+                    new JournalLine { JournalEntryId = unrelated.Id, GlAccountId = cashId,
+                        Credit = 500m, Currency = "USD", ExchangeRate = 1m, BaseCredit = 500m });
+            }
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = db.NewContext(companyId, tenantId: tenantId);
+        var service = new ManagementScenarioAnalysisService(context);
+        var result = await service.RunAsync(companyId, new ManagementScenarioAnalysisRequest(
+            asOf, 2, new[] { new ManagementScenarioAssumption("Grant base", 0m, 0m) },
+            GrantId: grantId, CostCentreId: costCentreId));
+
+        Assert.Equal("grant", result.ActualsScope);
+        Assert.Equal(600m, result.ActualRevenue);
+        Assert.Equal(180m, result.ActualOperatingExpense);
+        Assert.All(result.ActualAccountBreakdown, x => Assert.Equal(3, x.JournalCount));
+        Assert.Equal(400m, result.Scenarios.Single().Months[0].ProjectedRevenue);
+        Assert.Equal(120m, result.Scenarios.Single().Months[0].ProjectedOperatingExpense);
+        Assert.All(result.Scenarios.Single().AccountProjections, x =>
+            Assert.Contains(x.AccountId, new[] { revenueId, expenseId }));
+    }
+
 }
