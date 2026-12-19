@@ -544,7 +544,26 @@ namespace ApexERP.API.Controllers
                     ScenarioActualsAreFundCentreScoped = scenarios.ActualsScope == "fund-centre",
                     IsPeriodAligned = approvedPublicSectorBudget.PeriodStart == scenarios.ForecastStart.Date &&
                         approvedPublicSectorBudget.PeriodEnd == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date,
-                    Basis = "The approved public-sector fiscal-year schedule is shown alongside account-level scenario projections. It is comparable only when the selected fund-centre scope and the complete fiscal-year forecast period align; annual appropriations are not prorated into partial horizons."
+                    // The budget is a fiscal-year fund-centre population. A narrower cost-centre
+                    // scenario cannot be compared with that population without a matching budget slice.
+                    IsComparable = approvedPublicSectorBudget.Comparable &&
+                        scopedScenarioRequest.FundCentreId.HasValue && !scopedScenarioRequest.CostCentreId.HasValue &&
+                        scenarios.ActualsScope == "fund-centre" &&
+                        approvedPublicSectorBudget.PeriodStart == scenarios.ForecastStart.Date &&
+                        approvedPublicSectorBudget.PeriodEnd == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date &&
+                        approvedPublicSectorBudget.Lines.Select(x => x.AccountCode).Distinct(StringComparer.OrdinalIgnoreCase)
+                            .All(code => scenarios.Scenarios.All(s => s.AccountProjections.Any(x =>
+                                x.AccountCode.Equals(code, StringComparison.OrdinalIgnoreCase)))),
+                    Scenarios = approvedPublicSectorBudget.Comparable && scopedScenarioRequest.FundCentreId.HasValue &&
+                        !scopedScenarioRequest.CostCentreId.HasValue && scenarios.ActualsScope == "fund-centre" &&
+                        approvedPublicSectorBudget.PeriodStart == scenarios.ForecastStart.Date &&
+                        approvedPublicSectorBudget.PeriodEnd == scenarios.ForecastStart.AddMonths(scenarios.HorizonMonths).AddDays(-1).Date
+                        ? scenarios.Scenarios.Select(s => new
+                        {
+                            s.Name,
+                            Accounts = ManagementBudgetComparison.Compare(approvedPublicSectorBudget.Lines, s.AccountProjections)
+                        }).ToList() : null,
+                    Basis = "Approved fiscal-year fund-centre budgets are compared with fund-centre scenario projections only for the complete aligned fiscal year. Account variances use debit-positive ledger signs; forecasts use account-normal signs. Missing account populations remain null; no annual budget is prorated or company-wide forecast substituted."
                 };
                 var budgetBases = new[]
                 {
