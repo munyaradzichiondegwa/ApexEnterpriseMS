@@ -984,3 +984,11 @@ The new tests and query changes require exact-head backend/PostgreSQL, frontend 
 - AP payment and AR receipt allocations are eligible only until their posted compensating journal becomes effective. A currently reversed settlement therefore remains reflected in earlier as-of periods but is restored to the open invoice balance from the reversal date.
 - Added PostgreSQL acceptance covering both AP and AR, checking pre-reversal and post-reversal subledger totals against the complete GL control-account balance.
 - This corrects settlement lifecycle timing; it does not close the remaining AP/AR credit-note, FX revaluation, allocation integrity and broader source-evidence cases. Exact-head CI is required.
+
+
+## Cross-workstream reversal timing and dimensional ledger drill-through — 19 December 2026
+
+- AP/AR reconciliation now reconstructs invoice and settlement eligibility at the selected as-of date using the effective date of posted compensating journals. PostgreSQL acceptance covers invoice and payment/receipt reversals in both AP and AR, with pre- and post-reversal balances tied to the control-account GL.
+- Monthly dimensional drill-down rows now include the distinct source journal IDs behind each account/source/currency aggregate. Segment and project PostgreSQL acceptance checks that the provenance is returned with the aggregate.
+- Management scenario account totals and monthly totals retain their own source journal ID lists, giving reviewers traceability at both the P&L account and dimension drill-through levels.
+- These additions improve lifecycle and evidence traceability; they do not close all procurement accrual/payment reversals, framework disclosure topics, approved commercial forecasts or independent accounting review. Exact-head CI remains required.
