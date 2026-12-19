@@ -396,11 +396,65 @@ public sealed class FrameworkAccountingAdvancedEngineTests
             0m, 0m, 2.4m, 2.5m, 2.0m, 2.0m, 0m, 2.5m, true,
             1000m, 1500m, 1000m, 200m, 100m, true, true, "FOREIGN-OP-TRANSLATION",
             PresentationOpeningRate: 2.0m, PresentationClosingRate: 2.5m,
-            PresentationRateEvidenceReference: "FOREIGN-OP-USD-RATES");
+            PresentationRateEvidenceReference: "FOREIGN-OP-USD-RATES",
+            ForeignOperationTranslationEvidenceReference: "FOREIGN-OP-TRANSLATION-APPROVAL",
+            ForeignOperationOpeningNetAssetsEvidenceReference: "FOREIGN-OP-OPENING-NET-ASSETS",
+            ForeignOperationClosingNetAssetsEvidenceReference: "FOREIGN-OP-CLOSING-NET-ASSETS",
+            ForeignOperationIncomeExpenseEvidenceReference: "FOREIGN-OP-INCOME-EXPENSE",
+            ForeignOperationOwnerTransactionsEvidenceReference: "FOREIGN-OP-OWNER-TRANSACTIONS",
+            NciAttributionPercentage: 20m, IsSubsidiaryForeignOperation: true);
         var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
         Assert.Equal(650m, result.EquityAdjustment);
         Assert.Equal(550m, result.OtherComprehensiveIncome);
         Assert.Equal(550m, result.ExchangeDifference);
+    }
+
+
+    [Fact]
+    public void Foreign_operation_partial_subsidiary_disposal_without_loss_of_control_reattributes_cta_to_nci()
+    {
+        var rule = Policy("IFRS", "foreign-currency", "ifrs.foreign-currency.ias21");
+        var input = new FxAccountingInput("USD", "ZWL", "USD", "foreign-operation",
+            0m, 0m, 2.4m, 2.5m, 2.0m, 2.0m, 0m, 2.5m, true,
+            1000m, 1500m, 1000m, 200m, 100m, true, true, "FOREIGN-OP-TRANSLATION",
+            PresentationOpeningRate: 2m, PresentationClosingRate: 2.5m,
+            PresentationRateEvidenceReference: "FOREIGN-OP-PRESENTATION-RATES",
+            ForeignOperationTranslationEvidenceReference: "FOREIGN-OP-APPROVAL",
+            ForeignOperationOpeningNetAssetsEvidenceReference: "OPENING-NET-ASSETS",
+            ForeignOperationClosingNetAssetsEvidenceReference: "CLOSING-NET-ASSETS",
+            ForeignOperationIncomeExpenseEvidenceReference: "INCOME-EXPENSE-TRANSLATION",
+            ForeignOperationOwnerTransactionsEvidenceReference: "OWNER-TRANSACTIONS",
+            NciAttributionPercentage: 20m, IsSubsidiaryForeignOperation: true,
+            DisposalPercentage: 10m, DisposalEvidenceReference: "PARTIAL-DISPOSAL-APPROVAL");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(650m, result.EquityAdjustment);
+        Assert.Equal(550m, result.OtherComprehensiveIncome);
+        Assert.Equal(0m, result.RecognisedAmount);
+        Assert.Contains("reattributedToNci", result.DisclosureScheduleJson);
+    }
+
+    [Fact]
+    public void Foreign_operation_loss_of_control_reclassifies_parent_cta_to_profit_or_loss()
+    {
+        var rule = Policy("IFRS", "foreign-currency", "ifrs.foreign-currency.ias21");
+        var input = new FxAccountingInput("USD", "ZWL", "USD", "foreign-operation",
+            0m, 0m, 2.4m, 2.5m, 2.0m, 2.0m, 0m, 2.5m, true,
+            1000m, 1500m, 1000m, 200m, 100m, true, true, "FOREIGN-OP-TRANSLATION",
+            PresentationOpeningRate: 2m, PresentationClosingRate: 2.5m,
+            PresentationRateEvidenceReference: "FOREIGN-OP-PRESENTATION-RATES",
+            ForeignOperationTranslationEvidenceReference: "FOREIGN-OP-APPROVAL",
+            ForeignOperationOpeningNetAssetsEvidenceReference: "OPENING-NET-ASSETS",
+            ForeignOperationClosingNetAssetsEvidenceReference: "CLOSING-NET-ASSETS",
+            ForeignOperationIncomeExpenseEvidenceReference: "INCOME-EXPENSE-TRANSLATION",
+            ForeignOperationOwnerTransactionsEvidenceReference: "OWNER-TRANSACTIONS",
+            NciAttributionPercentage: 20m, IsSubsidiaryForeignOperation: true,
+            DisposalPercentage: 100m, ControlLostOnDisposal: true,
+            DisposalEvidenceReference: "LOSS-OF-CONTROL-APPROVAL");
+        var result = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31), input);
+        Assert.Equal(0m, result.EquityAdjustment);
+        Assert.Equal(30m, result.OtherComprehensiveIncome);
+        Assert.Equal(520m, result.RecognisedAmount);
+        Assert.Contains("ControlLostOnDisposal", result.DisclosureScheduleJson);
     }
 
     [Fact]
@@ -537,7 +591,8 @@ public sealed class FrameworkAccountingAdvancedEngineTests
         Assert.Equal(-30000m, pnl.CarryingAmount);
 
         var netInvestment = FrameworkAccountingAdvancedEngine.Execute(rule, new DateTime(2026, 12, 31),
-            liability with { IsNetInvestmentInForeignOperation = true, ConsolidatedStatements = true });
+            liability with { IsNetInvestmentInForeignOperation = true, ConsolidatedStatements = true,
+                NetInvestmentMonetaryItemEvidenceReference = "NET-INVESTMENT-SETTLEMENT-NOT-PLANNED" });
         Assert.Equal(0m, netInvestment.RecognisedAmount);
         Assert.Equal(-5000m, netInvestment.OtherComprehensiveIncome);
     }
