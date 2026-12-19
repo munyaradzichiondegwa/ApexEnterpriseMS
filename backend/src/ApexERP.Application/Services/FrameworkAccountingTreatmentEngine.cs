@@ -752,6 +752,60 @@ public static class FrameworkAccountingTreatmentEngine
                 var expectedMethod = rule.FrameworkCode == "US_GAAP" ? "projected-benefit-obligation" : "projected-unit-credit";
                 if (!string.Equals(input.EmployeeBenefitActuarialValuationMethod, expectedMethod, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"The selected framework requires the approved actuarial method {expectedMethod}.");
+                var requiredRollforwardValues = new[]
+                {
+                    input.EmployeeBenefitOpeningObligation, input.EmployeeBenefitOpeningPlanAssets,
+                    input.EmployeeBenefitObligationBenefitsPaid, input.EmployeeBenefitPlanAssetBenefitsPaid,
+                    input.EmployeeBenefitEmployerContributions, input.EmployeeBenefitActualReturnOnPlanAssets,
+                    input.EmployeeBenefitObligationRemeasurement, input.EmployeeBenefitPlanAssetRemeasurement,
+                    input.EmployeeBenefitObligationFxMovement, input.EmployeeBenefitPlanAssetFxMovement,
+                    input.EmployeeBenefitObligationSettlementMovement, input.EmployeeBenefitPlanAssetSettlementMovement,
+                    input.EmployeeBenefitInterestCost
+                };
+                if (requiredRollforwardValues.Any(value => !value.HasValue) ||
+                    new[] { input.EmployeeBenefitOpeningObligation!.Value, input.EmployeeBenefitOpeningPlanAssets!.Value,
+                        input.EmployeeBenefitObligationBenefitsPaid!.Value, input.EmployeeBenefitPlanAssetBenefitsPaid!.Value,
+                        input.EmployeeBenefitEmployerContributions!.Value, input.EmployeeBenefitInterestCost!.Value }
+                        .Any(value => value < 0m) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitObligationRollforwardEvidenceReference) ||
+                    string.IsNullOrWhiteSpace(input.EmployeeBenefitPlanAssetsRollforwardEvidenceReference))
+                    throw new InvalidOperationException("Defined-benefit accounting requires opening and closing obligation/plan-asset values, service/interest costs, contributions, benefits paid, actual asset returns, remeasurement, FX and settlement movements, plus separate roll-forward evidence.");
+                var obligationRollforward = input.EmployeeBenefitOpeningObligation.Value +
+                    input.EmployeeBenefitCurrentServiceCost.Value + input.EmployeeBenefitInterestCost.Value +
+                    (input.EmployeeBenefitPastServiceCost ?? 0m) + input.EmployeeBenefitObligationRemeasurement.Value +
+                    input.EmployeeBenefitObligationFxMovement.Value + input.EmployeeBenefitObligationSettlementMovement.Value -
+                    input.EmployeeBenefitObligationBenefitsPaid.Value;
+                var planAssetRollforward = input.EmployeeBenefitOpeningPlanAssets.Value +
+                    input.EmployeeBenefitEmployerContributions.Value + input.EmployeeBenefitActualReturnOnPlanAssets.Value +
+                    input.EmployeeBenefitPlanAssetFxMovement.Value + input.EmployeeBenefitPlanAssetSettlementMovement.Value -
+                    input.EmployeeBenefitPlanAssetBenefitsPaid.Value;
+                if (Math.Round(obligationRollforward, scale, MidpointRounding.AwayFromZero) !=
+                    Math.Round(input.EmployeeBenefitDefinedBenefitObligation.Value, scale, MidpointRounding.AwayFromZero) ||
+                    Math.Round(planAssetRollforward, scale, MidpointRounding.AwayFromZero) !=
+                    Math.Round(input.EmployeeBenefitPlanAssets.Value, scale, MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("The actuarial defined-benefit obligation and plan-asset roll-forwards do not reconcile to their independently valued closing balances.");
+                var expectedPlanAssetInterest = rule.FrameworkCode == "US_GAAP"
+                    ? input.EmployeeBenefitExpectedReturnOnPlanAssets
+                    : input.EmployeeBenefitPlanAssetInterestIncome;
+                if (!expectedPlanAssetInterest.HasValue ||
+                    Math.Round(input.EmployeeBenefitActualReturnOnPlanAssets.Value -
+                        expectedPlanAssetInterest.Value - input.EmployeeBenefitPlanAssetRemeasurement.Value, scale,
+                        MidpointRounding.AwayFromZero) != 0m)
+                    throw new InvalidOperationException("Actual plan-asset return must reconcile to the framework-specific interest/expected-return component and the separately identified remeasurement.");
+                if (rule.FrameworkCode != "US_GAAP" &&
+                    (!input.EmployeeBenefitPlanAssetInterestIncome.HasValue ||
+                     !input.EmployeeBenefitNetInterest.HasValue ||
+                     string.IsNullOrWhiteSpace(input.EmployeeBenefitNetInterestEvidenceReference) ||
+                     Math.Round(input.EmployeeBenefitInterestCost.Value - input.EmployeeBenefitPlanAssetInterestIncome.Value, scale,
+                         MidpointRounding.AwayFromZero) != Math.Round(input.EmployeeBenefitNetInterest.Value, scale,
+                         MidpointRounding.AwayFromZero)))
+                    throw new InvalidOperationException("Net interest under the IFRS/SME/IPSAS approach must reconcile to interest on the opening obligation less interest on plan assets, with valuation evidence.");
+                var netRemeasurement = input.EmployeeBenefitObligationRemeasurement.Value -
+                    input.EmployeeBenefitPlanAssetRemeasurement.Value;
+                if (!input.EmployeeBenefitRemeasurement.HasValue ||
+                    Math.Round(netRemeasurement, scale, MidpointRounding.AwayFromZero) !=
+                    Math.Round(input.EmployeeBenefitRemeasurement.Value, scale, MidpointRounding.AwayFromZero))
+                    throw new InvalidOperationException("The net actuarial remeasurement must reconcile to the obligation remeasurement less the plan-asset remeasurement.");
 
                 var netPosition = input.EmployeeBenefitDefinedBenefitObligation.Value - input.EmployeeBenefitPlanAssets.Value;
                 if (input.EmployeeBenefitSensitivityObligationIncrease1Pct.Value < 0m || input.EmployeeBenefitSensitivityObligationDecrease1Pct.Value < 0m)
@@ -806,11 +860,29 @@ public static class FrameworkAccountingTreatmentEngine
                     topic = "employee-benefits", category,
                     currency = input.Currency.Trim().ToUpperInvariant(),
                     actuarialValuation = new { reference = input.EmployeeBenefitActuarialValuationReference,
+                        obligationRollforwardEvidenceReference = input.EmployeeBenefitObligationRollforwardEvidenceReference,
+                        planAssetsRollforwardEvidenceReference = input.EmployeeBenefitPlanAssetsRollforwardEvidenceReference,
+                        netInterestEvidenceReference = input.EmployeeBenefitNetInterestEvidenceReference,
                         rollForwardEvidenceReference = input.EmployeeBenefitActuarialRollForwardEvidenceReference,
                         valuationDate = input.EmployeeBenefitActuarialValuationDate, discountRate = input.EmployeeBenefitDiscountRate,
                         method = input.EmployeeBenefitActuarialValuationMethod, actuary = input.EmployeeBenefitActuaryName,
                         credential = input.EmployeeBenefitActuaryCredential, mortalityAssumptions = input.EmployeeBenefitMortalityAssumptionReference,
                         salaryGrowthRate = input.EmployeeBenefitSalaryGrowthRate, inflationRate = input.EmployeeBenefitInflationRate },
+                    obligationRollforward = new { opening = input.EmployeeBenefitOpeningObligation,
+                        currentServiceCost = input.EmployeeBenefitCurrentServiceCost, interestCost = input.EmployeeBenefitInterestCost,
+                        pastServiceCost = input.EmployeeBenefitPastServiceCost, benefitsPaid = input.EmployeeBenefitObligationBenefitsPaid,
+                        remeasurement = input.EmployeeBenefitObligationRemeasurement, fxMovement = input.EmployeeBenefitObligationFxMovement,
+                        settlementMovement = input.EmployeeBenefitObligationSettlementMovement,
+                        closing = input.EmployeeBenefitDefinedBenefitObligation },
+                    planAssetsRollforward = new { opening = input.EmployeeBenefitOpeningPlanAssets,
+                        employerContributions = input.EmployeeBenefitEmployerContributions,
+                        actualReturn = input.EmployeeBenefitActualReturnOnPlanAssets,
+                        interestOrExpectedReturn = expectedPlanAssetInterest,
+                        remeasurement = input.EmployeeBenefitPlanAssetRemeasurement,
+                        benefitsPaid = input.EmployeeBenefitPlanAssetBenefitsPaid,
+                        fxMovement = input.EmployeeBenefitPlanAssetFxMovement,
+                        settlementMovement = input.EmployeeBenefitPlanAssetSettlementMovement,
+                        closing = input.EmployeeBenefitPlanAssets },
                     fundedStatus = new { definedBenefitObligation = input.EmployeeBenefitDefinedBenefitObligation,
                         fairValueOfPlanAssets = input.EmployeeBenefitPlanAssets, netPosition, assetCeiling,
                         recognisedNetPosition = recognisedPosition,
